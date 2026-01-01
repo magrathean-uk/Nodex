@@ -1,0 +1,468 @@
+//
+//  MetricsStore.swift
+//  Nodex
+//
+//  Local storage for historical metrics using SwiftData
+//
+
+import Foundation
+import SwiftUI
+import Combine
+
+// MARK: - Historical Metric Record
+
+struct MetricRecord: Codable, Identifiable {
+    let id: UUID
+    let serverId: UUID
+    let timestamp: Date
+    let cpuUsage: Double
+    let memoryUsage: Double
+    let diskUsage: Double
+    let cpuTemperature: Double?
+    let networkRxBytes: Int64
+    let networkTxBytes: Int64
+    
+    init(
+        serverId: UUID,
+        timestamp: Date = Date(),
+        cpuUsage: Double,
+        memoryUsage: Double,
+        diskUsage: Double,
+        cpuTemperature: Double? = nil,
+        networkRxBytes: Int64 = 0,
+        networkTxBytes: Int64 = 0
+    ) {
+        self.id = UUID()
+        self.serverId = serverId
+        self.timestamp = timestamp
+        self.cpuUsage = cpuUsage
+        self.memoryUsage = memoryUsage
+        self.diskUsage = diskUsage
+        self.cpuTemperature = cpuTemperature
+        self.networkRxBytes = networkRxBytes
+        self.networkTxBytes = networkTxBytes
+    }
+}
+
+// MARK: - Metrics Store
+
+@MainActor
+class MetricsStore: ObservableObject {
+    static let shared = MetricsStore()
+    
+    @Published var records: [MetricRecord] = []
+    
+    private let storageKey = "com.nodex.metrics.history"
+    private let maxRecords = 2880 // ~24 hours at 30 second intervals or ~7 days at 5 min intervals
+    private var saveTask: Task<Void, Never>?
+    
+    private init() {
+        loadRecords()
+    }
+    
+    // MARK: - Add Records
+    
+    func addRecord(_ record: MetricRecord) {
+        records.append(record)
+        
+        // Trim old records
+        if records.count > maxRecords {
+            let excess = records.count - maxRecords
+            records.removeFirst(excess)
+        }
+        
+        // Debounce save
+        saveTask?.cancel()
+        saveTask = Task {
+            try? await Task.sleep(nanoseconds: 5 * 1_000_000_000) // 5 seconds
+            if !Task.isCancelled {
+                saveRecords()
+            }
+        }
+    }
+    
+    func addRecord(
+        serverId: UUID,
+        cpu: Double,
+        memory: Double,
+        disk: Double,
+        temperature: Double? = nil,
+        networkRx: Int64 = 0,
+        networkTx: Int64 = 0
+    ) {
+        let record = MetricRecord(
+            serverId: serverId,
+            cpuUsage: cpu,
+            memoryUsage: memory,
+            diskUsage: disk,
+            cpuTemperature: temperature,
+            networkRxBytes: networkRx,
+            networkTxBytes: networkTx
+        )
+        addRecord(record)
+    }
+    
+    // MARK: - Query Records
+    
+    func records(for serverId: UUID, since date: Date) -> [MetricRecord] {
+        records.filter { $0.serverId == serverId && $0.timestamp >= date }
+    }
+    
+    func records(for serverId: UUID, lastHours hours: Int) -> [MetricRecord] {
+        let since = Calendar.current.date(byAdding: .hour, value: -hours, to: Date()) ?? Date()
+        return records(for: serverId, since: since)
+    }
+    
+    func records(for serverId: UUID, lastDays days: Int) -> [MetricRecord] {
+        let since = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+        return records(for: serverId, since: since)
+    }
+    
+    // MARK: - Aggregated Data
+    
+    struct AggregatedMetrics {
+        let period: String
+        let avgCpu: Double
+        let maxCpu: Double
+        let avgMemory: Double
+        let maxMemory: Double
+        let avgDisk: Double
+        let avgTemperature: Double?
+    }
+    
+    func aggregatedMetrics(for serverId: UUID, last hours: Int) -> AggregatedMetrics? {
+        let data = records(for: serverId, lastHours: hours)
+        guard !data.isEmpty else { return nil }
+        
+        let avgCpu = data.map(\.cpuUsage).reduce(0, +) / Double(data.count)
+        let maxCpu = data.map(\.cpuUsage).max() ?? 0
+        let avgMemory = data.map(\.memoryUsage).reduce(0, +) / Double(data.count)
+        let maxMemory = data.map(\.memoryUsage).max() ?? 0
+        let avgDisk = data.map(\.diskUsage).reduce(0, +) / Double(data.count)
+        
+        let temps = data.compactMap(\.cpuTemperature)
+        let avgTemp = temps.isEmpty ? nil : temps.reduce(0, +) / Double(temps.count)
+        
+        return AggregatedMetrics(
+            period: "\(hours)h",
+            avgCpu: avgCpu,
+            maxCpu: maxCpu,
+            avgMemory: avgMemory,
+            maxMemory: maxMemory,
+            avgDisk: avgDisk,
+            avgTemperature: avgTemp
+        )
+    }
+    
+    // MARK: - Export
+    
+    func exportCSV(for serverId: UUID, since date: Date) -> String {
+        let data = records(for: serverId, since: date)
+        var csv = "timestamp,cpu_usage,memory_usage,disk_usage,temperature,network_rx,network_tx\n"
+        
+        let formatter = ISO8601DateFormatter()
+        
+        for record in data {
+            csv += "\(formatter.string(from: record.timestamp)),"
+            csv += "\(String(format: "%.1f", record.cpuUsage)),"
+            csv += "\(String(format: "%.1f", record.memoryUsage)),"
+            csv += "\(String(format: "%.1f", record.diskUsage)),"
+            csv += "\(record.cpuTemperature.map { String(format: "%.1f", $0) } ?? ""),"
+            csv += "\(record.networkRxBytes),"
+            csv += "\(record.networkTxBytes)\n"
+        }
+        
+        return csv
+    }
+    
+    // MARK: - Cleanup
+    
+    func clearRecords(for serverId: UUID) {
+        records.removeAll { $0.serverId == serverId }
+        saveRecords()
+    }
+    
+    func clearAllRecords() {
+        records.removeAll()
+        saveRecords()
+    }
+    
+    // MARK: - Persistence
+    
+    private func saveRecords() {
+        if let encoded = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(encoded, forKey: storageKey)
+        }
+    }
+    
+    private func loadRecords() {
+        if let data = UserDefaults.standard.data(forKey: storageKey),
+           let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) {
+            records = decoded
+        }
+    }
+}
+
+// MARK: - History View
+
+struct HistoryView: View {
+    @EnvironmentObject private var viewModel: AppViewModel
+    @StateObject private var metricsStore = MetricsStore.shared
+    @State private var selectedPeriod: HistoryPeriod = .day
+    @State private var showingExport = false
+    @State private var exportURL: URL?
+    
+    enum HistoryPeriod: String, CaseIterable {
+        case hour = "1h"
+        case day = "24h"
+        case week = "7d"
+        
+        var hours: Int {
+            switch self {
+            case .hour: return 1
+            case .day: return 24
+            case .week: return 24 * 7
+            }
+        }
+    }
+    
+    private var filteredRecords: [MetricRecord] {
+        metricsStore.records(for: viewModel.hostConfig.id, lastHours: selectedPeriod.hours)
+    }
+    
+    private var aggregated: MetricsStore.AggregatedMetrics? {
+        metricsStore.aggregatedMetrics(for: viewModel.hostConfig.id, last: selectedPeriod.hours)
+    }
+    
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // Period picker
+                Picker("Period", selection: $selectedPeriod) {
+                    ForEach(HistoryPeriod.allCases, id: \.self) { period in
+                        Text(period.rawValue).tag(period)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                
+                // Summary
+                if let agg = aggregated {
+                    summarySection(agg)
+                }
+                
+                // CPU Chart
+                chartSection(
+                    title: "CPU Usage",
+                    data: filteredRecords.map { ($0.timestamp, $0.cpuUsage) },
+                    color: .blue,
+                    unit: "%"
+                )
+                
+                // Memory Chart
+                chartSection(
+                    title: "Memory Usage",
+                    data: filteredRecords.map { ($0.timestamp, $0.memoryUsage) },
+                    color: .purple,
+                    unit: "%"
+                )
+                
+                // Disk Chart
+                chartSection(
+                    title: "Disk Usage",
+                    data: filteredRecords.map { ($0.timestamp, $0.diskUsage) },
+                    color: .orange,
+                    unit: "%"
+                )
+                
+                // Temperature Chart (if available)
+                let tempData = filteredRecords.compactMap { r -> (Date, Double)? in
+                    guard let temp = r.cpuTemperature else { return nil }
+                    return (r.timestamp, temp)
+                }
+                if !tempData.isEmpty {
+                    chartSection(
+                        title: "Temperature",
+                        data: tempData,
+                        color: .red,
+                        unit: "°C"
+                    )
+                }
+                
+                // Data info
+                dataInfoSection
+            }
+            .padding(.vertical)
+        }
+        .navigationTitle("History")
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Button {
+                        exportData()
+                    } label: {
+                        Label("Export CSV", systemImage: "square.and.arrow.up")
+                    }
+                    
+                    Button(role: .destructive) {
+                        metricsStore.clearRecords(for: viewModel.hostConfig.id)
+                    } label: {
+                        Label("Clear History", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+        .sheet(isPresented: $showingExport) {
+            if let url = exportURL {
+                ShareSheet(items: [url])
+            }
+        }
+    }
+    
+    // MARK: - Summary Section
+    
+    private func summarySection(_ agg: MetricsStore.AggregatedMetrics) -> some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Summary (\(agg.period))")
+                    .font(.headline)
+                
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    summaryTile(title: "Avg CPU", value: String(format: "%.1f%%", agg.avgCpu))
+                    summaryTile(title: "Max CPU", value: String(format: "%.1f%%", agg.maxCpu))
+                    summaryTile(title: "Avg Memory", value: String(format: "%.1f%%", agg.avgMemory))
+                    summaryTile(title: "Max Memory", value: String(format: "%.1f%%", agg.maxMemory))
+                }
+            }
+        }
+        .padding(.horizontal)
+    }
+    
+    private func summaryTile(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.headline.monospacedDigit())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+    
+    // MARK: - Chart Section
+    
+    private func chartSection(title: String, data: [(Date, Double)], color: Color, unit: String) -> some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(title)
+                        .font(.headline)
+                    Spacer()
+                    if let last = data.last {
+                        Text(String(format: "%.1f%@", last.1, unit))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                
+                if data.isEmpty {
+                    Text("No data available")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(height: 120)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    HistoryChart(data: data, color: color)
+                        .frame(height: 120)
+                }
+            }
+        }
+        .padding(.horizontal)
+    }
+    
+    // MARK: - Data Info
+    
+    private var dataInfoSection: some View {
+        HStack {
+            Text("\(filteredRecords.count) data points")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            if let oldest = filteredRecords.first?.timestamp {
+                Text("Since \(oldest.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal)
+    }
+    
+    // MARK: - Export
+    
+    private func exportData() {
+        let since = Calendar.current.date(byAdding: .hour, value: -selectedPeriod.hours, to: Date()) ?? Date()
+        let csv = metricsStore.exportCSV(for: viewModel.hostConfig.id, since: since)
+        
+        let tempDir = FileManager.default.temporaryDirectory
+        let fileName = "nodex-history-\(viewModel.hostConfig.displayName)-\(selectedPeriod.rawValue).csv"
+        let fileURL = tempDir.appendingPathComponent(fileName)
+        
+        do {
+            try csv.write(to: fileURL, atomically: true, encoding: .utf8)
+            exportURL = fileURL
+            showingExport = true
+        } catch {
+            debugPrint("Failed to export CSV: \(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - History Chart
+
+struct HistoryChart: View {
+    let data: [(Date, Double)]
+    let color: Color
+    
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let height = geo.size.height
+            
+            Canvas { context, size in
+                guard data.count > 1 else { return }
+                
+                let minVal = data.map(\.1).min() ?? 0
+                let maxVal = max(data.map(\.1).max() ?? 100, minVal + 1)
+                let range = maxVal - minVal
+                
+                var path = Path()
+                
+                for (index, point) in data.enumerated() {
+                    let x = width * CGFloat(index) / CGFloat(data.count - 1)
+                    let normalizedY = (point.1 - minVal) / range
+                    let y = height - (CGFloat(normalizedY) * height)
+                    
+                    if index == 0 {
+                        path.move(to: CGPoint(x: x, y: y))
+                    } else {
+                        path.addLine(to: CGPoint(x: x, y: y))
+                    }
+                }
+                
+                context.stroke(path, with: .color(color), lineWidth: 2)
+                
+                // Fill
+                var fillPath = path
+                fillPath.addLine(to: CGPoint(x: width, y: height))
+                fillPath.addLine(to: CGPoint(x: 0, y: height))
+                fillPath.closeSubpath()
+                context.fill(fillPath, with: .color(color.opacity(0.1)))
+            }
+        }
+    }
+}
+

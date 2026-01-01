@@ -1,0 +1,41 @@
+# Xcode
+.DS_Store
+.cursor/
+*.swp
+*.lock
+*~
+*.bak
+DerivedData/
+build/
+*.xcuserdatad/
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xccheckout
+*.moved-aside
+*.xcuserstate
+*.xcscmblueprint
+
+# SPM
+.build/
+Packages/
+.swiftpm/
+
+# Logs
+xcodebuild.log
+*.log
+
+# Python
+__pycache__/
+*.pyc
+
+# Local config
+test_vms_script.py
+check_caps.py

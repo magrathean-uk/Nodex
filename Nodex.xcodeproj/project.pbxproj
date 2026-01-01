@@ -1,0 +1,634 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5EBEDD67A37942FEEE06B1B8 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4CFE3654E543B89D3E588D /* DesignSystem.swift */; };
+		50A0002B2F00000000000001 /* UIHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000112F00000000000001 /* UIHelpers.swift */; };
+		50A0001B2F00000000000001 /* NodexApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000012F00000000000001 /* NodexApp.swift */; };
+		50A0001C2F00000000000001 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000022F00000000000001 /* RootTabView.swift */; };
+		50A0001D2F00000000000001 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000032F00000000000001 /* AppViewModel.swift */; };
+		50A0001E2F00000000000001 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000042F00000000000001 /* Models.swift */; };
+		50A0001F2F00000000000001 /* Stores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000052F00000000000001 /* Stores.swift */; };
+		50A000202F00000000000001 /* OverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000062F00000000000001 /* OverviewView.swift */; };
+		50A000212F00000000000001 /* NetworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000072F00000000000001 /* NetworkView.swift */; };
+		50A000222F00000000000001 /* ServicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000082F00000000000001 /* ServicesView.swift */; };
+		50A000232F00000000000001 /* AlertsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000092F00000000000001 /* AlertsView.swift */; };
+		50A000242F00000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000A2F00000000000001 /* SettingsView.swift */; };
+		50A000252F00000000000001 /* SSHAbstractions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000B2F00000000000001 /* SSHAbstractions.swift */; };
+		50A000262F00000000000001 /* SSHCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000C2F00000000000001 /* SSHCommands.swift */; };
+		50A000272F00000000000001 /* Parsers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000D2F00000000000001 /* Parsers.swift */; };
+		50A000282F00000000000001 /* RealSSHExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000E2F00000000000001 /* RealSSHExecutor.swift */; };
+		50A000292F00000000000001 /* Formatters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000F2F00000000000001 /* Formatters.swift */; };
+		50A0002A2F00000000000001 /* OverviewDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000102F00000000000001 /* OverviewDetails.swift */; };
+		50A200112F20000000000001 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A200102F20000000000001 /* OnboardingView.swift */; };
+		70B000022F30000000000001 /* DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000012F30000000000001 /* DockerView.swift */; };
+		70B000042F30000000000001 /* TerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000032F30000000000001 /* TerminalView.swift */; };
+		70B000062F30000000000001 /* MetricsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000052F30000000000001 /* MetricsStore.swift */; };
+		70B000082F30000000000001 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000072F30000000000001 /* NotificationManager.swift */; };
+		70B0000A2F30000000000001 /* ChartsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000092F30000000000001 /* ChartsView.swift */; };
+		70B0000C2F30000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 70B0000B2F30000000000001 /* Assets.xcassets */; };
+		70B200022F32000000000001 /* TerminalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B200012F32000000000001 /* TerminalSession.swift */; };
+		70B300012F33000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 70B300002F33000000000001 /* SwiftTerm */; };
+		50A001022F00000000000001 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = 50A001012F00000000000001 /* NIOSSH */; };
+		50A100122F10000000000001 /* ParsersMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A100012F10000000000001 /* ParsersMemoryTests.swift */; };
+		50A100132F10000000000001 /* ParsersServicesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A100022F10000000000001 /* ParsersServicesTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		50A000112F00000000000001 /* UIHelpers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = UIHelpers.swift; sourceTree = "<group>"; };
+		4C4CFE3654E543B89D3E588D /* DesignSystem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
+		506964FD2ED891C9008B2E9A /* Nodex.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nodex.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		50A000012F00000000000001 /* NodexApp.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NodexApp.swift; sourceTree = "<group>"; };
+		50A000022F00000000000001 /* RootTabView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
+		50A000032F00000000000001 /* AppViewModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppViewModel.swift; sourceTree = "<group>"; };
+		50A000042F00000000000001 /* Models.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		50A000052F00000000000001 /* Stores.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Stores.swift; sourceTree = "<group>"; };
+		50A000062F00000000000001 /* OverviewView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = OverviewView.swift; sourceTree = "<group>"; };
+		50A000072F00000000000001 /* NetworkView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NetworkView.swift; sourceTree = "<group>"; };
+		50A000082F00000000000001 /* ServicesView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ServicesView.swift; sourceTree = "<group>"; };
+		50A000092F00000000000001 /* AlertsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AlertsView.swift; sourceTree = "<group>"; };
+		50A0000A2F00000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		50A0000B2F00000000000001 /* SSHAbstractions.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SSHAbstractions.swift; sourceTree = "<group>"; };
+		50A0000C2F00000000000001 /* SSHCommands.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SSHCommands.swift; sourceTree = "<group>"; };
+		50A0000D2F00000000000001 /* Parsers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Parsers.swift; sourceTree = "<group>"; };
+		50A0000E2F00000000000001 /* RealSSHExecutor.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RealSSHExecutor.swift; sourceTree = "<group>"; };
+		50A0000F2F00000000000001 /* Formatters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatters.swift; sourceTree = "<group>"; };
+		50A000102F00000000000001 /* OverviewDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewDetails.swift; sourceTree = "<group>"; };
+		50A200102F20000000000001 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		70B000012F30000000000001 /* DockerView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DockerView.swift; sourceTree = "<group>"; };
+		70B000032F30000000000001 /* TerminalView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TerminalView.swift; sourceTree = "<group>"; };
+		70B000052F30000000000001 /* MetricsStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MetricsStore.swift; sourceTree = "<group>"; };
+		70B000072F30000000000001 /* NotificationManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
+		70B000092F30000000000001 /* ChartsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ChartsView.swift; sourceTree = "<group>"; };
+		70B0000B2F30000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = NodexResources/Assets.xcassets; sourceTree = "<group>"; };
+		70B200012F32000000000001 /* TerminalSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TerminalSession.swift; sourceTree = "<group>"; };
+		50A100012F10000000000001 /* ParsersMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParsersMemoryTests.swift; sourceTree = "<group>"; };
+		50A100022F10000000000001 /* ParsersServicesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParsersServicesTests.swift; sourceTree = "<group>"; };
+		50A100032F10000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		50A100042F10000000000001 /* NodexTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NodexTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXContainerItemProxy section */
+		50A1000E2F10000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 506964F52ED891C9008B2E9A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 506964FC2ED891C9008B2E9A;
+			remoteInfo = Nodex;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		506964FA2ED891C9008B2E9A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				70B300012F33000000000001 /* SwiftTerm in Frameworks */,
+				50A001022F00000000000001 /* NIOSSH in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		50A100072F10000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		506964F42ED891C9008B2E9A = {
+			isa = PBXGroup;
+			children = (
+				506964FF2ED891C9008B2E9A /* Nodex */,
+				50A100002F10000000000001 /* NodexTests */,
+				70B0000B2F30000000000001 /* Assets.xcassets */,
+				506964FE2ED891C9008B2E9A /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		506964FE2ED891C9008B2E9A /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				506964FD2ED891C9008B2E9A /* Nodex.app */,
+				50A100042F10000000000001 /* NodexTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		506964FF2ED891C9008B2E9A /* Nodex */ = {
+			isa = PBXGroup;
+			children = (
+				4C4CFE3654E543B89D3E588D /* DesignSystem.swift */,
+				50A000042F00000000000001 /* Models.swift */,
+				50A000052F00000000000001 /* Stores.swift */,
+				50A000032F00000000000001 /* AppViewModel.swift */,
+				50A000012F00000000000001 /* NodexApp.swift */,
+				50A000022F00000000000001 /* RootTabView.swift */,
+				50A000062F00000000000001 /* OverviewView.swift */,
+				50A000072F00000000000001 /* NetworkView.swift */,
+				50A000082F00000000000001 /* ServicesView.swift */,
+				50A000092F00000000000001 /* AlertsView.swift */,
+				50A0000A2F00000000000001 /* SettingsView.swift */,
+				50A0000B2F00000000000001 /* SSHAbstractions.swift */,
+				50A0000C2F00000000000001 /* SSHCommands.swift */,
+				50A0000D2F00000000000001 /* Parsers.swift */,
+				50A0000E2F00000000000001 /* RealSSHExecutor.swift */,
+				50A0000F2F00000000000001 /* Formatters.swift */,
+				50A000102F00000000000001 /* OverviewDetails.swift */,
+				50A200102F20000000000001 /* OnboardingView.swift */,
+				50A000112F00000000000001 /* UIHelpers.swift */,
+				70B000052F30000000000001 /* MetricsStore.swift */,
+				70B000072F30000000000001 /* NotificationManager.swift */,
+				70B000012F30000000000001 /* DockerView.swift */,
+				70B000032F30000000000001 /* TerminalView.swift */,
+				70B000092F30000000000001 /* ChartsView.swift */,
+				70B200012F32000000000001 /* TerminalSession.swift */,
+			);
+			path = Nodex;
+			sourceTree = "<group>";
+		};
+		50A100002F10000000000001 /* NodexTests */ = {
+			isa = PBXGroup;
+			children = (
+				50A100012F10000000000001 /* ParsersMemoryTests.swift */,
+				50A100022F10000000000001 /* ParsersServicesTests.swift */,
+				50A100032F10000000000001 /* Info.plist */,
+			);
+			path = NodexTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		506964FC2ED891C9008B2E9A /* Nodex */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 506965082ED891CA008B2E9A /* Build configuration list for PBXNativeTarget "Nodex" */;
+			buildPhases = (
+				506964F92ED891C9008B2E9A /* Sources */,
+				506964FA2ED891C9008B2E9A /* Frameworks */,
+				506964FB2ED891C9008B2E9A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+			);
+			name = Nodex;
+			packageProductDependencies = (
+				50A001012F00000000000001 /* NIOSSH */,
+				70B300002F33000000000001 /* SwiftTerm */,
+			);
+			productName = Nodex;
+			productReference = 506964FD2ED891C9008B2E9A /* Nodex.app */;
+			productType = "com.apple.product-type.application";
+		};
+		50A100052F10000000000001 /* NodexTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 50A100092F10000000000001 /* Build configuration list for PBXNativeTarget "NodexTests" */;
+			buildPhases = (
+				50A100062F10000000000001 /* Sources */,
+				50A100072F10000000000001 /* Frameworks */,
+				50A100082F10000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				50A1000D2F10000000000001 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+			);
+			name = NodexTests;
+			productName = NodexTests;
+			productReference = 50A100042F10000000000001 /* NodexTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXTargetDependency section */
+		50A1000D2F10000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 506964FC2ED891C9008B2E9A /* Nodex */;
+			targetProxy = 50A1000E2F10000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXProject section */
+		506964F52ED891C9008B2E9A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2610;
+				LastUpgradeCheck = 2610;
+				TargetAttributes = {
+					506964FC2ED891C9008B2E9A = {
+						CreatedOnToolsVersion = 26.1.1;
+					};
+					50A100052F10000000000001 = {
+						CreatedOnToolsVersion = 26.1.1;
+					};
+				};
+			};
+			buildConfigurationList = 506964F82ED891C9008B2E9A /* Build configuration list for PBXProject "Nodex" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 506964F42ED891C9008B2E9A;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 506964FE2ED891C9008B2E9A /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			packageReferences = (
+				50A001002F00000000000001 /* NIOSSH */,
+				70B300FF2F33000000000001 /* SwiftTermPkg */,
+			);
+			targets = (
+				506964FC2ED891C9008B2E9A /* Nodex */,
+				50A100052F10000000000001 /* NodexTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		506964FB2ED891C9008B2E9A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				70B0000C2F30000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		50A100082F10000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		506964F92ED891C9008B2E9A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5EBEDD67A37942FEEE06B1B8 /* DesignSystem.swift in Sources */,
+				50A0001B2F00000000000001 /* NodexApp.swift in Sources */,
+				50A0001C2F00000000000001 /* RootTabView.swift in Sources */,
+				50A0001D2F00000000000001 /* AppViewModel.swift in Sources */,
+				50A0001E2F00000000000001 /* Models.swift in Sources */,
+				50A0001F2F00000000000001 /* Stores.swift in Sources */,
+				50A000202F00000000000001 /* OverviewView.swift in Sources */,
+				50A000212F00000000000001 /* NetworkView.swift in Sources */,
+				50A000222F00000000000001 /* ServicesView.swift in Sources */,
+				50A000232F00000000000001 /* AlertsView.swift in Sources */,
+				50A000242F00000000000001 /* SettingsView.swift in Sources */,
+				50A000252F00000000000001 /* SSHAbstractions.swift in Sources */,
+				50A000262F00000000000001 /* SSHCommands.swift in Sources */,
+				50A000272F00000000000001 /* Parsers.swift in Sources */,
+				50A000282F00000000000001 /* RealSSHExecutor.swift in Sources */,
+				50A000292F00000000000001 /* Formatters.swift in Sources */,
+				50A0002A2F00000000000001 /* OverviewDetails.swift in Sources */,
+				50A200112F20000000000001 /* OnboardingView.swift in Sources */,
+				50A0002B2F00000000000001 /* UIHelpers.swift in Sources */,
+				70B000022F30000000000001 /* DockerView.swift in Sources */,
+				70B000042F30000000000001 /* TerminalView.swift in Sources */,
+				70B000062F30000000000001 /* MetricsStore.swift in Sources */,
+				70B000082F30000000000001 /* NotificationManager.swift in Sources */,
+				70B0000A2F30000000000001 /* ChartsView.swift in Sources */,
+				70B200022F32000000000001 /* TerminalSession.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		50A100062F10000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				50A100122F10000000000001 /* ParsersMemoryTests.swift in Sources */,
+				50A100132F10000000000001 /* ParsersServicesTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		50A001002F00000000000001 /* NIOSSH */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-nio-ssh.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.4.0;
+			};
+		};
+		70B300FF2F33000000000001 /* SwiftTermPkg */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		50A001012F00000000000001 /* NIOSSH */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 50A001002F00000000000001 /* NIOSSH */;
+			productName = NIOSSH;
+		};
+		70B300002F33000000000001 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 70B300FF2F33000000000001 /* SwiftTermPkg */;
+			productName = SwiftTerm;
+		};
+/* End XCSwiftPackageProductDependency section */
+/* Begin XCBuildConfiguration section */
+		506965062ED891CA008B2E9A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 4AA2EMZ2HA;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		506965072ED891CA008B2E9A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 4AA2EMZ2HA;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		506965092ED891CA008B2E9A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4AA2EMZ2HA;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphoneos*]" = UIStatusBarStyleDefault;
+				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphonesimulator*]" = UIStatusBarStyleDefault;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.1;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.Nodex;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2,7";
+				XROS_DEPLOYMENT_TARGET = 26.1;
+			};
+			name = Debug;
+		};
+		5069650A2ED891CA008B2E9A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4AA2EMZ2HA;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphoneos*]" = UIStatusBarStyleDefault;
+				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphonesimulator*]" = UIStatusBarStyleDefault;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.1;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.Nodex;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2,7";
+				XROS_DEPLOYMENT_TARGET = 26.1;
+			};
+			name = Release;
+		};
+		50A1000A2F10000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 4AA2EMZ2HA;
+				INFOPLIST_FILE = NodexTests/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.NodexTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2,7";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nodex.app/Nodex";
+			};
+			name = Debug;
+		};
+		50A1000B2F10000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 4AA2EMZ2HA;
+				INFOPLIST_FILE = NodexTests/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.NodexTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2,7";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nodex.app/Nodex";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		506964F82ED891C9008B2E9A /* Build configuration list for PBXProject "Nodex" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				506965062ED891CA008B2E9A /* Debug */,
+				506965072ED891CA008B2E9A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		506965082ED891CA008B2E9A /* Build configuration list for PBXNativeTarget "Nodex" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				506965092ED891CA008B2E9A /* Debug */,
+				5069650A2ED891CA008B2E9A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		50A100092F10000000000001 /* Build configuration list for PBXNativeTarget "NodexTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				50A1000A2F10000000000001 /* Debug */,
+				50A1000B2F10000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 506964F52ED891C9008B2E9A /* Project object */;
+}
