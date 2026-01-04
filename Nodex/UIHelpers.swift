@@ -1,11 +1,12 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Components
 
 struct AppBackground: View {
     var body: some View {
         LinearGradient(
-            colors: [.appBackgroundStart, .appBackgroundEnd],
+            colors: [DS.backgroundStart, DS.backgroundEnd],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -13,87 +14,10 @@ struct AppBackground: View {
     }
 }
 
-struct GlassCard<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
-    var padding: CGFloat = 16
-    let content: Content
-    
-    init(padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
-        self.padding = padding
-        self.content = content()
-    }
-    
-    var body: some View {
-        content
-            .padding(padding)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(.thinMaterial)
-                    .opacity(colorScheme == .dark ? 0.6 : 0.8)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.1 : 0.2), lineWidth: 0.5)
-            )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.05), radius: 10, x: 0, y: 4)
-    }
-}
-
-extension View {
-    func glassCardStyle(padding: CGFloat = 16) -> some View {
-        GlassCard(padding: padding) { self }
-    }
-}
-
-// MARK: - Haptic Feedback
-
-enum HapticManager {
-    private static let lightImpact = UIImpactFeedbackGenerator(style: .light)
-    private static let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
-    private static let heavyImpact = UIImpactFeedbackGenerator(style: .heavy)
-    private static let selectionFeedback = UISelectionFeedbackGenerator()
-    private static let notificationFeedback = UINotificationFeedbackGenerator()
-    
-    static func prepare() {
-        lightImpact.prepare()
-        mediumImpact.prepare()
-        selectionFeedback.prepare()
-    }
-    
-    static func lightTap() {
-        lightImpact.impactOccurred()
-    }
-    
-    static func mediumTap() {
-        mediumImpact.impactOccurred()
-    }
-    
-    static func heavyTap() {
-        heavyImpact.impactOccurred()
-    }
-    
-    static func selection() {
-        selectionFeedback.selectionChanged()
-    }
-    
-    static func success() {
-        notificationFeedback.notificationOccurred(.success)
-    }
-    
-    static func warning() {
-        notificationFeedback.notificationOccurred(.warning)
-    }
-    
-    static func error() {
-        notificationFeedback.notificationOccurred(.error)
-    }
-}
-
 // MARK: - Layout Shell
 
 struct AppShell<Content: View, Footer: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var isKeyboardVisible = false
     let content: Content
     let footer: Footer
     
@@ -111,17 +35,9 @@ struct AppShell<Content: View, Footer: View>: View {
                 AppBackground()
             }
             .safeAreaInset(edge: .bottom) {
-                if !isKeyboardVisible {
-                    footer
-                        .frame(maxWidth: sizeClass == .regular ? 700 : .infinity)
-                        .padding(.horizontal, sizeClass == .regular ? 24 : 0)
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { isKeyboardVisible = true }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { isKeyboardVisible = false }
+                footer
+                    .frame(maxWidth: sizeClass == .regular ? 700 : .infinity)
+                    .padding(.horizontal, sizeClass == .regular ? 24 : 0)
             }
     }
 }
@@ -129,9 +45,26 @@ struct AppShell<Content: View, Footer: View>: View {
 // MARK: - Scroll Offset tracking
 
 struct ScrollOffsetPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static var defaultValue: CGFloat { 0 }
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+private struct HapticRefreshableModifier: ViewModifier {
+    let action: () async -> Void
+    @State private var impactTrigger = 0
+    @State private var successTrigger = 0
+    
+    func body(content: Content) -> some View {
+        content
+            .refreshable {
+                impactTrigger += 1
+                await action()
+                successTrigger += 1
+            }
+            .sensoryFeedback(.impact(weight: .medium), trigger: impactTrigger)
+            .sensoryFeedback(.success, trigger: successTrigger)
     }
 }
 
@@ -148,22 +81,8 @@ extension View {
     }
     
     func hapticRefreshable(action: @escaping () async -> Void) -> some View {
-        self.refreshable {
-            HapticManager.mediumTap()
-            await action()
-            HapticManager.success()
-        }
+        self.modifier(HapticRefreshableModifier(action: action))
     }
-}
-
-struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 /// Centralised feature flag definitions for Nodex.
@@ -173,4 +92,234 @@ struct FeatureFlags {
     /// effectively hides Docker from the UI while retaining the underlying
     /// implementation. Defaults to `false`.
     static let dockerUIEnabled: Bool = false
+}
+
+struct NoAutofillSecureField: UIViewRepresentable {
+    @Binding var text: String
+    var placeholder: String = ""
+    var textAlignment: NSTextAlignment = .left
+    var textColor: UIColor? = UIColor.label
+    var font: UIFont? = UIFont.preferredFont(forTextStyle: .body)
+    var returnKeyType: UIReturnKeyType = .done
+    var onCommit: (() -> Void)? = nil
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.isSecureTextEntry = true
+        field.textContentType = .oneTimeCode
+        field.passwordRules = nil
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.spellCheckingType = .no
+        field.smartDashesType = .no
+        field.smartQuotesType = .no
+        field.smartInsertDeleteType = .no
+        field.keyboardType = .asciiCapable
+        field.returnKeyType = returnKeyType
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.textChanged), for: .editingChanged)
+        return field
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize {
+        let height: CGFloat = 44
+        let width = proposal.width ?? uiView.intrinsicContentSize.width
+        return CGSize(width: width, height: height)
+    }
+
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+        if uiView.placeholder != placeholder {
+            uiView.placeholder = placeholder
+        }
+        uiView.textAlignment = textAlignment
+        if let textColor {
+            uiView.textColor = textColor
+        }
+        if let font {
+            uiView.font = font
+        }
+        if !placeholder.isEmpty {
+            uiView.attributedPlaceholder = NSAttributedString(
+                string: placeholder,
+                attributes: [.foregroundColor: UIColor.secondaryLabel]
+            )
+        }
+        uiView.returnKeyType = returnKeyType
+        uiView.textContentType = .oneTimeCode
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, onCommit: onCommit)
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        @Binding var text: String
+        let onCommit: (() -> Void)?
+
+        init(text: Binding<String>, onCommit: (() -> Void)?) {
+            _text = text
+            self.onCommit = onCommit
+        }
+
+        @objc func textChanged(_ sender: UITextField) {
+            text = sender.text ?? ""
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            onCommit?()
+            textField.resignFirstResponder()
+            return true
+        }
+    }
+}
+
+struct NoAutofillTextField: UIViewRepresentable {
+    @Binding var text: String
+    var placeholder: String = ""
+    var textAlignment: NSTextAlignment = .left
+    var textColor: UIColor? = UIColor.label
+    var font: UIFont? = UIFont.preferredFont(forTextStyle: .body)
+    var keyboardType: UIKeyboardType = .default
+    var returnKeyType: UIReturnKeyType = .done
+    var onCommit: (() -> Void)? = nil
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.isSecureTextEntry = false
+        field.textContentType = .oneTimeCode
+        field.passwordRules = nil
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.spellCheckingType = .no
+        field.smartDashesType = .no
+        field.smartQuotesType = .no
+        field.smartInsertDeleteType = .no
+        field.keyboardType = keyboardType
+        field.returnKeyType = returnKeyType
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.textChanged), for: .editingChanged)
+        return field
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize {
+        let height: CGFloat = 44
+        let width = proposal.width ?? uiView.intrinsicContentSize.width
+        return CGSize(width: width, height: height)
+    }
+
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+        if uiView.placeholder != placeholder {
+            uiView.placeholder = placeholder
+        }
+        uiView.textAlignment = textAlignment
+        if let textColor {
+            uiView.textColor = textColor
+        }
+        if let font {
+            uiView.font = font
+        }
+        if !placeholder.isEmpty {
+            uiView.attributedPlaceholder = NSAttributedString(
+                string: placeholder,
+                attributes: [.foregroundColor: UIColor.secondaryLabel]
+            )
+        }
+        uiView.keyboardType = keyboardType
+        uiView.returnKeyType = returnKeyType
+        uiView.textContentType = .oneTimeCode
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, onCommit: onCommit)
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        @Binding var text: String
+        let onCommit: (() -> Void)?
+
+        init(text: Binding<String>, onCommit: (() -> Void)?) {
+            _text = text
+            self.onCommit = onCommit
+        }
+
+        @objc func textChanged(_ sender: UITextField) {
+            text = sender.text ?? ""
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            onCommit?()
+            textField.resignFirstResponder()
+            return true
+        }
+    }
+}
+
+struct PasswordPromptSheet: View {
+    let title: String
+    let message: String
+    let confirmTitle: String
+    var confirmRole: ButtonRole? = nil
+    @Binding var password: String
+    let onConfirm: (String) -> Void
+    let onCancel: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            VStack(spacing: 16) {
+                VStack(spacing: 6) {
+                    Text(title)
+                        .font(DS.titleFont)
+                        .foregroundStyle(DS.textPrimary)
+                    Text(message)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                NoAutofillSecureField(text: $password, placeholder: "Password")
+                    .frame(height: 44)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                    .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    )
+
+                HStack(spacing: 12) {
+                    Button("Cancel") {
+                        password = ""
+                        onCancel()
+                        dismiss()
+                    }
+                    .buttonStyle(DSSecondaryButtonStyle())
+
+                    Button(confirmTitle, role: confirmRole) {
+                        let current = password
+                        password = ""
+                        onConfirm(current)
+                        dismiss()
+                    }
+                    .buttonStyle(DSPrimaryButtonStyle())
+                    .disabled(password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(DS.screenPadding)
+            .background(DS.cardFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(DS.screenPadding)
+        }
+    }
 }

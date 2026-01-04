@@ -1,225 +1,394 @@
 import Foundation
+import StoreKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+// UI fixes: consistent section spacing and swipe-to-delete clipping.
 struct SettingsView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(\.openURL) private var openURL
+    @EnvironmentObject private var subscriptionManager: SubscriptionManager
+    @StateObject private var settings: SettingsState
     @State private var showingOnboarding = false
-    @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
+    @State private var editingServer: HostConfig?
+    @State private var subscriptionErrorMessage = ""
+    @State private var showSubscriptionError = false
+    @AppStorage("com.nodex.theme") private var themeSelection: Int = 2
+
+    init(viewModel: AppViewModel) {
+        _settings = StateObject(wrappedValue: SettingsState(viewModel: viewModel))
+    }
 
     var body: some View {
-        AppShell {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Spacing.xxl) {
-                    serverPickerSection
-                    connectionSection
-                    pollingSection
-                    appearanceSection
+        ScreenScaffold {
+            if let status = activeServerStatus {
+                StatusCapsule(
+                    title: status.title,
+                    subtitle: status.subtitle,
+                    icon: "server.rack",
+                    statusIcon: status.icon,
+                    statusColor: status.color
+                )
+            }
+
+            serverSection
+            connectionSection
+            pollingSection
+            appearanceSection
+            toolsSection
+            subscriptionSection
+        }
+        .navigationTitle("")
+        .navigationDestination(
+            isPresented: Binding(
+                get: { editingServer != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        editingServer = nil
+                    }
                 }
-                .padding(.horizontal, Spacing.screenPadding)
-                .padding(.vertical, Spacing.s) // Reduced top padding
+            )
+        ) {
+            if let server = editingServer {
+                ServerDetailView(server: server, settings: settings)
             }
         }
-        .navigationTitle("") // Removed title
         .sheet(isPresented: $showingOnboarding) {
             OnboardingView(draft: ServerDraft.prefilled()) { server, shouldConnect in
-                viewModel.addServer(server)
-                if viewModel.autoConnect {
-                    Task { await viewModel.connect() }
+                settings.addServer(server)
+                if shouldConnect || settings.autoConnect {
+                    Task { await settings.connect(assumeConnected: shouldConnect, preservePrefetch: shouldConnect) }
                 }
                 showingOnboarding = false
             }
             .presentationDetents([.large])
         }
+        .alert("Subscription", isPresented: $showSubscriptionError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(subscriptionErrorMessage)
+        }
+        .task {
+            await subscriptionManager.loadProduct()
+            await subscriptionManager.refreshStatus()
+        }
     }
 }
 
 private extension SettingsView {
-    var serverPickerSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.l) {
-            SectionHeader(title: "Servers")
-
-            if viewModel.servers.isEmpty {
-                Text("No servers configured yet.")
-                    .font(AppTypography.body)
-                    .foregroundStyle(SurfaceColor.textSecondary)
-            } else {
-                VStack(alignment: .leading, spacing: Spacing.s) {
-                    ForEach(viewModel.servers) { server in
-                        NavigationLink {
-                            ServerDetailView(server: server)
-                        } label: {
-                            ServerRowCard(
-                                icon: "server.rack",
+    var serverSection: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            DSSectionHeader(title: "Servers")
+            Card {
+                if settings.servers.isEmpty {
+                    Text("No servers configured yet.")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .padding(.horizontal, DS.rowHorizontalPadding)
+                        .padding(.vertical, 12)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(settings.servers.enumerated()), id: \.element.id) { index, server in
+                            CardRow(
                                 title: server.displayName,
-                                subtitle: server.hostname
-                            ) {
-                                statusPill(for: server)
+                                subtitle: server.hostname,
+                                action: {
+                                    editingServer = server
+                                },
+                                accessory: {
+                                    statusPill(for: server)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                        .foregroundStyle(DS.textTertiary)
+                                }
+                            )
+
+                            if index != settings.servers.count - 1 {
+                                CardDivider()
                             }
-                            .contentShape(Rectangle())
-                        }
-                    }
-                    .onDelete { indexSet in
-                        for index in indexSet {
-                            let id = viewModel.servers[index].id
-                            viewModel.deleteServer(id)
                         }
                     }
                 }
-            }
 
-            // Compact Add Server Button
-            Button(action: { showingOnboarding = true }) {
-                Text("Add Server")
-                    .font(AppTypography.body.weight(.medium))
-                    .foregroundStyle(SurfaceColor.accent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(SurfaceColor.surface2, in: RoundedRectangle(cornerRadius: Radii.button, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Radii.button, style: .continuous)
-                            .stroke(SurfaceColor.separator, lineWidth: 0.5)
-                    )
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    @ViewBuilder
-    func serverRow(for server: HostConfig) -> some View {
-        HStack {
-            Image(systemName: "server.rack")
-                .font(.title2)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 44, height: 44)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            
-            VStack(alignment: .leading, spacing: 4) {
-                Text(server.displayName)
-                    .font(AppTypography.headline)
-                HStack(spacing: 4) {
-                    Text(server.hostname)
-                        .font(AppTypography.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                    Text("·")
-                        .foregroundStyle(.secondary)
-                    Chip(text: server.distro.displayName, color: .semanticBlue)
+                if !settings.servers.isEmpty {
+                    CardDivider()
                 }
+
+                CardRow(title: "Add Server", action: { showingOnboarding = true })
             }
-            Spacer()
-            statusPill(for: server)
         }
-        .padding(.vertical, 4)
     }
 
     private func statusPill(for server: HostConfig) -> some View {
-        let isActive = server.id == viewModel.selectedServerID
-        let isConnected = isActive && viewModel.connectionState == .connected
+        let isActive = server.id == settings.selectedServerID
+        let isConnected = isActive && settings.connectionState == .connected
         let text = isConnected ? "Active" : (isActive ? "Idle" : "Inactive")
-        let color: Color = isConnected ? .semanticGreen : (isActive ? .semanticYellow : .secondary)
-        return Chip(text: text, color: color)
+        let style: DSChipStyle = isConnected ? .statusSuccess : (isActive ? .statusWarning : .statusNeutral)
+        return DSChip(text: text, style: style)
     }
 
     var connectionSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.l) {
-            SectionHeader(title: "Connection")
-
-            SurfaceCard {
-                VStack(alignment: .leading, spacing: Spacing.m) {
-                    Toggle("Auto-connect", isOn: $viewModel.autoConnect)
-                        .font(AppTypography.body)
-                }
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            DSSectionHeader(title: "Connection")
+            Card {
+                CardRow(
+                    title: "Auto-connect",
+                    accessory: {
+                        Toggle("", isOn: Binding(
+                            get: { settings.autoConnect },
+                            set: { settings.setAutoConnect($0) }
+                        ))
+                        .labelsHidden()
+                    }
+                )
             }
         }
     }
 
     var pollingSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.l) {
-            SectionHeader(title: "Polling & Alerts")
-
-            if let active = activeServerBinding {
-                SurfaceCard {
-                    VStack(alignment: .leading, spacing: Spacing.m) {
-                        Stepper(value: active.pollIntervalSeconds, in: 2...120, step: 1) {
-                            LabeledContent("Poll interval", value: "\(active.wrappedValue.pollIntervalSeconds)s")
-                                .font(AppTypography.body)
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            DSSectionHeader(title: "Polling & Alerts")
+            Card {
+                if let active = activeServerBinding {
+                    CardRow(
+                        title: "Poll interval",
+                        value: "\(active.wrappedValue.pollIntervalSeconds)s",
+                        isMonospaced: true,
+                        accessory: {
+                            StepperControl(
+                                value: active.pollIntervalSeconds,
+                                range: 2...120,
+                                step: 1,
+                                unitSuffix: "s"
+                            )
                         }
-
-                        Text("Intervals below 5s may increase load on your device and server.")
-                            .font(AppTypography.caption)
-                            .foregroundStyle(SurfaceColor.textSecondary)
-
-                        VStack(alignment: .leading, spacing: Spacing.s) {
-                            Text("Alert lookback")
-                                .font(AppTypography.body)
-                            Picker("Alert lookback", selection: active.alertLookbackMinutes) {
-                                ForEach([15, 30, 60, 120], id: \.self) { minutes in
-                                    Text("\(minutes) min").tag(minutes)
-                                }
-                            }
-                            .pickerStyle(.segmented)
+                    )
+                    CardDivider()
+                    CardRow(
+                        title: "Alert lookback",
+                        value: "\(active.wrappedValue.alertLookbackMinutes) min",
+                        isMonospaced: true,
+                        accessory: {
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(DS.textSecondary)
                         }
-                    }
-                }
-            } else {
-                SurfaceCard {
+                    )
+                    CardDivider()
+                    DSSegmentedControl(
+                        selection: active.alertLookbackMinutes,
+                        options: [15, 30, 60, 120],
+                        label: { "\($0) min" }
+                    )
+                    Text("Intervals below 5s may increase load on your device and server.")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .padding(.horizontal, DS.rowHorizontalPadding)
+                        .padding(.bottom, 12)
+                } else {
                     Text("Select a server to adjust polling settings.")
-                        .font(AppTypography.body)
-                        .foregroundStyle(SurfaceColor.textSecondary)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .padding(.horizontal, DS.rowHorizontalPadding)
+                        .padding(.vertical, 12)
                 }
             }
         }
     }
 
     var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.l) {
-            SectionHeader(title: "Appearance")
-
-            SurfaceCard {
-                VStack(alignment: .leading, spacing: Spacing.m) {
-                    Text("Theme")
-                        .font(AppTypography.body)
-                    Picker("Theme", selection: $themeSelection) {
-                        Text("System").tag(0)
-                        Text("Light").tag(1)
-                        Text("Dark").tag(2)
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            DSSectionHeader(title: "Appearance")
+            Card {
+                CardRow(title: "Theme", value: themeLabel)
+                CardDivider()
+                DSSegmentedControl(
+                    selection: themeBinding,
+                    options: [1, 2],
+                    label: {
+                        switch $0 {
+                        case 1: return "Light"
+                        default: return "Dark"
+                        }
                     }
-                    .pickerStyle(.segmented)
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    var toolsSection: some View {
+        if FeatureFlags.dockerUIEnabled {
+            VStack(alignment: .leading, spacing: DS.cardSpacing) {
+                DSSectionHeader(title: "Tools")
+                Card {
+                    NavigationLink {
+                        DockerView()
+                    } label: {
+                        CardRow(
+                            title: "Docker",
+                            subtitle: "Manage containers and images",
+                            leadingIcon: "shippingbox",
+                            accessory: {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.textTertiary)
+                            }
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
     }
-    
-    private var currentServerLabel: String {
-        guard let server = viewModel.servers.first(where: { $0.id == viewModel.selectedServerID }) else {
-            return "None"
-        }
-        switch viewModel.connectionState {
-        case .connected:
-            return "\(server.displayName) (Connected)"
-        case .connecting:
-            return "\(server.displayName) (Connecting)"
-        case .disconnected:
-            return "\(server.displayName) (Idle)"
-        case .error:
-            return "\(server.displayName) (Error)"
+
+    var subscriptionSection: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            DSSectionHeader(title: "Subscription")
+            Card {
+                switch subscriptionManager.status {
+                case .active(let renewalDate):
+                    CardRow(title: "Status", value: "Active")
+                    if let date = renewalDate {
+                        CardDivider()
+                        CardRow(
+                            title: "Renews On",
+                            value: date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted))
+                        )
+                    }
+
+                case .trial(let endDate):
+                    CardRow(title: "Status", value: "Trial")
+                    CardDivider()
+                    CardRow(
+                        title: "Ends On",
+                        value: endDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted))
+                    )
+
+                case .inactive:
+                    CardRow(title: "Status", value: "Inactive")
+                    CardDivider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(subscriptionTrialText)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                        Text(subscriptionPriceText)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                    .padding(.horizontal, DS.rowHorizontalPadding)
+                    .padding(.vertical, 10)
+                    CardDivider()
+                    CardRow(title: "Start free trial", action: startSubscription)
+                        .disabled(subscriptionManager.isLoading)
+
+                case .unknown:
+                    CardRow(title: "Status", value: "Unknown")
+                }
+
+                CardDivider()
+                CardRow(title: "Manage Subscription", action: {
+                    if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
+                        openURL(url)
+                    }
+                })
+                CardDivider()
+                CardRow(title: "Restore Purchases", action: restoreSubscription)
+            }
         }
     }
-    
+
     var activeServerBinding: Binding<HostConfig>? {
-        guard let selected = viewModel.selectedServerID,
-              let index = viewModel.servers.firstIndex(where: { $0.id == selected }) else {
+        guard let selected = settings.selectedServerID,
+              let current = settings.servers.first(where: { $0.id == selected }) else {
             return nil
         }
         return Binding(
-            get: { viewModel.servers[index] },
-            set: { viewModel.updateServer($0) }
+            get: {
+                settings.servers.first(where: { $0.id == current.id }) ?? current
+            },
+            set: { updated in
+                if settings.servers.contains(where: { $0.id == updated.id }) {
+                    settings.updateServer(updated)
+                }
+            }
         )
+    }
+
+    var activeServerStatus: (title: String, subtitle: String, icon: String, color: Color)? {
+        guard let selected = settings.selectedServerID,
+              let server = settings.servers.first(where: { $0.id == selected }) else {
+            return nil
+        }
+        let isConnected = settings.connectionState == .connected
+        let subtitle = isConnected ? "Connected" : "Inactive"
+        let icon = isConnected ? "checkmark.circle.fill" : "minus.circle.fill"
+        let color = isConnected ? Color.green : Color.gray
+        return (server.displayName, subtitle, icon, color)
+    }
+
+    var themeLabel: String {
+        switch themeSelection {
+        case 1: return "Light"
+        default: return "Dark"
+        }
+    }
+
+    private var themeBinding: Binding<Int> {
+        Binding(
+            get: { themeSelection == 1 ? 1 : 2 },
+            set: { themeSelection = $0 }
+        )
+    }
+
+    private var subscriptionTrialText: String {
+        if let offer = subscriptionManager.product?.subscription?.introductoryOffer {
+            let unit = offer.period.unit.displayName(count: offer.period.value)
+            return "Free for \(offer.period.value) \(unit)"
+        }
+        return "Free for 7 days"
+    }
+
+    private var subscriptionPriceText: String {
+        guard let product = subscriptionManager.product,
+              let period = product.subscription?.subscriptionPeriod else {
+            return "Then £15/year"
+        }
+        let unit = period.unit.displayName(count: period.value)
+        return "Then \(product.displayPrice) per \(unit)"
+    }
+
+    private func startSubscription() {
+        Task {
+            do {
+                try await subscriptionManager.purchase()
+            } catch {
+                if case SubscriptionError.userCancelled = error {
+                    return
+                }
+                subscriptionErrorMessage = error.localizedDescription
+                showSubscriptionError = true
+            }
+        }
+    }
+
+    private func restoreSubscription() {
+        Task {
+            do {
+                try await subscriptionManager.restore()
+                if !subscriptionManager.isSubscribed {
+                    subscriptionErrorMessage = "No active subscription found"
+                    showSubscriptionError = true
+                }
+            } catch {
+                subscriptionErrorMessage = error.localizedDescription
+                showSubscriptionError = true
+            }
+        }
     }
 }
 
 struct ServerDetailView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @ObservedObject private var settings: SettingsState
     @Environment(\.dismiss) private var dismiss
     @State private var workingServer: HostConfig
     @State private var authChoice: ServerDraft.AuthChoice
@@ -232,8 +401,10 @@ struct ServerDetailView: View {
     @State private var powerActionResult: String?
     @State private var isPowerActionInProgress = false
     @State private var portText: String = ""
+    @State private var showDeleteConfirmation = false
     
-    init(server: HostConfig) {
+    init(server: HostConfig, settings: SettingsState) {
+        self.settings = settings
         _workingServer = State(initialValue: server)
         _portText = State(initialValue: "\(server.port)")
         
@@ -257,145 +428,241 @@ struct ServerDetailView: View {
     }
     
     var body: some View {
-        Form {
-            Section("Host") {
-                TextField("Display name", text: $workingServer.displayName)
-                TextField("Host", text: $workingServer.hostname)
-                    .textInputAutocapitalization(.never)
-                    .textContentType(.none)
-                TextField("Port", text: $portText)
-                    .keyboardType(.numberPad)
-                    .textContentType(.none)
-                    .onChange(of: portText) { _, newValue in
-                        let filtered = newValue.filter(\.isNumber)
-                        if filtered != newValue { portText = filtered }
-                        workingServer.port = Int(filtered) ?? workingServer.port
+        ScreenScaffold {
+            VStack(alignment: .leading, spacing: 8) {
+                DSSectionHeader(title: "Host")
+                Card {
+                    CardRow(
+                        title: "Display name",
+                        value: workingServer.displayName,
+                        action: nil
+                    )
+                    .overlay(alignment: .trailing) {
+                        TextField("", text: $workingServer.displayName)
+                            .textFieldStyle(.plain)
+                            .foregroundStyle(DS.textSecondary)
+                            .multilineTextAlignment(.trailing)
+                            .padding(.trailing, DS.rowHorizontalPadding)
                     }
-                
-                Picker("Distribution", selection: $workingServer.distro) {
-                    ForEach(DistroFamily.allCases) { distro in
-                        Text(distro.displayName)
-                            .tag(distro)
+                    CardDivider()
+                    CardRow(title: "Host", value: workingServer.hostname)
+                        .overlay(alignment: .trailing) {
+                            TextField("", text: $workingServer.hostname)
+                                .textInputAutocapitalization(.never)
+                                .textContentType(.none)
+                                .textFieldStyle(.plain)
+                                .foregroundStyle(DS.textSecondary)
+                                .multilineTextAlignment(.trailing)
+                                .padding(.trailing, DS.rowHorizontalPadding)
+                        }
+                    CardDivider()
+                    CardRow(title: "Port", value: portText, isMonospaced: true)
+                        .overlay(alignment: .trailing) {
+                            TextField("", text: $portText)
+                                .textContentType(.none)
+                                .textFieldStyle(.plain)
+                                .foregroundStyle(DS.textSecondary)
+                                .multilineTextAlignment(.trailing)
+                                .padding(.trailing, DS.rowHorizontalPadding)
+                                .onChange(of: portText) { _, newValue in
+                                    let filtered = newValue.filter(\.isNumber)
+                                    if filtered != newValue { portText = filtered }
+                                    workingServer.port = Int(filtered) ?? workingServer.port
+                                }
+                        }
+                    CardDivider()
+                    CardRow(
+                        title: "Distribution",
+                        value: workingServer.distro.displayName,
+                        accessory: {
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                    )
+                    .overlay {
+                        Picker("", selection: $workingServer.distro) {
+                            ForEach(DistroFamily.allCases) { distro in
+                                Text(distro.displayName).tag(distro)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .opacity(0.02)
                     }
                 }
             }
-            
-            Section("Authentication") {
-                TextField("Username", text: $workingServer.username)
-                    .textInputAutocapitalization(.never)
-                    .textContentType(.none)
-                Picker("Auth type", selection: $authChoice) {
-                    Text("Password").tag(ServerDraft.AuthChoice.password)
-                    Text("SSH Key").tag(ServerDraft.AuthChoice.sshKey)
-                    Text("None").tag(ServerDraft.AuthChoice.none)
-                }
-                .pickerStyle(.segmented)
-                
-                switch authChoice {
-                case .password:
-                    SecureField("Password", text: $password)
-                        .textContentType(.oneTimeCode)
-                case .sshKey:
-                    VStack(alignment: .leading, spacing: 6) {
-                        if keyData != nil {
-                            Text("Key loaded")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text("No key selected")
-                                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 8) {
+                DSSectionHeader(title: "Authentication")
+                Card {
+                    CardRow(title: "Username", value: workingServer.username)
+                        .overlay(alignment: .trailing) {
+                            NoAutofillTextField(
+                                text: $workingServer.username,
+                                placeholder: "",
+                                textAlignment: .right,
+                                keyboardType: .asciiCapable,
+                                returnKeyType: .done
+                            )
+                            .padding(.trailing, DS.rowHorizontalPadding)
                         }
-                        Button("Replace key…") { showingPicker = true }
+                    CardDivider()
+                    DSSegmentedControl(
+                        selection: $authChoice,
+                        options: ServerDraft.AuthChoice.allCases,
+                        label: {
+                            switch $0 {
+                            case .password: return "Password"
+                            case .sshKey: return "Key"
+                            case .none: return "Later"
+                            }
+                        }
+                    )
+                    CardDivider()
+                    switch authChoice {
+                    case .password:
+                        CardRow(title: "Password", value: String(repeating: "•", count: password.count))
+                            .overlay(alignment: .trailing) {
+                                NoAutofillSecureField(
+                                    text: $password,
+                                    placeholder: "",
+                                    textAlignment: .right
+                                )
+                                .padding(.trailing, DS.rowHorizontalPadding)
+                            }
+                    case .sshKey:
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(keyData != nil ? "Key loaded" : "No key selected")
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(DS.textSecondary)
+                                .padding(.horizontal, DS.rowHorizontalPadding)
+                                .padding(.top, 8)
+                            CardRow(title: "Import Private Key", action: { showingPicker = true })
+                        }
+                        .padding(.bottom, 8)
+                    case .none:
+                        Text("Credentials can be added later in settings.")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .padding(.horizontal, DS.rowHorizontalPadding)
+                            .padding(.vertical, 10)
                     }
-                case .none:
-                    Text("No credentials; set later if needed.")
-                        .foregroundStyle(.secondary)
                 }
             }
-            
-            Section("Connection") {
-                Toggle(isOn: connectionBinding) {
-                    Text("Connected")
-                }
-                .toggleStyle(.switch)
-                
-                HStack {
-                    Text("Status")
-                    Spacer()
-                    Text(statusText)
-                        .foregroundStyle(.secondary)
-                }
-                
-                if workingServer.id != viewModel.selectedServerID {
-                    Button("Mark as active") {
-                        viewModel.selectServer(workingServer.id)
-                        if viewModel.autoConnect {
-                            Task { await viewModel.connect() }
+
+            VStack(alignment: .leading, spacing: 8) {
+                DSSectionHeader(title: "Connection")
+                Card {
+                    CardRow(
+                        title: "Connected",
+                        accessory: {
+                            Toggle("", isOn: connectionBinding).labelsHidden()
                         }
+                    )
+                    CardDivider()
+                    CardRow(title: "Status", value: statusText)
+                    if workingServer.id != settings.selectedServerID {
+                        CardDivider()
+                        CardRow(title: "Mark as active", action: {
+                            settings.selectServer(workingServer.id)
+                            if settings.autoConnect {
+                                Task { await settings.connect() }
+                            }
+                        })
                     }
                 }
             }
-            
-            Section("Power Actions") {
-                if viewModel.selectedServerID == workingServer.id && viewModel.connectionState == .connected {
-                    ForEach(ServerPowerAction.allCases, id: \.self) { action in
-                        Button(role: action.isDestructive ? .destructive : nil) {
-                            HapticManager.selection()
-                            selectedPowerAction = action
-                            showPowerActionAlert = true
-                        } label: {
-                            Label(action.displayName, systemImage: action.icon)
+
+            VStack(alignment: .leading, spacing: 8) {
+                DSSectionHeader(title: "Power Actions")
+                Card {
+                    if settings.selectedServerID == workingServer.id && settings.connectionState == .connected {
+                        VStack(spacing: 0) {
+                            ForEach(ServerPowerAction.allCases, id: \.self) { action in
+                                CardRow(
+                                    title: action.displayName,
+                                    action: {
+                                        selectedPowerAction = action
+                                        showPowerActionAlert = true
+                                    }
+                                )
+                                .foregroundStyle(action.isDestructive ? DS.destructive : DS.textPrimary)
+                                .disabled(isPowerActionInProgress)
+                                if action != ServerPowerAction.allCases.last {
+                                    CardDivider()
+                                }
+                            }
                         }
-                        .disabled(isPowerActionInProgress)
+                        if let result = powerActionResult {
+                            Text(result)
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(result.hasPrefix("✓") ? DS.success : DS.destructive)
+                                .padding(.horizontal, DS.rowHorizontalPadding)
+                                .padding(.vertical, 8)
+                        }
+                    } else {
+                        Text("Connect to this server to use power actions.")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .padding(.horizontal, DS.rowHorizontalPadding)
+                            .padding(.vertical, 10)
                     }
-                    
-                    if let result = powerActionResult {
-                        Text(result)
-                            .font(.caption)
-                            .foregroundStyle(result.hasPrefix("✓") ? .green : .red)
-                    }
-                } else {
-                    Text("Connect to this server to use power actions.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                DSSectionHeader(title: "Danger Zone")
+                Card {
+                    CardRow(
+                        title: "Delete Server",
+                        subtitle: "This removes the server from your list and disconnects it.",
+                        action: { showDeleteConfirmation = true }
+                    )
                 }
             }
         }
         .navigationTitle(workingServer.displayName)
+        .confirmationDialog("Delete Server?", isPresented: $showDeleteConfirmation) {
+            Button("Delete \(workingServer.displayName)", role: .destructive) {
+                settings.deleteServer(workingServer.id)
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes the server from your list and disconnects it.")
+        }
         .onDisappear {
             persist()
         }
-        .alert("Confirm \(selectedPowerAction?.displayName ?? "Action")", isPresented: $showPowerActionAlert) {
-            SecureField("Sudo Password", text: $sudoPassword)
-                .textContentType(.oneTimeCode)
-            Button("Cancel", role: .cancel) {
-                selectedPowerAction = nil
-                sudoPassword = ""
-            }
-            Button(selectedPowerAction?.displayName ?? "Execute", role: .destructive) {
-                if let action = selectedPowerAction {
-                    performPowerAction(action)
+        .sheet(isPresented: $showPowerActionAlert) {
+            PasswordPromptSheet(
+                title: selectedPowerAction?.displayName ?? "Confirm Action",
+                message: "Are you sure you want to \(selectedPowerAction?.displayName.lowercased() ?? "perform this action")? This action cannot be undone.",
+                confirmTitle: selectedPowerAction?.displayName ?? "Execute",
+                confirmRole: .destructive,
+                password: $sudoPassword,
+                onConfirm: { password in
+                    sudoPassword = password
+                    if let action = selectedPowerAction {
+                        performPowerAction(action)
+                    }
+                },
+                onCancel: {
+                    selectedPowerAction = nil
                 }
-            }
-        } message: {
-            if let action = selectedPowerAction {
-                Text("Are you sure you want to \(action.displayName.lowercased()) this server? This action cannot be undone.")
-            }
+            )
+            .presentationDetents([.height(300)])
         }
-        .onChange(of: workingServer) { _, _ in persist() }
-        .onChange(of: authChoice) { _, _ in persist() }
         .onChange(of: authChoice) { _, newValue in
             if newValue == .password { password = "" }
             if newValue == .sshKey { keyData = nil }
         }
-        .onChange(of: password) { _, _ in persist() }
-        .onChange(of: keyData) { _, _ in persist() }
         .fileImporter(isPresented: $showingPicker, allowedContentTypes: [.data, .item, .text], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
                 do {
                     keyData = try Data(contentsOf: url)
-                    persist()
                 } catch {
                     debugPrint("Key import failed: \(error.localizedDescription)")
                 }
@@ -408,24 +675,24 @@ struct ServerDetailView: View {
     private var connectionBinding: Binding<Bool> {
         Binding<Bool>(
             get: {
-                viewModel.selectedServerID == workingServer.id && viewModel.connectionState == .connected
+                settings.selectedServerID == workingServer.id && settings.connectionState == .connected
             },
             set: { newValue in
                 if newValue {
-                    viewModel.selectServer(workingServer.id)
-                    Task { await viewModel.connect() }
+                    settings.selectServer(workingServer.id)
+                    Task { await settings.connect() }
                 } else {
-                    viewModel.disconnect()
+                    settings.disconnect()
                 }
             }
         )
     }
     
     private var statusText: String {
-        if viewModel.selectedServerID != workingServer.id {
+        if settings.selectedServerID != workingServer.id {
             return "Inactive"
         }
-        switch viewModel.connectionState {
+        switch settings.connectionState {
         case .connected: return "Connected"
         case .connecting: return "Connecting…"
         case .disconnected: return "Disconnected"
@@ -454,7 +721,7 @@ struct ServerDetailView: View {
             KeychainHelper.delete(id: credID)
             updated.authMethod = .none
         }
-        viewModel.updateServer(updated)
+        settings.updateServer(updated)
     }
     
     private func performPowerAction(_ action: ServerPowerAction) {
@@ -462,7 +729,7 @@ struct ServerDetailView: View {
         powerActionResult = nil
         
         Task {
-            let result = await viewModel.serverPowerAction(action, sudoPassword: sudoPassword)
+            let result = await settings.serverPowerAction(action, sudoPassword: sudoPassword)
             
             await MainActor.run {
                 switch result {

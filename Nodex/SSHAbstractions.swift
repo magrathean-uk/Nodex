@@ -4,6 +4,7 @@ enum SSHError: Error, LocalizedError {
     case notImplemented
     case connectionFailed(String)
     case commandFailed(String)
+    case authenticationFailed(String)
     case parseError(String)
     case timeout
 
@@ -15,6 +16,8 @@ enum SSHError: Error, LocalizedError {
             return "SSH connection failed: \(message)"
         case .commandFailed(let message):
             return "SSH command failed: \(message)"
+        case .authenticationFailed(let message):
+            return "Authentication failed: \(message)"
         case .parseError(let message):
             return "Failed to parse response: \(message)"
         case .timeout:

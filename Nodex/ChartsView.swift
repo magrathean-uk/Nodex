@@ -60,7 +60,7 @@ struct TrafficChart: View {
                 }
             }
             .frame(height: 120)
-            .background(Color(UIColor.systemGray6), in: RoundedRectangle(cornerRadius: 8))
+            .background(SurfaceColor.surface, in: RoundedRectangle(cornerRadius: 8))
             
             if let latest = data.last {
                 Text("Current: \(formatRate(latest))")
@@ -99,7 +99,7 @@ struct StorageBarChart: View {
                 let barWidth = width * percent
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(Color(.systemGray5))
+                        .fill(SurfaceColor.surface2)
                     
                     RoundedRectangle(cornerRadius: 8)
                         .fill(color.opacity(0.3))
@@ -129,7 +129,7 @@ struct StorageBarChart: View {
             }
         }
         .padding()
-        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+        .background(SurfaceColor.surface, in: RoundedRectangle(cornerRadius: 12))
     }
     
     private func formatBytes(_ bytes: Int64) -> String {

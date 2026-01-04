@@ -11,23 +11,18 @@ struct NetworkView: View {
     @State private var showAdvanced = false
 
     var body: some View {
-        AppShell {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Spacing.m) {
-                    statusBanner
-                    publicIPHeader
-                    networkSummaryCard
-                    interfacesSection
-                }
-                .padding(.horizontal, 16)
-            }
-            .navigationTitle("Network")
-            .navigationBarTitleDisplayMode(.inline)
-            .coordinateSpace(name: "networkScroll")
-            .onScrollOffset(in: "networkScroll", perform: onScroll)
-            .hapticRefreshable {
-                await viewModel.connect()
-            }
+        ScreenScaffold {
+            statusBanner
+            publicIPHeader
+            networkSummaryCard
+            interfacesSection
+        }
+        .navigationTitle("Network")
+        .navigationBarTitleDisplayMode(.inline)
+        .coordinateSpace(name: "networkScroll")
+        .onScrollOffset(in: "networkScroll", perform: onScroll)
+        .hapticRefreshable {
+            await viewModel.connect()
         }
     }
 }
@@ -48,7 +43,7 @@ private extension NetworkView {
                 banner(
                     title: "Connecting…",
                     subtitle: "Negotiating SSH session",
-                    color: .semanticYellow,
+                    color: DS.warning,
                     icon: "bolt.horizontal",
                     showProgress: true
                 )
@@ -56,7 +51,7 @@ private extension NetworkView {
                 banner(
                     title: "Connection error",
                     subtitle: message,
-                    color: .semanticRed,
+                    color: DS.destructive,
                     icon: "exclamationmark.triangle.fill",
                     showRetry: !viewModel.isReconnecting,
                     showProgress: viewModel.isReconnecting
@@ -65,7 +60,7 @@ private extension NetworkView {
                 banner(
                     title: "Live",
                     subtitle: viewModel.isReconnecting ? "Reconnecting..." : "Streaming interface stats",
-                    color: viewModel.isReconnecting ? .semanticYellow : .semanticGreen,
+                    color: viewModel.isReconnecting ? DS.warning : DS.success,
                     icon: viewModel.isReconnecting ? "arrow.triangle.2.circlepath" : "dot.radiowaves.left.and.right",
                     showProgress: viewModel.isReconnecting
                 )
@@ -74,59 +69,39 @@ private extension NetworkView {
     }
 
     func banner(title: String, subtitle: String, color: Color, icon: String, showRetry: Bool = false, showProgress: Bool = false) -> some View {
-        GlassCard(padding: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.title3)
-                    .foregroundStyle(color)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(AppTypography.headline)
-                    Text(subtitle)
-                        .font(AppTypography.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer()
-                if showProgress {
-                    ProgressView()
-                        .controlSize(.small)
-                } else if showRetry {
-                    Button("Retry") {
-                        Task { await viewModel.retryConnection() }
+        Card {
+            VStack(spacing: 0) {
+                CardRow(
+                    title: title,
+                    subtitle: subtitle,
+                    leadingIcon: icon,
+                    leadingIconColor: color,
+                    accessory: {
+                        if showProgress {
+                            ProgressView().controlSize(.small)
+                        } else if showRetry {
+                            Button("Retry") {
+                                Task { await viewModel.retryConnection() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(color)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .tint(color)
-                }
+                )
             }
         }
     }
 
     var publicIPHeader: some View {
-        GlassCard(padding: 12) {
-            HStack {
-                Label("Public IP", systemImage: "globe")
-                    .font(AppTypography.headline)
-                Spacer()
-                Text(viewModel.publicIP ?? defaultIP ?? "Waiting…")
-                    .font(AppTypography.code)
-                    .foregroundStyle(.secondary)
-            }
+        Card {
+            CardRow(
+                title: "Public IP",
+                value: viewModel.publicIP ?? "Fetching…",
+                leadingIcon: "globe",
+                isMonospaced: true
+            )
         }
-    }
-
-    var defaultIP: String? {
-        if let ipv4 = primaryInterface?.ipv4Address { return ipv4 }
-        if let ipv6 = primaryInterface?.ipv6Address { return ipv6 }
-        return nil
-    }
-    
-    var primaryInterface: NetworkInterface? {
-        if let def = viewModel.network.first(where: { $0.isDefaultRoute }) {
-            return def
-        }
-        return viewModel.network.first
     }
 
     var networkSummaryCard: some View {
@@ -134,22 +109,23 @@ private extension NetworkView {
         let totalRx = interfaces.reduce(0.0) { $0 + $1.rxRate }
         let totalTx = interfaces.reduce(0.0) { $0 + $1.txRate }
         
-        return GlassCard(padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Total Throughput")
-                            .font(AppTypography.headline)
-                        Text("Across active interfaces")
-                            .font(AppTypography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
+        return Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Total Throughput")
+                    .font(DS.rowTitleFont.weight(.semibold))
+                    .foregroundStyle(DS.textPrimary)
+                    .padding(.horizontal, DS.cardPadding)
+                    .padding(.top, DS.cardPadding)
+                Text("Across active interfaces")
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textSecondary)
+                    .padding(.horizontal, DS.cardPadding)
+
                 HStack(spacing: 16) {
-                    summaryRateRow(icon: "arrow.down.circle.fill", color: .semanticBlue, label: "RX", value: formatBytesPerSecond(Int64(totalRx)))
-                    summaryRateRow(icon: "arrow.up.circle.fill", color: .semanticGreen, label: "TX", value: formatBytesPerSecond(Int64(totalTx)))
+                    summaryRateRow(icon: "arrow.down.circle.fill", color: DS.accent, label: "RX", value: formatBytesPerSecond(Int64(totalRx)))
+                    summaryRateRow(icon: "arrow.up.circle.fill", color: DS.success, label: "TX", value: formatBytesPerSecond(Int64(totalTx)))
                 }
+                .padding([.horizontal, .bottom], DS.cardPadding)
             }
         }
     }
@@ -160,46 +136,51 @@ private extension NetworkView {
                 .foregroundStyle(color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
-                    .font(AppTypography.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.metricLabelFont)
+                    .foregroundStyle(DS.textSecondary)
                 Text(value)
-                    .font(AppTypography.metricNumber)
+                    .font(DS.metricValueFont)
+                    .foregroundStyle(DS.textPrimary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     var interfacesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Interfaces")
-                    .font(AppTypography.headline)
+                DSSectionHeader(title: "Interfaces")
                 Spacer()
                 Button {
-                    withAnimation {
-                        showAdvanced.toggle()
-                    }
+                    showAdvanced.toggle()
                 } label: {
                     Text(showAdvanced ? "Hide Advanced" : "Show Advanced")
-                        .font(AppTypography.caption)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.accent)
                 }
             }
-            
+
             if viewModel.network.isEmpty {
-                ContentUnavailableView(
-                    "No interfaces",
-                    systemImage: "network.slash",
-                    description: Text("Waiting for network data")
+                EmptyStateCard(
+                    icon: "network.slash",
+                    title: "No interfaces",
+                    subtitle: "Waiting for network data"
                 )
             } else {
-                LazyVStack(spacing: 12) {
-                    ForEach(displayInterfaces) { iface in
-                        NavigationLink {
-                            InterfaceDetail(interface: iface)
-                        } label: {
-                            NetworkInterfaceRow(interface: iface)
+                Card {
+                    VStack(spacing: 0) {
+                        ForEach(displayInterfaces) { iface in
+                            NavigationLink {
+                                InterfaceDetail(interface: iface)
+                            } label: {
+                                NetworkInterfaceRow(interface: iface)
+                            }
+                            .buttonStyle(.plain)
+
+                            if iface.id != displayInterfaces.last?.id {
+                                CardDivider()
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -230,53 +211,76 @@ private struct InterfaceDetail: View {
     let interface: NetworkInterface
 
     var body: some View {
-        ZStack {
-            AppBackground()
-            List {
-                Section("Link Status") {
-                    LabeledContent("Name", value: interface.name)
-                    LabeledContent("Status") {
-                        if interface.isUp {
-                            Text("Up").foregroundStyle(.green)
-                        } else {
-                            Text("Down").foregroundStyle(.red)
-                        }
-                    }
-                    LabeledContent("Default Route", value: interface.isDefaultRoute ? "Yes" : "No")
-                }
-                
-                Section("Addresses") {
-                    if let ipv4 = interface.ipv4Address {
-                        LabeledContent("IPv4") {
-                            Text(ipv4).font(.monospaced(.body)())
-                        }
-                    } else {
-                        LabeledContent("IPv4", value: "—")
-                    }
-                    
-                    if let ipv6 = interface.ipv6Address {
-                        LabeledContent("IPv6") {
-                            Text(ipv6).font(.monospaced(.body)())
-                        }
-                    } else {
-                        LabeledContent("IPv6", value: "—")
-                    }
-                }
-                
-                Section("Current Traffic") {
-                    LabeledContent("RX Rate", value: formatBytesPerSecond(Int64(interface.rxRate)))
-                    LabeledContent("TX Rate", value: formatBytesPerSecond(Int64(interface.txRate)))
-                }
-                
-                Section("Total Traffic") {
-                    LabeledContent("Total RX", value: ByteFormatter.bytes(interface.rxBytes))
-                    LabeledContent("Total TX", value: ByteFormatter.bytes(interface.txBytes))
-                }
-            }
-            .scrollContentBackground(.hidden)
+        ScreenScaffold {
+            linkStatusSection
+            addressSection
+            currentTrafficSection
+            totalTrafficSection
         }
         .navigationTitle(interface.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var linkStatusSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Link Status")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(title: "Name", value: interface.name)
+                    CardDivider()
+                    CardRow(
+                        title: "Status",
+                        accessory: {
+                            DSChip(
+                                text: interface.isUp ? "Up" : "Down",
+                                style: interface.isUp ? .statusSuccess : .statusDanger
+                            )
+                        }
+                    )
+                    CardDivider()
+                    CardRow(title: "Default Route", value: interface.isDefaultRoute ? "Yes" : "No")
+                }
+            }
+        }
+    }
+
+    private var addressSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Addresses")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(title: "IPv4", value: interface.ipv4Address ?? "—", isMonospaced: true)
+                    CardDivider()
+                    CardRow(title: "IPv6", value: interface.ipv6Address ?? "—", isMonospaced: true)
+                }
+            }
+        }
+    }
+
+    private var currentTrafficSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Current Traffic")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(title: "RX Rate", value: formatBytesPerSecond(Int64(interface.rxRate)), isMonospaced: true)
+                    CardDivider()
+                    CardRow(title: "TX Rate", value: formatBytesPerSecond(Int64(interface.txRate)), isMonospaced: true)
+                }
+            }
+        }
+    }
+
+    private var totalTrafficSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Total Traffic")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(title: "Total RX", value: ByteFormatter.bytes(interface.rxBytes), isMonospaced: true)
+                    CardDivider()
+                    CardRow(title: "Total TX", value: ByteFormatter.bytes(interface.txBytes), isMonospaced: true)
+                }
+            }
+        }
     }
 }
 
@@ -284,46 +288,45 @@ private struct NetworkInterfaceRow: View {
     let interface: NetworkInterface
 
     var body: some View {
-        GlassCard(padding: 12) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Text(interface.name)
-                                .font(AppTypography.headline)
-                            
-                            if interface.isDefaultRoute {
-                                Chip(text: "Default", color: .semanticBlue)
-                            }
-                            if !interface.isUp {
-                                Chip(text: "Down", color: .semanticRed)
-                            }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(interface.name)
+                            .font(DS.rowTitleFont.weight(.semibold))
+
+                        if interface.isDefaultRoute {
+                            DSChip(text: "Default", style: .tagAccent)
                         }
-                        
-                        if let ipv4 = interface.ipv4Address {
-                            Text(ipv4)
-                                .font(AppTypography.code)
-                                .foregroundStyle(.secondary)
-                        } else if let ipv6 = interface.ipv6Address {
-                            Text(ipv6)
-                                .font(AppTypography.code)
-                                .foregroundStyle(.secondary)
+                        if !interface.isUp {
+                            DSChip(text: "Down", style: .statusNeutral)
                         }
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary.opacity(0.5))
-                }
 
-                Divider().background(Color.white.opacity(0.1))
-
-                HStack(spacing: 12) {
-                    metric(title: "RX", value: formatBytesPerSecond(Int64(interface.rxRate)), icon: "arrow.down.circle.fill", color: .semanticBlue)
-                    metric(title: "TX", value: formatBytesPerSecond(Int64(interface.txRate)), icon: "arrow.up.circle.fill", color: .semanticGreen)
+                    if let ipv4 = interface.ipv4Address {
+                        Text(ipv4)
+                            .font(DS.codeFont)
+                            .foregroundStyle(DS.textSecondary)
+                    } else if let ipv6 = interface.ipv6Address {
+                        Text(ipv6)
+                            .font(DS.codeFont)
+                            .foregroundStyle(DS.textSecondary)
+                    }
                 }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                    .foregroundStyle(DS.textTertiary)
+            }
+
+            HStack(spacing: 12) {
+                metric(title: "RX", value: formatBytesPerSecond(Int64(interface.rxRate)), icon: "arrow.down.circle.fill", color: DS.accent)
+                metric(title: "TX", value: formatBytesPerSecond(Int64(interface.txRate)), icon: "arrow.up.circle.fill", color: DS.success)
             }
         }
+        .padding(.horizontal, DS.rowHorizontalPadding)
+        .padding(.vertical, DS.rowVerticalPadding)
+        .contentShape(Rectangle())
     }
 
     private func metric(title: String, value: String, icon: String, color: Color) -> some View {
@@ -332,10 +335,10 @@ private struct NetworkInterfaceRow: View {
                 .foregroundStyle(color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(AppTypography.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.metricLabelFont)
+                    .foregroundStyle(DS.textSecondary)
                 Text(value)
-                    .font(AppTypography.subheadline.weight(.semibold).monospacedDigit())
+                    .font(DS.metricValueFont)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

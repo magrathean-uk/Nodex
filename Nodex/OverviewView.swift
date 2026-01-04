@@ -7,56 +7,41 @@ import SwiftUI
 
 struct OverviewView: View {
     @EnvironmentObject private var viewModel: AppViewModel
-    @Environment(\.verticalSizeClass) private var vSizeClass
     var onScroll: (CGFloat) -> Void = { _ in }
     @State private var processSort: ProcessSort = .cpu
     @State private var capabilitiesRefreshInProgress = false
     @State private var showInstructions = false
-    @State private var animationTrigger = UUID()
-    @Namespace private var animation
     
     var body: some View {
-        AppShell {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Spacing.xxl) {
-                    // Content cluster: header + metrics + primary actions
-                    VStack(alignment: .leading, spacing: Spacing.xl) {
-                        headerSection
-                            .staggeredReveal(index: 0, trigger: animationTrigger)
-                        metricsInstructionsSection
-                            .staggeredReveal(index: 1, trigger: animationTrigger)
-                        connectionBanner
-                            .staggeredReveal(index: 2, trigger: animationTrigger)
-                        metricsGrid
-                            .staggeredReveal(index: 3, trigger: animationTrigger)
-                    }
-
-                    // Secondary content
-                    VStack(alignment: .leading, spacing: Spacing.xxl) {
-                        trafficAndDiskSection
-                            .staggeredReveal(index: 4, trigger: animationTrigger)
-                        processSection
-                            .staggeredReveal(index: 5, trigger: animationTrigger)
-                        lastUpdatedFooter
-                            .staggeredReveal(index: 6, trigger: animationTrigger)
-                    }
-                }
-                .padding(.horizontal, Spacing.screenPadding)
-                .padding(.vertical, Spacing.xl)
-            }
-            .coordinateSpace(name: "overviewScroll")
-            .onScrollOffset(in: "overviewScroll", perform: onScroll)
+        ScreenScaffold {
+            headerSection
+            metricsInstructionsSection
+            connectionBanner
+            metricsGrid
+            trafficAndDiskSection
+            processSection
+            lastUpdatedFooter
         }
+        .coordinateSpace(name: "overviewScroll")
+        .onScrollOffset(in: "overviewScroll", perform: onScroll)
         .hapticRefreshable { await viewModel.connect() }
         .navigationTitle(viewModel.hostConfig.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .task { await refreshProcessesIfPossible() }
-        .onChange(of: viewModel.connectionState) { _, _ in
+        .onChange(of: viewModel.connectionState) { _, newState in
             Task { await refreshProcessesIfPossible() }
+            if newState == .connected && !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
+                capabilitiesRefreshInProgress = true
+                Task {
+                    await viewModel.refreshCapabilities()
+                    capabilitiesRefreshInProgress = false
+                }
+            }
         }
         .onAppear {
-            animationTrigger = UUID()
-            if !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
+            if viewModel.connectionState == .connected,
+               !viewModel.capabilitiesReady,
+               !capabilitiesRefreshInProgress {
                 capabilitiesRefreshInProgress = true
                 Task {
                     await viewModel.refreshCapabilities()
@@ -69,82 +54,107 @@ struct OverviewView: View {
 
 private extension OverviewView {
     var headerSection: some View {
-        // Content cluster header: status chips only
-        HStack(spacing: Spacing.s) {
-            Chip(text: viewModel.hostConfig.distro.displayName, color: .semanticBlue, icon: "desktopcomputer")
-            Chip(text: connectionLabel, color: connectionColor, icon: connectionIcon)
+        HStack(spacing: 8) {
+            DSChip(text: viewModel.hostConfig.distro.displayName, style: .tagAccent, icon: "desktopcomputer")
+            DSChip(text: connectionLabel, style: connectionChipStyle, icon: connectionIcon)
         }
-        .padding(.top, Spacing.s)
-        .scaleEffect(vSizeClass == .compact ? 0.9 : 1.0, anchor: .leading)
     }
     
     var metricsInstructionsSection: some View {
+        if viewModel.connectionState != .connected {
+            let subtitle: String
+            switch viewModel.connectionState {
+            case .connecting:
+                subtitle = "Checking once connected"
+            case .error(let message):
+                subtitle = message
+            default:
+                subtitle = "Connect to detect installed utilities"
+            }
+            return AnyView(
+                Card {
+                    CardRow(
+                        title: "Enhanced tools",
+                        subtitle: subtitle,
+                        leadingIcon: "bolt.horizontal",
+                        leadingIconColor: DS.accent
+                    )
+                }
+            )
+        }
+
         let missing = missingPackages()
         if viewModel.capabilitiesReady && missing.isEmpty {
             return AnyView(
-                GlassCard(padding: 12) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color.semanticGreen)
-                        Text("Enhanced tools installed")
-                            .font(AppTypography.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
+                Card {
+                    VStack(alignment: .leading, spacing: 10) {
+                        CardRow(
+                            title: "Enhanced tools installed",
+                            subtitle: "Detected on this server",
+                            leadingIcon: "checkmark.circle.fill",
+                            leadingIconColor: DS.success,
+                            action: { showInstructions.toggle() },
+                            accessory: {
+                                Image(systemName: showInstructions ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.textSecondary)
+                            }
+                        )
+                        if showInstructions {
+                            CardDivider()
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("These are standard system utilities already present on your server. Nodex doesn't install anything; it only reads their output to show extra metrics.")
+                                    .font(DS.rowSubtitleFont)
+                                    .foregroundStyle(DS.textSecondary)
+                                Text("Examples: sysstat, lm-sensors, smartmontools, ethtool.")
+                                    .font(DS.rowSubtitleFont)
+                                    .foregroundStyle(DS.textSecondary)
+                            }
+                            .padding(.horizontal, DS.cardPadding)
+                            .padding(.bottom, DS.cardPadding)
+                        }
                     }
                 }
             )
         }
-        
+
         return AnyView(
-            GlassCard(padding: 16) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Button(action: {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            showInstructions.toggle()
-                        }
-                    }) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Unlock More Metrics")
-                                    .font(AppTypography.headline)
-                                    .foregroundStyle(.primary)
-                                Text("Install standard tools to see temperature & health")
-                                    .font(AppTypography.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    CardRow(
+                        title: "Unlock More Metrics",
+                        subtitle: "Install standard tools to see temperature & health",
+                        action: { showInstructions.toggle() },
+                        accessory: {
                             Image(systemName: showInstructions ? "chevron.up" : "chevron.down")
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textSecondary)
                         }
-                    }
-                    .buttonStyle(.plain)
-                    
+                    )
                     if showInstructions {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Divider().background(Color.white.opacity(0.1))
-                            
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Run on your server:")
-                                    .font(AppTypography.caption.weight(.bold))
-                                    .foregroundStyle(.secondary)
-                                
-                                HStack {
-                                    Text(installCommand(for: missing))
-                                        .font(AppTypography.code)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Button {
-                                        UIPasteboard.general.string = installCommand(for: missing)
-                                        HapticManager.success()
-                                    } label: {
-                                        Image(systemName: "doc.on.doc")
-                                            .font(.caption)
-                                    }
+                        CardDivider()
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Run on your server:")
+                                .font(DS.rowSubtitleFont.weight(.semibold))
+                                .foregroundStyle(DS.textSecondary)
+                            HStack {
+                                Text(installCommand(for: missing))
+                                    .font(DS.codeFont)
+                                    .lineLimit(1)
+                                    .foregroundStyle(DS.textSecondary)
+                                    .textSelection(.enabled)
+                                Spacer()
+                                ShareLink(item: installCommand(for: missing)) {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.system(size: 12, weight: .semibold))
                                 }
-                                .padding(12)
-                                .background(Color.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+                                .simultaneousGesture(TapGesture().onEnded {
+                                    viewModel.triggerHaptic(.selection)
+                                })
                             }
-                            
+                            .padding(10)
+                            .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10))
+
                             Button {
                                 capabilitiesRefreshInProgress = true
                                 Task {
@@ -156,13 +166,14 @@ private extension OverviewView {
                                     ProgressView().controlSize(.small)
                                 } else {
                                     Label("Refresh detection", systemImage: "arrow.clockwise")
-                                        .font(AppTypography.caption.weight(.bold))
+                                        .font(DS.rowSubtitleFont.weight(.semibold))
                                 }
                             }
                             .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .controlSize(.small)
                         }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .padding(.horizontal, DS.cardPadding)
+                        .padding(.bottom, DS.cardPadding)
                     }
                 }
             }
@@ -182,13 +193,13 @@ private extension OverviewView {
     @ViewBuilder
     var connectionQualityChip: some View {
         let quality = viewModel.connectionQuality
-        let color: Color = switch quality {
-        case .excellent, .good: .semanticGreen
-        case .fair: .semanticYellow
-        case .poor: .semanticRed
-        case .unknown: .secondary
+        let style: DSChipStyle = switch quality {
+        case .excellent, .good: .statusSuccess
+        case .fair: .statusWarning
+        case .poor: .statusNeutral
+        case .unknown: .statusNeutral
         }
-        Chip(text: quality.rawValue, color: color, icon: "antenna.radiowaves.left.and.right")
+        DSChip(text: quality.rawValue, style: style, icon: "antenna.radiowaves.left.and.right")
     }
     
     @ViewBuilder
@@ -199,7 +210,7 @@ private extension OverviewView {
                 banner(systemImage: "arrow.triangle.2.circlepath", title: "Reconnecting...", color: .orange, showProgress: true)
             }
         case .connecting:
-            banner(systemImage: "bolt.horizontal", title: "Connecting…", color: .semanticBlue, showProgress: true)
+            banner(systemImage: "bolt.horizontal", title: "Connecting…", color: DS.accent, showProgress: true)
         case .disconnected:
             banner(
                 systemImage: "wifi.slash",
@@ -212,7 +223,7 @@ private extension OverviewView {
             banner(
                 systemImage: "exclamationmark.triangle.fill",
                 title: message,
-                color: .semanticRed,
+                color: DS.destructive,
                 showProgress: viewModel.isReconnecting,
                 action: viewModel.isReconnecting ? nil : { Task { await viewModel.retryConnection() } }
             )
@@ -220,74 +231,63 @@ private extension OverviewView {
     }
     
     func banner(systemImage: String, title: String, color: Color, showProgress: Bool = false, action: (() -> Void)? = nil) -> some View {
-        GlassCard(padding: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(color)
-                    .font(.title3)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(AppTypography.headline)
+        Card {
+            CardRow(
+                title: title,
+                leadingIcon: systemImage,
+                leadingIconColor: color,
+                accessory: {
                     if showProgress {
                         ProgressView()
-                            .progressViewStyle(.circular)
                             .tint(color)
                             .scaleEffect(0.8)
+                    } else if let action {
+                        Button("Connect", action: action)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(color)
                     }
                 }
-                Spacer()
-                if let action {
-                    Button("Connect", action: action)
-                        .buttonStyle(.borderedProminent)
-                        .tint(color)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                }
-            }
+            )
         }
     }
     
     var metricsGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: Spacing.m), GridItem(.flexible(), spacing: Spacing.m)]
-        return LazyVGrid(columns: columns, spacing: Spacing.m) {
-            NavigationLink {
-                CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
-            } label: {
-                metricTileCPU
-            }
-            .buttonStyle(.plain)
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return MetricGridCard {
+            LazyVGrid(columns: columns, spacing: 10) {
+                NavigationLink {
+                    CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
+                } label: {
+                    metricTileCPU
+                }
+                .buttonStyle(.plain)
 
-            NavigationLink {
-                MemoryDetailView(snapshot: viewModel.overview)
-            } label: {
-                metricTileMemory
-            }
-            .buttonStyle(.plain)
+                NavigationLink {
+                    MemoryDetailView(snapshot: viewModel.overview)
+                } label: {
+                    metricTileMemory
+                }
+                .buttonStyle(.plain)
 
-            NavigationLink {
-                DiskDetailView(snapshot: viewModel.overview)
-            } label: {
-                metricTileDisk
-            }
-            .buttonStyle(.plain)
+                NavigationLink {
+                    DiskDetailView(snapshot: viewModel.overview)
+                } label: {
+                    metricTileDisk
+                }
+                .buttonStyle(.plain)
 
-            metricTileSwap
+                metricTileSwap
+            }
         }
     }
     
     var metricTileCPU: some View {
         let cpu = viewModel.overview
         let tint = cpuTint(cpu.cpuUsagePercent)
-        let tempReading = viewModel.temperatures.cpu
         
-        return MetricTile(
-            title: "CPU",
-            icon: "cpu",
-            value: String(format: "%.0f%%", cpu.cpuUsagePercent),
-            subtitle: temperatureText(tempReading),
-            progress: min(1, cpu.cpuUsagePercent / 100),
-            color: tint
-        )
+        let value = String(format: "%.0f%%", cpu.cpuUsagePercent)
+        return MetricTile(title: "CPU", value: value, accent: tint)
     }
     
     private func temperatureText(_ reading: TemperatureReading?) -> String? {
@@ -302,11 +302,8 @@ private extension OverviewView {
         let percent = percentage(used: used, total: total)
         return MetricTile(
             title: "Memory",
-            icon: "memorychip",
             value: "\(String(format: "%.0f", percent))%",
-            subtitle: "\(ByteFormatter.bytes(used)) / \(ByteFormatter.bytes(total))",
-            progress: percent / 100,
-            color: tint(for: percent)
+            accent: tint(for: percent)
         )
     }
     
@@ -318,11 +315,8 @@ private extension OverviewView {
         
         return MetricTile(
             title: "Disk",
-            icon: "internaldrive",
             value: "\(String(format: "%.0f", percent))%",
-            subtitle: "\(ByteFormatter.bytes(used)) / \(ByteFormatter.bytes(total))",
-            progress: percent / 100,
-            color: tint(for: percent)
+            accent: tint(for: percent)
         )
     }
     
@@ -334,82 +328,82 @@ private extension OverviewView {
         
         return MetricTile(
             title: "Swap",
-            icon: "arrow.triangle.2.circlepath.circle",
             value: hasSwap ? "\(String(format: "%.0f", percent))%" : "None",
-            subtitle: hasSwap ? "\(ByteFormatter.bytes(used)) / \(ByteFormatter.bytes(total))" : "Not configured",
-            progress: hasSwap ? percent / 100 : 0,
-            color: hasSwap ? tint(for: percent) : .secondary
+            accent: hasSwap ? tint(for: percent) : DS.textSecondary
         )
     }
     
     var trafficAndDiskSection: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: Spacing.l) {
-                SectionHeader(title: "Storage Volumes")
-                    .font(AppTypography.heading)
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Storage Volumes")
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    DiskChart(
+                        used: viewModel.overview.rootUsedBytes,
+                        total: viewModel.overview.rootTotalBytes,
+                        title: "Root volume"
+                    )
 
-                DiskChart(
-                    used: viewModel.overview.rootUsedBytes,
-                    total: viewModel.overview.rootTotalBytes,
-                    title: "Root volume"
-                )
-
-                if !viewModel.overview.volumes.isEmpty {
-                    VStack(alignment: .leading, spacing: Spacing.m) {
-                        ForEach(viewModel.overview.volumes) { volume in
-                            if volume.mountPoint != "/" {
-                                DiskChart(
-                                    used: volume.usedBytes,
-                                    total: volume.totalBytes,
-                                    title: volume.mountPoint
-                                )
+                    if !viewModel.overview.volumes.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(viewModel.overview.volumes) { volume in
+                                if volume.mountPoint != "/" {
+                                    DiskChart(
+                                        used: volume.usedBytes,
+                                        total: volume.totalBytes,
+                                        title: volume.mountPoint
+                                    )
+                                }
                             }
                         }
                     }
                 }
+                .padding(DS.cardPadding)
             }
         }
     }
     
     var processSection: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                HStack {
-                    SectionHeader(title: "Top Processes")
-                        .font(AppTypography.heading)
-                    Spacer()
-
-                    Menu {
-                        Button { processSort = .cpu } label: {
-                            Label("Sort by CPU", systemImage: "cpu")
-                        }
-                        Button { processSort = .memory } label: {
-                            Label("Sort by Memory", systemImage: "memorychip")
-                        }
-                        Button {
-                            Task { await refreshProcessesIfPossible() }
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Top Processes")
+            Card {
+                VStack(spacing: 0) {
+                    HStack {
+                        Spacer()
+                        Menu {
+                            Button { processSort = .cpu } label: {
+                                Label("Sort by CPU", systemImage: "cpu")
+                            }
+                            Button { processSort = .memory } label: {
+                                Label("Sort by Memory", systemImage: "memorychip")
+                            }
+                            Button {
+                                Task { await refreshProcessesIfPossible() }
+                            } label: {
+                                Label("Refresh", systemImage: "arrow.clockwise")
+                            }
                         } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
+                            Image(systemName: "line.3.horizontal.decrease.circle")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(DS.textSecondary)
                         }
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
+                        .padding(.trailing, DS.rowHorizontalPadding)
+                        .padding(.top, 8)
                     }
-                }
 
-                if viewModel.processes.isEmpty {
-                    Text("No process data available")
-                        .font(AppTypography.caption)
-                        .foregroundStyle(SurfaceColor.textSecondary)
-                        .padding(.vertical, Spacing.s)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(sortedProcesses.prefix(10)) { process in
-                            ProcessRow(process: process)
-                            if process.pid != sortedProcesses.prefix(10).last?.pid {
-                                Divider()
-                                    .background(SurfaceColor.separator)
+                    if viewModel.processes.isEmpty {
+                        Text("No process data available")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .padding(.horizontal, DS.rowHorizontalPadding)
+                            .padding(.vertical, 12)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(sortedProcesses.prefix(10)) { process in
+                                ProcessRow(process: process)
+                                if process.pid != sortedProcesses.prefix(10).last?.pid {
+                                    CardDivider()
+                                }
                             }
                         }
                     }
@@ -421,23 +415,12 @@ private extension OverviewView {
     var lastUpdatedFooter: some View {
         HStack(spacing: 6) {
             Image(systemName: "clock")
-                .font(.caption2)
+                .font(.system(size: 11, weight: .semibold))
             Text("Updated: \(lastUpdatedText)")
-                .font(.caption)
+                .font(DS.rowSubtitleFont)
             Spacer()
-            NavigationLink {
-                HistoryView()
-            } label: {
-                HStack(spacing: 4) {
-                    Text("View History")
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.bold())
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(DS.textSecondary)
     }
     
     private var connectionLabel: String {
@@ -448,6 +431,15 @@ private extension OverviewView {
         case .error: return "Error"
         }
     }
+
+    private var connectionChipStyle: DSChipStyle {
+        switch viewModel.connectionState {
+        case .connected: return .statusSuccess
+        case .connecting: return .statusWarning
+        case .disconnected: return .statusNeutral
+        case .error: return .statusNeutral
+        }
+    }
     
     private var connectionIcon: String {
         switch viewModel.connectionState {
@@ -455,15 +447,6 @@ private extension OverviewView {
         case .connecting: return "bolt.horizontal"
         case .disconnected: return "bolt.slash"
         case .error: return "exclamationmark.triangle"
-        }
-    }
-    
-    private var connectionColor: Color {
-        switch viewModel.connectionState {
-        case .connected: return .semanticGreen
-        case .connecting: return .semanticYellow
-        case .disconnected: return .secondary
-        case .error: return .semanticRed
         }
     }
     
@@ -479,17 +462,17 @@ private extension OverviewView {
     
     func tint(for percent: Double) -> Color {
         switch percent {
-        case ..<60: return .semanticGreen
-        case ..<85: return .semanticYellow
-        default: return .semanticRed
+        case ..<60: return DS.success
+        case ..<85: return DS.warning
+        default: return DS.destructive
         }
     }
     
     func cpuTint(_ value: Double) -> Color {
         switch value {
-        case ..<60: return .semanticGreen
-        case ..<85: return .semanticYellow
-        default: return .semanticRed
+        case ..<60: return DS.success
+        case ..<85: return DS.warning
+        default: return DS.destructive
         }
     }
     
@@ -527,7 +510,7 @@ private struct ProcessRow: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(process.command)
-                    .font(AppTypography.subheadline.weight(.medium))
+                    .font(DS.rowTitleFont.weight(.semibold))
                     .lineLimit(1)
                 
                 HStack(spacing: 6) {
@@ -535,23 +518,24 @@ private struct ProcessRow: View {
                     Text("·")
                     Text(process.user)
                 }
-                .font(AppTypography.caption)
-                .foregroundStyle(.secondary)
+                .font(DS.rowSubtitleFont)
+                .foregroundStyle(DS.textSecondary)
             }
             
             Spacer()
             
             VStack(alignment: .trailing, spacing: 2) {
                 Text(String(format: "%.1f%% CPU", process.cpuPercent))
-                    .font(AppTypography.subheadline.weight(.bold))
-                    .foregroundStyle(process.cpuPercent > 50 ? Color.semanticYellow : .primary)
+                    .font(DS.metricValueFont)
+                    .foregroundStyle(process.cpuPercent > 50 ? DS.warning : DS.textPrimary)
                 
                 Text(String(format: "%.1f%% MEM", process.memPercent))
-                    .font(AppTypography.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.rowSubtitleFont.monospacedDigit())
+                    .foregroundStyle(DS.textSecondary)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.rowHorizontalPadding)
+        .padding(.vertical, DS.rowVerticalPadding)
     }
 }
 
@@ -564,17 +548,17 @@ struct DiskChart: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title)
-                    .font(AppTypography.subheadline.weight(.medium))
+                    .font(DS.rowTitleFont.weight(.semibold))
                 Spacer()
                 Text("\(ByteFormatter.bytes(used)) / \(ByteFormatter.bytes(total))")
-                    .font(AppTypography.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.rowSubtitleFont.monospacedDigit())
+                    .foregroundStyle(DS.textSecondary)
             }
             
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.white.opacity(0.1))
+                        .fill(DS.cardFillElevated)
                     
                     Capsule()
                         .fill(tint)
@@ -592,9 +576,9 @@ struct DiskChart: View {
     
     private var tint: Color {
         switch percent * 100 {
-        case ..<70: return .semanticGreen
-        case ..<90: return .semanticYellow
-        default: return .semanticRed
+        case ..<70: return DS.success
+        case ..<90: return DS.warning
+        default: return DS.destructive
         }
     }
 }

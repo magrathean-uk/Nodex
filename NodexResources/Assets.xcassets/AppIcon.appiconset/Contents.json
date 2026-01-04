@@ -107,30 +107,6 @@
       "size" : "1024x1024",
       "scale" : "1x",
       "filename" : "icon-1024.png"
-    },
-    {
-      "appearances" : [
-        {
-          "appearance" : "luminosity",
-          "value" : "dark"
-        }
-      ],
-      "idiom" : "ios-marketing",
-      "size" : "1024x1024",
-      "scale" : "1x",
-      "filename" : "icon-1024-dark.png"
-    },
-    {
-      "appearances" : [
-        {
-          "appearance" : "luminosity",
-          "value" : "tinted"
-        }
-      ],
-      "idiom" : "ios-marketing",
-      "size" : "1024x1024",
-      "scale" : "1x",
-      "filename" : "icon-1024-tinted.png"
     }
   ],
   "info" : {

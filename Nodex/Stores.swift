@@ -20,7 +20,7 @@ struct AlertEngine {
             let state = serviceState(for: serviceName, services: services)
             let severity = highestSeverity(in: groupedEvents)
             // Only surface journal alerts for failed services; keep high-severity system logs.
-            if let serviceName, state != .failed {
+            if serviceName != nil && state != .failed {
                 continue
             }
             if serviceName == nil && severity == .info {
@@ -114,23 +114,46 @@ actor MonitoringService {
     }
     
     func fetchFastPoll(host: HostConfig, previousCPUSummary: CPUSummary?, previousNetDevRaw: String?) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
-        let raw = try await sshClient.execute(on: host, command: .fastPoll, timeout: 30)
-        
+        let raw = try await sshClient.execute(on: host, command: .fastPoll, timeout: 30, channel: .fast)
+        return parseFastPoll(
+            raw: raw,
+            host: host,
+            previousCPUSummary: previousCPUSummary,
+            previousNetDevRaw: previousNetDevRaw
+        )
+    }
+
+    func fetchFastPollDirect(host: HostConfig, previousCPUSummary: CPUSummary?, previousNetDevRaw: String?) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
+        let raw = try await sshClient.executeDirect(on: host, command: .fastPoll, timeout: 20)
+        return parseFastPoll(
+            raw: raw,
+            host: host,
+            previousCPUSummary: previousCPUSummary,
+            previousNetDevRaw: previousNetDevRaw
+        )
+    }
+
+    private func parseFastPoll(
+        raw: String,
+        host: HostConfig,
+        previousCPUSummary: CPUSummary?,
+        previousNetDevRaw: String?
+    ) -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
         let sections = Parsers.splitSections(raw: raw)
-        
+
         let cpuSummary = Parsers.parseCPU(
             from: sections["CPU_STAT"] ?? "",
             loadRaw: sections["LOAD"] ?? "",
             uptimeRaw: sections["UPTIME"] ?? "",
             previous: previousCPUSummary
         )
-        
+
         let memoryInfo = Parsers.parseMemory(from: sections["MEMINFO"] ?? "")
         let mounts = Parsers.parseMounts(dfRaw: sections["DF"] ?? "")
         let diskstatsRaw = sections["DISKSTATS"] ?? ""
         let netDevRaw = sections["NET_DEV"] ?? ""
         let thermalTemp = Parsers.parseRawThermalTemp(raw: sections["THERMAL"] ?? "")
-        
+
         let defaultRoute = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
         let interfaces = Parsers.parseInterfaces(
             netDevRaw: netDevRaw,
@@ -139,15 +162,15 @@ actor MonitoringService {
             intervalSeconds: max(1, Double(host.pollIntervalSeconds)),
             defaultRouteIface: defaultRoute
         )
-        
+
         let snapshot = SystemSnapshot(
             cpu: cpuSummary,
             memory: memoryInfo,
             mounts: mounts,
-            disks: [], 
+            disks: [],
             interfaces: interfaces
         )
-        
+
         return (snapshot, cpuSummary, thermalTemp, raw, diskstatsRaw, netDevRaw)
     }
     
@@ -158,7 +181,7 @@ actor MonitoringService {
         printf '\\n[IP_ROUTE]\\n'; ip route show default;
         """
         
-        let raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 20)
+        let raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 20, channel: .fast)
         let sections = Parsers.splitSections(raw: raw)
         
         let defaultRoute = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
@@ -174,14 +197,30 @@ actor MonitoringService {
     }
     
     func fetchPublicIP(host: HostConfig) async throws -> String? {
-        let raw = try await sshClient.execute(on: host, command: .slowPoll, timeout: 20)
+        let raw = try await sshClient.execute(on: host, command: .slowPoll, timeout: 20, channel: .fast)
+        let sections = Parsers.splitSections(raw: raw)
+        let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
+        return ipInfo.ipv4
+    }
+
+    func fetchPublicIPDirect(host: HostConfig) async throws -> String? {
+        let raw = try await sshClient.executeDirect(on: host, command: .slowPoll, timeout: 12)
         let sections = Parsers.splitSections(raw: raw)
         let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
         return ipInfo.ipv4
     }
     
     func fetchServices(host: HostConfig) async throws -> [ServiceInfo] {
-        let raw = try await sshClient.execute(on: host, command: .services, timeout: 15)
+        let raw = try await sshClient.execute(on: host, command: .services, timeout: 25, channel: .ops)
+        let sections = Parsers.splitSections(raw: raw)
+        return Parsers.parseServices(
+            allRaw: sections["SERVICES"] ?? raw,
+            failedRaw: sections["SERVICES_FAILED"]
+        )
+    }
+
+    func fetchServicesDirect(host: HostConfig) async throws -> [ServiceInfo] {
+        let raw = try await sshClient.executeDirect(on: host, command: .services, timeout: 18)
         let sections = Parsers.splitSections(raw: raw)
         return Parsers.parseServices(
             allRaw: sections["SERVICES"] ?? raw,
@@ -191,37 +230,60 @@ actor MonitoringService {
     
     func fetchTopProcesses(host: HostConfig) async throws -> [ProcessInfo] {
         let command = "ps -eo pid,ppid,user,%cpu,%mem,comm --sort=-%cpu | head -n 11"
-        let raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 15)
+        let raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 15, channel: .ops)
         return Parsers.parseTopProcesses(psRaw: raw)
     }
     
     func fetchTemperatures(host: HostConfig) async throws -> SystemTemperatures {
-        let raw = try await sshClient.execute(on: host, command: .temperature, timeout: 15)
+        let raw = try await sshClient.execute(on: host, command: .temperature, timeout: 15, channel: .ops)
         return Parsers.parseTemperatures(from: raw)
     }
     
     func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
-        let raw = try await sshClient.execute(on: host, command: .capabilities, timeout: 15)
+        let raw = try await sshClient.execute(on: host, command: .capabilities, timeout: 15, channel: .ops)
         return Parsers.parseCapabilities(from: raw)
     }
     
-    func fetchRecentLogs(host: HostConfig, minutesBack: Int) async throws -> [LogEvent] {
-        let raw = try await sshClient.execute(on: host, command: .recentJournal(minutesBack: minutesBack), timeout: 20)
+    func fetchRecentLogs(host: HostConfig, minutesBack: Int, useRoot: Bool) async throws -> [LogEvent] {
+        let baseCommand = "journalctl --since='-\(minutesBack) minutes' --output=json --no-pager --lines=400"
+        let raw: String
+        if useRoot {
+            raw = try await sshClient.executeWithSudo(on: host, rawCommand: baseCommand, timeout: 30, channel: .ops)
+        } else {
+            raw = try await sshClient.execute(on: host, rawCommand: baseCommand, timeout: 30, channel: .ops)
+        }
         return try Parsers.parseJournalEvents(from: raw)
     }
-    
-    func fetchSmartHealth(host: HostConfig, sudoPassword: String) async throws -> [SmartDeviceHealth] {
+
+    func fetchServiceJournal(host: HostConfig, serviceName: String, lines: Int, useRoot: Bool) async throws -> [String] {
+        let escapedUnit = serviceName.replacingOccurrences(of: "'", with: "'\"'\"'")
+        let baseCommand = "journalctl -xeu '\(escapedUnit)' --no-pager --lines=\(max(1, lines))"
+        let raw: String
+        if useRoot {
+            raw = try await sshClient.executeWithSudo(on: host, rawCommand: baseCommand, timeout: 30, channel: .ops)
+        } else {
+            raw = try await sshClient.execute(on: host, rawCommand: baseCommand, timeout: 30, channel: .ops)
+        }
+        return raw
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    func fetchSmartHealth(host: HostConfig) async throws -> [SmartDeviceHealth] {
         let command = """
-        printf '%s\\n' "\(sudoPassword)" | sudo -S sh -c '
-        for dev in /dev/sd[a-z] /dev/nvme[0-9]n[0-9]; do
-          if [ -b "$dev" ]; then
-            printf "\\n[SMART_%s]\\n" "$(basename $dev)";
-            smartctl -a "$dev" 2>/dev/null || echo "ACCESS_DENIED";
-          fi
-        done
-        '
+        if command -v smartctl >/dev/null 2>&1; then
+          for dev in /dev/sd[a-z] /dev/nvme[0-9]n[0-9]; do
+            if [ -b "$dev" ]; then
+              printf "\\n[SMART_%s]\\n" "$(basename $dev)";
+              smartctl -a "$dev" 2>/dev/null || echo "ACCESS_DENIED";
+            fi
+          done
+        else
+          echo "NO_SMARTCTL"
+        fi
         """
-        let raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 60)
+        let raw = try await sshClient.executeWithSudo(on: host, rawCommand: command, timeout: 60, channel: .ops)
         return Parsers.parseSmartHealth(from: raw)
     }
 }
@@ -235,7 +297,7 @@ actor DockerService {
         self.sshClient = sshClient
     }
     
-    func fetchContainers(host: HostConfig) async throws -> ([DockerContainer], Bool) {
+    func fetchContainers(host: HostConfig, useSudo: Bool) async throws -> ([DockerContainer], Bool) {
         let command = """
         printf '[DOCKER_PS]\\n'
         if command -v docker >/dev/null 2>&1; then
@@ -248,38 +310,30 @@ actor DockerService {
           docker stats --no-stream --format '{{json .}}' 2>&1 || echo 'DOCKER_PERMISSION_DENIED'
         fi
         """
-        
-        let raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 30)
+        let raw: String
+        var permissionDenied = false
+        let shouldSudo = useSudo && host.username.lowercased() != "root"
+        if shouldSudo {
+            let result = try await sshClient.executeWithStatus(
+                on: host,
+                rawCommand: sudoWrapped(command),
+                timeout: 30,
+                channel: .ops
+            )
+            raw = result.output
+            let lower = raw.lowercased()
+            let sudoError = lower.contains("sudo:") || lower.contains("password is required")
+            permissionDenied = sudoError || raw.contains("DOCKER_PERMISSION_DENIED") || result.exitCode != 0
+        } else {
+            raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 30, channel: .ops)
+            permissionDenied = raw.contains("DOCKER_PERMISSION_DENIED")
+        }
         let containers = Parsers.parseDockerContainers(from: raw)
-        let permissionDenied = raw.contains("DOCKER_PERMISSION_DENIED")
         
         return (containers, permissionDenied)
     }
-    
-    func fetchContainersWithSudo(host: HostConfig, sudoPassword: String) async throws -> ([DockerContainer], Bool) {
-        let command = """
-        printf '%s\\n' "\(sudoPassword)" | sudo -S sh -c '
-        printf "[DOCKER_PS]\\n"
-        if command -v docker >/dev/null 2>&1; then
-          docker ps -a --format "{{json .}}" 2>&1 || echo "DOCKER_PERMISSION_DENIED"
-        else
-          echo "NO_DOCKER"
-        fi
-        printf "\\n[DOCKER_STATS]\\n"
-        if command -v docker >/dev/null 2>&1; then
-          docker stats --no-stream --format "{{json .}}" 2>&1 || echo "DOCKER_PERMISSION_DENIED"
-        fi
-        '
-        """
-        
-        let raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 30)
-        let containers = Parsers.parseDockerContainers(from: raw)
-        let permissionDenied = raw.contains("DOCKER_PERMISSION_DENIED") || raw.contains("incorrect password")
-        
-        return (containers, permissionDenied)
-    }
-    
-    func fetchImages(host: HostConfig) async throws -> [DockerImage] {
+
+    func fetchImages(host: HostConfig, useSudo: Bool) async throws -> [DockerImage] {
         let command = """
         printf '[DOCKER_IMAGES]\\n'
         if command -v docker >/dev/null 2>&1; then
@@ -288,13 +342,32 @@ actor DockerService {
           echo 'NO_DOCKER'
         fi
         """
-        
-        let raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 20)
+        let raw: String
+        let shouldSudo = useSudo && host.username.lowercased() != "root"
+        if shouldSudo {
+            let result = try await sshClient.executeWithStatus(
+                on: host,
+                rawCommand: sudoWrapped(command),
+                timeout: 20,
+                channel: .ops
+            )
+            raw = result.output
+        } else {
+            raw = try await sshClient.execute(on: host, rawCommand: command, timeout: 20, channel: .ops)
+        }
         return Parsers.parseDockerImages(from: raw)
     }
     
-    func performAction(_ action: DockerContainerAction, containerId: String, host: HostConfig) async throws -> String {
+    func performAction(_ action: DockerContainerAction, containerId: String, host: HostConfig, useSudo: Bool) async throws -> String {
         let command = "docker \(action.rawValue) \(containerId)"
-        return try await sshClient.execute(on: host, rawCommand: command, timeout: 60)
+        if useSudo {
+            return try await sshClient.executeWithSudo(on: host, rawCommand: command, timeout: 60, channel: .ops)
+        }
+        return try await sshClient.execute(on: host, rawCommand: command, timeout: 60, channel: .ops)
+    }
+
+    private func sudoWrapped(_ command: String) -> String {
+        let escaped = command.replacingOccurrences(of: "'", with: "'\"'\"'")
+        return "sudo -n sh -c '\(escaped)'"
     }
 }

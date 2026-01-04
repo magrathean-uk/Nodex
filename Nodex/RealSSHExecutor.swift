@@ -1,4 +1,5 @@
 import Foundation
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOPosix
 @preconcurrency import NIOSSH
@@ -6,6 +7,11 @@ import Crypto
 
 actor SSHClient {
     static let shared = SSHClient()
+
+    enum CommandChannel {
+        case fast
+        case ops
+    }
     
     private init() {}
     
@@ -26,10 +32,12 @@ actor SSHClient {
         let group: MultiThreadedEventLoopGroup
         var channel: Channel?
         var connectionTask: Task<Channel, Error>?
+        let authTracker: AuthAttemptTracker?
         
-        init(hostConfig: HostConfig) {
+        init(hostConfig: HostConfig, authTracker: AuthAttemptTracker?) {
             self.hostConfig = hostConfig
             self.group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+            self.authTracker = authTracker
         }
         
         func close() {
@@ -39,18 +47,54 @@ actor SSHClient {
     }
     
     private var connections: [ServerID: ActiveConnection] = [:]
+    private var authTrackers: [ServerID: AuthAttemptTracker] = [:]
+    private var shellRunners: [ServerID: [CommandChannel: PTYCommandRunner]] = [:]
     
     // MARK: - Public API
     
     func execute(
         on server: HostConfig,
         command: SSHCommand,
+        timeout: TimeInterval = 10,
+        channel: CommandChannel = .ops
+    ) async throws -> String {
+        return try await execute(on: server, rawCommand: command.raw, timeout: timeout, channel: channel)
+    }
+
+    func execute(
+        on server: HostConfig,
+        rawCommand: String,
+        timeout: TimeInterval = 10,
+        channel: CommandChannel = .ops
+    ) async throws -> String {
+        let runner = try await runner(for: server, channel: channel)
+        do {
+            return try await runner.run(command: rawCommand, timeout: timeout)
+        } catch {
+            if let authError = authFailureError(for: server) {
+                throw authError
+            }
+            if shouldFallback(for: error) {
+                await resetRunner(for: server, channel: channel)
+                let connection = try await resolveConnection(for: server)
+                return try await run(command: rawCommand, using: connection, timeout: timeout)
+            }
+            if shouldResetRunner(for: error) {
+                await resetRunner(for: server, channel: channel)
+            }
+            throw error
+        }
+    }
+
+    func executeDirect(
+        on server: HostConfig,
+        command: SSHCommand,
         timeout: TimeInterval = 10
     ) async throws -> String {
-        return try await execute(on: server, rawCommand: command.raw, timeout: timeout)
+        return try await executeDirect(on: server, rawCommand: command.raw, timeout: timeout)
     }
-    
-    func execute(
+
+    func executeDirect(
         on server: HostConfig,
         rawCommand: String,
         timeout: TimeInterval = 10
@@ -58,11 +102,108 @@ actor SSHClient {
         let connection = try await resolveConnection(for: server)
         return try await run(command: rawCommand, using: connection, timeout: timeout)
     }
+
+    func executeWithStatus(
+        on server: HostConfig,
+        rawCommand: String,
+        timeout: TimeInterval = 10,
+        channel: CommandChannel = .ops,
+        input: String? = nil
+    ) async throws -> PTYCommandResult {
+        let runner = try await runner(for: server, channel: channel)
+        do {
+            let result = try await runner.runWithStatus(command: rawCommand, timeout: timeout, input: input)
+            if result.exitCode != -1 || !(input?.isEmpty ?? true) {
+                return result
+            }
+            return try await runWithStatusFallback(
+                on: server,
+                rawCommand: rawCommand,
+                timeout: timeout
+            )
+        } catch {
+            if let authError = authFailureError(for: server) {
+                throw authError
+            }
+            if (input?.isEmpty ?? true), shouldFallback(for: error) {
+                await resetRunner(for: server, channel: channel)
+                return try await runWithStatusFallback(
+                    on: server,
+                    rawCommand: rawCommand,
+                    timeout: timeout
+                )
+            }
+            if shouldResetRunner(for: error) {
+                await resetRunner(for: server, channel: channel)
+            }
+            throw error
+        }
+    }
+
+    func executeWithSudo(
+        on server: HostConfig,
+        rawCommand: String,
+        timeout: TimeInterval = 10,
+        channel: CommandChannel = .ops
+    ) async throws -> String {
+        if server.username.lowercased() == "root" {
+            return try await execute(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
+        }
+        return try await execute(
+            on: server,
+            rawCommand: sudoWrapped(rawCommand),
+            timeout: timeout,
+            channel: channel
+        )
+    }
+
+    func primeSudoTicket(
+        on server: HostConfig,
+        password: String,
+        channel: CommandChannel = .ops
+    ) async throws {
+        if server.username.lowercased() == "root" {
+            return
+        }
+        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SSHError.commandFailed("Sudo password is required.")
+        }
+        let check = try await executeWithStatus(
+            on: server,
+            rawCommand: "sudo -n true",
+            timeout: 5,
+            channel: channel
+        )
+        if check.exitCode == 0 {
+            return
+        }
+        let lower = check.output.lowercased()
+        if lower.contains("command not found") || lower.contains("sudo: not found") {
+            throw SSHError.commandFailed("sudo is not available on this host.")
+        }
+        let result = try await executeWithStatus(
+            on: server,
+            rawCommand: "sudo -S -p '' -v",
+            timeout: 10,
+            channel: channel,
+            input: trimmed
+        )
+        if result.exitCode != 0 {
+            throw SSHError.commandFailed("Sudo failed: \(result.output)")
+        }
+    }
     
 
     
     func disconnect(server: HostConfig) {
         let id = ServerID(server)
+        if let runners = shellRunners.removeValue(forKey: id) {
+            for runner in runners.values {
+                Task { await runner.close() }
+            }
+        }
+        authTrackers.removeValue(forKey: id)
         if let connection = connections[id] {
             connection.close()
             connections.removeValue(forKey: id)
@@ -78,8 +219,17 @@ actor SSHClient {
         if let existing = connections[id] {
             connection = existing
         } else {
-            connection = ActiveConnection(hostConfig: server)
+            let tracker = Self.makeAuthTracker(for: server)
+            connection = ActiveConnection(
+                hostConfig: server,
+                authTracker: tracker
+            )
             connections[id] = connection
+            if let tracker {
+                authTrackers[id] = tracker
+            } else {
+                authTrackers.removeValue(forKey: id)
+            }
         }
         
         // Return existing channel if active
@@ -100,7 +250,11 @@ actor SSHClient {
         
         // Start new connection task
         let task = Task<Channel, Error> {
-            return try await performConnect(to: server, group: connection.group)
+            return try await performConnect(
+                to: server,
+                group: connection.group,
+                authTracker: connection.authTracker
+            )
         }
         
         connection.connectionTask = task
@@ -117,15 +271,57 @@ actor SSHClient {
             throw error
         }
     }
+
+    private func runner(for server: HostConfig, channel: CommandChannel) async throws -> PTYCommandRunner {
+        let id = ServerID(server)
+        if let runner = shellRunners[id]?[channel] {
+            return runner
+        }
+
+        let runner = PTYCommandRunner { [weak self] in
+            guard let self else {
+                throw SSHError.connectionFailed("SSH client unavailable")
+            }
+            return try await self.openShellSession(for: server)
+        }
+
+        var runners = shellRunners[id] ?? [:]
+        runners[channel] = runner
+        shellRunners[id] = runners
+        return runner
+    }
+
+    private func resetRunner(for server: HostConfig, channel: CommandChannel) async {
+        let id = ServerID(server)
+        guard var runners = shellRunners[id],
+              let runner = runners.removeValue(forKey: channel) else {
+            return
+        }
+        if runners.isEmpty {
+            shellRunners.removeValue(forKey: id)
+        } else {
+            shellRunners[id] = runners
+        }
+        await runner.close()
+    }
+
+    private func sudoWrapped(_ command: String) -> String {
+        let escaped = command.replacingOccurrences(of: "'", with: "'\"'\"'")
+        return "sudo -n sh -c '\(escaped)'"
+    }
     
-    private func performConnect(to server: HostConfig, group: MultiThreadedEventLoopGroup) async throws -> Channel {
+    private func performConnect(
+        to server: HostConfig,
+        group: MultiThreadedEventLoopGroup,
+        authTracker: AuthAttemptTracker?
+    ) async throws -> Channel {
         return try await withCheckedThrowingContinuation { continuation in
             let bootstrap = ClientBootstrap(group: group)
                 .connectTimeout(.seconds(30))
                 .channelInitializer { channel in
                     let authDelegate: NIOSSHClientUserAuthenticationDelegate
                     do {
-                        authDelegate = try Self.createAuthDelegate(for: server)
+                        authDelegate = try Self.createAuthDelegate(for: server, tracker: authTracker)
                     } catch {
                         return channel.eventLoop.makeFailedFuture(error)
                     }
@@ -141,7 +337,12 @@ actor SSHClient {
                         inboundChildChannelInitializer: nil
                     )
                     
-                    return channel.pipeline.addHandler(handler)
+                    do {
+                        try channel.pipeline.syncOperations.addHandler(handler)
+                        return channel.eventLoop.makeSucceededVoidFuture()
+                    } catch {
+                        return channel.eventLoop.makeFailedFuture(error)
+                    }
                 }
             
             bootstrap.connect(host: server.hostname, port: server.port).whenComplete { result in
@@ -149,7 +350,61 @@ actor SSHClient {
                 case .success(let channel):
                     continuation.resume(returning: channel)
                 case .failure(let error):
-                    continuation.resume(throwing: SSHError.connectionFailed(error.localizedDescription))
+                    let mapped = Self.mapConnectionError(
+                        error,
+                        server: server,
+                        authTracker: authTracker
+                    )
+                    continuation.resume(throwing: mapped)
+                }
+            }
+        }
+    }
+
+    private func openShellSession(for host: HostConfig) async throws -> PTYShellSession {
+        let connection = try await resolveConnection(for: host)
+        return try await openShellSession(using: connection, host: host)
+    }
+
+    private func openShellSession(using connection: ActiveConnection, host: HostConfig) async throws -> PTYShellSession {
+        guard let rootChannel = connection.channel, rootChannel.isActive else {
+            throw SSHError.connectionFailed("No active connection")
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let outputBox = StreamContinuationBox<[UInt8]>()
+            let outputStream = AsyncStream<[UInt8]> { streamContinuation in
+                outputBox.continuation = streamContinuation
+            }
+
+            rootChannel.pipeline.handler(type: NIOSSHHandler.self).whenComplete { handlerResult in
+                switch handlerResult {
+                case .failure(let error):
+                    outputBox.finish()
+                    continuation.resume(throwing: error)
+                case .success(let sshHandler):
+                    let childPromise = rootChannel.eventLoop.makePromise(of: Channel.self)
+                    sshHandler.createChannel(childPromise, channelType: .session) { childChannel, channelType in
+                        guard case .session = channelType else {
+                            return childChannel.eventLoop.makeFailedFuture(SSHError.commandFailed("Invalid channel type"))
+                        }
+                        return childChannel.pipeline.addHandler(PTYInboundHandler(outputBox: outputBox))
+                    }
+
+                    childPromise.futureResult.whenComplete { result in
+                        switch result {
+                        case .success(let child):
+                            let session = PTYShellSession(
+                                channel: child,
+                                output: outputStream,
+                                outputBox: outputBox
+                            )
+                            continuation.resume(returning: session)
+                        case .failure(let error):
+                            outputBox.finish()
+                            continuation.resume(throwing: error)
+                        }
+                    }
                 }
             }
         }
@@ -186,10 +441,15 @@ actor SSHClient {
                     guard case .session = channelType else {
                         return childChannel.eventLoop.makeFailedFuture(SSHError.commandFailed("Invalid channel type"))
                     }
-                    return childChannel.pipeline.addHandlers([
-                        SSHSessionCommandHandler(command: command, resultPromise: promise),
-                        SSHSessionErrorHandler(resultPromise: promise)
-                    ])
+                    do {
+                        try childChannel.pipeline.syncOperations.addHandlers(
+                            SSHSessionCommandHandler(command: command, resultPromise: promise),
+                            SSHSessionErrorHandler(resultPromise: promise)
+                        )
+                        return childChannel.eventLoop.makeSucceededVoidFuture()
+                    } catch {
+                        return childChannel.eventLoop.makeFailedFuture(error)
+                    }
                 }
                 return childPromise.futureResult
             }.whenFailure { error in
@@ -197,12 +457,135 @@ actor SSHClient {
             }
         }
     }
+
+    private func runWithStatusFallback(
+        on server: HostConfig,
+        rawCommand: String,
+        timeout: TimeInterval
+    ) async throws -> PTYCommandResult {
+        let marker = "__NODEX_STATUS__\(UUID().uuidString)__"
+        let wrapped = "\(rawCommand); printf '\\n\(marker)%d\\n' \"$?\""
+        let connection = try await resolveConnection(for: server)
+        let output = try await run(command: wrapped, using: connection, timeout: timeout)
+        if let range = output.range(of: marker, options: .backwards) {
+            let after = output[range.upperBound...]
+            if let newlineIndex = after.firstIndex(of: "\n") {
+                let statusRaw = String(after[..<newlineIndex])
+                let status = Int(statusRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+                let trimmedOutput = String(output[..<range.lowerBound])
+                return PTYCommandResult(output: trimmedOutput, exitCode: status)
+            }
+        }
+        return PTYCommandResult(output: output, exitCode: -1)
+    }
+
+    private func shouldFallback(for error: Error) -> Bool {
+        guard let sshError = error as? SSHError else { return false }
+        switch sshError {
+        case .connectionFailed(let message):
+            return message.localizedCaseInsensitiveContains("shell session closed")
+        case .commandFailed(let message):
+            let lower = message.lowercased()
+            return lower.contains("exit -1") || lower.contains("__nodex") || lower.contains("printf")
+        case .authenticationFailed:
+            return false
+        case .timeout:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func shouldResetRunner(for error: Error) -> Bool {
+        guard let sshError = error as? SSHError else { return false }
+        switch sshError {
+        case .timeout:
+            return true
+        case .connectionFailed:
+            return true
+        case .commandFailed(let message):
+            let lower = message.lowercased()
+            return lower.contains("exit -1") || lower.contains("__nodex") || lower.contains("shell session closed")
+        default:
+            return false
+        }
+    }
+
+    private func authFailureError(for server: HostConfig) -> SSHError? {
+        let id = ServerID(server)
+        guard let tracker = authTrackers[id],
+              let reason = tracker.failureReason else {
+            return nil
+        }
+        return .authenticationFailed(Self.authFailureMessage(for: tracker, reason: reason))
+    }
+
+    private static func mapConnectionError(
+        _ error: Error,
+        server: HostConfig,
+        authTracker: AuthAttemptTracker?
+    ) -> SSHError {
+        if let reason = authTracker?.failureReason {
+            return .authenticationFailed(authFailureMessage(for: authTracker, reason: reason))
+        }
+        if let connectionError = error as? NIOConnectionError {
+            let host = connectionError.host
+            let port = connectionError.port
+            return .connectionFailed("Unable to reach \(host):\(port). Check the host and port.")
+        }
+        if let channelError = error as? ChannelError {
+            switch channelError {
+            case .connectTimeout:
+                return .connectionFailed("Connection timed out. Check the host and port.")
+            case .ioOnClosedChannel, .alreadyClosed, .inputClosed, .outputClosed, .eof:
+                return .connectionFailed("Connection dropped unexpectedly.")
+            default:
+                return .connectionFailed(error.localizedDescription)
+            }
+        }
+        return .connectionFailed(error.localizedDescription)
+    }
+
+    private static func makeAuthTracker(for server: HostConfig) -> AuthAttemptTracker? {
+        let kind: AuthOfferKind
+        switch server.authMethod {
+        case .password:
+            kind = .password
+        case .keyFile, .keyData:
+            kind = .key
+        case .none:
+            return nil
+        }
+        return AuthAttemptTracker(offerKind: kind)
+    }
+
+    private static func authFailureMessage(
+        for tracker: AuthAttemptTracker?,
+        reason: AuthFailureReason
+    ) -> String {
+        let offer = tracker?.offerKind ?? .password
+        switch (offer, reason) {
+        case (.password, .unsupportedMethod):
+            return "Password authentication is not allowed by this server."
+        case (.key, .unsupportedMethod):
+            return "Key authentication is not allowed by this server."
+        case (.password, .badCredentials):
+            return "Wrong username or password."
+        case (.key, .badCredentials):
+            return "Wrong username or private key."
+        case (.none, _):
+            return "Authentication failed."
+        }
+    }
     
 
     
     // MARK: - Auth Helpers
     
-    private static func createAuthDelegate(for host: HostConfig) throws -> NIOSSHClientUserAuthenticationDelegate {
+    private static func createAuthDelegate(
+        for host: HostConfig,
+        tracker: AuthAttemptTracker?
+    ) throws -> NIOSSHClientUserAuthenticationDelegate {
         switch host.authMethod {
         case .password(let id):
             guard let pwdData = KeychainHelper.read(id: id),
@@ -214,22 +597,27 @@ actor SSHClient {
                     username: host.username,
                     serviceName: "ssh-connection",
                     offer: .password(.init(password: pwd))
-                )
+                ),
+                tracker: tracker
             )
         case .keyFile(let path):
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
-            return try delegateForKeyData(data, username: host.username)
+            return try delegateForKeyData(data, username: host.username, tracker: tracker)
         case .keyData(let id):
             guard let keyData = KeychainHelper.read(id: id) else {
                  throw SSHError.connectionFailed("SSH Key not found in Keychain")
             }
-            return try delegateForKeyData(keyData, username: host.username)
+            return try delegateForKeyData(keyData, username: host.username, tracker: tracker)
         case .none:
             throw SSHError.connectionFailed("No authentication configured")
         }
     }
     
-    private static func delegateForKeyData(_ data: Data, username: String) throws -> NIOSSHClientUserAuthenticationDelegate {
+    private static func delegateForKeyData(
+        _ data: Data,
+        username: String,
+        tracker: AuthAttemptTracker?
+    ) throws -> NIOSSHClientUserAuthenticationDelegate {
         guard let pem = String(data: data, encoding: .utf8) else {
             throw SSHError.connectionFailed("SSH key must be UTF-8 PEM data.")
         }
@@ -240,7 +628,7 @@ actor SSHClient {
             serviceName: "ssh-connection",
             offer: .privateKey(privateOffer)
         )
-        return SSHAuthDelegate(offer: offer)
+        return SSHAuthDelegate(offer: offer, tracker: tracker)
     }
 }
 
@@ -260,6 +648,38 @@ private func parsePrivateKey(from pem: String) throws -> NIOSSHPrivateKey {
 }
 
 // MARK: - Delegates & Handlers (Private to File)
+
+private enum AuthOfferKind {
+    case password
+    case key
+    case none
+}
+
+private enum AuthFailureReason {
+    case badCredentials
+    case unsupportedMethod
+}
+
+private final class AuthAttemptTracker: @unchecked Sendable {
+    let offerKind: AuthOfferKind
+    private let failureBox = NIOLockedValueBox<AuthFailureReason?>(nil)
+
+    init(offerKind: AuthOfferKind) {
+        self.offerKind = offerKind
+    }
+
+    var failureReason: AuthFailureReason? {
+        failureBox.withLockedValue { $0 }
+    }
+
+    func markFailure(_ reason: AuthFailureReason) {
+        failureBox.withLockedValue { value in
+            if value == nil {
+                value = reason
+            }
+        }
+    }
+}
 
 private final class HostKeyVerificationDelegate: NIOSSHClientServerAuthenticationDelegate {
     private let hostIdentifier: String
@@ -281,13 +701,42 @@ private final class HostKeyVerificationDelegate: NIOSSHClientServerAuthenticatio
 
 private final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate {
     let offer: NIOSSHUserAuthenticationOffer
+    private let tracker: AuthAttemptTracker?
+    private var didOffer = false
 
-    init(offer: NIOSSHUserAuthenticationOffer) {
+    init(offer: NIOSSHUserAuthenticationOffer, tracker: AuthAttemptTracker?) {
         self.offer = offer
+        self.tracker = tracker
     }
 
     func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods, nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
+        if didOffer {
+            tracker?.markFailure(.badCredentials)
+            nextChallengePromise.succeed(nil)
+            return
+        }
+
+        if !supports(availableMethods) {
+            tracker?.markFailure(.unsupportedMethod)
+            nextChallengePromise.succeed(nil)
+            return
+        }
+
+        didOffer = true
         nextChallengePromise.succeed(offer)
+    }
+
+    private func supports(_ methods: NIOSSHAvailableUserAuthenticationMethods) -> Bool {
+        switch offer.offer {
+        case .password:
+            return methods.contains(.password)
+        case .privateKey:
+            return methods.contains(.publicKey)
+        case .hostBased:
+            return methods.contains(.hostBased)
+        case .none:
+            return true
+        }
     }
 }
 

@@ -226,13 +226,39 @@ class NotificationManager: ObservableObject {
 
 struct NotificationSettingsView: View {
     @StateObject private var notificationManager = NotificationManager.shared
+    @EnvironmentObject private var viewModel: AppViewModel
     @State private var showingAuthRequest = false
     
     var body: some View {
-        Form {
-            Section {
-                Toggle("Enable Notifications", isOn: $notificationManager.notificationsEnabled)
-                    .font(AppTypography.body)
+        ScreenScaffold {
+            notificationsSection
+            if notificationManager.notificationsEnabled {
+                thresholdsSection
+            }
+            testSection
+        }
+        .navigationTitle("Notifications")
+        .onAppear {
+            Task {
+                await notificationManager.checkAuthorizationStatus()
+                notificationManager.setupNotificationCategories()
+            }
+        }
+    }
+
+    private var notificationsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Notifications")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(
+                        title: "Enable Notifications",
+                        accessory: {
+                            Toggle("", isOn: $notificationManager.notificationsEnabled)
+                                .labelsHidden()
+                                .tint(DS.accent)
+                        }
+                    )
                     .onChange(of: notificationManager.notificationsEnabled) { _, enabled in
                         if enabled && !notificationManager.isAuthorized {
                             Task {
@@ -240,37 +266,56 @@ struct NotificationSettingsView: View {
                             }
                         }
                     }
-                
-                if notificationManager.notificationsEnabled {
-                    Toggle("Critical Alerts Only", isOn: $notificationManager.criticalOnly)
-                        .font(AppTypography.body)
-                }
-            } header: {
-                Text("Notifications")
-            } footer: {
-                if !notificationManager.isAuthorized && notificationManager.notificationsEnabled {
-                    Text("Please enable notifications in iOS Settings to receive alerts.")
-                        .font(AppTypography.caption)
-                        .foregroundStyle(Color.semanticYellow)
+
+                    if notificationManager.notificationsEnabled {
+                        CardDivider()
+                        CardRow(
+                            title: "Critical Alerts Only",
+                            accessory: {
+                                Toggle("", isOn: $notificationManager.criticalOnly)
+                                    .labelsHidden()
+                                    .tint(DS.accent)
+                            }
+                        )
+                    }
+
+                    if !notificationManager.isAuthorized && notificationManager.notificationsEnabled {
+                        CardDivider()
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(DS.warning)
+                            Text("Enable notifications in iOS Settings to receive alerts.")
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                        .padding(.horizontal, DS.rowHorizontalPadding)
+                        .padding(.vertical, DS.rowVerticalPadding)
+                    }
                 }
             }
-            
-            if notificationManager.notificationsEnabled {
-                Section("Threshold Alerts") {
+        }
+    }
+
+    private var thresholdsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Threshold Alerts")
+            Card {
+                VStack(spacing: 0) {
                     ThresholdSlider(
                         label: "CPU Usage",
                         value: $notificationManager.cpuThreshold,
                         unit: "%",
                         range: 50...100
                     )
-                    
+                    CardDivider()
                     ThresholdSlider(
                         label: "Memory Usage",
                         value: $notificationManager.memoryThreshold,
                         unit: "%",
                         range: 50...100
                     )
-                    
+                    CardDivider()
                     ThresholdSlider(
                         label: "Disk Usage",
                         value: $notificationManager.diskThreshold,
@@ -279,20 +324,24 @@ struct NotificationSettingsView: View {
                     )
                 }
             }
-            
-            Section {
-                Button("Test Notification") {
-                    sendTestNotification()
-                }
-                .font(AppTypography.body.weight(.medium))
-                .disabled(!notificationManager.isAuthorized)
-            }
         }
-        .navigationTitle("Notifications")
-        .onAppear {
-            Task {
-                await notificationManager.checkAuthorizationStatus()
-                notificationManager.setupNotificationCategories()
+    }
+
+    private var testSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Test")
+            Card {
+                CardRow(
+                    title: "Send Test Notification",
+                    action: { sendTestNotification() },
+                    accessory: {
+                        Image(systemName: "paperplane")
+                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                )
+                .opacity(notificationManager.isAuthorized ? 1 : 0.5)
+                .disabled(!notificationManager.isAuthorized)
             }
         }
     }
@@ -310,7 +359,7 @@ struct NotificationSettingsView: View {
         )
         
         UNUserNotificationCenter.current().add(request)
-        HapticManager.success()
+        viewModel.triggerHaptic(.success)
     }
 }
 
@@ -326,24 +375,26 @@ private struct ThresholdSlider: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(label)
-                    .font(AppTypography.body)
+                    .font(DS.rowTitleFont)
+                    .foregroundStyle(DS.textPrimary)
                 Spacer()
                 Text("\(Int(value))\(unit)")
-                    .font(AppTypography.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(DS.metricValueFont)
+                    .foregroundStyle(DS.textSecondary)
             }
             
             Slider(value: $value, in: range, step: 5)
                 .tint(tintColor)
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, DS.rowHorizontalPadding)
+        .padding(.vertical, DS.rowVerticalPadding)
     }
     
     private var tintColor: Color {
         switch value {
-        case ..<75: return .semanticGreen
-        case ..<90: return .semanticYellow
-        default: return .semanticRed
+        case ..<75: return DS.success
+        case ..<90: return DS.warning
+        default: return DS.destructive
         }
     }
 }

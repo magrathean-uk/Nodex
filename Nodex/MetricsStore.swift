@@ -235,64 +235,48 @@ struct HistoryView: View {
     }
     
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // Period picker
-                Picker("Period", selection: $selectedPeriod) {
-                    ForEach(HistoryPeriod.allCases, id: \.self) { period in
-                        Text(period.rawValue).tag(period)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                
-                // Summary
-                if let agg = aggregated {
-                    summarySection(agg)
-                }
-                
-                // CPU Chart
-                chartSection(
-                    title: "CPU Usage",
-                    data: filteredRecords.map { ($0.timestamp, $0.cpuUsage) },
-                    color: .blue,
-                    unit: "%"
-                )
-                
-                // Memory Chart
-                chartSection(
-                    title: "Memory Usage",
-                    data: filteredRecords.map { ($0.timestamp, $0.memoryUsage) },
-                    color: .purple,
-                    unit: "%"
-                )
-                
-                // Disk Chart
-                chartSection(
-                    title: "Disk Usage",
-                    data: filteredRecords.map { ($0.timestamp, $0.diskUsage) },
-                    color: .orange,
-                    unit: "%"
-                )
-                
-                // Temperature Chart (if available)
-                let tempData = filteredRecords.compactMap { r -> (Date, Double)? in
-                    guard let temp = r.cpuTemperature else { return nil }
-                    return (r.timestamp, temp)
-                }
-                if !tempData.isEmpty {
-                    chartSection(
-                        title: "Temperature",
-                        data: tempData,
-                        color: .red,
-                        unit: "°C"
-                    )
-                }
-                
-                // Data info
-                dataInfoSection
+        ScreenScaffold {
+            periodPicker
+
+            if let agg = aggregated {
+                summarySection(agg)
             }
-            .padding(.vertical)
+
+            chartSection(
+                title: "CPU Usage",
+                data: filteredRecords.map { ($0.timestamp, $0.cpuUsage) },
+                color: DS.accent,
+                unit: "%"
+            )
+
+            chartSection(
+                title: "Memory Usage",
+                data: filteredRecords.map { ($0.timestamp, $0.memoryUsage) },
+                color: DS.success,
+                unit: "%"
+            )
+
+            chartSection(
+                title: "Disk Usage",
+                data: filteredRecords.map { ($0.timestamp, $0.diskUsage) },
+                color: DS.warning,
+                unit: "%"
+            )
+
+            let tempData = filteredRecords.compactMap { r -> (Date, Double)? in
+                guard let temp = r.cpuTemperature else { return nil }
+                return (r.timestamp, temp)
+            }
+            if !tempData.isEmpty {
+                chartSection(
+                    title: "Temperature",
+                    data: tempData,
+                    color: DS.destructive,
+                    unit: "°C"
+                )
+            }
+
+            dataInfoSection
         }
         .navigationTitle("History")
         .toolbar {
@@ -316,72 +300,93 @@ struct HistoryView: View {
         }
         .sheet(isPresented: $showingExport) {
             if let url = exportURL {
-                ShareSheet(items: [url])
+                NavigationStack {
+                    VStack(spacing: 16) {
+                        ShareLink(item: url) {
+                            Label("Share CSV", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button("Close") {
+                            showingExport = false
+                        }
+                    }
+                    .padding()
+                    .navigationTitle("Export")
+                    .navigationBarTitleDisplayMode(.inline)
+                }
             }
         }
+    }
+
+    private var periodPicker: some View {
+        DSSegmentedControl(selection: $selectedPeriod, options: HistoryPeriod.allCases) { $0.rawValue }
     }
     
     // MARK: - Summary Section
     
     private func summarySection(_ agg: MetricsStore.AggregatedMetrics) -> some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Summary (\(agg.period))")
-                    .font(.headline)
-                
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Summary (\(agg.period))")
+            Card {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     summaryTile(title: "Avg CPU", value: String(format: "%.1f%%", agg.avgCpu))
                     summaryTile(title: "Max CPU", value: String(format: "%.1f%%", agg.maxCpu))
                     summaryTile(title: "Avg Memory", value: String(format: "%.1f%%", agg.avgMemory))
                     summaryTile(title: "Max Memory", value: String(format: "%.1f%%", agg.maxMemory))
                 }
+                .padding(DS.cardPadding)
             }
         }
-        .padding(.horizontal)
     }
     
     private func summaryTile(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DS.rowSubtitleFont)
+                .foregroundStyle(DS.textSecondary)
             Text(value)
-                .font(.headline.monospacedDigit())
+                .font(DS.metricValueFont)
+                .foregroundStyle(DS.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
     
     // MARK: - Chart Section
     
     private func chartSection(title: String, data: [(Date, Double)], color: Color, unit: String) -> some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(title)
-                        .font(.headline)
-                    Spacer()
-                    if let last = data.last {
-                        Text(String(format: "%.1f%@", last.1, unit))
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: title)
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("Latest")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                        Spacer()
+                        if let last = data.last {
+                            Text(String(format: "%.1f%@", last.1, unit))
+                                .font(DS.metricValueFont)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                    }
+
+                    if data.isEmpty {
+                        Text("No data available")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .frame(height: 120)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        HistoryChart(data: data, color: color)
+                            .frame(height: 120)
                     }
                 }
-                
-                if data.isEmpty {
-                    Text("No data available")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(height: 120)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    HistoryChart(data: data, color: color)
-                        .frame(height: 120)
-                }
+                .padding(DS.cardPadding)
             }
         }
-        .padding(.horizontal)
     }
     
     // MARK: - Data Info
@@ -389,16 +394,15 @@ struct HistoryView: View {
     private var dataInfoSection: some View {
         HStack {
             Text("\(filteredRecords.count) data points")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DS.rowSubtitleFont)
+                .foregroundStyle(DS.textSecondary)
             Spacer()
             if let oldest = filteredRecords.first?.timestamp {
                 Text("Since \(oldest.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textSecondary)
             }
         }
-        .padding(.horizontal)
     }
     
     // MARK: - Export
@@ -465,4 +469,3 @@ struct HistoryChart: View {
         }
     }
 }
-

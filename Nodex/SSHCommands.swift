@@ -6,6 +6,7 @@ enum SSHCommand {
     case slowPoll          // processes, services, public IP
     case services          // standalone services refresh
     case recentJournal(minutesBack: Int)  // recent log events
+    case serviceJournal(unit: String, lines: Int)  // journal for a specific service
     case capabilities      // one-time capability detection
     case temperature       // temperature readings from lm-sensors
     case smartHealth       // SMART disk health data
@@ -53,6 +54,11 @@ enum SSHCommand {
             return """
             journalctl --since='-\(minutesBack) minutes' --output=json --no-pager --lines=400
             """
+        case .serviceJournal(let unit, let lines):
+            let escaped = unit.replacingOccurrences(of: "'", with: "'\"'\"'")
+            return """
+            journalctl -xeu '\(escaped)' --no-pager --lines=\(max(1, lines))
+            """
         case .capabilities:
             return """
             export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
@@ -67,7 +73,7 @@ enum SSHCommand {
             command -v nvme >/dev/null 2>&1 && echo HAS_NVME || true
             command -v ethtool >/dev/null 2>&1 && echo HAS_ETHTOOL || true
             command -v docker >/dev/null 2>&1 && echo HAS_DOCKER || true
-            exit 0
+            true
             """
         case .temperature:
             return """

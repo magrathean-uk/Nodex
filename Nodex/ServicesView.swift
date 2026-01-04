@@ -35,12 +35,11 @@ struct ServicesView: View {
     }
 
     var body: some View {
-        AppShell {
+        ScreenScaffold {
             mainScrollContent
         }
         .navigationTitle("Services")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, prompt: "Search services")
         .task {
             if viewModel.services.isEmpty && !isRefreshing {
                 await refresh()
@@ -54,33 +53,21 @@ struct ServicesView: View {
     }
 
     private var mainScrollContent: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                // Connection status banner
-                connectionBanner
-                
-                filterPicker
-                
-                errorBanner
-                
-                serviceList
-            }
+        VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+            connectionBanner
+            SearchField(placeholder: "Search services", text: $searchText)
+            filterPicker
+            errorBanner
+            serviceList
         }
-        .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, Spacing.xxl, for: .scrollContent)
         .animation(.default, value: filter)
         .animation(.default, value: searchText)
     }
 
     private var filterPicker: some View {
-        Picker("Filter", selection: $filter) {
-            Text("All").tag(Filter.all)
-            Text("Running").tag(Filter.running)
-            Text("Failed").tag(Filter.failed)
+        DSSegmentedControl(selection: $filter, options: Filter.allCases) { option in
+            option.rawValue.capitalized
         }
-        .pickerStyle(.segmented)
-        .padding([.horizontal, .top])
-        .accessibilityIdentifier("ServicesFilter")
     }
 
     @ViewBuilder
@@ -107,103 +94,88 @@ struct ServicesView: View {
     }
 
     private var serviceList: some View {
-        LazyVStack(spacing: Spacing.s) {
+        VStack(alignment: .leading, spacing: 8) {
             if filteredServices.isEmpty {
                 emptyStateView
             } else {
-                ForEach(filteredServices) { service in
-                    NavigationLink {
-                        ServiceDetailView(service: service, logs: viewModel.logEvents.filter { $0.sourceService == service.name })
-                    } label: {
-                        ServiceRow(service: service)
-                            .glassCard(padding: Spacing.m)
+                Card {
+                    VStack(spacing: 0) {
+                        ForEach(filteredServices) { service in
+                            NavigationLink {
+                                ServiceDetailView(service: service, logs: viewModel.logEvents.filter { $0.sourceService == service.name })
+                            } label: {
+                                ServiceRow(service: service)
+                            }
+                            .buttonStyle(.plain)
+                            
+                            if service.id != filteredServices.last?.id {
+                                CardDivider()
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
-        .padding(.horizontal, Spacing.screenPadding)
-        .padding(.vertical, Spacing.s)
     }
     
     @ViewBuilder
     private var connectionBanner: some View {
         if case .error(let message) = viewModel.connectionState {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Connection Error")
-                        .font(.subheadline.bold())
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer()
-                if viewModel.isReconnecting {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Button("Retry") {
-                        Task { await viewModel.retryConnection() }
+            Card {
+                CardRow(
+                    title: "Connection Error",
+                    subtitle: message,
+                    leadingIcon: "exclamationmark.triangle.fill",
+                    accessory: {
+                        if viewModel.isReconnecting {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button("Retry") {
+                                Task { await viewModel.retryConnection() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
+                )
             }
-            .padding(12)
-            .background(.red.opacity(0.1))
         } else if viewModel.connectionState == .disconnected {
-            HStack(spacing: 10) {
-                Image(systemName: "wifi.slash")
-                    .foregroundStyle(.secondary)
-                Text("Not connected")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Connect") {
-                    Task { await viewModel.connect() }
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            Card {
+                CardRow(
+                    title: "Not connected",
+                    leadingIcon: "wifi.slash",
+                    accessory: {
+                        Button("Connect") {
+                            Task { await viewModel.connect() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                )
             }
-            .padding(12)
-            .background(.secondary.opacity(0.1))
         }
     }
     
     @ViewBuilder
     private var emptyStateView: some View {
         if viewModel.connectionState == .disconnected {
-            VStack(spacing: 12) {
-                Image(systemName: "wifi.slash")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                Text("Not Connected")
-                    .font(.headline)
-                Text("Connect to a server to view services")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Button("Connect") {
-                    Task { await viewModel.connect() }
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
+            EmptyStateCard(
+                icon: "wifi.slash",
+                title: "Not Connected",
+                subtitle: "Connect to a server to view services"
+            )
         } else if viewModel.connectionState == .connecting {
-            VStack(spacing: 12) {
-                ProgressView()
-                Text("Connecting...")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
+            EmptyStateCard(
+                icon: "bolt.horizontal",
+                title: "Connecting…",
+                subtitle: "Hang tight while we connect"
+            )
         } else {
-            Text("No services for this filter")
-                .foregroundStyle(.secondary)
+            EmptyStateCard(
+                icon: "tray",
+                title: "No services",
+                subtitle: "No services for this filter"
+            )
         }
     }
     
@@ -219,38 +191,30 @@ private struct ServiceRow: View {
     let service: ServiceInfo
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(service.name)
-                    .font(.headline)
-                Text(service.description)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        CardRow(
+            title: service.name,
+            subtitle: service.description,
+            accessory: {
+                statusChip
+                Image(systemName: "chevron.right")
+                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                    .foregroundStyle(DS.textTertiary)
             }
-            Spacer()
-            statusChip
-        }
-        // Padding removed to match GlassCard usage in other tabs
+        )
     }
 
     private var statusChip: some View {
-        let (text, color) = statusStyle(service.state)
-        return Text(text)
-            .font(.caption)
-            .bold()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(color.opacity(0.15), in: Capsule())
-            .foregroundStyle(color)
+        let (text, style) = statusStyle(service.state)
+        return DSChip(text: text, style: style)
     }
 
-    private func statusStyle(_ status: ServiceState) -> (String, Color) {
+    private func statusStyle(_ status: ServiceState) -> (String, DSChipStyle) {
         switch status {
-        case .running: return ("Running", .semanticGreen)
-        case .failed: return ("Failed", .semanticRed)
-        case .stopped: return ("Stopped", .secondary)
+        case .running: return ("Running", .statusSuccess)
+        case .failed: return ("Failed", .statusDanger)
+        case .stopped: return ("Stopped", .statusNeutral)
         case .other(let state):
-            return (state, .secondary)
+            return (state, .statusNeutral)
         }
     }
 }
@@ -267,65 +231,93 @@ private struct ServiceDetailView: View {
     @State private var isPerformingAction = false
     
     var body: some View {
-        List {
-            Section("Status") {
-                LabeledContent("Name", value: service.name)
-                LabeledContent("Load", value: service.loadState)
-                LabeledContent("Active", value: service.activeState)
-                LabeledContent("Sub", value: service.subState)
-                LabeledContent("Description", value: service.description.isEmpty ? "—" : service.description)
-            }
-            
-            Section("Quick Actions") {
-                quickActionsGrid
-                
-                if let result = actionResult {
-                    Text(result)
-                        .font(.caption)
-                        .foregroundStyle(result.hasPrefix("✓") ? .green : .red)
-                        .padding(.vertical, 4)
-                }
-            }
-            
-            Section("Recent Logs") {
-                if logs.isEmpty {
-                    Text("No recent logs for this service")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(logs) { log in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(log.message)
-                                .font(.subheadline)
-                            HStack {
-                                Text(log.timestamp, style: .time)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(log.sourceService ?? "")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 4)
+        ScreenScaffold {
+            statusSection
+            quickActionsSection
+            logsSection
+        }
+        .navigationTitle(service.name)
+        .sheet(isPresented: $showPasswordPrompt) {
+            PasswordPromptSheet(
+                title: "Enter Sudo Password",
+                message: "Enter your sudo password to \(selectedAction?.rawValue ?? "perform this action") on \(service.name).",
+                confirmTitle: "Execute",
+                password: $sudoPassword,
+                onConfirm: { password in
+                    sudoPassword = password
+                    if let action = selectedAction {
+                        performAction(action)
                     }
+                },
+                onCancel: {
+                    selectedAction = nil
+                }
+            )
+            .presentationDetents([.height(280)])
+        }
+    }
+
+    private var statusSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Status")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(title: "Name", value: service.name)
+                    CardDivider()
+                    CardRow(title: "Load", value: service.loadState)
+                    CardDivider()
+                    CardRow(title: "Active", value: service.activeState)
+                    CardDivider()
+                    CardRow(title: "Sub", value: service.subState)
+                    CardDivider()
+                    CardRow(
+                        title: "Description",
+                        subtitle: service.description.isEmpty ? "—" : service.description
+                    )
                 }
             }
         }
-        .navigationTitle(service.name)
-        .alert("Enter Sudo Password", isPresented: $showPasswordPrompt) {
-            SecureField("Password", text: $sudoPassword)
-                .textContentType(.oneTimeCode)
-            Button("Cancel", role: .cancel) {
-                selectedAction = nil
-                sudoPassword = ""
+    }
+    
+    private var quickActionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Quick Actions")
+            Card {
+                VStack(spacing: 10) {
+                    quickActionsGrid
+                    if let result = actionResult {
+                        Text(result)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(result.hasPrefix("✓") ? DS.success : DS.destructive)
+                            .padding(.bottom, 4)
+                    }
+                }
+                .padding(DS.cardPadding)
             }
-            Button("Execute") {
-                if let action = selectedAction {
-                    performAction(action)
+        }
+    }
+    
+    private var logsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Recent Logs")
+            if logs.isEmpty {
+                EmptyStateCard(
+                    icon: "text.alignleft",
+                    title: "No recent logs",
+                    subtitle: "There are no recent log lines for this service."
+                )
+            } else {
+                Card {
+                    VStack(spacing: 0) {
+                        ForEach(logs) { log in
+                            serviceLogRow(log)
+                            if log.id != logs.last?.id {
+                                CardDivider()
+                            }
+                        }
+                    }
                 }
             }
-        } message: {
-            Text("Enter your sudo password to \(selectedAction?.rawValue ?? "perform this action") on \(service.name)")
         }
     }
     
@@ -343,7 +335,7 @@ private struct ServiceDetailView: View {
     @ViewBuilder
     private func actionButton(for action: ServiceAction) -> some View {
         Button {
-            HapticManager.selection()
+            viewModel.triggerHaptic(.selection)
             selectedAction = action
             showPasswordPrompt = true
         } label: {
@@ -353,19 +345,31 @@ private struct ServiceDetailView: View {
                         .controlSize(.small)
                 } else {
                     Image(systemName: action.icon)
-                        .font(.title3)
+                        .font(.system(size: 16, weight: .semibold))
                 }
                 Text(action.displayName)
-                    .font(.caption)
+                    .font(DS.rowSubtitleFont)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(action.isDestructive ? Color.red.opacity(0.1) : Color(.tertiarySystemBackground))
-            .foregroundStyle(action.isDestructive ? .red : .primary)
-            .cornerRadius(10)
+            .padding(.vertical, 10)
+            .background(action.isDestructive ? DS.destructive.opacity(0.18) : DS.cardFillElevated)
+            .foregroundStyle(action.isDestructive ? DS.destructive : DS.textPrimary)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isPerformingAction || viewModel.connectionState != .connected)
+    }
+    
+    private func serviceLogRow(_ log: LogEvent) -> some View {
+        CardRow(
+            title: log.message,
+            subtitle: log.timestamp.formatted(date: .omitted, time: .standard),
+            accessory: {
+                if let source = log.sourceService, !source.isEmpty {
+                    DSChip(text: source, style: .tagSecondary)
+                }
+            }
+        )
     }
     
     private func performAction(_ action: ServiceAction) {

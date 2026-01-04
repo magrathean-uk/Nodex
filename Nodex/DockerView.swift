@@ -15,6 +15,8 @@ struct DockerView: View {
     @State private var isLoading = false
     @State private var sudoPassword = ""
     @State private var showPrivilegePrompt = false
+    @State private var showPrivilegeError = false
+    @State private var privilegeErrorMessage = ""
     
     enum DockerTab: String, CaseIterable {
         case containers = "Containers"
@@ -22,34 +24,24 @@ struct DockerView: View {
     }
     
     var body: some View {
-        ZStack {
-            AppBackground()
+        ScreenScaffold {
+            if viewModel.connectionState != .connected {
+                connectionBanner
+            }
             
-            VStack(spacing: 0) {
-                // Connection banner
-                if viewModel.connectionState != .connected {
-                    connectionBanner
-                        .padding()
-                }
-                
-                if viewModel.dockerPermissionDenied {
-                    privilegeErrorView
-                        .padding()
+            if viewModel.dockerPermissionDenied {
+                privilegeErrorView
+            } else {
+                DSSegmentedControl(selection: $selectedTab, options: DockerTab.allCases) { $0.rawValue }
+
+                if viewModel.capabilities?.hasDocker != true {
+                    noDockerView
                 } else {
-                    // Tab picker
-                    AppSegmentedControl(selection: $selectedTab, options: DockerTab.allCases) { $0.rawValue }
-                        .padding()
-                    
-                    // Content
-                    if viewModel.capabilities?.hasDocker != true {
-                        noDockerView
-                    } else {
-                        switch selectedTab {
-                        case .containers:
-                            containersList
-                        case .images:
-                            imagesList
-                        }
+                    switch selectedTab {
+                    case .containers:
+                        containersList
+                    case .images:
+                        imagesList
                     }
                 }
             }
@@ -63,10 +55,15 @@ struct DockerView: View {
             await refresh()
         }
         .sheet(item: $selectedContainer) { container in
-            ContainerDetailSheet(container: container)
+            ContainerDetailSheet(container: container, useSudo: viewModel.dockerUseSudo)
         }
         .sheet(isPresented: $showPrivilegePrompt) {
             privilegeSheet
+        }
+        .alert("Sudo Error", isPresented: $showPrivilegeError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(privilegeErrorMessage)
         }
     }
     
@@ -74,37 +71,33 @@ struct DockerView: View {
     
     @ViewBuilder
     private var connectionBanner: some View {
-         GlassCard(padding: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: viewModel.connectionState == .connecting ? "bolt.horizontal" : "wifi.slash")
-                    .foregroundStyle(viewModel.connectionState == .connecting ? Color.semanticYellow : .secondary)
-                    .font(.title3)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(connectionStatusText)
-                        .font(AppTypography.headline)
-                    if case .error(let message) = viewModel.connectionState {
-                        Text(message)
-                            .font(AppTypography.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                
-                Spacer()
-                
-                if viewModel.connectionState == .connecting {
-                    ProgressView()
-                        .controlSize(.small)
-                } else if viewModel.connectionState != .connected {
-                    Button("Connect") {
-                        Task { await viewModel.retryConnection() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
+        let subtitle: String? = {
+            if case .error(let message) = viewModel.connectionState {
+                return message
             }
-            .padding(12)
+            return nil
+        }()
+
+        Card {
+            CardRow(
+                title: connectionStatusText,
+                subtitle: subtitle,
+                leadingIcon: viewModel.connectionState == .connecting ? "bolt.horizontal" : "wifi.slash",
+                leadingIconColor: connectionColor,
+                accessory: {
+                    if viewModel.connectionState == .connecting {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if viewModel.connectionState != .connected {
+                        Button("Connect") {
+                            Task { await viewModel.retryConnection() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .tint(connectionColor)
+                    }
+                }
+            )
         }
     }
     
@@ -116,71 +109,92 @@ struct DockerView: View {
         case .error: return "Connection Error"
         }
     }
+
+    private var connectionColor: Color {
+        switch viewModel.connectionState {
+        case .connected: return DS.success
+        case .connecting: return DS.warning
+        case .disconnected: return DS.textSecondary
+        case .error: return DS.destructive
+        }
+    }
     
     // MARK: - Permission Handling
     
     private var privilegeErrorView: some View {
-        GlassCard(padding: 16) {
+        Card {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "lock.shield.fill")
-                        .font(.title)
-                        .foregroundStyle(.orange)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(DS.warning)
                     
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Permission Denied")
-                            .font(AppTypography.headline)
+                            .font(DS.rowTitleFont.weight(.semibold))
+                            .foregroundStyle(DS.textPrimary)
                         Text("Docker daemon socket is not accessible. You can fix this by adding your user to the 'docker' group or providing sudo credentials.")
-                            .font(AppTypography.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
                     }
                 }
                 
                 HStack(spacing: 12) {
-                    Button {
+                    Button("Enable Privileged Mode") {
                         showPrivilegePrompt = true
-                    } label: {
-                        Text("Enable Privileged Mode")
-                            .font(AppTypography.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(DSPrimaryButtonStyle())
                     
-                    Button {
+                    Button("Retry") {
                         // Just refresh without sudo (maybe they fixed it server side)
                         Task { await refresh() }
-                    } label: {
-                        Text("Retry")
-                            .font(AppTypography.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(DSSecondaryButtonStyle())
                 }
             }
+            .padding(DS.cardPadding)
         }
     }
     
     private var privilegeSheet: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Text("To manage Docker containers, this app needs sudo privileges or the user must be in the 'docker' group.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    
-                    SecureField("Sudo Password", text: $sudoPassword)
-                        .textContentType(.oneTimeCode)
-                } header: {
-                    Text("Sudo Access")
-                }
-                
-                Section {
-                    Button("Enable & Retry") {
-                        showPrivilegePrompt = false
-                        Task { await refresh() }
+            ScreenScaffold {
+                VStack(alignment: .leading, spacing: 8) {
+                    DSSectionHeader(title: "Sudo Access")
+                    Card {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("To manage Docker containers, this app needs sudo privileges or the user must be in the 'docker' group.")
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(DS.textSecondary)
+                            
+                            NoAutofillSecureField(text: $sudoPassword, placeholder: "Sudo Password")
+                                .padding(.vertical, 6)
+                                .padding(.horizontal, 10)
+                                .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .padding(DS.cardPadding)
                     }
+                    
+                    Button("Enable & Retry") {
+                        let password = sudoPassword
+                        sudoPassword = ""
+                        Task {
+                            let success = await viewModel.primeSudo(password: password)
+                            await MainActor.run {
+                                if success {
+                                    viewModel.dockerUseSudo = true
+                                    showPrivilegePrompt = false
+                                } else {
+                                    privilegeErrorMessage = "Sudo authentication failed. Try again."
+                                    showPrivilegeError = true
+                                }
+                            }
+                            if success {
+                                await refresh()
+                            }
+                        }
+                    }
+                    .buttonStyle(DSPrimaryButtonStyle())
                     .disabled(sudoPassword.isEmpty)
                 }
             }
@@ -198,19 +212,11 @@ struct DockerView: View {
     
     private var noDockerView: some View {
         VStack(spacing: 16) {
-            Image(systemName: "shippingbox.fill")
-                .font(.system(size: 60))
-                .foregroundStyle(.secondary.opacity(0.3))
-            
-            Text("Docker Not Available")
-                .font(AppTypography.title2)
-                .foregroundStyle(.secondary)
-            
-            Text("Docker is not installed or not accessible on this server.")
-                .font(AppTypography.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
+            EmptyStateCard(
+                icon: "shippingbox.fill",
+                title: "Docker Not Available",
+                subtitle: "Docker is not installed or not accessible on this server."
+            )
             
             if viewModel.connectionState == .connected {
                 Button {
@@ -221,62 +227,76 @@ struct DockerView: View {
                 .buttonStyle(.bordered)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     
     // MARK: - Containers List
     
     private var containersList: some View {
-        ScrollView {
-            LazyVStack(spacing: 12) {
-                if isLoading && viewModel.dockerContainers.isEmpty {
-                    ProgressView("Loading containers...")
-                        .frame(maxWidth: .infinity)
-                        .padding(40)
-                } else if viewModel.dockerContainers.isEmpty {
-                    emptyContainersView
-                } else {
-                    if let result = actionResult {
-                        Text(result)
-                            .font(AppTypography.caption)
-                            .foregroundStyle(result.hasPrefix("✓") ? .green : .red)
-                            .padding(.horizontal)
+        VStack(alignment: .leading, spacing: 8) {
+            if isLoading && viewModel.dockerContainers.isEmpty {
+                Card {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Loading containers...")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
                     }
-                    
-                    if !runningContainers.isEmpty {
-                        ForEach(runningContainers) { container in
-                            ContainerRow(container: container) {
-                                selectedContainer = container
+                    .padding(DS.cardPadding)
+                }
+            } else if viewModel.dockerContainers.isEmpty {
+                emptyContainersView
+            } else {
+                if let result = actionResult {
+                    Card {
+                        Text(result)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(result.hasPrefix("✓") ? DS.success : DS.destructive)
+                            .padding(DS.cardPadding)
+                    }
+                }
+                
+                if !runningContainers.isEmpty {
+                    DSSectionHeader(title: "Running")
+                    Card {
+                        VStack(spacing: 0) {
+                            ForEach(runningContainers) { container in
+                                ContainerRow(container: container) {
+                                    selectedContainer = container
+                                }
+                                if container.id != runningContainers.last?.id {
+                                    CardDivider()
+                                }
                             }
                         }
                     }
-                    
-                    if !stoppedContainers.isEmpty {
-                        ForEach(stoppedContainers) { container in
-                            ContainerRow(container: container) {
-                                selectedContainer = container
+                }
+                
+                if !stoppedContainers.isEmpty {
+                    DSSectionHeader(title: "Stopped")
+                    Card {
+                        VStack(spacing: 0) {
+                            ForEach(stoppedContainers) { container in
+                                ContainerRow(container: container) {
+                                    selectedContainer = container
+                                }
+                                if container.id != stoppedContainers.last?.id {
+                                    CardDivider()
+                                }
                             }
                         }
                     }
                 }
             }
-            .padding(16)
         }
     }
     
     private var emptyContainersView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "shippingbox")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary.opacity(0.3))
-            Text("No Containers")
-                .font(AppTypography.headline)
-            Text("No Docker containers found on this server")
-                .font(AppTypography.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(40)
+        EmptyStateCard(
+            icon: "shippingbox",
+            title: "No Containers",
+            subtitle: "No Docker containers found on this server."
+        )
     }
     
     private var runningContainers: [DockerContainer] {
@@ -290,45 +310,50 @@ struct DockerView: View {
     // MARK: - Images List
     
     private var imagesList: some View {
-        ScrollView {
-            LazyVStack(spacing: 12) {
-                if isLoading && viewModel.dockerImages.isEmpty {
-                    ProgressView("Loading images...")
-                        .frame(maxWidth: .infinity)
-                        .padding(40)
-                } else if viewModel.dockerImages.isEmpty {
-                    emptyImagesView
-                } else {
-                    ForEach(viewModel.dockerImages) { image in
-                        ImageRow(image: image)
+        VStack(alignment: .leading, spacing: 8) {
+            if isLoading && viewModel.dockerImages.isEmpty {
+                Card {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Loading images...")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                    .padding(DS.cardPadding)
+                }
+            } else if viewModel.dockerImages.isEmpty {
+                emptyImagesView
+            } else {
+                DSSectionHeader(title: "Images")
+                Card {
+                    VStack(spacing: 0) {
+                        ForEach(viewModel.dockerImages) { image in
+                            ImageRow(image: image)
+                            if image.id != viewModel.dockerImages.last?.id {
+                                CardDivider()
+                            }
+                        }
                     }
                 }
             }
-            .padding(16)
         }
     }
     
     private var emptyImagesView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "photo.stack")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary.opacity(0.3))
-            Text("No Images")
-                .font(AppTypography.headline)
-            Text("No Docker images found on this server")
-                .font(AppTypography.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(40)
+        EmptyStateCard(
+            icon: "photo.stack",
+            title: "No Images",
+            subtitle: "No Docker images found on this server."
+        )
     }
     
     // MARK: - Refresh
     
     private func refresh() async {
         isLoading = true
-        await viewModel.refreshDockerContainers(sudoPassword: sudoPassword)
-        await viewModel.refreshDockerImages()
+        await viewModel.refreshDockerContainers(useSudo: viewModel.dockerUseSudo)
+        await viewModel.refreshDockerImages(useSudo: viewModel.dockerUseSudo)
         isLoading = false
     }
 }
@@ -341,51 +366,45 @@ private struct ContainerRow: View {
     
     var body: some View {
         Button(action: onTap) {
-            GlassCard(padding: 12) {
-                HStack(spacing: 12) {
-                    // Status indicator
-                    Image(systemName: container.status.icon)
-                        .font(.title2)
-                        .foregroundStyle(statusColor)
-                        .frame(width: 32)
-                    
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(container.name)
-                            .font(AppTypography.headline)
-                            .lineLimit(1)
-                        Text(container.image)
-                            .font(AppTypography.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        
-                        // Stats if available
-                        if let stats = container.stats, container.status == .running {
-                            HStack(spacing: 12) {
-                                StatBadge(icon: "cpu", value: String(format: "%.1f%%", stats.cpuPercent))
-                                StatBadge(icon: "memorychip", value: ByteFormatter.bytes(stats.memoryUsed))
-                            }
-                            .padding(.top, 2)
+                        HStack(spacing: 6) {
+                            Text(container.name)
+                                .font(DS.rowTitleFont.weight(.semibold))
+                                .foregroundStyle(DS.textPrimary)
+                            DSChip(text: container.status.rawValue.capitalized, style: statusChipStyle)
                         }
+                        Text(container.image)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .lineLimit(1)
                     }
-                    
                     Spacer()
-                    
                     Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary.opacity(0.5))
+                        .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                        .foregroundStyle(DS.textTertiary)
+                }
+                
+                if let stats = container.stats, container.status == .running {
+                    HStack(spacing: 12) {
+                        StatBadge(icon: "cpu", value: String(format: "%.1f%%", stats.cpuPercent))
+                        StatBadge(icon: "memorychip", value: ByteFormatter.bytes(stats.memoryUsed))
+                    }
                 }
             }
+            .padding(.horizontal, DS.rowHorizontalPadding)
+            .padding(.vertical, DS.rowVerticalPadding)
         }
         .buttonStyle(.plain)
     }
     
-    private var statusColor: Color {
+    private var statusChipStyle: DSChipStyle {
         switch container.status {
-        case .running: return .semanticGreen
-        case .exited, .dead: return .semanticRed
-        case .paused: return .semanticYellow
-        case .restarting: return .semanticYellow
-        case .created, .unknown: return .secondary
+        case .running: return .statusSuccess
+        case .exited, .dead: return .statusDanger
+        case .paused, .restarting: return .statusWarning
+        case .created, .unknown: return .statusNeutral
         }
     }
 }
@@ -399,11 +418,11 @@ private struct StatBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DS.textSecondary)
             Text(value)
-                .font(AppTypography.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(DS.rowSubtitleFont.monospacedDigit())
+                .foregroundStyle(DS.textSecondary)
         }
     }
 }
@@ -414,29 +433,30 @@ private struct ImageRow: View {
     let image: DockerImage
     
     var body: some View {
-        GlassCard(padding: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Image(systemName: "photo.stack.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.semanticBlue)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(DS.accent)
                     .frame(width: 32)
                 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(image.repository == "<none>" ? image.id.prefix(12).description : image.repository)
-                        .font(AppTypography.headline)
+                        .font(DS.rowTitleFont.weight(.semibold))
                         .lineLimit(1)
-                    HStack {
-                        Chip(text: image.tag, color: .semanticBlue)
-                        
+                    HStack(spacing: 8) {
+                        DSChip(text: image.tag, style: .tagSecondary)
                         Text(ByteFormatter.bytes(image.size))
-                            .font(AppTypography.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DS.rowSubtitleFont.monospacedDigit())
+                            .foregroundStyle(DS.textSecondary)
                     }
                 }
                 
                 Spacer()
             }
         }
+        .padding(.horizontal, DS.rowHorizontalPadding)
+        .padding(.vertical, DS.rowVerticalPadding)
     }
 }
 
@@ -446,6 +466,7 @@ private struct ContainerDetailSheet: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @Environment(\.dismiss) private var dismiss
     let container: DockerContainer
+    let useSudo: Bool
     
     @State private var actionResult: String?
     @State private var isPerformingAction = false
@@ -454,78 +475,19 @@ private struct ContainerDetailSheet: View {
     
     var body: some View {
         NavigationStack {
-            ZStack {
-                AppBackground()
-                
-                List {
-                    // Info Section
-                    Section("Info") {
-                        LabeledContent("Name", value: container.name)
-                        LabeledContent("Image", value: container.image)
-                        LabeledContent("ID", value: String(container.id.prefix(12)))
-                        LabeledContent("Status", value: container.status.rawValue.capitalized)
-                        LabeledContent("State", value: container.state)
-                    }
-                    
-                    // Stats Section (if running)
-                    if let stats = container.stats {
-                        Section("Resources") {
-                            LabeledContent("CPU", value: String(format: "%.1f%%", stats.cpuPercent))
-                            LabeledContent("Memory", value: "\(ByteFormatter.bytes(stats.memoryUsed)) / \(ByteFormatter.bytes(stats.memoryLimit))")
-                            LabeledContent("Network I/O", value: "↓\(ByteFormatter.bytes(stats.networkRx)) ↑\(ByteFormatter.bytes(stats.networkTx))")
-                            LabeledContent("Block I/O", value: "R:\(ByteFormatter.bytes(stats.blockRead)) W:\(ByteFormatter.bytes(stats.blockWrite))")
-                        }
-                    }
-                    
-                    // Ports Section
-                    if !container.ports.isEmpty {
-                        Section("Ports") {
-                            ForEach(container.ports, id: \.hostPort) { port in
-                                LabeledContent(port.containerPort, value: "→ :\(port.hostPort) (\(port.protocol_))")
-                            }
-                        }
-                    }
-                    
-                    // Actions Section
-                    Section("Actions") {
-                        actionButtonsGrid
-                        
-                        if let result = actionResult {
-                            Text(result)
-                                .font(AppTypography.caption)
-                                .foregroundStyle(result.hasPrefix("✓") ? .green : .red)
-                        }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                    
-                    // Logs Section
-                    Section("Logs") {
-                        if isLoadingLogs {
-                            HStack {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text("Loading logs...")
-                                    .font(AppTypography.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        } else if let logs = containerLogs {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                Text(logs)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .textSelection(.enabled)
-                            }
-                            .frame(maxHeight: 200)
-                        } else {
-                            Button {
-                                loadLogs()
-                            } label: {
-                                Label("Load Logs", systemImage: "doc.text")
-                            }
-                        }
-                    }
+            ScreenScaffold {
+                infoSection
+
+                if let stats = container.stats {
+                    resourcesSection(stats: stats)
                 }
-                .scrollContentBackground(.hidden)
+
+                if !container.ports.isEmpty {
+                    portsSection
+                }
+
+                actionsSection
+                logsSection
             }
             .navigationTitle(container.name)
             .navigationBarTitleDisplayMode(.inline)
@@ -535,6 +497,123 @@ private struct ContainerDetailSheet: View {
                         dismiss()
                     }
                 }
+            }
+        }
+    }
+
+    private var infoSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Info")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(title: "Name", value: container.name)
+                    CardDivider()
+                    CardRow(title: "Image", value: container.image)
+                    CardDivider()
+                    CardRow(title: "ID", value: String(container.id.prefix(12)), isMonospaced: true)
+                    CardDivider()
+                    CardRow(title: "Status", value: container.status.rawValue.capitalized)
+                    CardDivider()
+                    CardRow(title: "State", value: container.state)
+                }
+            }
+        }
+    }
+
+    private func resourcesSection(stats: ContainerStats) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Resources")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(title: "CPU", value: String(format: "%.1f%%", stats.cpuPercent), isMonospaced: true)
+                    CardDivider()
+                    CardRow(
+                        title: "Memory",
+                        value: "\(ByteFormatter.bytes(stats.memoryUsed)) / \(ByteFormatter.bytes(stats.memoryLimit))",
+                        isMonospaced: true
+                    )
+                    CardDivider()
+                    CardRow(
+                        title: "Network I/O",
+                        value: "↓\(ByteFormatter.bytes(stats.networkRx)) ↑\(ByteFormatter.bytes(stats.networkTx))",
+                        isMonospaced: true
+                    )
+                    CardDivider()
+                    CardRow(
+                        title: "Block I/O",
+                        value: "R:\(ByteFormatter.bytes(stats.blockRead)) W:\(ByteFormatter.bytes(stats.blockWrite))",
+                        isMonospaced: true
+                    )
+                }
+            }
+        }
+    }
+
+    private var portsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Ports")
+            Card {
+                VStack(spacing: 0) {
+                    ForEach(container.ports, id: \.hostPort) { port in
+                        CardRow(title: port.containerPort, value: "→ :\(port.hostPort) (\(port.protocol_))", isMonospaced: true)
+                        if port.hostPort != container.ports.last?.hostPort {
+                            CardDivider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var actionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Actions")
+            Card {
+                VStack(spacing: 12) {
+                    actionButtonsGrid
+
+                    if let result = actionResult {
+                        Text(result)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(result.hasPrefix("✓") ? DS.success : DS.destructive)
+                    }
+                }
+                .padding(DS.cardPadding)
+            }
+        }
+    }
+
+    private var logsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Logs")
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    if isLoadingLogs {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Loading logs...")
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                    } else if let logs = containerLogs {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Text(logs)
+                                .font(DS.codeFont)
+                                .textSelection(.enabled)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                        .frame(maxHeight: 200)
+                    } else {
+                        Button {
+                            loadLogs()
+                        } label: {
+                            Label("Load Logs", systemImage: "doc.text")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(DS.cardPadding)
             }
         }
     }
@@ -558,24 +637,25 @@ private struct ContainerDetailSheet: View {
     @ViewBuilder
     private func actionButton(for action: DockerContainerAction) -> some View {
         Button {
-            HapticManager.selection()
+            viewModel.triggerHaptic(.selection)
             performAction(action)
         } label: {
-            GlassCard(padding: 12) {
-                VStack(spacing: 8) {
-                    if isPerformingAction {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: action.icon)
-                            .font(.title2)
-                    }
-                    Text(action.displayName)
-                        .font(AppTypography.caption.weight(.medium))
+            VStack(spacing: 8) {
+                if isPerformingAction {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: action.icon)
+                        .font(.system(size: 18, weight: .semibold))
                 }
-                .frame(maxWidth: .infinity)
+                Text(action.displayName)
+                    .font(DS.rowSubtitleFont.weight(.semibold))
             }
-            .foregroundStyle(action.isDestructive ? .red : .primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(action.isDestructive ? DS.destructive.opacity(0.18) : DS.cardFillElevated)
+            .foregroundStyle(action.isDestructive ? DS.destructive : DS.textPrimary)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isPerformingAction || viewModel.connectionState != .connected)
@@ -586,7 +666,7 @@ private struct ContainerDetailSheet: View {
         actionResult = nil
         
         Task {
-            let result = await viewModel.manageDockerContainer(container.id, action: action)
+            let result = await viewModel.manageDockerContainer(container.id, action: action, useSudo: viewModel.dockerUseSudo)
             
             await MainActor.run {
                 switch result {
@@ -608,11 +688,23 @@ private struct ContainerDetailSheet: View {
         
         Task {
             do {
-                let logs = try await SSHClient.shared.execute(
-                    on: viewModel.hostConfig,
-                    rawCommand: "docker logs --tail 100 \(container.id) 2>&1",
-                    timeout: 15
-                )
+                let command = "docker logs --tail 100 \(container.id) 2>&1"
+                let logs: String
+                if viewModel.dockerUseSudo {
+                    logs = try await SSHClient.shared.executeWithSudo(
+                        on: viewModel.hostConfig,
+                        rawCommand: command,
+                        timeout: 15,
+                        channel: .ops
+                    )
+                } else {
+                    logs = try await SSHClient.shared.execute(
+                        on: viewModel.hostConfig,
+                        rawCommand: command,
+                        timeout: 15,
+                        channel: .ops
+                    )
+                }
                 await MainActor.run {
                     containerLogs = logs
                     isLoadingLogs = false

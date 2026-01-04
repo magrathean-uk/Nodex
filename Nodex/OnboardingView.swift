@@ -1,3 +1,4 @@
+import StoreKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -6,6 +7,7 @@ import UniformTypeIdentifiers
 struct OnboardingFlow: View {
     @EnvironmentObject private var viewModel: AppViewModel
     var onComplete: (HostConfig, Bool) -> Void
+    private let hasExistingServers: Bool
     
     @State private var step: Step
     @State private var draft = ServerDraft.prefilled()
@@ -13,62 +15,104 @@ struct OnboardingFlow: View {
     @State private var authTestStatus: String?
     @State private var authTestRunning = false
     @State private var testPassed = false
+    @State private var authTestSucceeded = false
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
+    @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
+    @State private var onboardingPrefetchKey: String?
+    @State private var onboardingPrefetchTask: Task<Void, Never>?
     
     private enum Step: Int, CaseIterable {
         case welcome
-        case connection
+        case subscription
+        case connectionDetails
+        case connectionAuth
     }
     
     init(onComplete: @escaping (HostConfig, Bool) -> Void, hasExistingServers: Bool) {
         self.onComplete = onComplete
-        self._step = State(initialValue: hasExistingServers ? .connection : .welcome)
+        self.hasExistingServers = hasExistingServers
+        self._step = State(initialValue: hasExistingServers ? .connectionDetails : .welcome)
     }
     
     var body: some View {
         NavigationStack {
-            AppShell(content: {
-                Group {
-                    switch step {
-                    case .welcome:
-                        WelcomeStep(onContinue: {
-                            withAnimation(stepAnimation) { step = .connection }
-                        })
-                    case .connection:
-                        ConnectionStep(
-                            draft: $draft,
-                            portText: $portText,
-                            authTestRunning: $authTestRunning,
-                            authTestStatus: $authTestStatus,
-                            testPassed: $testPassed,
-                            isDocumentPickerPresented: $isDocumentPickerPresented,
-                            keyImportError: $keyImportError,
-                            onTest: { Task { await testAuthentication() } },
-                            onComplete: {
-                                finishAndConnect()
-                            }
-                        )
-                    }
+            Group {
+                switch step {
+                case .welcome:
+                    WelcomeStep(animationTrigger: step.rawValue, onContinue: {
+                        withAnimation(stepAnimation) { step = .subscription }
+                    })
+                case .subscription:
+                    SubscriptionStep(animationTrigger: step.rawValue, onContinue: {
+                        withAnimation(stepAnimation) { step = .connectionDetails }
+                    })
+                case .connectionDetails:
+                    ConnectionDetailsStep(
+                        animationTrigger: step.rawValue,
+                        draft: $draft,
+                        portText: $portText,
+                        authTestStatus: $authTestStatus,
+                        authTestSucceeded: $authTestSucceeded,
+                        testPassed: $testPassed,
+                        onContinue: {
+                            withAnimation(stepAnimation) { step = .connectionAuth }
+                        }
+                    )
+                case .connectionAuth:
+                    ConnectionAuthStep(
+                        animationTrigger: step.rawValue,
+                        draft: $draft,
+                        authTestRunning: $authTestRunning,
+                        authTestStatus: $authTestStatus,
+                        authTestSucceeded: $authTestSucceeded,
+                        testPassed: $testPassed,
+                        isDocumentPickerPresented: $isDocumentPickerPresented,
+                        keyImportError: $keyImportError,
+                        onTest: { Task { await testAuthentication() } },
+                        onComplete: {
+                            finishAndConnect()
+                        }
+                    )
                 }
-                .transition(stepTransition)
-                .animation(stepAnimation, value: step)
-            })
+            }
+            .transition(stepTransition)
+            .animation(stepAnimation, value: step)
             .toolbar {
-                if step == .connection && viewModel.servers.isEmpty {
+                if step == .connectionAuth {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Button(action: { withAnimation(stepAnimation) { step = .welcome } }) {
+                        Button(action: { withAnimation(stepAnimation) { step = .connectionDetails } }) {
                             HStack(spacing: 4) {
-                                Image(systemName: "chevron.left")
+                                Image(systemName: "chevron.backward")
+                                Text("Back")
+                            }
+                        }
+                    }
+                } else if step == .connectionDetails && !hasExistingServers {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button(action: { withAnimation(stepAnimation) { step = .subscription } }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.backward")
                                 Text("Back")
                             }
                         }
                     }
                 }
             }
-            .sheet(isPresented: $isDocumentPickerPresented) {
-                DocumentPicker { url in
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(DS.backgroundStart, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .fileImporter(
+                isPresented: $isDocumentPickerPresented,
+                allowedContentTypes: [.data, .item, .text],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
                     importKey(from: url)
+                case .failure(let error):
+                    keyImportError = "Key import failed: \(error.localizedDescription)"
                 }
             }
         }
@@ -105,29 +149,33 @@ struct OnboardingFlow: View {
         
         authTestRunning = true
         authTestStatus = nil
+        authTestSucceeded = false
         testPassed = false
         
         do {
             // Test connection
-            _ = try await SSHClient.shared.execute(
+            _ = try await SSHClient.shared.executeDirect(
                 on: config,
                 rawCommand: "echo ok",
-                timeout: 10
+                timeout: 8
             )
             
             // Detect distro
-            let osRelease = try await SSHClient.shared.execute(on: config, command: .detectDistro, timeout: 5)
+            let osRelease = try await SSHClient.shared.executeDirect(on: config, command: .detectDistro, timeout: 6)
             if let detected = detectDistro(from: osRelease) {
                 draft.distro = detected
-                authTestStatus = "✓ Connected to \(detected.displayName)"
+                authTestStatus = "Connected to \(detected.displayName)"
             } else {
-                authTestStatus = "✓ Authentication succeeded"
+                authTestStatus = "Authentication succeeded"
             }
             testPassed = true
-            HapticManager.success()
+            authTestSucceeded = true
+            startPrefetch(for: config)
+            viewModel.triggerHaptic(.success)
         } catch {
-            authTestStatus = "✗ Failed: \(error.localizedDescription)"
-            HapticManager.error()
+            authTestStatus = "Failed: \(authErrorMessage(from: error))"
+            authTestSucceeded = false
+            viewModel.triggerHaptic(.error)
         }
         
         KeychainHelper.delete(id: tempID)
@@ -173,6 +221,76 @@ struct OnboardingFlow: View {
         
         return nil
     }
+
+    private func authErrorMessage(from error: Error) -> String {
+        if let sshError = error as? SSHError {
+            switch sshError {
+            case .authenticationFailed(let message):
+                return message
+            case .connectionFailed(let message):
+                let lower = message.lowercased()
+                if lower.contains("unable to reach") {
+                    return message
+                }
+                if lower.contains("auth") || lower.contains("permission denied") {
+                    return "Wrong username or password."
+                }
+                if lower.contains("__nodex") || lower.contains("printf") || lower.contains("export path") || message.contains("\n") || message.count > 140 {
+                    return "Connection failed. Check the host and credentials."
+                }
+                if lower.contains("nioposix") || lower.contains("niocore") || lower.contains("operation couldn't be completed") {
+                    return "Unable to reach the server. Check the host and port."
+                }
+                return message
+            case .commandFailed(let message):
+                let lower = message.lowercased()
+                if lower.contains("__nodex") || lower.contains("printf") || lower.contains("export path") || message.contains("\n") || message.count > 140 {
+                    return "Connection failed. Check the host and credentials."
+                }
+                return message
+            case .parseError:
+                return "Invalid response from server."
+            case .timeout:
+                return "Connection timed out."
+            case .notImplemented:
+                return sshError.localizedDescription
+            }
+        }
+        let lower = error.localizedDescription.lowercased()
+        if lower.contains("auth") || lower.contains("permission denied") {
+            return "Wrong username or password."
+        }
+        if lower.contains("connection") || lower.contains("nioposix") || lower.contains("niocore") {
+            return "Unable to reach the server. Check the host and port."
+        }
+        return error.localizedDescription
+    }
+
+    private func prefetchKey(for config: HostConfig) -> String {
+        let host = config.hostname.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let user = config.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(host)|\(config.port)|\(user)"
+    }
+
+    private func startPrefetch(for config: HostConfig) {
+        let key = prefetchKey(for: config)
+        onboardingPrefetchKey = key
+        onboardingPrefetch = nil
+        onboardingPrefetchTask?.cancel()
+        onboardingPrefetchTask = Task {
+            let prefetch = await viewModel.prefetchOnboardingData(for: config)
+            await MainActor.run {
+                guard onboardingPrefetchKey == key else { return }
+                onboardingPrefetch = prefetch
+                if let prefetch,
+                   let selectedID = viewModel.selectedServerID,
+                   let selected = viewModel.servers.first(where: { $0.id == selectedID }),
+                   prefetchKey(for: selected) == key {
+                    viewModel.applyOnboardingPrefetch(prefetch)
+                }
+            }
+        }
+    }
     
     private func authTestConfig() -> (HostConfig, String)? {
         guard !draft.host.isEmpty else { return nil }
@@ -206,6 +324,8 @@ struct OnboardingFlow: View {
             draft.keyData = data
             keyImportError = nil
             testPassed = false
+            authTestStatus = nil
+            authTestSucceeded = false
         } catch {
             keyImportError = "Failed to read key: \(error.localizedDescription)"
         }
@@ -248,103 +368,251 @@ struct OnboardingFlow: View {
             alertLookbackMinutes: 60,
             distro: draft.distro
         )
-        onComplete(hostConfig, draft.authChoice != .none)
+        onComplete(hostConfig, testPassed)
+        if let prefetch = onboardingPrefetch,
+           onboardingPrefetchKey == prefetchKey(for: hostConfig) {
+            viewModel.applyOnboardingPrefetch(prefetch)
+        }
     }
 }
 
 // MARK: - Steps
 
 private struct WelcomeStep: View {
+    let animationTrigger: Int
     let onContinue: () -> Void
-    @State private var animationTrigger = UUID()
     
     var body: some View {
         OnboardingContainer(
             title: "",
             subtitle: nil,
+            ignoreKeyboard: true,
             content: {
                 VStack(spacing: 20) {
-                    Image(systemName: "server.rack")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 80, height: 80)
-                        .foregroundStyle(Color.accentColor)
-                        .padding(24)
-                        .background(Circle().fill(Color.accentColor.opacity(0.1)))
-                        .staggeredReveal(index: 0, trigger: animationTrigger)
+                    ViewThatFits(in: .vertical) {
+                        heroIcon(size: 108)
+                        heroIcon(size: 92)
+                        heroIcon(size: 80)
+                    }
+                    .staggeredReveal(index: 0, trigger: animationTrigger)
 
                     VStack(spacing: 8) {
                         Text("Nodex")
-                            .font(AppTypography.largeTitle)
-                        Text("Linux monitoring in your pocket")
-                            .font(AppTypography.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(.largeTitle.weight(.bold))
+                        Text("Linux monitoring in your pocket.")
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textSecondary)
+                            .multilineTextAlignment(.center)
                     }
                     .staggeredReveal(index: 1, trigger: animationTrigger)
 
-                    GlassCard(padding: 16) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            FeatureRow(icon: "bolt.horizontal.fill", text: "Real-time metrics via SSH", tint: .orange)
-                            FeatureRow(icon: "chart.line.uptrend.xyaxis", text: "CPU, Memory, and Disk monitoring", tint: .semanticBlue)
-                            FeatureRow(icon: "shippingbox.fill", text: "Docker and Systemd management", tint: .semanticGreen)
-                        }
+                    VStack(alignment: .leading, spacing: 14) {
+                        FeatureRow(icon: "bolt.horizontal.fill", text: "Real-time metrics over SSH.")
+                        FeatureRow(icon: "gearshape.2.fill", text: "Manage systemd services.")
+                        FeatureRow(icon: "lock.shield.fill", text: "No telemetry. We do not collect any data.")
+                        FeatureRow(icon: "iphone", text: "Everything stays on your phone and server.")
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassCard(padding: 16)
                     .staggeredReveal(index: 2, trigger: animationTrigger)
                 }
-                .onAppear { animationTrigger = UUID() }
             },
             bottomBar: {
                 OnboardingBottomBar(primaryTitle: "Get Started", onPrimary: onContinue)
             }
         )
     }
+
+    @ViewBuilder
+    private func heroIcon(size: CGFloat) -> some View {
+        Image("NodexLogo")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .shadow(color: Color.black.opacity(0.2), radius: 14, x: 0, y: 10)
+    }
 }
 
 private struct FeatureRow: View {
     let icon: String
     let text: String
-    let tint: Color
     
     var body: some View {
         HStack(spacing: 16) {
             Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(tint)
+                .font(.title2)
+                .foregroundStyle(DS.accent)
                 .frame(width: 32)
             
             Text(text)
-                .font(AppTypography.body)
+                .font(.body)
+                .foregroundStyle(DS.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-private struct ConnectionStep: View {
+private struct SubscriptionStep: View {
+    @EnvironmentObject private var subscriptionManager: SubscriptionManager
+    @AppStorage("com.nodex.devUnlock") private var devUnlock = false
+    @State private var showError = false
+    @State private var errorMessage = ""
+
+    let animationTrigger: Int
+    let onContinue: () -> Void
+
+    var body: some View {
+        OnboardingContainer(
+            title: "Free Trial",
+            subtitle: "Unlock full monitoring and alerts.",
+            ignoreKeyboard: true,
+            content: {
+                VStack(spacing: 16) {
+                    VStack(spacing: 8) {
+                        Text(trialText)
+                            .font(.title2.bold())
+                            .multilineTextAlignment(.center)
+                        Text(priceText)
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textSecondary)
+                            .multilineTextAlignment(.center)
+                        Text("Cancel anytime in Settings")
+                            .font(.caption)
+                            .foregroundStyle(DS.textTertiary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .glassCard(padding: 16)
+                    .staggeredReveal(index: 0, trigger: animationTrigger)
+
+                    HStack {
+                        Text("Testing mode (skip payment)")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Toggle("", isOn: $devUnlock)
+                            .labelsHidden()
+                            .tint(DS.accent)
+                    }
+                    .glassCard(padding: 14)
+                    .staggeredReveal(index: 1, trigger: animationTrigger)
+                    .onChange(of: devUnlock) { _, _ in
+                        Task { await subscriptionManager.refreshStatus() }
+                    }
+
+                    if showError {
+                        OnboardingInlineNotice(text: errorMessage, kind: .error, isVerbatim: true)
+                    }
+
+                    Button("Restore purchase") { restorePurchase() }
+                        .font(DS.rowSubtitleFont.weight(.semibold))
+                        .foregroundStyle(DS.accent)
+                        .padding(.top, 4)
+                        .frame(maxWidth: .infinity)
+                        .staggeredReveal(index: 2, trigger: animationTrigger)
+                }
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, alignment: .center)
+            },
+            bottomBar: {
+                OnboardingBottomBar(
+                    primaryTitle: devUnlock ? "Continue" : "Start free trial",
+                    primaryDisabled: subscriptionManager.isLoading,
+                    isLoading: subscriptionManager.isLoading,
+                    onPrimary: {
+                        if devUnlock {
+                            onContinue()
+                        } else {
+                            startTrial()
+                        }
+                    }
+                )
+            }
+        )
+        .task {
+            await subscriptionManager.loadProduct()
+        }
+    }
+
+    private var trialText: String {
+        if let offer = subscriptionManager.product?.subscription?.introductoryOffer {
+            let unit = offer.period.unit.displayName(count: offer.period.value)
+            return "Free for \(offer.period.value) \(unit)"
+        }
+        return "Free for 7 days"
+    }
+
+    private var priceText: String {
+        guard let product = subscriptionManager.product,
+              let period = product.subscription?.subscriptionPeriod else {
+            return "£15/year after trial"
+        }
+        let unit = period.unit.displayName(count: period.value)
+        return "Then \(product.displayPrice) per \(unit)"
+    }
+
+    private func startTrial() {
+        Task {
+            do {
+                try await subscriptionManager.purchase()
+                onContinue()
+            } catch {
+                if case SubscriptionError.userCancelled = error {
+                    return
+                }
+                errorMessage = error.localizedDescription
+                showError = true
+            }
+        }
+    }
+
+    private func restorePurchase() {
+        Task {
+            do {
+                try await subscriptionManager.restore()
+                if subscriptionManager.isSubscribed {
+                    onContinue()
+                } else {
+                    errorMessage = "No active subscription found"
+                    showError = true
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+                showError = true
+            }
+        }
+    }
+}
+
+private struct ConnectionDetailsStep: View {
+    let animationTrigger: Int
     @Binding var draft: ServerDraft
     @Binding var portText: String
-    @Binding var authTestRunning: Bool
     @Binding var authTestStatus: String?
+    @Binding var authTestSucceeded: Bool
     @Binding var testPassed: Bool
-    @Binding var isDocumentPickerPresented: Bool
-    @Binding var keyImportError: String?
-    @State private var animationTrigger = UUID()
-    
-    let onTest: () -> Void
-    let onComplete: () -> Void
+    let onContinue: () -> Void
 
     enum Field: Hashable {
-        case name, host, port, username, password
+        case name, host, port
     }
     @FocusState private var focusedField: Field?
-    
+
     var body: some View {
         OnboardingContainer(
             title: "Connection",
-            subtitle: "Enter your server's SSH details.",
+            subtitle: nil,
+            contentPadding: EdgeInsets(
+                top: 0,
+                leading: DS.screenPadding,
+                bottom: 8,
+                trailing: DS.screenPadding
+            ),
+            ignoreKeyboard: true,
             content: {
-                VStack(spacing: 20) {
-                    OnboardingFieldGroup(title: "Identity") {
-                        OnboardingLabeledField(label: "Name", showDivider: false) {
-                            TextField("My Production Server", text: $draft.serverName)
+                VStack(spacing: 8) {
+                    OnboardingFieldGroup(title: "Identity", compact: true) {
+                        OnboardingLabeledField(label: "Name", compact: true) {
+                            TextField("Server name", text: $draft.serverName)
                                 .focused($focusedField, equals: .name)
                                 .onAppear {
                                     if draft.serverName.isEmpty && !draft.host.isEmpty { draft.serverName = draft.host }
@@ -353,144 +621,177 @@ private struct ConnectionStep: View {
                     }
                     .staggeredReveal(index: 0, trigger: animationTrigger)
 
-                    OnboardingFieldGroup(title: "Address") {
-                        OnboardingLabeledField(label: "Host") {
-                            TextField("192.168.1.100 or server.com", text: $draft.host)
+                    OnboardingFieldGroup(title: "Address", compact: true) {
+                        OnboardingLabeledField(label: "Host", compact: true) {
+                            TextField("Host", text: $draft.host)
                                 .focused($focusedField, equals: .host)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .textContentType(.none)
-                                .onChange(of: draft.host) { testPassed = false }
+                                .onChange(of: draft.host) {
+                                    testPassed = false
+                                    authTestStatus = nil
+                                    authTestSucceeded = false
+                                }
                         }
-                        
-                        OnboardingLabeledField(label: "Port", showDivider: false) {
+
+                        OnboardingLabeledField(label: "Port", compact: true) {
                             TextField("22", text: $portText)
                                 .focused($focusedField, equals: .port)
-                                .keyboardType(.numberPad)
                                 .textContentType(.none)
                                 .onChange(of: portText) { _, newValue in
                                     draft.port = Int(newValue.filter(\.isNumber)) ?? 22
                                     testPassed = false
+                                    authTestStatus = nil
+                                    authTestSucceeded = false
                                 }
                         }
                     }
                     .staggeredReveal(index: 1, trigger: animationTrigger)
-                    
-                    OnboardingFieldGroup(title: "Authentication") {
-                        OnboardingLabeledField(label: "Username", showDivider: true) {
-                            TextField("root or your-user", text: $draft.username)
-                                .focused($focusedField, equals: .username)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .textContentType(.none)
-                                .onChange(of: draft.username) { testPassed = false }
-                        }
-                        
-                        VStack(spacing: 0) {
-                            AppSegmentedControl(selection: $draft.authChoice, options: ServerDraft.AuthChoice.allCases) { choice in
-                                switch choice {
-                                case .password: return "Password"
-                                case .sshKey: return "Key"
-                                case .none: return "Later"
-                                }
-                            }
-                            .padding(Spacing.m)
-                            .onChange(of: draft.authChoice) { testPassed = false }
-                            
-                            authFields
-                        }
-                    }
-                    .staggeredReveal(index: 2, trigger: animationTrigger)
-                    
-                    if let status = authTestStatus {
-                        OnboardingInlineNotice(
-                            text: status,
-                            kind: status.hasPrefix("✓") ? .success : .error
-                        )
-                        .staggeredReveal(index: 3, trigger: animationTrigger)
-                    }
                 }
-                .onAppear { animationTrigger = UUID() }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
             },
             bottomBar: {
-                if focusedField == nil || focusedField == .name {
-                    OnboardingBottomBar(
-                        primaryTitle: testPassed ? "Finish & Connect" : "Test Connection",
-                        primaryDisabled: authTestRunning || draft.host.isEmpty || draft.username.isEmpty,
-                        showProgress: authTestRunning,
-                        onPrimary: {
-                            if testPassed {
-                                onComplete() 
-                            } else {
-                                onTest()
-                            }
-                        }
-                    )
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+                OnboardingBottomBar(
+                    primaryTitle: "Continue",
+                    primaryDisabled: draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    onPrimary: onContinue
+                )
             }
         )
-        .animation(.easeOut(duration: 0.2), value: focusedField)
+    }
+}
+
+private struct ConnectionAuthStep: View {
+    let animationTrigger: Int
+    @Binding var draft: ServerDraft
+    @Binding var authTestRunning: Bool
+    @Binding var authTestStatus: String?
+    @Binding var authTestSucceeded: Bool
+    @Binding var testPassed: Bool
+    @Binding var isDocumentPickerPresented: Bool
+    @Binding var keyImportError: String?
+
+    let onTest: () -> Void
+    let onComplete: () -> Void
+
+    var body: some View {
+        OnboardingContainer(
+            title: "Authentication",
+            subtitle: nil,
+            contentPadding: EdgeInsets(
+                top: 0,
+                leading: DS.screenPadding,
+                bottom: 8,
+                trailing: DS.screenPadding
+            ),
+            ignoreKeyboard: true,
+            content: {
+                VStack(spacing: 8) {
+                    OnboardingFieldGroup(title: "Credentials", compact: true) {
+                        OnboardingLabeledField(label: "Username", compact: true) {
+                            NoAutofillTextField(
+                                text: $draft.username,
+                                placeholder: "Username",
+                                keyboardType: .asciiCapable,
+                                returnKeyType: .next
+                            )
+                            .onChange(of: draft.username) {
+                                testPassed = false
+                                authTestStatus = nil
+                                authTestSucceeded = false
+                            }
+                        }
+
+                        DSSegmentedControl(selection: $draft.authChoice, options: ServerDraft.AuthChoice.allCases) { choice in
+                            switch choice {
+                            case .password: return "Password"
+                            case .sshKey: return "Key"
+                            case .none: return "Later"
+                            }
+                        }
+                        .onChange(of: draft.authChoice) {
+                            testPassed = false
+                            authTestStatus = nil
+                            authTestSucceeded = false
+                        }
+
+                        authFields
+                    }
+                    .staggeredReveal(index: 0, trigger: animationTrigger)
+
+                    if let status = authTestStatus {
+                        OnboardingInlineNotice(
+                            text: cleanStatusText(status),
+                            kind: authTestSucceeded ? .success : .error,
+                            isVerbatim: true
+                        )
+                        .staggeredReveal(index: 1, trigger: animationTrigger)
+                    }
+                }
+            },
+            bottomBar: {
+                OnboardingBottomBar(
+                    primaryTitle: testPassed ? "Finish & Connect" : "Test Connection",
+                    primaryDisabled: authTestRunning || draft.host.isEmpty || draft.username.isEmpty,
+                    isLoading: authTestRunning,
+                    onPrimary: {
+                        if testPassed {
+                            onComplete()
+                        } else {
+                            onTest()
+                        }
+                    }
+                )
+            }
+        )
         .animation(.default, value: testPassed)
     }
-    
+
     @ViewBuilder
     private var authFields: some View {
         switch draft.authChoice {
         case .password:
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(SurfaceColor.separator)
-                    .frame(height: 0.5)
-                OnboardingLabeledField(label: "Password", showDivider: false) {
-                    SecureField("Password", text: $draft.password)
-                        .focused($focusedField, equals: .password)
-                        .textContentType(.oneTimeCode)
-                        .onChange(of: draft.password) { testPassed = false }
-                }
+            OnboardingLabeledField(label: "Password", compact: true) {
+                NoAutofillSecureField(text: $draft.password, placeholder: "Password")
+                    .frame(height: 44)
+                    .onChange(of: draft.password) {
+                        testPassed = false
+                        authTestStatus = nil
+                        authTestSucceeded = false
+                    }
             }
         case .sshKey:
-            VStack(alignment: .leading, spacing: 0) {
-                Rectangle()
-                    .fill(SurfaceColor.separator)
-                    .frame(height: 0.5)
-                VStack(alignment: .leading, spacing: 8) {
-                    if let data = draft.keyData {
-                        Label("Key loaded (\(data.count) bytes)", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(AppTypography.caption)
-                    }
-                    
-                    Button {
-                        isDocumentPickerPresented = true
-                    } label: {
-                        Label("Import Private Key", systemImage: "key.fill")
-                            .font(AppTypography.caption.weight(.bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color.accentColor.opacity(0.2), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    
-                    if let error = keyImportError {
-                        Text(error).font(AppTypography.caption2).foregroundStyle(.red)
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                if let data = draft.keyData {
+                    Label("Key loaded (\(data.count) bytes)", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(DS.success)
+                        .font(.subheadline)
                 }
-                .padding(Spacing.m)
+
+                Button {
+                    isDocumentPickerPresented = true
+                } label: {
+                    Label("Import Private Key", systemImage: "key.fill")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(OnboardingSecondaryButtonStyle())
+
+                if let error = keyImportError {
+                    OnboardingInlineNotice(text: error, kind: .error, isVerbatim: true)
+                }
             }
         case .none:
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(SurfaceColor.separator)
-                    .frame(height: 0.5)
-                Text("Credentials can be added later in settings.")
-                    .font(AppTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(Spacing.m)
-            }
+            Text("Credentials can be added later in Settings.")
+                .font(.subheadline)
+                .foregroundStyle(DS.textSecondary)
         }
+    }
+
+    private func cleanStatusText(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "✓", with: "")
+            .replacingOccurrences(of: "✔", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -500,6 +801,8 @@ struct OnboardingContainer<Content: View, BottomBar: View>: View {
     let title: String
     let subtitle: String?
     let progress: (current: Int, total: Int)?
+    let contentPadding: EdgeInsets
+    let ignoreKeyboard: Bool
     @ViewBuilder let content: Content
     @ViewBuilder let bottomBar: BottomBar
 
@@ -507,191 +810,359 @@ struct OnboardingContainer<Content: View, BottomBar: View>: View {
         title: String,
         subtitle: String? = nil,
         progress: (current: Int, total: Int)? = nil,
+        contentPadding: EdgeInsets = EdgeInsets(
+            top: 0,
+            leading: DS.screenPadding,
+            bottom: DS.sectionSpacing,
+            trailing: DS.screenPadding
+        ),
+        ignoreKeyboard: Bool = false,
         @ViewBuilder content: () -> Content,
         @ViewBuilder bottomBar: () -> BottomBar
     ) {
         self.title = title
         self.subtitle = subtitle
         self.progress = progress
+        self.contentPadding = contentPadding
+        self.ignoreKeyboard = ignoreKeyboard
         self.content = content()
         self.bottomBar = bottomBar()
     }
 
     var body: some View {
-        AppShell(content: {
-            ScrollView {
-                VStack(spacing: 0) {
-                    OnboardingHeader(
-                        title: title,
-                        subtitle: subtitle,
-                        progress: progress
-                    )
-                    .padding(.horizontal, Spacing.screenPadding)
-                    
-                    content
-                        .frame(maxWidth: .infinity, alignment: .top)
-                }
+        Group {
+            if ignoreKeyboard {
+                AppShell(
+                    content: {
+                        contentStack
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    },
+                    footer: {
+                        OnboardingPinnedCTA {
+                            bottomBar
+                        }
+                    }
+                )
+                .ignoresSafeArea(.keyboard)
+            } else {
+                AppShell(
+                    content: {
+                        contentStack
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    },
+                    footer: {
+                        OnboardingPinnedCTA {
+                            bottomBar
+                        }
+                    }
+                )
             }
-        }, footer: {
-            bottomBar
-        })
+        }
+    }
+
+    private var contentStack: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            OnboardingHeader(
+                title: title,
+                subtitle: subtitle,
+                progress: progress
+            )
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.top, 14)
+
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(contentPadding)
+        }
+        .safeAreaPadding(.top, 10)
     }
 }
 
 struct OnboardingHeader: View {
-    @Environment(\.verticalSizeClass) private var vSizeClass
     let title: String
     let subtitle: String?
     let progress: (current: Int, total: Int)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            if let progress {
-                StepIndicator(currentStep: progress.current, totalSteps: progress.total)
-            }
-
+        VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty {
                 Text(title)
-                    .font(vSizeClass == .compact ? .title2.bold() : .largeTitle.bold())
+                    .font(.largeTitle.weight(.bold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .staggeredReveal(index: 0, trigger: title)
             }
 
             if let subtitle {
                 Text(subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.textSecondary)
+                    .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .staggeredReveal(index: 1, trigger: title)
             }
         }
-        .padding(.top, vSizeClass == .compact ? Spacing.s : Spacing.m)
-        .padding(.bottom, Spacing.m)
+        .padding(.bottom, 6)
     }
 }
 
-struct StepIndicator: View {
-    let currentStep: Int
-    let totalSteps: Int
+struct OnboardingPinnedCTA<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<totalSteps, id: \.self) {
-                index in
-                Capsule()
-                    .fill(index <= currentStep ? Color.accentColor : Color.secondary.opacity(0.3))
-                    .frame(width: index == currentStep ? 24 : 8, height: 4)
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(DS.divider)
+                .frame(height: 0.5)
+            VStack {
+                content
             }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.vertical, 6)
         }
-        .padding(.bottom, 4)
+        .background(DS.backgroundEnd)
     }
 }
 
 struct OnboardingBottomBar: View {
     let primaryTitle: String
     var primaryDisabled: Bool = false
-    var showProgress: Bool = false
+    var isLoading: Bool = false
+    var loadingTitle: String? = nil
     let onPrimary: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var viewModel: AppViewModel
 
     var body: some View {
-        Button(action: onPrimary) {
-            ZStack {
-                if showProgress {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                            .tint(.white)
-                        Text(primaryTitle)
+        GeometryReader { proxy in
+            let maxWidth = proxy.size.width > 0 ? proxy.size.width * 0.92 : 320
+            HStack {
+                Button(action: onPrimary) {
+                    ZStack {
+                        if isLoading {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .progressViewStyle(.circular)
+                                    .tint(.white)
+                                    .scaleEffect(0.9)
+                                Text(loadingTitle ?? primaryTitle)
+                            }
+                            .transition(.opacity.combined(with: .scale))
+                        } else {
+                            Text(primaryTitle)
+                                .transition(.opacity.combined(with: .scale))
+                        }
                     }
-                    .transition(.opacity.combined(with: .scale))
-                } else {
-                    Text(primaryTitle)
-                        .transition(.opacity.combined(with: .scale))
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(OnboardingPrimaryButtonStyle())
+                .disabled(primaryDisabled)
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        guard !primaryDisabled else { return }
+                        viewModel.triggerHaptic(.light)
+                    }
+                )
+                .frame(maxWidth: maxWidth)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .buttonStyle(PrimaryButtonStyle())
-        .disabled(primaryDisabled)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                guard !primaryDisabled else { return }
-                HapticManager.lightTap()
-            }
-        )
-        .padding(.bottom, Spacing.m)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: showProgress)
+        .frame(height: 48)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: isLoading)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: primaryTitle)
+    }
+}
+
+struct OnboardingPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline.weight(.semibold))
+            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(Color.white)
+            .background(backgroundColor(isPressed: configuration.isPressed))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.6)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
+    }
+
+    private func backgroundColor(isPressed: Bool) -> Color {
+        let base = DS.accent
+        if !isEnabled {
+            return base.opacity(0.45)
+        }
+        return base.opacity(isPressed ? 0.85 : 1.0)
+    }
+}
+
+struct OnboardingSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline.weight(.semibold))
+            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(DS.textPrimary)
+            .background(backgroundColor(isPressed: configuration.isPressed))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.6)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
+    }
+
+    private var borderColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.08)
+    }
+
+    private func backgroundColor(isPressed: Bool) -> Color {
+        let base = colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.04)
+        return isPressed ? base.opacity(0.7) : base
     }
 }
 
 struct OnboardingFieldGroup<Content: View>: View {
     let title: String
+    let compact: Bool
     @ViewBuilder let content: Content
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, Spacing.s)
+    init(title: String, compact: Bool = false, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.compact = compact
+        self.content = content()
+    }
 
-            GlassCard(padding: 0) {
-                VStack(spacing: 0) {
-                    content
-                }
+    var body: some View {
+        let groupSpacing: CGFloat = compact ? 3 : 10
+        let innerSpacing: CGFloat = compact ? 5 : 12
+        let padding: CGFloat = compact ? 6 : 14
+
+        return VStack(alignment: .leading, spacing: groupSpacing) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DS.textSecondary)
+
+            VStack(alignment: .leading, spacing: innerSpacing) {
+                content
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard(padding: padding)
         }
     }
 }
 
 struct OnboardingLabeledField<Field: View>: View {
     let label: String
-    var showDivider: Bool = true
+    let hint: String?
+    let compact: Bool
     let field: Field
+    @Environment(\.colorScheme) private var colorScheme
 
-    init(label: String, showDivider: Bool = true, @ViewBuilder field: () -> Field) {
+    init(label: String, hint: String? = nil, compact: Bool = false, @ViewBuilder field: () -> Field) {
         self.label = label
-        self.showDivider = showDivider
+        self.hint = hint
+        self.compact = compact
         self.field = field()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(label)
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 80, alignment: .leading)
-                    .foregroundStyle(SurfaceColor.textSecondary)
-                
-                field
-                    .textFieldStyle(.plain)
+        let spacing: CGFloat = compact ? 3 : 6
+        let fieldPadding: CGFloat = compact ? 6 : 10
+
+        return VStack(alignment: .leading, spacing: spacing) {
+            Text(label)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DS.textPrimary)
+            if let hint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(DS.textSecondary)
             }
-            .padding(Spacing.m)
-            
-            if showDivider {
-                Rectangle()
-                    .fill(SurfaceColor.separator)
-                    .frame(height: 0.5)
-            }
+            field
+                .textFieldStyle(.plain)
+                .font(.body)
+                .foregroundStyle(DS.textPrimary)
+                .padding(fieldPadding)
+                .background(fieldBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(fieldBorder, lineWidth: 1)
+                )
         }
+    }
+
+    private var fieldBackground: AnyShapeStyle {
+        AnyShapeStyle(colorScheme == .dark ? .ultraThinMaterial : .thinMaterial)
+    }
+
+    private var fieldBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.12)
     }
 }
 
 struct OnboardingInlineNotice: View {
-    enum Kind { case error, success }
+    enum Kind { case error, success, info }
     let text: String
     let kind: Kind
+    var isVerbatim: Bool = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: kind == .error ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-            Text(text)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
+            Image(systemName: iconName)
+            if isVerbatim {
+                Text(verbatim: text)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(text)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer()
         }
-        .foregroundStyle(kind == .error ? .red : .green)
+        .foregroundStyle(foregroundColor)
         .padding(12)
-        .background((kind == .error ? Color.red : Color.green).opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        .background(backgroundColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var iconName: String {
+        switch kind {
+        case .error: return "exclamationmark.triangle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .info: return "info.circle.fill"
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch kind {
+        case .error: return DS.destructive
+        case .success: return DS.success
+        case .info: return DS.accent
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch kind {
+        case .error: return DS.destructive
+        case .success: return DS.success
+        case .info: return DS.accent
+        }
     }
 }
 
@@ -725,37 +1196,6 @@ struct ServerDraft {
             keyData: nil,
             serverName: ""
         )
-    }
-}
-
-// MARK: - Document Picker
-
-struct DocumentPicker: UIViewControllerRepresentable {
-    var onPick: (URL) -> Void
-    
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onPick: onPick)
-    }
-    
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .item, .text], asCopy: true)
-        picker.allowsMultipleSelection = false
-        picker.delegate = context.coordinator
-        return picker
-    }
-    
-    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
-    
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onPick: (URL) -> Void
-        init(onPick: @escaping (URL) -> Void) {
-            self.onPick = onPick
-        }
-        
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            guard let url = urls.first else { return }
-            onPick(url)
-        }
     }
 }
 

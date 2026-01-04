@@ -3,9 +3,6 @@ import SwiftUI
 // MARK: - Colors
 
 extension Color {
-    static let appBackgroundStart = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: "0F172A") : UIColor(hex: "F0F2F5") })
-    static let appBackgroundEnd = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: "1E1B4B") : UIColor(hex: "E2E8F0") })
-    
     static let semanticGreen = Color(hex: "10B981")
     static let semanticYellow = Color(hex: "F59E0B")
     static let semanticRed = Color(hex: "EF4444")
@@ -13,30 +10,6 @@ extension Color {
     
     static let cardBackgroundDark = Color.white.opacity(0.05)
     static let cardBackgroundLight = Color.black.opacity(0.05)
-    
-    static let textPrimary = Color(UIColor { $0.userInterfaceStyle == .dark ? .white : .black })
-    static let textSecondary = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.7) : UIColor.black.withAlphaComponent(0.7) })
-    static let textTertiary = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.5) : UIColor.black.withAlphaComponent(0.5) })
-}
-
-extension UIColor {
-    convenience init(hex: String) {
-        let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: hex).scanHexInt64(&int)
-        let a, r, g, b: UInt64
-        switch hex.count {
-        case 3:
-            (a, r, g, b) = (255, (int >> 8) * 17, (int >> 4 & 0xF) * 17, (int & 0xF) * 17)
-        case 6:
-            (a, r, g, b) = (255, int >> 16, int >> 8 & 0xFF, int & 0xFF)
-        case 8:
-            (a, r, g, b) = (int >> 24, int >> 16 & 0xFF, int >> 8 & 0xFF, int & 0xFF)
-        default:
-            (a, r, g, b) = (1, 1, 1, 0)
-        }
-        self.init(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: CGFloat(a) / 255)
-    }
 }
 
 extension Color {
@@ -128,12 +101,12 @@ extension View {
 
 // MARK: - Surface Colors
 enum SurfaceColor {
-    static let background = Color.appBackgroundStart
-    static let surface = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.05) : UIColor.black.withAlphaComponent(0.05) })
-    static let surface2 = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.08) })
-    static let separator = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.1) : UIColor.black.withAlphaComponent(0.1) })
-    static let textPrimary = Color.textPrimary
-    static let textSecondary = Color.textSecondary
+    static let background = Color("AppBackgroundStart")
+    static let surface = Color("Surface")
+    static let surface2 = Color("Surface2")
+    static let separator = Color("Divider")
+    static let textPrimary = Color("TextPrimary")
+    static let textSecondary = Color("TextSecondary")
     static let accent = Color.accentColor
 }
 
@@ -177,7 +150,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
             .frame(height: 50)
-            .background(Color.accentColor.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: Radii.button, style: .continuous))
+            .background(DS.accent.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: DS.tabPillRadius, style: .continuous))
             .opacity(configuration.isPressed ? 0.8 : 1)
             .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
     }
@@ -189,10 +162,10 @@ struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(DS.accent)
             .frame(maxWidth: .infinity)
             .frame(height: 44)
-            .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: Radii.button, style: .continuous))
+            .background(DS.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.tabPillRadius, style: .continuous))
             .opacity(configuration.isPressed ? 0.8 : 1)
             .opacity(isEnabled ? 1 : 0.6)
             .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
@@ -451,74 +424,6 @@ struct Chip: View {
             Capsule()
                 .strokeBorder(color.opacity(0.3), lineWidth: 0.5)
         )
-    }
-}
-
-struct MetricTile: View {
-    let title: String
-    let icon: String
-    let value: String
-    let subtitle: String?
-    let progress: Double?
-    let color: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: Spacing.xs) {
-                Image(systemName: icon)
-                    .font(.footnote.bold())
-                    .foregroundStyle(color)
-                
-                Text(title)
-                    .font(AppTypography.caption.weight(.bold))
-                    .foregroundStyle(SurfaceColor.textSecondary)
-                    .lineLimit(1)
-                
-                Spacer(minLength: 0)
-            }
-            
-            Spacer(minLength: 0)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(value)
-                    .font(AppTypography.metricNumber)
-                    .foregroundStyle(SurfaceColor.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .contentTransition(.numericText(value: Double(value.filter("0123456789.".contains)) ?? 0))
-
-                if let subtitle = subtitle {
-                    Text(subtitle)
-                        .font(AppTypography.caption)
-                        .foregroundStyle(SurfaceColor.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-            }
-            
-            if let progress = progress {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(SurfaceColor.surface2)
-                        
-                        Capsule()
-                            .fill(color)
-                            .frame(width: max(0, min(geo.size.width * progress, geo.size.width)))
-                    }
-                }
-                .frame(height: 4)
-                .padding(.top, Spacing.s)
-            }
-        }
-        .padding(Spacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radii.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
-                .stroke(Color.white.opacity(0.1), lineWidth: 0.5)
-        )
-        .aspectRatio(1.6, contentMode: .fit)
     }
 }
 
