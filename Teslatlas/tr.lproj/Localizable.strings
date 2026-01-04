@@ -1,0 +1,748 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%.1fh</key>
+	<string>%.1fh</string>
+	<key>%.1fs</key>
+	<string>%.1fs</string>
+	<key>%@ kWh usable</key>
+	<string>%@ kWh kullanılabilir</string>
+	<key>%@ · %@</key>
+	<string>%@ · %@</string>
+	<key>%@ • %@ kWh usable</key>
+	<string>%@ • %@ kWh kullanılabilir</string>
+	<key>%lld drives, %@</key>
+	<string>%lld sürüş, %@</string>
+	<key>%lld drives, %lld charges</key>
+	<string>%lld sürüş, %lld şarj</string>
+	<key>%lld points, %lldd, %@</key>
+	<string>%lld nokta, %lldd, %@</string>
+	<key>1 Day</key>
+	<string>1 gün</string>
+	<key>1 Year</key>
+	<string>1 yıl</string>
+	<key>24 Hours</key>
+	<string>24 saat</string>
+	<key>30 Days</key>
+	<string>30 gün</string>
+	<key>6 Months</key>
+	<string>6 ay</string>
+	<key>7 Days</key>
+	<string>7 gün</string>
+	<key>7‑day free trial</key>
+	<string>7 günlük ücretsiz deneme</string>
+	<key>AC %.1f %@</key>
+	<string>AC %.1f %@</string>
+	<key>AC Charging</key>
+	<string>AC şarj</string>
+	<key>AC Energy</key>
+	<string>AC enerji</string>
+	<key>ALL</key>
+	<string>TÜMÜ</string>
+	<key>About</key>
+	<string>Hakkında</string>
+	<key>Active</key>
+	<string>Aktif</string>
+	<key>Active Car</key>
+	<string>Aktif Araç</string>
+	<key>Add a port mapping to your docker-compose.yml so Postgres is reachable on your LAN.</key>
+	<string>Postgres'in LAN'ınızda erişilebilir olması için docker-compose.yml dosyanıza bir port eşlemesi ekleyin.</string>
+	<key>Adding the port mapping makes Postgres reachable on your LAN only. It does not expose your Tesla account or your car.</key>
+	<string>Port eşlemesi eklemek, Postgres'in yalnızca LAN'ınızda erişilebilir olmasını sağlar. Tesla hesabınızı veya arabanızı ifşa etmez.</string>
+	<key>Addresses</key>
+	<string>Adresler</string>
+	<key>Adjust usable battery estimate</key>
+	<string>Kullanılabilir pil tahminini ayarla</string>
+	<key>Advanced</key>
+	<string>Gelişmiş</string>
+	<key>Advanced battery health and charging insights</key>
+	<string>Pil sağlığı ve şarj hakkında gelişmiş içgörüler</string>
+	<key>Advanced details</key>
+	<string>Gelişmiş detaylar</string>
+	<key>All history uses significant storage and can take a long time on large databases.</key>
+	<string>Tüm geçmiş önemli miktarda depolama alanı kullanır ve büyük veritabanlarında uzun sürebilir.</string>
+	<key>Allow Local Access</key>
+	<string>Yerel erişime izin ver</string>
+	<key>An unknown error occurred</key>
+	<string>Bilinmeyen bir hata oluştu</string>
+	<key>Analysing database</key>
+	<string>Veritabanı analiz ediliyor</string>
+	<key>App Language</key>
+	<string>Uygulama Dili</string>
+	<key>Appearance</key>
+	<string>Görünüm</string>
+	<key>Asleep</key>
+	<string>Uyuyor</string>
+	<key>Authentication failed. Check your API token.</key>
+	<string>Kimlik doğrulama başarısız. API belirtecinizi kontrol edin.</string>
+	<key>Auto-renews yearly unless cancelled.</key>
+	<string>İptal edilmediği sürece yıllık olarak otomatik yenilenir.</string>
+	<key>Avg Consumption</key>
+	<string>Ort. Tüketim</string>
+	<key>Avg Speed</key>
+	<string>Ort. Hız</string>
+	<key>Avg Temp</key>
+	<string>Ort. Sıcaklık</string>
+	<key>Avg Time</key>
+	<string>Ortalama süre</string>
+	<key>Back</key>
+	<string>Geri</string>
+	<key>Battery</key>
+	<string>Pil</string>
+	<key>Battery Health</key>
+	<string>Pil Sağlığı</string>
+	<key>Battery history will appear here</key>
+	<string>Pil geçmişi burada görünecek</string>
+	<key>Caching routes</key>
+	<string>Rotalar önbelleğe alınıyor</string>
+	<key>Calculated from the most recent 100% charge.</key>
+	<string>En son %%100 şarjdan hesaplanmıştır.</string>
+	<key>Cancel</key>
+	<string>İptal</string>
+	<key>Cancel anytime in Settings</key>
+	<string>Ayarlardan istediğiniz zaman iptal edin</string>
+	<key>Capacity Now</key>
+	<string>Mevcut kapasite</string>
+	<key>Capacity Original</key>
+	<string>Orijinal kapasite</string>
+	<key>Car</key>
+	<string>Araba</string>
+	<key>Celsius</key>
+	<string>Celsius</string>
+	<key>Changes apply instantly in this app. Some screens may need a restart.</key>
+	<string>Değişiklikler anında uygulanır. Bazı ekranlar yeniden başlatmayı gerektirebilir.</string>
+	<key>Charge Count</key>
+	<string>Şarj sayısı</string>
+	<key>Charges</key>
+	<string>Şarjlar</string>
+	<key>Charging</key>
+	<string>Şarj Oluyor</string>
+	<key>Charging Stats</key>
+	<string>Şarj İstatistikleri</string>
+	<key>Charging sessions will appear here</key>
+	<string>Şarj oturumları burada görünecek</string>
+	<key>Choose how much history to sync.</key>
+	<string>Ne kadar geçmişin eşitleneceğini seçin.</string>
+	<key>Choose the model year for your vehicle.</key>
+	<string>Aracınızın model yılını seçin.</string>
+	<key>Cities</key>
+	<string>Şehirler</string>
+	<key>Clears all local data, settings, and connection info, then restarts onboarding.</key>
+	<string>Tüm yerel verileri, ayarları ve bağlantı bilgilerini temizler, ardından kurulumu yeniden başlatır.</string>
+	<key>Close</key>
+	<string>Kapat</string>
+	<key>Collapse</key>
+	<string>Daralt</string>
+	<key>Complete!</key>
+	<string>Tamamlandı!</string>
+	<key>Configure Connection</key>
+	<string>Bağlantıyı Yapılandır</string>
+	<key>Confirm</key>
+	<string>Onayla</string>
+	<key>Connect</key>
+	<string>Bağlan</string>
+	<key>Connect to Database</key>
+	<string>Veritabanına bağlan</string>
+	<key>Connect to your PostgreSQL database on your local network.</key>
+	<string>Yerel ağınızdaki PostgreSQL veritabanına bağlanın.</string>
+	<key>Connect to your self-hosted PostgreSQL database</key>
+	<string>Kendi barındırdığınız PostgreSQL veritabanına bağlanın</string>
+	<key>Connected</key>
+	<string>Bağlı</string>
+	<key>Connected successfully (%lld car(s)).</key>
+	<string>Başarıyla bağlandı (%lld araç).</string>
+	<key>Connected, but no cars found.</key>
+	<string>Bağlandı, ancak araba bulunamadı.</string>
+	<key>Connecting</key>
+	<string>Bağlanıyor</string>
+	<key>Connection</key>
+	<string>Bağlantı</string>
+	<key>Connection successful.</key>
+	<string>Bağlantı başarılı.</string>
+	<key>Connects to your self-hosted PostgreSQL database (TeslaMate).</key>
+	<string>Kendi barındırdığınız PostgreSQL veritabanına (TeslaMate) bağlanır.</string>
+	<key>Contact Dev</key>
+	<string>Geliştiriciyle iletişime geç</string>
+	<key>Continue</key>
+	<string>Devam et</string>
+	<key>Copy</key>
+	<string>Kopyala</string>
+	<key>Could not verify purchase</key>
+	<string>Satın alma doğrulanamadı</string>
+	<key>Countries</key>
+	<string>Ülkeler</string>
+	<key>Credentials</key>
+	<string>Kimlik bilgileri</string>
+	<key>Custom usable estimate: %@ kWh</key>
+	<string>Özel kullanılabilir tahmin: %@ kWh</string>
+	<key>Cybertruck</key>
+	<string>Cybertruck</string>
+	<key>Cycles</key>
+	<string>Döngüler</string>
+	<key>DC %.1f %@</key>
+	<string>DC %.1f %@</string>
+	<key>DC Charging</key>
+	<string>DC şarj</string>
+	<key>DC Energy</key>
+	<string>DC enerji</string>
+	<key>Dark (OLED)</key>
+	<string>Koyu (OLED)</string>
+	<key>Data Source</key>
+	<string>Veri Kaynağı</string>
+	<key>Database</key>
+	<string>Veritabanı</string>
+	<key>Database is required.</key>
+	<string>Veritabanı gerekli.</string>
+	<key>Database server is unavailable</key>
+	<string>Veritabanı sunucusu kullanılamıyor</string>
+	<key>Day</key>
+	<string>Gün</string>
+	<key>Days</key>
+	<string>Günler</string>
+	<key>Default</key>
+	<string>Varsayılan</string>
+	<key>Detected</key>
+	<string>Algılandı</string>
+	<key>Detected from TeslaMate</key>
+	<string>TeslaMate'ten algılandı</string>
+	<key>Detected from VIN</key>
+	<string>VIN'den algılandı</string>
+	<key>Device</key>
+	<string>Cihaz</string>
+	<key>Distance</key>
+	<string>Mesafe</string>
+	<key>Distance Units</key>
+	<string>Mesafe birimleri</string>
+	<key>Done</key>
+	<string>Bitti</string>
+	<key>Download Full History</key>
+	<string>Tam Geçmişi İndir</string>
+	<key>Downloading</key>
+	<string>İndiriliyor</string>
+	<key>Downloading full history</key>
+	<string>Tam geçmiş indiriliyor</string>
+	<key>Downloading history</key>
+	<string>Geçmiş indiriliyor</string>
+	<key>Downloading your history.</key>
+	<string>Geçmişiniz indiriliyor.</string>
+	<key>Drive</key>
+	<string>Sürüş</string>
+	<key>Drive Map</key>
+	<string>Sürüş Haritası</string>
+	<key>Drive and charge time will appear here after syncing.</key>
+	<string>Sürüş ve şarj süresi senkronizasyondan sonra burada görünecek.</string>
+	<key>Drives</key>
+	<string>Sürüşler</string>
+	<key>Driving</key>
+	<string>Sürüş</string>
+	<key>Driving Time</key>
+	<string>Sürüş süresi</string>
+	<key>Duration</key>
+	<string>Süre</string>
+	<key>Duration Split</key>
+	<string>Süre Bölünmesi</string>
+	<key>Edit Details</key>
+	<string>Ayrıntıları Düzenle</string>
+	<key>Efficiency</key>
+	<string>Verimlilik</string>
+	<key>Enable</key>
+	<string>Etkinleştir</string>
+	<key>Enable Full History (ALL)</key>
+	<string>Tam Geçmişi Etkinleştir (HEPSİ)</string>
+	<key>Enable Full History?</key>
+	<string>Tam geçmiş etkinleştirilsin mi?</string>
+	<key>Enabling ALL can create a 1:1 copy of your database on this phone, may take a long time, and is not automatically kept updated. Continue?</key>
+	<string>TÜMÜNÜ etkinleştirmek, veritabanınızın bu telefonda 1:1 kopyasını oluşturabilir, uzun sürebilir ve otomatik olarak güncellenmez. Devam et?</string>
+	<key>End</key>
+	<string>Bitiş</string>
+	<key>End SoC</key>
+	<string>Bitiş SoC</string>
+	<key>Ends On</key>
+	<string>Bitiş tarihi</string>
+	<key>Energy Added</key>
+	<string>Eklenen Enerji</string>
+	<key>Energy Split</key>
+	<string>Enerji Bölünmesi</string>
+	<key>Energy Summary</key>
+	<string>Enerji Özeti</string>
+	<key>Energy Used</key>
+	<string>Kullanılan Enerji</string>
+	<key>Estimates (for analytics only)</key>
+	<string>Tahminler (yalnızca analiz için)</string>
+	<key>Expand</key>
+	<string>Genişlet</string>
+	<key>Fahrenheit</key>
+	<string>Fahrenheit</string>
+	<key>Failed to decode response: %@</key>
+	<string>Yanıt çözümlenemedi: %@</string>
+	<key>Failed: %@</key>
+	<string>Başarısız: %@</string>
+	<key>Fetching 1 year</key>
+	<string>1 yıl alınıyor</string>
+	<key>Fetching drives</key>
+	<string>Sürüşler alınıyor</string>
+	<key>Finish</key>
+	<string>Bitir</string>
+	<key>Free Trial</key>
+	<string>Ücretsiz deneme</string>
+	<key>Free for %lld %@</key>
+	<string>%lld %@ ücretsiz</string>
+	<key>Free for 7 days</key>
+	<string>7 gün ücretsiz</string>
+	<key>Full Duration</key>
+	<string>Tam süre</string>
+	<key>Full Rows</key>
+	<string>Tam satırlar</string>
+	<key>Full Sync</key>
+	<string>Tam senkronizasyon</string>
+	<key>Full history is an optional, lightly experimental feature. It builds a deeper local archive and can take a long time on large databases. You can continue using the app without it.</key>
+	<string>Tam geçmiş, isteğe bağlı, hafif deneysel bir özelliktir. Daha derin bir yerel arşiv oluşturur ve büyük veritabanlarında uzun sürebilir. Uygulamayı onsuz kullanmaya devam edebilirsiniz.</string>
+	<key>Gross Consumption</key>
+	<string>Brüt tüketim</string>
+	<key>Health</key>
+	<string>Sağlık</string>
+	<key>Hide</key>
+	<string>Gizle</string>
+	<key>History &amp; Storage</key>
+	<string>Geçmiş ve depolama</string>
+	<key>Host</key>
+	<string>Ana Bilgisayar</string>
+	<key>Host is required.</key>
+	<string>Host gerekli.</string>
+	<key>If you are on a private network, this is the simplest and safest setup for local access.</key>
+	<string>Özel bir ağdaysanız, yerel erişim için en basit ve en güvenli kurulum budur.</string>
+	<key>If you use a firewall, allow port 5432/tcp on your server.</key>
+	<string>Bir güvenlik duvarı kullanıyorsanız sunucunuzda 5432/tcp bağlantı noktasına izin verin.</string>
+	<key>Inactive</key>
+	<string>Pasif</string>
+	<key>Invalid Port</key>
+	<string>Geçersiz port</string>
+	<key>Invalid database URL</key>
+	<string>Geçersiz veritabanı URL'si</string>
+	<key>Kilometers</key>
+	<string>Kilometre</string>
+	<key>Language</key>
+	<string>Dil</string>
+	<key>Large Data Warning</key>
+	<string>Büyük veri uyarısı</string>
+	<key>Last 7 Days</key>
+	<string>Son 7 Gün</string>
+	<key>Last Sync</key>
+	<string>Son Senkronizasyon</string>
+	<key>Latest Charge</key>
+	<string>Son Şarj</string>
+	<key>Latest Drive</key>
+	<string>Son Sürüş</string>
+	<key>Light</key>
+	<string>Açık</string>
+	<key>Load All</key>
+	<string>Hepsini Yükle</string>
+	<key>Loading 1-year map</key>
+	<string>1 yıllık harita yükleniyor</string>
+	<key>Loading 6-month map</key>
+	<string>6 aylık harita yükleniyor</string>
+	<key>Loading map</key>
+	<string>Harita yükleniyor</string>
+	<key>Loading route</key>
+	<string>Rota yükleniyor</string>
+	<key>Local Access</key>
+	<string>Yerel Erişim</string>
+	<key>Local sync you control, LAN only</key>
+	<string>Kontrolünüzde yerel senkronizasyon, yalnızca LAN</string>
+	<key>Locations</key>
+	<string>Konumlar</string>
+	<key>Longer ranges are disabled to avoid draining the phone battery.</key>
+	<string>Telefon pilini tüketmemek için daha uzun aralıklar devre dışı bırakıldı.</string>
+	<key>Looks like a Tailscale address. Make sure your phone is on the same tailnet.</key>
+	<string>Tailscale adresi gibi görünüyor. Telefonunuzun aynı tailnet'te olduğundan emin olun.</string>
+	<key>Main</key>
+	<string>Ana</string>
+	<key>Manage Subscription</key>
+	<string>Aboneliği Yönet</string>
+	<key>Map shows the last 1 year only.</key>
+	<string>Harita yalnızca son 1 yılı gösterir.</string>
+	<key>Map view available up to 30 days</key>
+	<string>Harita görünümü en fazla 30 gün kullanılabilir</string>
+	<key>Max %@</key>
+	<string>Maks %@</string>
+	<key>Mileage</key>
+	<string>Mil</string>
+	<key>Miles</key>
+	<string>Mil</string>
+	<key>Model</key>
+	<string>Model</string>
+	<key>Model 3</key>
+	<string>Model 3</string>
+	<key>Model S</key>
+	<string>Model S</string>
+	<key>Model X</key>
+	<string>Model X</string>
+	<key>Model Y</key>
+	<string>Model Y</string>
+	<key>Month</key>
+	<string>Ay</string>
+	<key>Months</key>
+	<string>Aylar</string>
+	<key>More info:</key>
+	<string>Daha fazla bilgi:</string>
+	<key>More info: %@</key>
+	<string>Daha fazla bilgi: %@</string>
+	<key>Net Consumption</key>
+	<string>Net tüketim</string>
+	<key>Network error: %@</key>
+	<string>Ağ hatası: %@</string>
+	<key>Next</key>
+	<string>İleri</string>
+	<key>No</key>
+	<string>Hayır</string>
+	<key>No Battery Data Available</key>
+	<string>Pil Verisi Mevcut Değil</string>
+	<key>No Car Found</key>
+	<string>Araç Bulunamadı</string>
+	<key>No Charges</key>
+	<string>Şarj yok</string>
+	<key>No Data</key>
+	<string>Veri yok</string>
+	<key>No Drives Found</key>
+	<string>Sürüş bulunamadı</string>
+	<key>No Route</key>
+	<string>Rota yok</string>
+	<key>No Route Yet</key>
+	<string>Henüz rota yok</string>
+	<key>No Routes Yet</key>
+	<string>Henüz rotalar yok</string>
+	<key>No Time Data</key>
+	<string>Zaman verisi yok</string>
+	<key>No active subscription found</key>
+	<string>Etkin abonelik bulunamadı</string>
+	<key>No cars found in the database</key>
+	<string>Veritabanında araba bulunamadı</string>
+	<key>No cars found. Check your database.</key>
+	<string>Araç bulunamadı. Veritabanınızı kontrol edin.</string>
+	<key>No connection configured</key>
+	<string>Bağlantı yapılandırılmadı</string>
+	<key>No data available to export.</key>
+	<string>Dışa aktarılacak veri yok.</string>
+	<key>No diagnostics recorded yet.</key>
+	<string>Henüz kaydedilmiş teşhis yok.</string>
+	<key>No route points are available for this drive.</key>
+	<string>Bu sürüş için rota noktası mevcut değil.</string>
+	<key>No sync source configured. Please re-run onboarding.</key>
+	<string>Senkron kaynağı yapılandırılmamış. Lütfen başlangıç kurulumunu yeniden başlatın.</string>
+	<key>No telemetry, we do not collect any data, everything stays on phone and database.</key>
+	<string>Telemetri yok, veri toplamıyoruz; her şey telefonda ve veritabanında kalır.</string>
+	<key>No telemetry, your data stays yours</key>
+	<string>Telemetri yok, verileriniz sizin kalır</string>
+	<key>Not connected</key>
+	<string>Bağlı değil</string>
+	<key>Not set</key>
+	<string>Ayarlanmadı</string>
+	<key>OK</key>
+	<string>Tamam</string>
+	<key>Odometer</key>
+	<string>Kilometre Sayacı</string>
+	<key>Offline</key>
+	<string>Çevrimdışı</string>
+	<key>Offline access to recent history</key>
+	<string>Son geçmişe çevrimdışı erişim</string>
+	<key>Onboarding</key>
+	<string>Başlangıç</string>
+	<key>Online</key>
+	<string>Çevrimiçi</string>
+	<key>Overview</key>
+	<string>Genel Bakış</string>
+	<key>Overview Data Range</key>
+	<string>Genel bakış veri aralığı</string>
+	<key>Parked</key>
+	<string>Park Edildi</string>
+	<key>Password</key>
+	<string>Parola</string>
+	<key>Password is required.</key>
+	<string>Parola gerekli.</string>
+	<key>Percent One Decimal</key>
+	<string>%.1f%%</string>
+	<key>Percent One Decimal Parens</key>
+	<string>(%.1f%%)</string>
+	<key>Percent Range</key>
+	<string>%ld%% → %ld%%</string>
+	<key>Percent Value</key>
+	<string>%ld%%</string>
+	<key>Percent Whole</key>
+	<string>%.0f%%</string>
+	<key>Period</key>
+	<string>Dönem</string>
+	<key>Please configure your connection in Settings</key>
+	<string>Lütfen Ayarlar'da bağlantınızı yapılandırın</string>
+	<key>Port</key>
+	<string>Port</string>
+	<key>Port must be a number.</key>
+	<string>Port bir sayı olmalıdır.</string>
+	<key>Port must be between 1 and 65535.</key>
+	<string>Port 1 ile 65535 arasında olmalıdır.</string>
+	<key>PostgreSQL (TeslaMate) in your pocket.</key>
+	<string>PostgreSQL (TeslaMate) cebinizde.</string>
+	<key>PostgreSQL Database</key>
+	<string>PostgreSQL Veritabanı</string>
+	<key>Preferences</key>
+	<string>Tercihler</string>
+	<key>Preparing maps</key>
+	<string>Haritalar hazırlanıyor</string>
+	<key>Privacy &amp; Diagnostics</key>
+	<string>Gizlilik ve tanılama</string>
+	<key>Privacy Policy</key>
+	<string>Gizlilik Politikası</string>
+	<key>Processing battery stats</key>
+	<string>Pil istatistikleri işleniyor</string>
+	<key>Progress</key>
+	<string>İlerleme</string>
+	<key>Pruning old data</key>
+	<string>Eski veriler temizleniyor</string>
+	<key>Pull to refresh, or we’ll fetch the route when available.</key>
+	<string>Yenilemek için çekin, yoksa müsait olduğunda rotayı getireceğiz.</string>
+	<key>Purchase is pending approval</key>
+	<string>Satın alma onay bekliyor</string>
+	<key>Purchase was cancelled</key>
+	<string>Satın alma iptal edildi</string>
+	<key>Range Lost</key>
+	<string>Kayıp menzil</string>
+	<key>Read-only access, never controls your car</key>
+	<string>Salt okunur erişim, aracınızı asla kontrol etmez</string>
+	<key>Read-only, no changes made to the database or car.</key>
+	<string>Salt okunur, veritabanında veya araçta değişiklik yapılmaz.</string>
+	<key>Ready!</key>
+	<string>Hazır!</string>
+	<key>Received invalid response from server</key>
+	<string>Sunucudan geçersiz yanıt alındı</string>
+	<key>Recent Charges (%lld)</key>
+	<string>Son şarjlar (%lld)</string>
+	<key>Recent Drives (%lld)</key>
+	<string>Son sürüşler (%lld)</string>
+	<key>Recent Duration</key>
+	<string>Son süre</string>
+	<key>Recent Rows</key>
+	<string>Son satırlar</string>
+	<key>Recent Sync</key>
+	<string>Son senkronizasyon</string>
+	<key>Refreshing</key>
+	<string>Yenileniyor</string>
+	<key>Refreshing data</key>
+	<string>Veriler yenileniyor</string>
+	<key>Regions</key>
+	<string>Bölgeler</string>
+	<key>Renews On</key>
+	<string>Yenilenme tarihi</string>
+	<key>Replace expose with ports under the database service.</key>
+	<string>Veritabanı hizmeti altındaki expose'u ports ile değiştirin.</string>
+	<key>Required data missing from response</key>
+	<string>Yanıtta gerekli veriler eksik</string>
+	<key>Reset</key>
+	<string>Sıfırla</string>
+	<key>Reset App</key>
+	<string>Uygulamayı Sıfırla</string>
+	<key>Reset App Prompt</key>
+	<string>Uygulama sıfırlansın mı?</string>
+	<key>Restore Purchases</key>
+	<string>Satın Almaları Geri Yükle</string>
+	<key>Restore purchase</key>
+	<string>Satın almayı geri yükle</string>
+	<key>Retry</key>
+	<string>Yeniden Dene</string>
+	<key>Retrying</key>
+	<string>Yeniden deneniyor</string>
+	<key>Review and confirm your vehicle profile.</key>
+	<string>Araç profilinizi gözden geçirip onaylayın.</string>
+	<key>Route Prefetch</key>
+	<string>Rota ön getirme</string>
+	<key>Routes</key>
+	<string>Rotalar</string>
+	<key>Routes will appear after your next sync.</key>
+	<string>Rotalar bir sonraki senkronizasyonunuzdan sonra görünecek.</string>
+	<key>Secure connection failed. The server's certificate could not be validated.</key>
+	<string>Güvenli bağlantı başarısız oldu. Sunucunun sertifikası doğrulanamadı.</string>
+	<key>Select the trim that best matches your car.</key>
+	<string>Aracınıza en uygun donanım paketini seçin.</string>
+	<key>Settings</key>
+	<string>Ayarlar</string>
+	<key>Show</key>
+	<string>Göster</string>
+	<key>Show Gross Consumption</key>
+	<string>Brüt tüketimi göster</string>
+	<key>Show all variants</key>
+	<string>Tüm varyantları göster</string>
+	<key>Size Dimensions</key>
+	<string>%ld×%ld</string>
+	<key>Skip (Debug)</key>
+	<string>Atla (Hata Ayıklama)</string>
+	<key>Something went wrong</key>
+	<string>Bir şeyler yanlış gitti</string>
+	<key>Start</key>
+	<string>Başlat</string>
+	<key>Start SoC</key>
+	<string>Başlangıç SoC</string>
+	<key>Start free trial</key>
+	<string>Ücretsiz denemeyi başlat</string>
+	<key>State of Charge</key>
+	<string>Şarj durumu</string>
+	<key>Status</key>
+	<string>Durum</string>
+	<key>Step %lld of %lld</key>
+	<string>%lld/%lld adım</string>
+	<key>Step 1 — Edit docker-compose.yml</key>
+	<string>Adım 1 — docker-compose.yml düzenle</string>
+	<key>Step 2 — Restart containers</key>
+	<string>Adım 2 — Konteynerleri yeniden başlat</string>
+	<key>Stored Energy</key>
+	<string>Depolanan enerji</string>
+	<key>Subscription</key>
+	<string>Abonelik</string>
+	<key>Subscription product not found</key>
+	<string>Abonelik ürünü bulunamadı</string>
+	<key>Subscription unlocks battery, drives, and trips. Settings and connection setup are free.</key>
+	<string>Abonelik pil, sürüş ve seyahat özelliklerini açar. Ayarlar ve bağlantı kurulumu ücretsizdir.</string>
+	<key>Supercharging</key>
+	<string>Süper Şarj</string>
+	<key>Suspended</key>
+	<string>Askıya Alındı</string>
+	<key>Switching cars refreshes local data for the selected vehicle.</key>
+	<string>Araba değiştirmek, seçilen araç için yerel verileri yeniler.</string>
+	<key>Sync Diagnostics</key>
+	<string>Senkronizasyon Tanılaması</string>
+	<key>Sync Failed</key>
+	<string>Senkronizasyon Başarısız</string>
+	<key>Sync manager not initialized</key>
+	<string>Senkronizasyon yöneticisi başlatılmadı</string>
+	<key>Syncing Data</key>
+	<string>Veriler eşitleniyor</string>
+	<key>System Default</key>
+	<string>Sistem Varsayılanı</string>
+	<key>Temperature Units</key>
+	<string>Sıcaklık birimleri</string>
+	<key>Terms</key>
+	<string>Şartlar</string>
+	<key>Terms of Service</key>
+	<string>Hizmet Şartları</string>
+	<key>Teslatlas</key>
+	<string>Teslatlas</string>
+	<key>Teslatlas Premium</key>
+	<string>Teslatlas Premium</string>
+	<key>Teslatlas does not collect or share your data. Connections are made directly to your PostgreSQL database on your network. No analytics or telemetry.</key>
+	<string>Teslatlas verilerinizi toplamaz veya paylaşmaz. Bağlantılar doğrudan ağınızdaki PostgreSQL veritabanınıza yapılır. Analiz veya telemetri yok.</string>
+	<key>Test connection</key>
+	<string>Bağlantıyı test et</string>
+	<key>Testing</key>
+	<string>Test ediliyor</string>
+	<key>Testing connection</key>
+	<string>Bağlantı test ediliyor</string>
+	<key>Theme</key>
+	<string>Tema</string>
+	<key>Then %@</key>
+	<string>Sonra %@</string>
+	<key>Then %@ per %@</key>
+	<string>Sonra %@ / %@</string>
+	<key>Then £15/year</key>
+	<string>Sonra £15/yıl</string>
+	<key>This can create a 1:1 copy of your database on this phone, may take a long time, and is not automatically kept updated. Use only for a one-off archival download.</key>
+	<string>Bu, veritabanınızın bu telefonda 1:1 kopyasını oluşturabilir, uzun sürebilir ve otomatik olarak güncellenmez. Yalnızca tek seferlik arşiv indirmesi için kullanın.</string>
+	<key>This can take a while on large databases.</key>
+	<string>Büyük veritabanlarında bu biraz zaman alabilir.</string>
+	<key>This clears all local data, settings, and your database connection. You will be returned to onboarding.</key>
+	<string>Bu, tüm yerel verileri, ayarları ve veritabanı bağlantınızı temizler. Kuruluma geri döneceksiniz.</string>
+	<key>This may take a minute on first sync.</key>
+	<string>İlk senkronizasyonda bu bir dakika sürebilir.</string>
+	<key>Time</key>
+	<string>Zaman</string>
+	<key>Time Spent</key>
+	<string>Harcanan Süre</string>
+	<key>Today Distance</key>
+	<string>Bugünkü Mesafe</string>
+	<key>Today Energy</key>
+	<string>Bugünkü Enerji</string>
+	<key>Top Locations</key>
+	<string>En İyi Konumlar</string>
+	<key>Total Distance</key>
+	<string>Toplam mesafe</string>
+	<key>Trace Fetch</key>
+	<string>İz alma</string>
+	<key>Trial</key>
+	<string>Deneme</string>
+	<key>Trip insights and route visualisation</key>
+	<string>Sürüş içgörüleri ve rota görselleştirme</string>
+	<key>Trips</key>
+	<string>Geziler</string>
+	<key>Trips %@</key>
+	<string>Geziler %@</string>
+	<key>Try adjusting the time range or refreshing data.</key>
+	<string>Zaman aralığını ayarlamayı veya verileri yenilemeyi deneyin.</string>
+	<key>Typical usable energy: ~%@–%@ kWh</key>
+	<string>Tipik kullanılabilir enerji: ~%@–%@ kWh</string>
+	<key>UI Snapshot</key>
+	<string>UI Anlık Görüntüsü</string>
+	<key>Units are automatically detected from your region but can be customized here.</key>
+	<string>Birimler bölgenizden otomatik olarak algılanır ancak buradan özelleştirilebilir.</string>
+	<key>Unknown</key>
+	<string>Bilinmiyor</string>
+	<key>Unknown location</key>
+	<string>Bilinmeyen konum</string>
+	<key>Unknown status</key>
+	<string>Bilinmeyen durum</string>
+	<key>Unlock advanced battery, trips, and sync features.</key>
+	<string>Gelişmiş pil, gezi ve senkronizasyon özelliklerinin kilidini açın.</string>
+	<key>Unlock full analytics and maps.</key>
+	<string>Tam analiz ve haritaların kilidini açın.</string>
+	<key>Updated</key>
+	<string>Güncellendi</string>
+	<key>Updating</key>
+	<string>Güncelleniyor</string>
+	<key>Used</key>
+	<string>Kullanılan</string>
+	<key>Username</key>
+	<string>Kullanıcı Adı</string>
+	<key>Username is required.</key>
+	<string>Kullanıcı adı gerekli.</string>
+	<key>Vehicle</key>
+	<string>Araç</string>
+	<key>Vehicle Profile</key>
+	<string>Araç Profili</string>
+	<key>Version</key>
+	<string>Sürüm</string>
+	<key>We detected your vehicle. Confirm or edit.</key>
+	<string>Aracınızı algıladık. Onaylayın veya düzenleyin.</string>
+	<key>We preselected your vehicle when possible.</key>
+	<string>Mümkün olduğunda aracınızı önceden seçtik.</string>
+	<key>Week</key>
+	<string>Hafta</string>
+	<key>Weeks</key>
+	<string>Haftalar</string>
+	<key>What model?</key>
+	<string>Hangi model?</string>
+	<key>What year?</key>
+	<string>Hangi yıl?</string>
+	<key>Which version?</key>
+	<string>Hangi sürüm?</string>
+	<key>Why is this required?</key>
+	<string>Bu neden gerekli?</string>
+	<key>Why this is required</key>
+	<string>Bu neden gerekli</string>
+	<key>Year</key>
+	<string>Yıl</string>
+	<key>Years</key>
+	<string>Yıllar</string>
+	<key>Yes</key>
+	<string>Evet</string>
+	<key>Your PostgreSQL dashboard on iPhone</key>
+	<string>iPhone'daki PostgreSQL paneliniz</string>
+	<key>Your database runs in Docker, but it cannot be reached with the default settings.</key>
+	<string>Veritabanınız Docker'da çalışıyor, ancak varsayılan ayarlarla erişilemiyor.</string>
+	<key>Your database runs inside Docker, which keeps it isolated from your local network. Your iPhone cannot connect unless port 5432 is exposed on the host.</key>
+	<string>Veritabanınız Docker içinde çalışır, bu da onu yerel ağınızdan izole eder. Ana bilgisayarda 5432 numaralı bağlantı noktası açık olmadığı sürece iPhone'unuz bağlanamaz.</string>
+	<key>Zoom in for more accurate roads. Refining may take a moment.</key>
+	<string>Daha doğru yollar için yakınlaştırın. İyileştirme biraz zaman alabilir.</string>
+	<key>grid %ld</key>
+	<string>ızgara %ld</string>
+	<key>kWh usable</key>
+	<string>kWh kullanılabilir</string>
+	<key>£15/year after trial</key>
+	<string>Denemeden sonra 15 £/yıl</string>
+</dict>
+</plist>

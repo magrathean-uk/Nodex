@@ -1,0 +1,748 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%.1fh</key>
+	<string>%.1fh</string>
+	<key>%.1fs</key>
+	<string>%.1fs</string>
+	<key>%@ kWh usable</key>
+	<string>%@ kWh utilizável</string>
+	<key>%@ · %@</key>
+	<string>%@ · %@</string>
+	<key>%@ • %@ kWh usable</key>
+	<string>%@ • %@ kWh utilizável</string>
+	<key>%lld drives, %@</key>
+	<string>%lld viagens, %@</string>
+	<key>%lld drives, %lld charges</key>
+	<string>%lld viagens, %lld carregamentos</string>
+	<key>%lld points, %lldd, %@</key>
+	<string>%lld pontos, %lldd, %@</string>
+	<key>1 Day</key>
+	<string>1 dia</string>
+	<key>1 Year</key>
+	<string>1 ano</string>
+	<key>24 Hours</key>
+	<string>24 horas</string>
+	<key>30 Days</key>
+	<string>30 dias</string>
+	<key>6 Months</key>
+	<string>6 meses</string>
+	<key>7 Days</key>
+	<string>7 dias</string>
+	<key>7‑day free trial</key>
+	<string>Teste grátis de 7 dias</string>
+	<key>AC %.1f %@</key>
+	<string>AC %.1f %@</string>
+	<key>AC Charging</key>
+	<string>Carregamento AC</string>
+	<key>AC Energy</key>
+	<string>Energia AC</string>
+	<key>ALL</key>
+	<string>TODOS</string>
+	<key>About</key>
+	<string>Sobre</string>
+	<key>Active</key>
+	<string>Ativo</string>
+	<key>Active Car</key>
+	<string>Carro Ativo</string>
+	<key>Add a port mapping to your docker-compose.yml so Postgres is reachable on your LAN.</key>
+	<string>Adicione um mapeamento de porta ao seu docker-compose.yml para que o Postgres fique acessível na sua LAN.</string>
+	<key>Adding the port mapping makes Postgres reachable on your LAN only. It does not expose your Tesla account or your car.</key>
+	<string>Adicionar o mapeamento de porta torna o Postgres acessível apenas na sua LAN. Não expõe a sua conta Tesla ou o seu carro.</string>
+	<key>Addresses</key>
+	<string>Endereços</string>
+	<key>Adjust usable battery estimate</key>
+	<string>Ajustar estimativa da bateria utilizável</string>
+	<key>Advanced</key>
+	<string>Avançado</string>
+	<key>Advanced battery health and charging insights</key>
+	<string>Informações avançadas sobre saúde da bateria e carregamento</string>
+	<key>Advanced details</key>
+	<string>Detalhes avançados</string>
+	<key>All history uses significant storage and can take a long time on large databases.</key>
+	<string>Todo o histórico utiliza armazenamento significativo e pode demorar muito em bases de dados grandes.</string>
+	<key>Allow Local Access</key>
+	<string>Permitir acesso local</string>
+	<key>An unknown error occurred</key>
+	<string>Ocorreu um erro desconhecido</string>
+	<key>Analysing database</key>
+	<string>A analisar a base de dados</string>
+	<key>App Language</key>
+	<string>Idioma da App</string>
+	<key>Appearance</key>
+	<string>Aparência</string>
+	<key>Asleep</key>
+	<string>A dormir</string>
+	<key>Authentication failed. Check your API token.</key>
+	<string>Falha na autenticação. Verifique o seu token de API.</string>
+	<key>Auto-renews yearly unless cancelled.</key>
+	<string>Renova-se anualmente automaticamente, a menos que seja cancelado.</string>
+	<key>Avg Consumption</key>
+	<string>Consumo Médio</string>
+	<key>Avg Speed</key>
+	<string>Velocidade Média</string>
+	<key>Avg Temp</key>
+	<string>Temp. Média</string>
+	<key>Avg Time</key>
+	<string>Tempo médio</string>
+	<key>Back</key>
+	<string>Voltar</string>
+	<key>Battery</key>
+	<string>Bateria</string>
+	<key>Battery Health</key>
+	<string>Saúde da Bateria</string>
+	<key>Battery history will appear here</key>
+	<string>O histórico da bateria aparecerá aqui</string>
+	<key>Caching routes</key>
+	<string>A colocar rotas em cache</string>
+	<key>Calculated from the most recent 100% charge.</key>
+	<string>Calculado a partir da carga mais recente de 100%%.</string>
+	<key>Cancel</key>
+	<string>Cancelar</string>
+	<key>Cancel anytime in Settings</key>
+	<string>Cancelar a qualquer momento nas Definições</string>
+	<key>Capacity Now</key>
+	<string>Capacidade atual</string>
+	<key>Capacity Original</key>
+	<string>Capacidade original</string>
+	<key>Car</key>
+	<string>Carro</string>
+	<key>Celsius</key>
+	<string>Celsius</string>
+	<key>Changes apply instantly in this app. Some screens may need a restart.</key>
+	<string>As alterações aplicam-se instantaneamente. Alguns ecrãs podem precisar de reiniciar.</string>
+	<key>Charge Count</key>
+	<string>Número de carregamentos</string>
+	<key>Charges</key>
+	<string>Carregamentos</string>
+	<key>Charging</key>
+	<string>A carregar</string>
+	<key>Charging Stats</key>
+	<string>Estatísticas de Carregamento</string>
+	<key>Charging sessions will appear here</key>
+	<string>As sessões de carregamento aparecerão aqui</string>
+	<key>Choose how much history to sync.</key>
+	<string>Escolha quanto histórico sincronizar.</string>
+	<key>Choose the model year for your vehicle.</key>
+	<string>Escolha o ano do modelo do seu veículo.</string>
+	<key>Cities</key>
+	<string>Cidades</string>
+	<key>Clears all local data, settings, and connection info, then restarts onboarding.</key>
+	<string>Limpa todos os dados locais, definições e informações de conexão, depois reinicia a introdução.</string>
+	<key>Close</key>
+	<string>Fechar</string>
+	<key>Collapse</key>
+	<string>Recolher</string>
+	<key>Complete!</key>
+	<string>Concluído!</string>
+	<key>Configure Connection</key>
+	<string>Configurar Conexão</string>
+	<key>Confirm</key>
+	<string>Confirmar</string>
+	<key>Connect</key>
+	<string>Ligar</string>
+	<key>Connect to Database</key>
+	<string>Ligar à base de dados</string>
+	<key>Connect to your PostgreSQL database on your local network.</key>
+	<string>Ligue-se à sua base de dados PostgreSQL na rede local.</string>
+	<key>Connect to your self-hosted PostgreSQL database</key>
+	<string>Ligue-se à sua base de dados PostgreSQL auto-hospedada</string>
+	<key>Connected</key>
+	<string>Ligado</string>
+	<key>Connected successfully (%lld car(s)).</key>
+	<string>Ligado com sucesso (%lld carro(s)).</string>
+	<key>Connected, but no cars found.</key>
+	<string>Ligado, mas não foram encontrados carros.</string>
+	<key>Connecting</key>
+	<string>A ligar</string>
+	<key>Connection</key>
+	<string>Conexão</string>
+	<key>Connection successful.</key>
+	<string>Ligação bem-sucedida.</string>
+	<key>Connects to your self-hosted PostgreSQL database (TeslaMate).</key>
+	<string>Liga-se à sua base de dados PostgreSQL (TeslaMate) auto-hospedada.</string>
+	<key>Contact Dev</key>
+	<string>Contactar o programador</string>
+	<key>Continue</key>
+	<string>Continuar</string>
+	<key>Copy</key>
+	<string>Copiar</string>
+	<key>Could not verify purchase</key>
+	<string>Não foi possível verificar a compra</string>
+	<key>Countries</key>
+	<string>Países</string>
+	<key>Credentials</key>
+	<string>Credenciais</string>
+	<key>Custom usable estimate: %@ kWh</key>
+	<string>Estimativa utilizável personalizada: %@ kWh</string>
+	<key>Cybertruck</key>
+	<string>Cybertruck</string>
+	<key>Cycles</key>
+	<string>Ciclos</string>
+	<key>DC %.1f %@</key>
+	<string>DC %.1f %@</string>
+	<key>DC Charging</key>
+	<string>Carregamento DC</string>
+	<key>DC Energy</key>
+	<string>Energia DC</string>
+	<key>Dark (OLED)</key>
+	<string>Escuro (OLED)</string>
+	<key>Data Source</key>
+	<string>Fonte de Dados</string>
+	<key>Database</key>
+	<string>Base de Dados</string>
+	<key>Database is required.</key>
+	<string>A base de dados é obrigatória.</string>
+	<key>Database server is unavailable</key>
+	<string>Servidor da base de dados indisponível</string>
+	<key>Day</key>
+	<string>Dia</string>
+	<key>Days</key>
+	<string>Dias</string>
+	<key>Default</key>
+	<string>Predefinição</string>
+	<key>Detected</key>
+	<string>Detetado</string>
+	<key>Detected from TeslaMate</key>
+	<string>Detetado a partir do TeslaMate</string>
+	<key>Detected from VIN</key>
+	<string>Detetado pelo VIN</string>
+	<key>Device</key>
+	<string>Dispositivo</string>
+	<key>Distance</key>
+	<string>Distância</string>
+	<key>Distance Units</key>
+	<string>Unidades de distância</string>
+	<key>Done</key>
+	<string>Concluído</string>
+	<key>Download Full History</key>
+	<string>Descarregar Histórico Completo</string>
+	<key>Downloading</key>
+	<string>A descarregar</string>
+	<key>Downloading full history</key>
+	<string>A transferir histórico completo</string>
+	<key>Downloading history</key>
+	<string>A transferir histórico</string>
+	<key>Downloading your history.</key>
+	<string>A transferir o seu histórico.</string>
+	<key>Drive</key>
+	<string>Viagem</string>
+	<key>Drive Map</key>
+	<string>Mapa de Condução</string>
+	<key>Drive and charge time will appear here after syncing.</key>
+	<string>O tempo de condução e carregamento aparecerá aqui após a sincronização.</string>
+	<key>Drives</key>
+	<string>Viagens</string>
+	<key>Driving</key>
+	<string>A conduzir</string>
+	<key>Driving Time</key>
+	<string>Tempo de condução</string>
+	<key>Duration</key>
+	<string>Duração</string>
+	<key>Duration Split</key>
+	<string>Divisão de Duração</string>
+	<key>Edit Details</key>
+	<string>Editar Detalhes</string>
+	<key>Efficiency</key>
+	<string>Eficiência</string>
+	<key>Enable</key>
+	<string>Ativar</string>
+	<key>Enable Full History (ALL)</key>
+	<string>Ativar Histórico Completo (TUDO)</string>
+	<key>Enable Full History?</key>
+	<string>Ativar histórico completo?</string>
+	<key>Enabling ALL can create a 1:1 copy of your database on this phone, may take a long time, and is not automatically kept updated. Continue?</key>
+	<string>Ativar TUDO pode criar uma cópia 1:1 da sua base de dados neste telemóvel, pode demorar muito e não é mantido atualizado automaticamente. Continuar?</string>
+	<key>End</key>
+	<string>Fim</string>
+	<key>End SoC</key>
+	<string>SoC Final</string>
+	<key>Ends On</key>
+	<string>Termina em</string>
+	<key>Energy Added</key>
+	<string>Energia Adicionada</string>
+	<key>Energy Split</key>
+	<string>Divisão de Energia</string>
+	<key>Energy Summary</key>
+	<string>Resumo de Energia</string>
+	<key>Energy Used</key>
+	<string>Energia Usada</string>
+	<key>Estimates (for analytics only)</key>
+	<string>Estimativas (apenas para análise)</string>
+	<key>Expand</key>
+	<string>Expandir</string>
+	<key>Fahrenheit</key>
+	<string>Fahrenheit</string>
+	<key>Failed to decode response: %@</key>
+	<string>Não foi possível descodificar a resposta: %@</string>
+	<key>Failed: %@</key>
+	<string>Falhou: %@</string>
+	<key>Fetching 1 year</key>
+	<string>A obter 1 ano</string>
+	<key>Fetching drives</key>
+	<string>A obter viagens</string>
+	<key>Finish</key>
+	<string>Concluir</string>
+	<key>Free Trial</key>
+	<string>Teste gratuito</string>
+	<key>Free for %lld %@</key>
+	<string>Grátis durante %lld %@</string>
+	<key>Free for 7 days</key>
+	<string>Grátis durante 7 dias</string>
+	<key>Full Duration</key>
+	<string>Duração total</string>
+	<key>Full Rows</key>
+	<string>Linhas completas</string>
+	<key>Full Sync</key>
+	<string>Sincronização completa</string>
+	<key>Full history is an optional, lightly experimental feature. It builds a deeper local archive and can take a long time on large databases. You can continue using the app without it.</key>
+	<string>O histórico completo é uma funcionalidade opcional e experimental. Cria um arquivo local mais profundo e pode demorar muito em bases de dados grandes. Pode continuar a usar a aplicação sem ela.</string>
+	<key>Gross Consumption</key>
+	<string>Consumo bruto</string>
+	<key>Health</key>
+	<string>Saúde</string>
+	<key>Hide</key>
+	<string>Ocultar</string>
+	<key>History &amp; Storage</key>
+	<string>Histórico e armazenamento</string>
+	<key>Host</key>
+	<string>Host</string>
+	<key>Host is required.</key>
+	<string>O host é obrigatório.</string>
+	<key>If you are on a private network, this is the simplest and safest setup for local access.</key>
+	<string>Se estiver numa rede privada, esta é a configuração mais simples e segura para acesso local.</string>
+	<key>If you use a firewall, allow port 5432/tcp on your server.</key>
+	<string>Se utilizar uma firewall, permita a porta 5432/tcp no seu servidor.</string>
+	<key>Inactive</key>
+	<string>Inativo</string>
+	<key>Invalid Port</key>
+	<string>Porta inválida</string>
+	<key>Invalid database URL</key>
+	<string>URL da base de dados inválido</string>
+	<key>Kilometers</key>
+	<string>Quilómetros</string>
+	<key>Language</key>
+	<string>Idioma</string>
+	<key>Large Data Warning</key>
+	<string>Aviso de dados volumosos</string>
+	<key>Last 7 Days</key>
+	<string>Últimos 7 dias</string>
+	<key>Last Sync</key>
+	<string>Última Sincronização</string>
+	<key>Latest Charge</key>
+	<string>Último Carregamento</string>
+	<key>Latest Drive</key>
+	<string>Última Viagem</string>
+	<key>Light</key>
+	<string>Claro</string>
+	<key>Load All</key>
+	<string>Carregar Tudo</string>
+	<key>Loading 1-year map</key>
+	<string>A carregar mapa de 1 ano</string>
+	<key>Loading 6-month map</key>
+	<string>A carregar mapa de 6 meses</string>
+	<key>Loading map</key>
+	<string>A carregar mapa</string>
+	<key>Loading route</key>
+	<string>A carregar rota</string>
+	<key>Local Access</key>
+	<string>Acesso Local</string>
+	<key>Local sync you control, LAN only</key>
+	<string>Sincronização local sob o seu controlo, apenas LAN</string>
+	<key>Locations</key>
+	<string>Locais</string>
+	<key>Longer ranges are disabled to avoid draining the phone battery.</key>
+	<string>Intervalos mais longos estão desativados para evitar descarregar a bateria do telemóvel.</string>
+	<key>Looks like a Tailscale address. Make sure your phone is on the same tailnet.</key>
+	<string>Parece um endereço Tailscale. Certifique-se de que o seu telefone está na mesma tailnet.</string>
+	<key>Main</key>
+	<string>Principal</string>
+	<key>Manage Subscription</key>
+	<string>Gerir Subscrição</string>
+	<key>Map shows the last 1 year only.</key>
+	<string>O mapa mostra apenas o último ano.</string>
+	<key>Map view available up to 30 days</key>
+	<string>Vista de mapa disponível até 30 dias</string>
+	<key>Max %@</key>
+	<string>Máx %@</string>
+	<key>Mileage</key>
+	<string>Quilometragem</string>
+	<key>Miles</key>
+	<string>Milhas</string>
+	<key>Model</key>
+	<string>Modelo</string>
+	<key>Model 3</key>
+	<string>Model 3</string>
+	<key>Model S</key>
+	<string>Model S</string>
+	<key>Model X</key>
+	<string>Model X</string>
+	<key>Model Y</key>
+	<string>Model Y</string>
+	<key>Month</key>
+	<string>Mês</string>
+	<key>Months</key>
+	<string>Meses</string>
+	<key>More info:</key>
+	<string>Mais info:</string>
+	<key>More info: %@</key>
+	<string>Mais informações: %@</string>
+	<key>Net Consumption</key>
+	<string>Consumo líquido</string>
+	<key>Network error: %@</key>
+	<string>Erro de rede: %@</string>
+	<key>Next</key>
+	<string>Seguinte</string>
+	<key>No</key>
+	<string>Não</string>
+	<key>No Battery Data Available</key>
+	<string>Sem dados de bateria disponíveis</string>
+	<key>No Car Found</key>
+	<string>Nenhum Carro Encontrado</string>
+	<key>No Charges</key>
+	<string>Sem carregamentos</string>
+	<key>No Data</key>
+	<string>Sem dados</string>
+	<key>No Drives Found</key>
+	<string>Nenhuma viagem encontrada</string>
+	<key>No Route</key>
+	<string>Sem rota</string>
+	<key>No Route Yet</key>
+	<string>Ainda sem rota</string>
+	<key>No Routes Yet</key>
+	<string>Ainda sem rotas</string>
+	<key>No Time Data</key>
+	<string>Sem dados de tempo</string>
+	<key>No active subscription found</key>
+	<string>Nenhuma subscrição ativa encontrada</string>
+	<key>No cars found in the database</key>
+	<string>Nenhum carro encontrado na base de dados</string>
+	<key>No cars found. Check your database.</key>
+	<string>Nenhum carro encontrado. Verifique a base de dados.</string>
+	<key>No connection configured</key>
+	<string>Nenhuma conexão configurada</string>
+	<key>No data available to export.</key>
+	<string>Não há dados disponíveis para exportar.</string>
+	<key>No diagnostics recorded yet.</key>
+	<string>Ainda não há diagnósticos registados.</string>
+	<key>No route points are available for this drive.</key>
+	<string>Não há pontos de rota disponíveis para esta viagem.</string>
+	<key>No sync source configured. Please re-run onboarding.</key>
+	<string>Nenhuma fonte de sincronização configurada. Refaça o onboarding.</string>
+	<key>No telemetry, we do not collect any data, everything stays on phone and database.</key>
+	<string>Sem telemetria, não recolhemos dados, tudo fica no telefone e na base de dados.</string>
+	<key>No telemetry, your data stays yours</key>
+	<string>Sem telemetria, os seus dados continuam a ser seus</string>
+	<key>Not connected</key>
+	<string>Não ligado</string>
+	<key>Not set</key>
+	<string>Não definido</string>
+	<key>OK</key>
+	<string>OK</string>
+	<key>Odometer</key>
+	<string>Odómetro</string>
+	<key>Offline</key>
+	<string>Offline</string>
+	<key>Offline access to recent history</key>
+	<string>Acesso offline ao histórico recente</string>
+	<key>Onboarding</key>
+	<string>Introdução</string>
+	<key>Online</key>
+	<string>Online</string>
+	<key>Overview</key>
+	<string>Visão Geral</string>
+	<key>Overview Data Range</key>
+	<string>Intervalo de dados da visão geral</string>
+	<key>Parked</key>
+	<string>Estacionado</string>
+	<key>Password</key>
+	<string>Palavra-passe</string>
+	<key>Password is required.</key>
+	<string>A palavra-passe é obrigatória.</string>
+	<key>Percent One Decimal</key>
+	<string>%.1f%%</string>
+	<key>Percent One Decimal Parens</key>
+	<string>(%.1f%%)</string>
+	<key>Percent Range</key>
+	<string>%ld%% → %ld%%</string>
+	<key>Percent Value</key>
+	<string>%ld%%</string>
+	<key>Percent Whole</key>
+	<string>%.0f%%</string>
+	<key>Period</key>
+	<string>Período</string>
+	<key>Please configure your connection in Settings</key>
+	<string>Por favor configure a sua conexão nas Definições</string>
+	<key>Port</key>
+	<string>Porta</string>
+	<key>Port must be a number.</key>
+	<string>A porta tem de ser um número.</string>
+	<key>Port must be between 1 and 65535.</key>
+	<string>A porta tem de estar entre 1 e 65535.</string>
+	<key>PostgreSQL (TeslaMate) in your pocket.</key>
+	<string>PostgreSQL (TeslaMate) no seu bolso.</string>
+	<key>PostgreSQL Database</key>
+	<string>Base de Dados PostgreSQL</string>
+	<key>Preferences</key>
+	<string>Preferências</string>
+	<key>Preparing maps</key>
+	<string>A preparar mapas</string>
+	<key>Privacy &amp; Diagnostics</key>
+	<string>Privacidade e diagnósticos</string>
+	<key>Privacy Policy</key>
+	<string>Política de Privacidade</string>
+	<key>Processing battery stats</key>
+	<string>A processar estatísticas da bateria</string>
+	<key>Progress</key>
+	<string>Progresso</string>
+	<key>Pruning old data</key>
+	<string>A eliminar dados antigos</string>
+	<key>Pull to refresh, or we’ll fetch the route when available.</key>
+	<string>Puxe para atualizar, ou iremos buscar a rota quando disponível.</string>
+	<key>Purchase is pending approval</key>
+	<string>A compra está pendente de aprovação</string>
+	<key>Purchase was cancelled</key>
+	<string>A compra foi cancelada</string>
+	<key>Range Lost</key>
+	<string>Autonomia perdida</string>
+	<key>Read-only access, never controls your car</key>
+	<string>Acesso só de leitura, nunca controla o seu carro</string>
+	<key>Read-only, no changes made to the database or car.</key>
+	<string>Só leitura, sem alterações na base de dados ou no carro.</string>
+	<key>Ready!</key>
+	<string>Pronto!</string>
+	<key>Received invalid response from server</key>
+	<string>Resposta inválida do servidor</string>
+	<key>Recent Charges (%lld)</key>
+	<string>Carregamentos recentes (%lld)</string>
+	<key>Recent Drives (%lld)</key>
+	<string>Viagens recentes (%lld)</string>
+	<key>Recent Duration</key>
+	<string>Duração recente</string>
+	<key>Recent Rows</key>
+	<string>Linhas recentes</string>
+	<key>Recent Sync</key>
+	<string>Sincronização recente</string>
+	<key>Refreshing</key>
+	<string>A atualizar</string>
+	<key>Refreshing data</key>
+	<string>A atualizar dados</string>
+	<key>Regions</key>
+	<string>Regiões</string>
+	<key>Renews On</key>
+	<string>Renova em</string>
+	<key>Replace expose with ports under the database service.</key>
+	<string>Substitua expose por ports sob o serviço de base de dados.</string>
+	<key>Required data missing from response</key>
+	<string>Faltam dados obrigatórios na resposta</string>
+	<key>Reset</key>
+	<string>Repor</string>
+	<key>Reset App</key>
+	<string>Repor App</string>
+	<key>Reset App Prompt</key>
+	<string>Repor a app?</string>
+	<key>Restore Purchases</key>
+	<string>Restaurar Compras</string>
+	<key>Restore purchase</key>
+	<string>Restaurar compra</string>
+	<key>Retry</key>
+	<string>Tentar Novamente</string>
+	<key>Retrying</key>
+	<string>A tentar novamente</string>
+	<key>Review and confirm your vehicle profile.</key>
+	<string>Revê e confirma o perfil do teu veículo.</string>
+	<key>Route Prefetch</key>
+	<string>Pré-carregamento de rotas</string>
+	<key>Routes</key>
+	<string>Rotas</string>
+	<key>Routes will appear after your next sync.</key>
+	<string>As rotas aparecerão após a sua próxima sincronização.</string>
+	<key>Secure connection failed. The server's certificate could not be validated.</key>
+	<string>Falha na ligação segura. Não foi possível validar o certificado do servidor.</string>
+	<key>Select the trim that best matches your car.</key>
+	<string>Seleciona o nível de acabamento que melhor corresponde ao teu carro.</string>
+	<key>Settings</key>
+	<string>Definições</string>
+	<key>Show</key>
+	<string>Mostrar</string>
+	<key>Show Gross Consumption</key>
+	<string>Mostrar consumo bruto</string>
+	<key>Show all variants</key>
+	<string>Mostrar todas as variantes</string>
+	<key>Size Dimensions</key>
+	<string>%ld×%ld</string>
+	<key>Skip (Debug)</key>
+	<string>Saltar (Debug)</string>
+	<key>Something went wrong</key>
+	<string>Algo correu mal</string>
+	<key>Start</key>
+	<string>Início</string>
+	<key>Start SoC</key>
+	<string>SoC Inicial</string>
+	<key>Start free trial</key>
+	<string>Iniciar teste grátis</string>
+	<key>State of Charge</key>
+	<string>Estado de carga</string>
+	<key>Status</key>
+	<string>Estado</string>
+	<key>Step %lld of %lld</key>
+	<string>Passo %lld de %lld</string>
+	<key>Step 1 — Edit docker-compose.yml</key>
+	<string>Passo 1 — Editar docker-compose.yml</string>
+	<key>Step 2 — Restart containers</key>
+	<string>Passo 2 — Reiniciar contentores</string>
+	<key>Stored Energy</key>
+	<string>Energia armazenada</string>
+	<key>Subscription</key>
+	<string>Subscrição</string>
+	<key>Subscription product not found</key>
+	<string>Produto de subscrição não encontrado</string>
+	<key>Subscription unlocks battery, drives, and trips. Settings and connection setup are free.</key>
+	<string>A subscrição desbloqueia bateria, viagens e passeios. As definições e a configuração da conexão são gratuitas.</string>
+	<key>Supercharging</key>
+	<string>Supercarregamento</string>
+	<key>Suspended</key>
+	<string>Suspenso</string>
+	<key>Switching cars refreshes local data for the selected vehicle.</key>
+	<string>Mudar de carro atualiza os dados locais para o veículo selecionado.</string>
+	<key>Sync Diagnostics</key>
+	<string>Diagnóstico de Sincronização</string>
+	<key>Sync Failed</key>
+	<string>Falha na Sincronização</string>
+	<key>Sync manager not initialized</key>
+	<string>Gestor de sincronização não inicializado</string>
+	<key>Syncing Data</key>
+	<string>A sincronizar dados</string>
+	<key>System Default</key>
+	<string>Predefinição do Sistema</string>
+	<key>Temperature Units</key>
+	<string>Unidades de temperatura</string>
+	<key>Terms</key>
+	<string>Termos</string>
+	<key>Terms of Service</key>
+	<string>Termos de Serviço</string>
+	<key>Teslatlas</key>
+	<string>Teslatlas</string>
+	<key>Teslatlas Premium</key>
+	<string>Teslatlas Premium</string>
+	<key>Teslatlas does not collect or share your data. Connections are made directly to your PostgreSQL database on your network. No analytics or telemetry.</key>
+	<string>A Teslatlas não recolhe nem partilha os seus dados. As conexões são feitas diretamente à sua base de dados PostgreSQL na sua rede. Sem análises ou telemetria.</string>
+	<key>Test connection</key>
+	<string>Testar ligação</string>
+	<key>Testing</key>
+	<string>A testar</string>
+	<key>Testing connection</key>
+	<string>A testar ligação</string>
+	<key>Theme</key>
+	<string>Tema</string>
+	<key>Then %@</key>
+	<string>Depois %@</string>
+	<key>Then %@ per %@</key>
+	<string>Depois %@ por %@</string>
+	<key>Then £15/year</key>
+	<string>Depois £15/ano</string>
+	<key>This can create a 1:1 copy of your database on this phone, may take a long time, and is not automatically kept updated. Use only for a one-off archival download.</key>
+	<string>Isto pode criar uma cópia 1:1 da sua base de dados neste telemóvel, pode demorar muito e não é mantido atualizado automaticamente. Use apenas para um download de arquivo único.</string>
+	<key>This can take a while on large databases.</key>
+	<string>Isto pode demorar algum tempo em bases de dados grandes.</string>
+	<key>This clears all local data, settings, and your database connection. You will be returned to onboarding.</key>
+	<string>Isto limpa todos os dados locais, definições e a sua conexão à base de dados. Será devolvido à introdução.</string>
+	<key>This may take a minute on first sync.</key>
+	<string>Isto pode demorar um minuto na primeira sincronização.</string>
+	<key>Time</key>
+	<string>Tempo</string>
+	<key>Time Spent</key>
+	<string>Tempo Gasto</string>
+	<key>Today Distance</key>
+	<string>Distância Hoje</string>
+	<key>Today Energy</key>
+	<string>Energia Hoje</string>
+	<key>Top Locations</key>
+	<string>Principais Locais</string>
+	<key>Total Distance</key>
+	<string>Distância total</string>
+	<key>Trace Fetch</key>
+	<string>Obter rastos</string>
+	<key>Trial</key>
+	<string>Teste</string>
+	<key>Trip insights and route visualisation</key>
+	<string>Informações de viagens e visualização de rotas</string>
+	<key>Trips</key>
+	<string>Passeios</string>
+	<key>Trips %@</key>
+	<string>Passeios %@</string>
+	<key>Try adjusting the time range or refreshing data.</key>
+	<string>Tente ajustar o intervalo de tempo ou atualizar os dados.</string>
+	<key>Typical usable energy: ~%@–%@ kWh</key>
+	<string>Energia utilizável típica: ~%@–%@ kWh</string>
+	<key>UI Snapshot</key>
+	<string>Instantâneo da UI</string>
+	<key>Units are automatically detected from your region but can be customized here.</key>
+	<string>As unidades são detetadas automaticamente da sua região, mas podem ser personalizadas aqui.</string>
+	<key>Unknown</key>
+	<string>Desconhecido</string>
+	<key>Unknown location</key>
+	<string>Localização desconhecida</string>
+	<key>Unknown status</key>
+	<string>Estado desconhecido</string>
+	<key>Unlock advanced battery, trips, and sync features.</key>
+	<string>Desbloqueie funcionalidades avançadas de bateria, viagens e sincronização.</string>
+	<key>Unlock full analytics and maps.</key>
+	<string>Desbloqueie análises completas e mapas.</string>
+	<key>Updated</key>
+	<string>Atualizado</string>
+	<key>Updating</key>
+	<string>A atualizar</string>
+	<key>Used</key>
+	<string>Usado</string>
+	<key>Username</key>
+	<string>Nome de Utilizador</string>
+	<key>Username is required.</key>
+	<string>O nome de utilizador é obrigatório.</string>
+	<key>Vehicle</key>
+	<string>Veículo</string>
+	<key>Vehicle Profile</key>
+	<string>Perfil do Veículo</string>
+	<key>Version</key>
+	<string>Versão</string>
+	<key>We detected your vehicle. Confirm or edit.</key>
+	<string>Detetámos o seu veículo. Confirme ou edite.</string>
+	<key>We preselected your vehicle when possible.</key>
+	<string>Pré-selecionámos o teu veículo quando possível.</string>
+	<key>Week</key>
+	<string>Semana</string>
+	<key>Weeks</key>
+	<string>Semanas</string>
+	<key>What model?</key>
+	<string>Qual o modelo?</string>
+	<key>What year?</key>
+	<string>Qual o ano?</string>
+	<key>Which version?</key>
+	<string>Qual a versão?</string>
+	<key>Why is this required?</key>
+	<string>Porque é que isto é necessário?</string>
+	<key>Why this is required</key>
+	<string>Porque é que isto é necessário</string>
+	<key>Year</key>
+	<string>Ano</string>
+	<key>Years</key>
+	<string>Anos</string>
+	<key>Yes</key>
+	<string>Sim</string>
+	<key>Your PostgreSQL dashboard on iPhone</key>
+	<string>O seu painel PostgreSQL no iPhone</string>
+	<key>Your database runs in Docker, but it cannot be reached with the default settings.</key>
+	<string>A sua base de dados corre em Docker, mas não pode ser alcançada com as definições predefinidas.</string>
+	<key>Your database runs inside Docker, which keeps it isolated from your local network. Your iPhone cannot connect unless port 5432 is exposed on the host.</key>
+	<string>A sua base de dados corre dentro do Docker, o que a mantém isolada da sua rede local. O seu iPhone não se pode conectar a menos que a porta 5432 esteja exposta no host.</string>
+	<key>Zoom in for more accurate roads. Refining may take a moment.</key>
+	<string>Aproxime para estradas mais precisas. O refinamento pode demorar um momento.</string>
+	<key>grid %ld</key>
+	<string>grelha %ld</string>
+	<key>kWh usable</key>
+	<string>kWh utilizáveis</string>
+	<key>£15/year after trial</key>
+	<string>£15/ano após o teste</string>
+</dict>
+</plist>

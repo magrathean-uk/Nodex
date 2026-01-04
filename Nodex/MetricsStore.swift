@@ -8,6 +8,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import SwiftData
 
 // MARK: - Historical Metric Record
 
@@ -23,6 +24,7 @@ struct MetricRecord: Codable, Identifiable {
     let networkTxBytes: Int64
     
     init(
+        id: UUID = UUID(),
         serverId: UUID,
         timestamp: Date = Date(),
         cpuUsage: Double,
@@ -32,7 +34,7 @@ struct MetricRecord: Codable, Identifiable {
         networkRxBytes: Int64 = 0,
         networkTxBytes: Int64 = 0
     ) {
-        self.id = UUID()
+        self.id = id
         self.serverId = serverId
         self.timestamp = timestamp
         self.cpuUsage = cpuUsage
@@ -46,15 +48,16 @@ struct MetricRecord: Codable, Identifiable {
 
 // MARK: - Metrics Store
 
-@MainActor
-class MetricsStore: ObservableObject {
+@Observable @MainActor
+final class MetricsStore {
     static let shared = MetricsStore()
     
-    @Published var records: [MetricRecord] = []
+    var records: [MetricRecord] = []
     
     private let storageKey = "com.nodex.metrics.history"
     private let maxRecords = 2880 // ~24 hours at 30 second intervals or ~7 days at 5 min intervals
     private var saveTask: Task<Void, Never>?
+    private var modelContext: ModelContext?
     
     private init() {
         loadRecords()
@@ -189,16 +192,55 @@ class MetricsStore: ObservableObject {
     
     // MARK: - Persistence
     
+    func setModelContext(_ context: ModelContext) {
+        self.modelContext = context
+        loadRecords()
+    }
+    
     private func saveRecords() {
-        if let encoded = try? JSONEncoder().encode(records) {
-            UserDefaults.standard.set(encoded, forKey: storageKey)
+        guard let context = modelContext else {
+            // Fallback to UserDefaults
+            if let encoded = try? JSONEncoder().encode(records) {
+                UserDefaults.standard.set(encoded, forKey: storageKey)
+            }
+            return
         }
+        
+        // Insert only the latest record to SwiftData
+        guard let latest = records.last else { return }
+        let record = MetricRecordData(from: latest)
+        context.insert(record)
+        
+        // Trim old records in SwiftData
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+        let descriptor = FetchDescriptor<MetricRecordData>(
+            predicate: #Predicate { $0.timestamp < cutoff }
+        )
+        if let old = try? context.fetch(descriptor) {
+            for r in old {
+                context.delete(r)
+            }
+        }
+        
+        try? context.save()
     }
     
     private func loadRecords() {
-        if let data = UserDefaults.standard.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) {
-            records = decoded
+        guard let context = modelContext else {
+            // Fallback to UserDefaults
+            if let data = UserDefaults.standard.data(forKey: storageKey),
+               let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) {
+                records = decoded
+            }
+            return
+        }
+        
+        let descriptor = FetchDescriptor<MetricRecordData>(
+            sortBy: [SortDescriptor(\.timestamp)]
+        )
+        
+        if let data = try? context.fetch(descriptor) {
+            records = data.map { $0.toMetricRecord() }
         }
     }
 }
@@ -206,8 +248,8 @@ class MetricsStore: ObservableObject {
 // MARK: - History View
 
 struct HistoryView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
-    @StateObject private var metricsStore = MetricsStore.shared
+    @Environment(AppViewModel.self) private var viewModel
+    private var metricsStore = MetricsStore.shared
     @State private var selectedPeriod: HistoryPeriod = .day
     @State private var showingExport = false
     @State private var exportURL: URL?

@@ -474,25 +474,7 @@ struct MetricGridCard<Content: View>: View {
     }
 }
 
-struct MetricTile: View {
-    let title: String
-    let value: String
-    let accent: Color
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(DS.metricLabelFont)
-                .foregroundStyle(DS.textSecondary)
-            Text(value)
-                .font(DS.metricValueFont)
-                .foregroundStyle(accent)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 12))
-    }
-}
 
 struct EmptyStateCard: View {
     let icon: String

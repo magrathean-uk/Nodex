@@ -1,9 +1,10 @@
 import Combine
 import Foundation
 import SwiftUI
+import SwiftData
 
-@MainActor
-final class AppViewModel: ObservableObject {
+@Observable @MainActor
+final class AppViewModel {
     enum HapticEvent: Equatable {
         case selection
         case light
@@ -17,45 +18,47 @@ final class AppViewModel: ObservableObject {
     // MARK: - Services
     private let sshClient: SSHClient
     private let monitoringService: MonitoringService
+    private let networkMonitor = NetworkMonitorService()
     private let dockerService: DockerService
     private let alertEngine = AlertEngine()
+    private var modelContext: ModelContext?
     
-    // MARK: - Published State
-    @Published var connectionState: ConnectionState = .disconnected
-    @Published var servers: [HostConfig] = []
-    @Published var selectedServerID: UUID?
-    @Published var overview: OverviewMetrics
-    @Published var network: [NetworkInterfaceSample] = []
-    @Published var services: [ServiceInfo] = []
-    @Published var alerts: [AlertItem] = []
-    @Published var processes: [ProcessInfo] = []
-    @Published var logEvents: [LogEvent] = []
-    @Published var sshLogs: [SSHLogEntry] = []
-    @Published var lastUpdated: Date?
-    @Published var publicIP: String?
-    @Published var lastServicesUpdated: Date?
-    @Published var lastPublicIPUpdated: Date?
-    @Published var cpuHistory: [Double] = []
-    @Published var servicesError: String?
-    @Published var autoConnect: Bool = true {
+    // MARK: - State
+    var connectionState: ConnectionState = .disconnected
+    var servers: [HostConfig] = []
+    var selectedServerID: UUID?
+    var overview: OverviewMetrics
+    var network: [NetworkInterfaceSample] = []
+    var services: [ServiceInfo] = []
+    var alerts: [AlertItem] = []
+    var processes: [ProcessInfo] = []
+    var logEvents: [LogEvent] = []
+    var sshLogs: [SSHLogEntry] = []
+    var lastUpdated: Date?
+    var publicIP: String?
+    var lastServicesUpdated: Date?
+    var lastPublicIPUpdated: Date?
+    var cpuHistory: [Double] = []
+    var servicesError: String?
+    var autoConnect: Bool = true {
         didSet { saveAutoConnect() }
     }
-    @Published var capabilities: ServerCapabilities?
-    @Published var capabilitiesReady: Bool = false
-    @Published var capabilityDetectionError: String?
-    @Published var connectionQuality: ConnectionQuality = .unknown
-    @Published var lastPingLatency: TimeInterval?
-    @Published var isReconnecting: Bool = false
-    @Published var reconnectAttempt: Int = 0
-    @Published var temperatures: SystemTemperatures = SystemTemperatures()
-    @Published var smartHealth: [SmartDeviceHealth] = []
-    @Published var dockerContainers: [DockerContainer] = []
-    @Published var dockerImages: [DockerImage] = []
-    @Published var dockerPermissionDenied: Bool = false
-    @Published var dockerUseSudo: Bool = false
-    @Published private(set) var journalUseRoot: Bool = false
-    @Published var hapticTrigger: Int = 0
-    @Published var hapticEvent: HapticEvent = .selection
+    var capabilities: ServerCapabilities?
+    var capabilitiesReady: Bool = false
+    var capabilityDetectionError: String?
+    var connectionQuality: ConnectionQuality = .unknown
+    var lastPingLatency: TimeInterval?
+    var isReconnecting: Bool = false
+    var reconnectAttempt: Int = 0
+    var temperatures: SystemTemperatures = SystemTemperatures()
+    var smartHealth: [SmartDeviceHealth] = []
+    var dockerContainers: [DockerContainer] = []
+    var dockerImages: [DockerImage] = []
+    var dockerPermissionDenied: Bool = false
+    var dockerUseSudo: Bool = false
+    private(set) var journalUseRoot: Bool = false
+    var hapticTrigger: Int = 0
+    var hapticEvent: HapticEvent = .selection
 
     struct OnboardingPrefetch {
         let overview: OverviewMetrics
@@ -76,6 +79,7 @@ final class AppViewModel: ObservableObject {
     private var servicesPollTask: Task<Void, Never>?
     private var alertsPollTask: Task<Void, Never>?
     private var seedTask: Task<Void, Never>?
+    private var networkStreamTask: Task<Void, Never>?
     
     private var consecutiveFailures = 0
     private let maxConsecutiveFailures = 5
@@ -161,6 +165,10 @@ final class AppViewModel: ObservableObject {
         } else {
             connectionState = .connecting
         }
+        
+        await networkMonitor.stopMonitoring()
+        networkStreamTask?.cancel()
+        networkStreamTask = nil
         
         let primeResult = await primeConnection()
         switch primeResult {
@@ -308,9 +316,15 @@ final class AppViewModel: ObservableObject {
         alertsPollTask = nil
         seedTask?.cancel()
         seedTask = nil
+        networkStreamTask?.cancel()
+        networkStreamTask = nil
     }
     
     // MARK: - Polling Loop
+    
+    // MARK: - Polling Loop
+    
+    private let livePollInterval: TimeInterval = 2.0
     
     private func pollLoop() async {
         defer { pollTask = nil }
@@ -335,18 +349,25 @@ final class AppViewModel: ObservableObject {
                 }
             }
             
-            try? await Task.sleep(nanoseconds: UInt64(max(1, hostConfig.pollIntervalSeconds)) * 1_000_000_000)
+            // "Live" polling mode: use fixed fast interval
+            try? await Task.sleep(nanoseconds: UInt64(livePollInterval * 1_000_000_000))
         }
     }
     
     private func pollOnce() async throws {
         let fastStart = Date()
         
+        // Calculate dynamic interval for accurate rate
+        let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
+        // If first run or extremely long gap, default to live interval or configured max
+        let interval = elapsed > 0 ? elapsed : livePollInterval
+        
         // Use MonitoringService
         let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) = try await monitoringService.fetchFastPoll(
             host: hostConfig,
             previousCPUSummary: previousCPUSummary,
-            previousNetDevRaw: previousNetDevRaw
+            previousNetDevRaw: previousNetDevRaw,
+            interval: interval
         )
         applyFastPollResult(
             snapshot: snapshot,
@@ -796,10 +817,19 @@ final class AppViewModel: ObservableObject {
             journalUseRoot = true
             return true
         } catch {
-            journalUseRoot = false
             return false
         }
     }
+    
+    func fetchServiceLogs(service: String) async -> [LogEvent] {
+        guard connectionState == .connected else { return [] }
+        do {
+            return try await monitoringService.fetchServiceLogs(host: hostConfig, service: service, lines: 50, useRoot: journalUseRoot)
+        } catch {
+            return []
+        }
+    }
+
 
     func disableJournalRoot() {
         journalUseRoot = false
@@ -961,12 +991,22 @@ final class AppViewModel: ObservableObject {
             rxHist.append(interface.rxBytesPerSec)
             txHist.append(interface.txBytesPerSec)
             
-            if rxHist.count > 60 { rxHist.removeFirst() }
-            if txHist.count > 60 { txHist.removeFirst() }
-            
-            interface.rxHistory = rxHist
-            interface.txHistory = txHist
-            updatedInterfaces.append(interface)
+            let sample = NetworkInterfaceSample(
+                id: interface.id,
+                name: interface.name,
+                ipv4: interface.ipv4Address,
+                ipv6: interface.ipv6Address,
+                rxBytesPerSec: interface.rxBytesPerSec,
+                txBytesPerSec: interface.txBytesPerSec,
+                rxTotalBytes: interface.rxTotalBytes,
+                txTotalBytes: interface.txTotalBytes,
+                isUp: interface.isUp,
+                isDefaultRoute: interface.isDefaultRoute,
+                speed: interface.speed,
+                rxHistory: rxHist,
+                txHistory: txHist
+            )
+            updatedInterfaces.append(sample)
         }
         return updatedInterfaces
     }
@@ -1017,15 +1057,56 @@ final class AppViewModel: ObservableObject {
     }
     
     private func saveServers() {
-        if let data = try? JSONEncoder().encode(servers) {
-            UserDefaults.standard.set(data, forKey: userDefaultsServersKey)
+        guard let context = modelContext else {
+            // Fallback to UserDefaults if context not available
+            if let data = try? JSONEncoder().encode(servers) {
+                UserDefaults.standard.set(data, forKey: userDefaultsServersKey)
+            }
+            return
         }
+        
+        // Delete existing records
+        let descriptor = FetchDescriptor<ServerConfigRecord>()
+        if let existing = try? context.fetch(descriptor) {
+            for record in existing {
+                context.delete(record)
+            }
+        }
+        
+        // Insert current servers
+        for server in servers {
+            let record = ServerConfigRecord(from: server)
+            context.insert(record)
+        }
+        
+        try? context.save()
     }
     
     private func loadServers() {
-        if let data = UserDefaults.standard.data(forKey: userDefaultsServersKey),
-           let decoded = try? JSONDecoder().decode([HostConfig].self, from: data) {
-            servers = decoded
+        guard let context = modelContext else {
+            // Fallback to UserDefaults if context not available
+            if let data = UserDefaults.standard.data(forKey: userDefaultsServersKey),
+               let decoded = try? JSONDecoder().decode([HostConfig].self, from: data) {
+                servers = decoded
+            }
+            return
+        }
+        
+        let descriptor = FetchDescriptor<ServerConfigRecord>(
+            sortBy: [SortDescriptor(\.createdAt)]
+        )
+        
+        if let records = try? context.fetch(descriptor) {
+            servers = records.map { $0.toHostConfig() }
+        }
+    }
+    
+    /// Called from the app entry point to inject the SwiftData context
+    func setModelContext(_ context: ModelContext) {
+        self.modelContext = context
+        loadServers()
+        if selectedServerID == nil {
+            selectedServerID = servers.first?.id
         }
     }
     
@@ -1131,6 +1212,37 @@ final class AppViewModel: ObservableObject {
         lastServicesUpdated = nil
         lastPublicIPUpdated = nil
         cpuHistory = []
+    }
+
+    private func startNetworkStreaming() {
+        networkStreamTask?.cancel()
+        networkStreamTask = Task {
+            await networkMonitor.startMonitoring(host: hostConfig)
+            
+            for await rates in await networkMonitor.updates() {
+                 guard !Task.isCancelled else { break }
+                 
+                 // Re-map the network array to apply updates
+                 self.network = self.network.map { sample in
+                     guard let rate = rates[sample.name] else { return sample }
+                     return NetworkInterfaceSample(
+                         id: sample.id,
+                         name: sample.name,
+                         ipv4: sample.ipv4,
+                         ipv6: sample.ipv6,
+                         rxBytesPerSec: Double(rate.rx),
+                         txBytesPerSec: Double(rate.tx),
+                         rxTotalBytes: sample.rxTotalBytes,
+                         txTotalBytes: sample.txTotalBytes,
+                         isUp: sample.isUp,
+                         isDefaultRoute: sample.isDefaultRoute,
+                         speed: sample.speed,
+                         rxHistory: sample.rxHistory,
+                         txHistory: sample.txHistory
+                     )
+                 }
+            }
+        }
     }
     
     private static func makeEmptyOverview() -> OverviewMetrics {

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // MARK: - Onboarding Flow
 
 struct OnboardingFlow: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     var onComplete: (HostConfig, Bool) -> Void
     private let hasExistingServers: Bool
     
@@ -334,6 +334,7 @@ struct OnboardingFlow: View {
     private func finishAndConnect() {
         let serverID = UUID()
         let credID = UUID().uuidString
+        let sudoCredID = UUID().uuidString
         
         do {
             switch draft.authChoice {
@@ -346,6 +347,12 @@ struct OnboardingFlow: View {
                     try KeychainHelper.save(id: credID, data: data)
                 }
             case .none: break
+            }
+            
+            // Save sudo password if provided
+            if !draft.sudoPassword.isEmpty,
+               let sudoData = draft.sudoPassword.data(using: .utf8) {
+                try KeychainHelper.save(id: sudoCredID, data: sudoData)
             }
         } catch {
             debugPrint("Failed to save credentials: \(error)")
@@ -364,6 +371,7 @@ struct OnboardingFlow: View {
             port: draft.port,
             username: draft.username.trimmingCharacters(in: .whitespacesAndNewlines),
             authMethod: auth,
+            sudoKeychainID: draft.sudoPassword.isEmpty ? nil : sudoCredID,
             pollIntervalSeconds: 10,
             alertLookbackMinutes: 60,
             distro: draft.distro
@@ -692,8 +700,7 @@ private struct ConnectionAuthStep: View {
                             NoAutofillTextField(
                                 text: $draft.username,
                                 placeholder: "Username",
-                                keyboardType: .asciiCapable,
-                                returnKeyType: .next
+                                keyboardType: .asciiCapable
                             )
                             .onChange(of: draft.username) {
                                 testPassed = false
@@ -718,6 +725,20 @@ private struct ConnectionAuthStep: View {
                         authFields
                     }
                     .staggeredReveal(index: 0, trigger: animationTrigger)
+                    
+                    // Sudo password section (optional)
+                    OnboardingFieldGroup(title: "Advanced (Optional)", compact: true) {
+                        OnboardingLabeledField(label: "Sudo Password", compact: true) {
+                            NoAutofillSecureField(text: $draft.sudoPassword, placeholder: "Leave empty to skip")
+                                .frame(height: 44)
+                        }
+                        
+                        Text("Provide your sudo password to enable journal access, service management, and other privileged commands.")
+                            .font(.caption)
+                            .foregroundStyle(DS.textSecondary)
+                            .padding(.top, 2)
+                    }
+                    .staggeredReveal(index: 1, trigger: animationTrigger)
 
                     if let status = authTestStatus {
                         OnboardingInlineNotice(
@@ -938,7 +959,7 @@ struct OnboardingBottomBar: View {
     var loadingTitle: String? = nil
     let onPrimary: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
 
     var body: some View {
         GeometryReader { proxy in
@@ -1177,6 +1198,7 @@ struct ServerDraft {
     var password: String
     var keyData: Data?
     var serverName: String
+    var sudoPassword: String  // Optional sudo password for journal access
     
     enum AuthChoice: String, CaseIterable, Identifiable, Hashable {
         case password
@@ -1194,7 +1216,8 @@ struct ServerDraft {
             authChoice: .password,
             password: "",
             keyData: nil,
-            serverName: ""
+            serverName: "",
+            sudoPassword: ""
         )
     }
 }
@@ -1202,7 +1225,7 @@ struct ServerDraft {
 // MARK: - Wrapper for legacy code compatibility
 
 struct OnboardingView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     let draft: ServerDraft
     let onComplete: (HostConfig, Bool) -> Void
     

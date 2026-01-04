@@ -1,0 +1,748 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%.1fh</key>
+	<string>%.1fh</string>
+	<key>%.1fs</key>
+	<string>%.1fs</string>
+	<key>%@ kWh usable</key>
+	<string>%@ kWh bruikbaar</string>
+	<key>%@ · %@</key>
+	<string>%@ · %@</string>
+	<key>%@ • %@ kWh usable</key>
+	<string>%@ • %@ kWh bruikbaar</string>
+	<key>%lld drives, %@</key>
+	<string>%lld ritten, %@</string>
+	<key>%lld drives, %lld charges</key>
+	<string>%lld ritten, %lld laadbeurten</string>
+	<key>%lld points, %lldd, %@</key>
+	<string>%lld punten, %lldd, %@</string>
+	<key>1 Day</key>
+	<string>1 dag</string>
+	<key>1 Year</key>
+	<string>1 jaar</string>
+	<key>24 Hours</key>
+	<string>24 uur</string>
+	<key>30 Days</key>
+	<string>30 dagen</string>
+	<key>6 Months</key>
+	<string>6 maanden</string>
+	<key>7 Days</key>
+	<string>7 dagen</string>
+	<key>7‑day free trial</key>
+	<string>7 dagen gratis proberen</string>
+	<key>AC %.1f %@</key>
+	<string>AC %.1f %@</string>
+	<key>AC Charging</key>
+	<string>AC-laden</string>
+	<key>AC Energy</key>
+	<string>AC‑energie</string>
+	<key>ALL</key>
+	<string>ALLES</string>
+	<key>About</key>
+	<string>Over</string>
+	<key>Active</key>
+	<string>Actief</string>
+	<key>Active Car</key>
+	<string>Actieve auto</string>
+	<key>Add a port mapping to your docker-compose.yml so Postgres is reachable on your LAN.</key>
+	<string>Voeg een poortmapping toe aan uw docker-compose.yml zodat Postgres bereikbaar is op uw LAN.</string>
+	<key>Adding the port mapping makes Postgres reachable on your LAN only. It does not expose your Tesla account or your car.</key>
+	<string>Het toevoegen van de poortmapping maakt Postgres alleen bereikbaar op uw LAN. Het stelt uw Tesla-account of uw auto niet bloot.</string>
+	<key>Addresses</key>
+	<string>Adressen</string>
+	<key>Adjust usable battery estimate</key>
+	<string>Schatting bruikbare batterij aanpassen</string>
+	<key>Advanced</key>
+	<string>Geavanceerd</string>
+	<key>Advanced battery health and charging insights</key>
+	<string>Geavanceerde inzichten in batterijgezondheid en laden</string>
+	<key>Advanced details</key>
+	<string>Geavanceerde details</string>
+	<key>All history uses significant storage and can take a long time on large databases.</key>
+	<string>Alle geschiedenis gebruikt aanzienlijke opslagruimte en kan lang duren bij grote databases.</string>
+	<key>Allow Local Access</key>
+	<string>Lokale toegang toestaan</string>
+	<key>An unknown error occurred</key>
+	<string>Er is een onbekende fout opgetreden</string>
+	<key>Analysing database</key>
+	<string>Database wordt geanalyseerd</string>
+	<key>App Language</key>
+	<string>App-taal</string>
+	<key>Appearance</key>
+	<string>Uiterlijk</string>
+	<key>Asleep</key>
+	<string>Slaapstand</string>
+	<key>Authentication failed. Check your API token.</key>
+	<string>Authenticatie mislukt. Controleer je API-token.</string>
+	<key>Auto-renews yearly unless cancelled.</key>
+	<string>Wordt jaarlijks automatisch verlengd, tenzij geannuleerd.</string>
+	<key>Avg Consumption</key>
+	<string>Gem. verbruik</string>
+	<key>Avg Speed</key>
+	<string>Gem. snelheid</string>
+	<key>Avg Temp</key>
+	<string>Gem. temp.</string>
+	<key>Avg Time</key>
+	<string>Gemiddelde tijd</string>
+	<key>Back</key>
+	<string>Terug</string>
+	<key>Battery</key>
+	<string>Batterij</string>
+	<key>Battery Health</key>
+	<string>Batterijgezondheid</string>
+	<key>Battery history will appear here</key>
+	<string>Batterijgeschiedenis verschijnt hier</string>
+	<key>Caching routes</key>
+	<string>Routes in cache opslaan</string>
+	<key>Calculated from the most recent 100% charge.</key>
+	<string>Berekend vanaf de meest recente 100%% lading.</string>
+	<key>Cancel</key>
+	<string>Annuleren</string>
+	<key>Cancel anytime in Settings</key>
+	<string>Annuleer op elk moment in Instellingen</string>
+	<key>Capacity Now</key>
+	<string>Huidige capaciteit</string>
+	<key>Capacity Original</key>
+	<string>Oorspronkelijke capaciteit</string>
+	<key>Car</key>
+	<string>Auto</string>
+	<key>Celsius</key>
+	<string>Celsius</string>
+	<key>Changes apply instantly in this app. Some screens may need a restart.</key>
+	<string>Wijzigingen zijn direct van toepassing. Sommige schermen moeten mogelijk opnieuw worden opgestart.</string>
+	<key>Charge Count</key>
+	<string>Aantal laadbeurten</string>
+	<key>Charges</key>
+	<string>Laadsessies</string>
+	<key>Charging</key>
+	<string>Opladen</string>
+	<key>Charging Stats</key>
+	<string>Laadstatistieken</string>
+	<key>Charging sessions will appear here</key>
+	<string>Laadsessies verschijnen hier</string>
+	<key>Choose how much history to sync.</key>
+	<string>Kies hoeveel geschiedenis je wilt synchroniseren.</string>
+	<key>Choose the model year for your vehicle.</key>
+	<string>Kies het modeljaar van uw voertuig.</string>
+	<key>Cities</key>
+	<string>Steden</string>
+	<key>Clears all local data, settings, and connection info, then restarts onboarding.</key>
+	<string>Wist alle lokale gegevens, instellingen en verbindingsinfo, en start de onboarding opnieuw.</string>
+	<key>Close</key>
+	<string>Sluiten</string>
+	<key>Collapse</key>
+	<string>Inklappen</string>
+	<key>Complete!</key>
+	<string>Voltooid!</string>
+	<key>Configure Connection</key>
+	<string>Verbinding configureren</string>
+	<key>Confirm</key>
+	<string>Bevestigen</string>
+	<key>Connect</key>
+	<string>Verbinden</string>
+	<key>Connect to Database</key>
+	<string>Verbinden met database</string>
+	<key>Connect to your PostgreSQL database on your local network.</key>
+	<string>Verbind met je PostgreSQL-database op je lokale netwerk.</string>
+	<key>Connect to your self-hosted PostgreSQL database</key>
+	<string>Verbind met je zelf-gehoste PostgreSQL-database</string>
+	<key>Connected</key>
+	<string>Verbonden</string>
+	<key>Connected successfully (%lld car(s)).</key>
+	<string>Succesvol verbonden (%lld auto('s)).</string>
+	<key>Connected, but no cars found.</key>
+	<string>Verbonden, maar geen auto's gevonden.</string>
+	<key>Connecting</key>
+	<string>Verbinden</string>
+	<key>Connection</key>
+	<string>Verbinding</string>
+	<key>Connection successful.</key>
+	<string>Verbinding geslaagd.</string>
+	<key>Connects to your self-hosted PostgreSQL database (TeslaMate).</key>
+	<string>Maakt verbinding met je zelfgehoste PostgreSQL-database (TeslaMate).</string>
+	<key>Contact Dev</key>
+	<string>Neem contact op met de ontwikkelaar</string>
+	<key>Continue</key>
+	<string>Doorgaan</string>
+	<key>Copy</key>
+	<string>Kopiëren</string>
+	<key>Could not verify purchase</key>
+	<string>Kon de aankoop niet verifiëren</string>
+	<key>Countries</key>
+	<string>Landen</string>
+	<key>Credentials</key>
+	<string>Inloggegevens</string>
+	<key>Custom usable estimate: %@ kWh</key>
+	<string>Aangepaste bruikbare schatting: %@ kWh</string>
+	<key>Cybertruck</key>
+	<string>Cybertruck</string>
+	<key>Cycles</key>
+	<string>Cycli</string>
+	<key>DC %.1f %@</key>
+	<string>DC %.1f %@</string>
+	<key>DC Charging</key>
+	<string>DC-laden</string>
+	<key>DC Energy</key>
+	<string>DC‑energie</string>
+	<key>Dark (OLED)</key>
+	<string>Donker (OLED)</string>
+	<key>Data Source</key>
+	<string>Databron</string>
+	<key>Database</key>
+	<string>Database</string>
+	<key>Database is required.</key>
+	<string>Database is vereist.</string>
+	<key>Database server is unavailable</key>
+	<string>Database-server is niet beschikbaar</string>
+	<key>Day</key>
+	<string>Dag</string>
+	<key>Days</key>
+	<string>Dagen</string>
+	<key>Default</key>
+	<string>Standaard</string>
+	<key>Detected</key>
+	<string>Gedetecteerd</string>
+	<key>Detected from TeslaMate</key>
+	<string>Gedetecteerd via TeslaMate</string>
+	<key>Detected from VIN</key>
+	<string>Gedetecteerd via VIN</string>
+	<key>Device</key>
+	<string>Apparaat</string>
+	<key>Distance</key>
+	<string>Afstand</string>
+	<key>Distance Units</key>
+	<string>Afstandseenheden</string>
+	<key>Done</key>
+	<string>Gereed</string>
+	<key>Download Full History</key>
+	<string>Volledige geschiedenis downloaden</string>
+	<key>Downloading</key>
+	<string>Downloaden</string>
+	<key>Downloading full history</key>
+	<string>Volledige geschiedenis downloaden</string>
+	<key>Downloading history</key>
+	<string>Geschiedenis downloaden</string>
+	<key>Downloading your history.</key>
+	<string>Je geschiedenis wordt gedownload.</string>
+	<key>Drive</key>
+	<string>Rit</string>
+	<key>Drive Map</key>
+	<string>Ritkaart</string>
+	<key>Drive and charge time will appear here after syncing.</key>
+	<string>Rij- en laadtijd verschijnen hier na synchronisatie.</string>
+	<key>Drives</key>
+	<string>Ritten</string>
+	<key>Driving</key>
+	<string>Rijden</string>
+	<key>Driving Time</key>
+	<string>Rijtijd</string>
+	<key>Duration</key>
+	<string>Duur</string>
+	<key>Duration Split</key>
+	<string>Duurverdeling</string>
+	<key>Edit Details</key>
+	<string>Details bewerken</string>
+	<key>Efficiency</key>
+	<string>Efficiëntie</string>
+	<key>Enable</key>
+	<string>Inschakelen</string>
+	<key>Enable Full History (ALL)</key>
+	<string>Volledige geschiedenis inschakelen (ALLE)</string>
+	<key>Enable Full History?</key>
+	<string>Volledige geschiedenis inschakelen?</string>
+	<key>Enabling ALL can create a 1:1 copy of your database on this phone, may take a long time, and is not automatically kept updated. Continue?</key>
+	<string>ALLES inschakelen kan een 1:1 kopie van uw database op deze telefoon maken, kan lang duren en wordt niet automatisch bijgewerkt. Doorgaan?</string>
+	<key>End</key>
+	<string>Einde</string>
+	<key>End SoC</key>
+	<string>Eind SoC</string>
+	<key>Ends On</key>
+	<string>Eindigt op</string>
+	<key>Energy Added</key>
+	<string>Toegevoegde energie</string>
+	<key>Energy Split</key>
+	<string>Energieverdeling</string>
+	<key>Energy Summary</key>
+	<string>Energieoverzicht</string>
+	<key>Energy Used</key>
+	<string>Gebruikte energie</string>
+	<key>Estimates (for analytics only)</key>
+	<string>Schattingen (alleen voor analyse)</string>
+	<key>Expand</key>
+	<string>Uitklappen</string>
+	<key>Fahrenheit</key>
+	<string>Fahrenheit</string>
+	<key>Failed to decode response: %@</key>
+	<string>Kon antwoord niet decoderen: %@</string>
+	<key>Failed: %@</key>
+	<string>Mislukt: %@</string>
+	<key>Fetching 1 year</key>
+	<string>1 jaar ophalen</string>
+	<key>Fetching drives</key>
+	<string>Ritten ophalen</string>
+	<key>Finish</key>
+	<string>Voltooien</string>
+	<key>Free Trial</key>
+	<string>Gratis proefperiode</string>
+	<key>Free for %lld %@</key>
+	<string>Gratis voor %lld %@</string>
+	<key>Free for 7 days</key>
+	<string>7 dagen gratis</string>
+	<key>Full Duration</key>
+	<string>Volledige duur</string>
+	<key>Full Rows</key>
+	<string>Volledige rijen</string>
+	<key>Full Sync</key>
+	<string>Volledige synchronisatie</string>
+	<key>Full history is an optional, lightly experimental feature. It builds a deeper local archive and can take a long time on large databases. You can continue using the app without it.</key>
+	<string>Volledige geschiedenis is een optionele, licht experimentele functie. Het bouwt een dieper lokaal archief op en kan lang duren bij grote databases. U kunt de app zonder blijven gebruiken.</string>
+	<key>Gross Consumption</key>
+	<string>Brutoverbruik</string>
+	<key>Health</key>
+	<string>Gezondheid</string>
+	<key>Hide</key>
+	<string>Verbergen</string>
+	<key>History &amp; Storage</key>
+	<string>Geschiedenis en opslag</string>
+	<key>Host</key>
+	<string>Host</string>
+	<key>Host is required.</key>
+	<string>Host is vereist.</string>
+	<key>If you are on a private network, this is the simplest and safest setup for local access.</key>
+	<string>Als u zich op een privénetwerk bevindt, is dit de eenvoudigste en veiligste installatie voor lokale toegang.</string>
+	<key>If you use a firewall, allow port 5432/tcp on your server.</key>
+	<string>Als je een firewall gebruikt, sta poort 5432/tcp toe op je server.</string>
+	<key>Inactive</key>
+	<string>Inactief</string>
+	<key>Invalid Port</key>
+	<string>Ongeldige poort</string>
+	<key>Invalid database URL</key>
+	<string>Ongeldige database-URL</string>
+	<key>Kilometers</key>
+	<string>Kilometers</string>
+	<key>Language</key>
+	<string>Taal</string>
+	<key>Large Data Warning</key>
+	<string>Waarschuwing: veel data</string>
+	<key>Last 7 Days</key>
+	<string>Laatste 7 dagen</string>
+	<key>Last Sync</key>
+	<string>Laatste synchronisatie</string>
+	<key>Latest Charge</key>
+	<string>Laatste lading</string>
+	<key>Latest Drive</key>
+	<string>Laatste rit</string>
+	<key>Light</key>
+	<string>Licht</string>
+	<key>Load All</key>
+	<string>Alles laden</string>
+	<key>Loading 1-year map</key>
+	<string>Kaart van 1 jaar laden</string>
+	<key>Loading 6-month map</key>
+	<string>Kaart van 6 maanden laden</string>
+	<key>Loading map</key>
+	<string>Kaart laden</string>
+	<key>Loading route</key>
+	<string>Route laden</string>
+	<key>Local Access</key>
+	<string>Lokale toegang</string>
+	<key>Local sync you control, LAN only</key>
+	<string>Lokale synchronisatie onder jouw controle, alleen LAN</string>
+	<key>Locations</key>
+	<string>Locaties</string>
+	<key>Longer ranges are disabled to avoid draining the phone battery.</key>
+	<string>Langere bereiken zijn uitgeschakeld om te voorkomen dat de batterij van de telefoon leegloopt.</string>
+	<key>Looks like a Tailscale address. Make sure your phone is on the same tailnet.</key>
+	<string>Het lijkt op een Tailscale-adres. Zorg dat je telefoon op hetzelfde tailnet zit.</string>
+	<key>Main</key>
+	<string>Hoofd</string>
+	<key>Manage Subscription</key>
+	<string>Abonnement beheren</string>
+	<key>Map shows the last 1 year only.</key>
+	<string>De kaart toont alleen het laatste jaar.</string>
+	<key>Map view available up to 30 days</key>
+	<string>Kaartweergave beschikbaar tot 30 dagen</string>
+	<key>Max %@</key>
+	<string>Max %@</string>
+	<key>Mileage</key>
+	<string>Kilometerstand</string>
+	<key>Miles</key>
+	<string>Mijlen</string>
+	<key>Model</key>
+	<string>Model</string>
+	<key>Model 3</key>
+	<string>Model 3</string>
+	<key>Model S</key>
+	<string>Model S</string>
+	<key>Model X</key>
+	<string>Model X</string>
+	<key>Model Y</key>
+	<string>Model Y</string>
+	<key>Month</key>
+	<string>Maand</string>
+	<key>Months</key>
+	<string>Maanden</string>
+	<key>More info:</key>
+	<string>Meer info:</string>
+	<key>More info: %@</key>
+	<string>Meer info: %@</string>
+	<key>Net Consumption</key>
+	<string>Nettoverbruik</string>
+	<key>Network error: %@</key>
+	<string>Netwerkfout: %@</string>
+	<key>Next</key>
+	<string>Volgende</string>
+	<key>No</key>
+	<string>Nee</string>
+	<key>No Battery Data Available</key>
+	<string>Geen batterijgegevens beschikbaar</string>
+	<key>No Car Found</key>
+	<string>Geen auto gevonden</string>
+	<key>No Charges</key>
+	<string>Geen laadsessies</string>
+	<key>No Data</key>
+	<string>Geen gegevens</string>
+	<key>No Drives Found</key>
+	<string>Geen ritten gevonden</string>
+	<key>No Route</key>
+	<string>Geen route</string>
+	<key>No Route Yet</key>
+	<string>Nog geen route</string>
+	<key>No Routes Yet</key>
+	<string>Nog geen routes</string>
+	<key>No Time Data</key>
+	<string>Geen tijdgegevens</string>
+	<key>No active subscription found</key>
+	<string>Geen actief abonnement gevonden</string>
+	<key>No cars found in the database</key>
+	<string>Geen auto's gevonden in de database</string>
+	<key>No cars found. Check your database.</key>
+	<string>Geen auto's gevonden. Controleer uw database.</string>
+	<key>No connection configured</key>
+	<string>Geen verbinding geconfigureerd</string>
+	<key>No data available to export.</key>
+	<string>Geen gegevens beschikbaar om te exporteren.</string>
+	<key>No diagnostics recorded yet.</key>
+	<string>Nog geen diagnoses opgenomen.</string>
+	<key>No route points are available for this drive.</key>
+	<string>Geen routepunten beschikbaar voor deze rit.</string>
+	<key>No sync source configured. Please re-run onboarding.</key>
+	<string>Geen synchronisatiebron geconfigureerd. Voer de onboarding opnieuw uit.</string>
+	<key>No telemetry, we do not collect any data, everything stays on phone and database.</key>
+	<string>Geen telemetrie, we verzamelen geen gegevens, alles blijft op de telefoon en in de database.</string>
+	<key>No telemetry, your data stays yours</key>
+	<string>Geen telemetrie, je gegevens blijven van jou</string>
+	<key>Not connected</key>
+	<string>Niet verbonden</string>
+	<key>Not set</key>
+	<string>Niet ingesteld</string>
+	<key>OK</key>
+	<string>OK</string>
+	<key>Odometer</key>
+	<string>Kilometerteller</string>
+	<key>Offline</key>
+	<string>Offline</string>
+	<key>Offline access to recent history</key>
+	<string>Offline toegang tot recente geschiedenis</string>
+	<key>Onboarding</key>
+	<string>Introductie</string>
+	<key>Online</key>
+	<string>Online</string>
+	<key>Overview</key>
+	<string>Overzicht</string>
+	<key>Overview Data Range</key>
+	<string>Overzichtsdatabereik</string>
+	<key>Parked</key>
+	<string>Geparkeerd</string>
+	<key>Password</key>
+	<string>Wachtwoord</string>
+	<key>Password is required.</key>
+	<string>Wachtwoord is vereist.</string>
+	<key>Percent One Decimal</key>
+	<string>%.1f%%</string>
+	<key>Percent One Decimal Parens</key>
+	<string>(%.1f%%)</string>
+	<key>Percent Range</key>
+	<string>%ld%% → %ld%%</string>
+	<key>Percent Value</key>
+	<string>%ld%%</string>
+	<key>Percent Whole</key>
+	<string>%.0f%%</string>
+	<key>Period</key>
+	<string>Periode</string>
+	<key>Please configure your connection in Settings</key>
+	<string>Configureer uw verbinding in Instellingen</string>
+	<key>Port</key>
+	<string>Poort</string>
+	<key>Port must be a number.</key>
+	<string>Poort moet een nummer zijn.</string>
+	<key>Port must be between 1 and 65535.</key>
+	<string>Poort moet tussen 1 en 65535 liggen.</string>
+	<key>PostgreSQL (TeslaMate) in your pocket.</key>
+	<string>PostgreSQL (TeslaMate) in je zak.</string>
+	<key>PostgreSQL Database</key>
+	<string>PostgreSQL-database</string>
+	<key>Preferences</key>
+	<string>Voorkeuren</string>
+	<key>Preparing maps</key>
+	<string>Kaarten voorbereiden</string>
+	<key>Privacy &amp; Diagnostics</key>
+	<string>Privacy en diagnostiek</string>
+	<key>Privacy Policy</key>
+	<string>Privacybeleid</string>
+	<key>Processing battery stats</key>
+	<string>Batterijstatistieken verwerken</string>
+	<key>Progress</key>
+	<string>Voortgang</string>
+	<key>Pruning old data</key>
+	<string>Oude gegevens opschonen</string>
+	<key>Pull to refresh, or we’ll fetch the route when available.</key>
+	<string>Trek om te vernieuwen, of we halen de route op wanneer beschikbaar.</string>
+	<key>Purchase is pending approval</key>
+	<string>De aankoop wacht op goedkeuring</string>
+	<key>Purchase was cancelled</key>
+	<string>Aankoop is geannuleerd</string>
+	<key>Range Lost</key>
+	<string>Verloren bereik</string>
+	<key>Read-only access, never controls your car</key>
+	<string>Alleen-lezen toegang, bestuurt je auto nooit</string>
+	<key>Read-only, no changes made to the database or car.</key>
+	<string>Alleen-lezen, geen wijzigingen aan de database of de auto.</string>
+	<key>Ready!</key>
+	<string>Gereed!</string>
+	<key>Received invalid response from server</key>
+	<string>Ongeldige reactie van de server ontvangen</string>
+	<key>Recent Charges (%lld)</key>
+	<string>Recente laadsessies (%lld)</string>
+	<key>Recent Drives (%lld)</key>
+	<string>Recente ritten (%lld)</string>
+	<key>Recent Duration</key>
+	<string>Recente duur</string>
+	<key>Recent Rows</key>
+	<string>Recente rijen</string>
+	<key>Recent Sync</key>
+	<string>Recente synchronisatie</string>
+	<key>Refreshing</key>
+	<string>Verversen</string>
+	<key>Refreshing data</key>
+	<string>Gegevens verversen</string>
+	<key>Regions</key>
+	<string>Regio's</string>
+	<key>Renews On</key>
+	<string>Wordt vernieuwd op</string>
+	<key>Replace expose with ports under the database service.</key>
+	<string>Vervang expose door ports onder de databaseservice.</string>
+	<key>Required data missing from response</key>
+	<string>Vereiste gegevens ontbreken in de reactie</string>
+	<key>Reset</key>
+	<string>Resetten</string>
+	<key>Reset App</key>
+	<string>App resetten</string>
+	<key>Reset App Prompt</key>
+	<string>App resetten?</string>
+	<key>Restore Purchases</key>
+	<string>Aankopen herstellen</string>
+	<key>Restore purchase</key>
+	<string>Aankoop herstellen</string>
+	<key>Retry</key>
+	<string>Opnieuw proberen</string>
+	<key>Retrying</key>
+	<string>Opnieuw proberen</string>
+	<key>Review and confirm your vehicle profile.</key>
+	<string>Controleer en bevestig uw voertuigprofiel.</string>
+	<key>Route Prefetch</key>
+	<string>Routevooraf ophalen</string>
+	<key>Routes</key>
+	<string>Routeoverzicht</string>
+	<key>Routes will appear after your next sync.</key>
+	<string>Routes verschijnen na uw volgende synchronisatie.</string>
+	<key>Secure connection failed. The server's certificate could not be validated.</key>
+	<string>Beveiligde verbinding mislukt. Het certificaat van de server kon niet worden gevalideerd.</string>
+	<key>Select the trim that best matches your car.</key>
+	<string>Selecteer de uitvoering die het beste bij uw auto past.</string>
+	<key>Settings</key>
+	<string>Instellingen</string>
+	<key>Show</key>
+	<string>Tonen</string>
+	<key>Show Gross Consumption</key>
+	<string>Brutoverbruik tonen</string>
+	<key>Show all variants</key>
+	<string>Alle varianten tonen</string>
+	<key>Size Dimensions</key>
+	<string>%ld×%ld</string>
+	<key>Skip (Debug)</key>
+	<string>Overslaan (Debug)</string>
+	<key>Something went wrong</key>
+	<string>Er is iets misgegaan</string>
+	<key>Start</key>
+	<string>Start</string>
+	<key>Start SoC</key>
+	<string>Start-SoC</string>
+	<key>Start free trial</key>
+	<string>Start gratis proefperiode</string>
+	<key>State of Charge</key>
+	<string>Laadstatus</string>
+	<key>Status</key>
+	<string>Status</string>
+	<key>Step %lld of %lld</key>
+	<string>Stap %lld van %lld</string>
+	<key>Step 1 — Edit docker-compose.yml</key>
+	<string>Stap 1 — Bewerk docker-compose.yml</string>
+	<key>Step 2 — Restart containers</key>
+	<string>Stap 2 — Containers herstarten</string>
+	<key>Stored Energy</key>
+	<string>Opgeslagen energie</string>
+	<key>Subscription</key>
+	<string>Abonnement</string>
+	<key>Subscription product not found</key>
+	<string>Abonnementsproduct niet gevonden</string>
+	<key>Subscription unlocks battery, drives, and trips. Settings and connection setup are free.</key>
+	<string>Abonnement ontgrendelt batterij, ritten en trips. Instellingen en verbinding zijn gratis.</string>
+	<key>Supercharging</key>
+	<string>Snelladen</string>
+	<key>Suspended</key>
+	<string>Opgeschort</string>
+	<key>Switching cars refreshes local data for the selected vehicle.</key>
+	<string>Het wisselen van auto vernieuwt lokale gegevens voor het geselecteerde voertuig.</string>
+	<key>Sync Diagnostics</key>
+	<string>Synchronisatiediagnose</string>
+	<key>Sync Failed</key>
+	<string>Synchronisatie mislukt</string>
+	<key>Sync manager not initialized</key>
+	<string>Synchronisatiebeheer niet geïnitialiseerd</string>
+	<key>Syncing Data</key>
+	<string>Gegevens synchroniseren</string>
+	<key>System Default</key>
+	<string>Systeemstandaard</string>
+	<key>Temperature Units</key>
+	<string>Temperatuureenheden</string>
+	<key>Terms</key>
+	<string>Voorwaarden</string>
+	<key>Terms of Service</key>
+	<string>Gebruiksvoorwaarden</string>
+	<key>Teslatlas</key>
+	<string>Teslatlas</string>
+	<key>Teslatlas Premium</key>
+	<string>Teslatlas Premium</string>
+	<key>Teslatlas does not collect or share your data. Connections are made directly to your PostgreSQL database on your network. No analytics or telemetry.</key>
+	<string>Teslatlas verzamelt of deelt uw gegevens niet. Verbindingen worden rechtstreeks gemaakt met uw PostgreSQL-database op uw netwerk. Geen analyses of telemetrie.</string>
+	<key>Test connection</key>
+	<string>Verbinding testen</string>
+	<key>Testing</key>
+	<string>Testen</string>
+	<key>Testing connection</key>
+	<string>Verbinding testen</string>
+	<key>Theme</key>
+	<string>Thema</string>
+	<key>Then %@</key>
+	<string>Daarna %@</string>
+	<key>Then %@ per %@</key>
+	<string>Daarna %@ per %@</string>
+	<key>Then £15/year</key>
+	<string>Daarna £15/jaar</string>
+	<key>This can create a 1:1 copy of your database on this phone, may take a long time, and is not automatically kept updated. Use only for a one-off archival download.</key>
+	<string>Dit kan een 1:1 kopie van uw database op deze telefoon maken, kan lang duren en wordt niet automatisch bijgewerkt. Gebruik alleen voor een eenmalige archiefdownload.</string>
+	<key>This can take a while on large databases.</key>
+	<string>Dit kan even duren bij grote databases.</string>
+	<key>This clears all local data, settings, and your database connection. You will be returned to onboarding.</key>
+	<string>Dit wist alle lokale gegevens, instellingen en uw databaseverbinding. U keert terug naar de onboarding.</string>
+	<key>This may take a minute on first sync.</key>
+	<string>Dit kan een minuut duren bij de eerste synchronisatie.</string>
+	<key>Time</key>
+	<string>Tijd</string>
+	<key>Time Spent</key>
+	<string>Bestede tijd</string>
+	<key>Today Distance</key>
+	<string>Afstand vandaag</string>
+	<key>Today Energy</key>
+	<string>Energie vandaag</string>
+	<key>Top Locations</key>
+	<string>Toplocaties</string>
+	<key>Total Distance</key>
+	<string>Totale afstand</string>
+	<key>Trace Fetch</key>
+	<string>Trace-ophalen</string>
+	<key>Trial</key>
+	<string>Proef</string>
+	<key>Trip insights and route visualisation</key>
+	<string>Ritinzichten en routevisualisatie</string>
+	<key>Trips</key>
+	<string>Reizen</string>
+	<key>Trips %@</key>
+	<string>Reizen %@</string>
+	<key>Try adjusting the time range or refreshing data.</key>
+	<string>Probeer het tijdsbereik aan te passen of gegevens te vernieuwen.</string>
+	<key>Typical usable energy: ~%@–%@ kWh</key>
+	<string>Typische bruikbare energie: ~%@–%@ kWh</string>
+	<key>UI Snapshot</key>
+	<string>UI-snapshot</string>
+	<key>Units are automatically detected from your region but can be customized here.</key>
+	<string>Eenheden worden automatisch gedetecteerd vanuit uw regio, maar kunnen hier worden aangepast.</string>
+	<key>Unknown</key>
+	<string>Onbekend</string>
+	<key>Unknown location</key>
+	<string>Onbekende locatie</string>
+	<key>Unknown status</key>
+	<string>Onbekende status</string>
+	<key>Unlock advanced battery, trips, and sync features.</key>
+	<string>Ontgrendel geavanceerde batterij-, trip- en synchronisatiefuncties.</string>
+	<key>Unlock full analytics and maps.</key>
+	<string>Ontgrendel volledige analyses en kaarten.</string>
+	<key>Updated</key>
+	<string>Bijgewerkt</string>
+	<key>Updating</key>
+	<string>Bijwerken</string>
+	<key>Used</key>
+	<string>Gebruikt</string>
+	<key>Username</key>
+	<string>Gebruikersnaam</string>
+	<key>Username is required.</key>
+	<string>Gebruikersnaam is vereist.</string>
+	<key>Vehicle</key>
+	<string>Voertuig</string>
+	<key>Vehicle Profile</key>
+	<string>Voertuigprofiel</string>
+	<key>Version</key>
+	<string>Versie</string>
+	<key>We detected your vehicle. Confirm or edit.</key>
+	<string>We hebben je voertuig gedetecteerd. Bevestig of bewerk.</string>
+	<key>We preselected your vehicle when possible.</key>
+	<string>We hebben uw voertuig indien mogelijk voorgeselecteerd.</string>
+	<key>Week</key>
+	<string>Week</string>
+	<key>Weeks</key>
+	<string>Weken</string>
+	<key>What model?</key>
+	<string>Welk model?</string>
+	<key>What year?</key>
+	<string>Welk jaar?</string>
+	<key>Which version?</key>
+	<string>Welke versie?</string>
+	<key>Why is this required?</key>
+	<string>Waarom is dit vereist?</string>
+	<key>Why this is required</key>
+	<string>Waarom dit vereist is</string>
+	<key>Year</key>
+	<string>Jaar</string>
+	<key>Years</key>
+	<string>Jaren</string>
+	<key>Yes</key>
+	<string>Ja</string>
+	<key>Your PostgreSQL dashboard on iPhone</key>
+	<string>Uw PostgreSQL-dashboard op iPhone</string>
+	<key>Your database runs in Docker, but it cannot be reached with the default settings.</key>
+	<string>Je database draait in Docker, maar is niet bereikbaar met de standaardinstellingen.</string>
+	<key>Your database runs inside Docker, which keeps it isolated from your local network. Your iPhone cannot connect unless port 5432 is exposed on the host.</key>
+	<string>Uw database draait binnen Docker, wat deze geïsoleerd houdt van uw lokale netwerk. Uw iPhone kan geen verbinding maken tenzij poort 5432 is blootgesteld op de host.</string>
+	<key>Zoom in for more accurate roads. Refining may take a moment.</key>
+	<string>Zoom in voor nauwkeurigere wegen. Het verfijnen kan even duren.</string>
+	<key>grid %ld</key>
+	<string>raster %ld</string>
+	<key>kWh usable</key>
+	<string>kWh bruikbaar</string>
+	<key>£15/year after trial</key>
+	<string>£15/jaar na proefperiode</string>
+</dict>
+</plist>

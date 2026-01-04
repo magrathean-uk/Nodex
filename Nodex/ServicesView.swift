@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct ServicesView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     var onScroll: (CGFloat) -> Void = { _ in }
     @State private var filter: Filter = .running
     @State private var searchText = ""
@@ -220,10 +220,12 @@ private struct ServiceRow: View {
 }
 
 private struct ServiceDetailView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     let service: ServiceInfo
     let logs: [LogEvent]
     
+    @State private var specificLogs: [LogEvent] = []
+    @State private var isLoadingLogs = false
     @State private var showPasswordPrompt = false
     @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
@@ -237,6 +239,16 @@ private struct ServiceDetailView: View {
             logsSection
         }
         .navigationTitle(service.name)
+        .task {
+            isLoadingLogs = true
+            specificLogs = await viewModel.fetchServiceLogs(service: service.name)
+            isLoadingLogs = false
+        }
+        .refreshable {
+            isLoadingLogs = true
+            specificLogs = await viewModel.fetchServiceLogs(service: service.name)
+            isLoadingLogs = false
+        }
         .sheet(isPresented: $showPasswordPrompt) {
             PasswordPromptSheet(
                 title: "Enter Sudo Password",
@@ -300,18 +312,27 @@ private struct ServiceDetailView: View {
     private var logsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Recent Logs")
-            if logs.isEmpty {
+            if isLoadingLogs {
+                Card {
+                    HStack {
+                        Spacer()
+                        ProgressView("Fetching journalctl...")
+                        Spacer()
+                    }
+                    .padding()
+                }
+            } else if specificLogs.isEmpty {
                 EmptyStateCard(
                     icon: "text.alignleft",
                     title: "No recent logs",
-                    subtitle: "There are no recent log lines for this service."
+                    subtitle: "No recent journal entries found."
                 )
             } else {
                 Card {
                     VStack(spacing: 0) {
-                        ForEach(logs) { log in
+                        ForEach(specificLogs) { log in
                             serviceLogRow(log)
-                            if log.id != logs.last?.id {
+                            if log.id != specificLogs.last?.id {
                                 CardDivider()
                             }
                         }

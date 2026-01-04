@@ -1,25 +1,37 @@
-import Combine
 import Foundation
 
-@MainActor
-final class SettingsState: ObservableObject {
-    @Published var servers: [HostConfig] = []
-    @Published var selectedServerID: UUID?
-    @Published var connectionState: ConnectionState = .disconnected
-    @Published var autoConnect: Bool = true
-
+/// SettingsState provides a simplified interface to AppViewModel for settings-related views.
+/// It acts as a thin wrapper that delegates all operations to the main AppViewModel.
+@Observable @MainActor
+final class SettingsState {
     private let viewModel: AppViewModel
-    private var cancellables: Set<AnyCancellable> = []
-
+    
     init(viewModel: AppViewModel) {
         self.viewModel = viewModel
-        self.servers = viewModel.servers
-        self.selectedServerID = viewModel.selectedServerID
-        self.connectionState = viewModel.connectionState
-        self.autoConnect = viewModel.autoConnect
-        bind()
     }
-
+    
+    // MARK: - Computed Properties (observe changes from ViewModel)
+    
+    var servers: [HostConfig] {
+        viewModel.servers
+    }
+    
+    var selectedServerID: UUID? {
+        get { viewModel.selectedServerID }
+        set { viewModel.selectedServerID = newValue }
+    }
+    
+    var connectionState: ConnectionState {
+        viewModel.connectionState
+    }
+    
+    var autoConnect: Bool {
+        get { viewModel.autoConnect }
+        set { viewModel.autoConnect = newValue }
+    }
+    
+    // MARK: - Actions
+    
     func setAutoConnect(_ value: Bool) {
         viewModel.autoConnect = value
     }
@@ -50,35 +62,5 @@ final class SettingsState: ObservableObject {
 
     func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async -> QuickActionResult {
         await viewModel.serverPowerAction(action, sudoPassword: sudoPassword)
-    }
-
-    private func bind() {
-        viewModel.$servers
-            .receive(on: RunLoop.main)
-            .sink { [weak self] servers in
-                self?.servers = servers
-            }
-            .store(in: &cancellables)
-
-        viewModel.$selectedServerID
-            .receive(on: RunLoop.main)
-            .sink { [weak self] id in
-                self?.selectedServerID = id
-            }
-            .store(in: &cancellables)
-
-        viewModel.$connectionState
-            .receive(on: RunLoop.main)
-            .sink { [weak self] state in
-                self?.connectionState = state
-            }
-            .store(in: &cancellables)
-
-        viewModel.$autoConnect
-            .receive(on: RunLoop.main)
-            .sink { [weak self] value in
-                self?.autoConnect = value
-            }
-            .store(in: &cancellables)
     }
 }

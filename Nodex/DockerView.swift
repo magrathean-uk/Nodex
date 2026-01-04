@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct DockerView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     @State private var selectedTab: DockerTab = .containers
     @State private var selectedContainer: DockerContainer?
     @State private var showingActionSheet = false
@@ -463,7 +463,7 @@ private struct ImageRow: View {
 // MARK: - Container Detail Sheet
 
 private struct ContainerDetailSheet: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     @Environment(\.dismiss) private var dismiss
     let container: DockerContainer
     let useSudo: Bool

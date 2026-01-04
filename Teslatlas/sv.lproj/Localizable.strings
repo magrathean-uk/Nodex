@@ -1,0 +1,748 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%.1fh</key>
+	<string>%.1fh</string>
+	<key>%.1fs</key>
+	<string>%.1fs</string>
+	<key>%@ kWh usable</key>
+	<string>%@ kWh användbart</string>
+	<key>%@ · %@</key>
+	<string>%@ · %@</string>
+	<key>%@ • %@ kWh usable</key>
+	<string>%@ • %@ kWh användbart</string>
+	<key>%lld drives, %@</key>
+	<string>%lld körningar, %@</string>
+	<key>%lld drives, %lld charges</key>
+	<string>%lld körningar, %lld laddningar</string>
+	<key>%lld points, %lldd, %@</key>
+	<string>%lld punkter, %lldd, %@</string>
+	<key>1 Day</key>
+	<string>1 dag</string>
+	<key>1 Year</key>
+	<string>1 år</string>
+	<key>24 Hours</key>
+	<string>24 timmar</string>
+	<key>30 Days</key>
+	<string>30 dagar</string>
+	<key>6 Months</key>
+	<string>6 månader</string>
+	<key>7 Days</key>
+	<string>7 dagar</string>
+	<key>7‑day free trial</key>
+	<string>7 dagars gratis provperiod</string>
+	<key>AC %.1f %@</key>
+	<string>AC %.1f %@</string>
+	<key>AC Charging</key>
+	<string>AC-laddning</string>
+	<key>AC Energy</key>
+	<string>AC‑energi</string>
+	<key>ALL</key>
+	<string>ALLA</string>
+	<key>About</key>
+	<string>Om</string>
+	<key>Active</key>
+	<string>Aktiv</string>
+	<key>Active Car</key>
+	<string>Aktiv bil</string>
+	<key>Add a port mapping to your docker-compose.yml so Postgres is reachable on your LAN.</key>
+	<string>Lägg till en portmappning i din docker-compose.yml så att Postgres kan nås på ditt LAN.</string>
+	<key>Adding the port mapping makes Postgres reachable on your LAN only. It does not expose your Tesla account or your car.</key>
+	<string>Att lägga till portmappningen gör att Postgres endast kan nås på ditt LAN. Det exponerar inte ditt Tesla-konto eller din bil.</string>
+	<key>Addresses</key>
+	<string>Adresser</string>
+	<key>Adjust usable battery estimate</key>
+	<string>Justera uppskattning av användbar batterikapacitet</string>
+	<key>Advanced</key>
+	<string>Avancerat</string>
+	<key>Advanced battery health and charging insights</key>
+	<string>Avancerade insikter om batterihälsa och laddning</string>
+	<key>Advanced details</key>
+	<string>Avancerade detaljer</string>
+	<key>All history uses significant storage and can take a long time on large databases.</key>
+	<string>All historik använder betydande lagringsutrymme och kan ta lång tid på stora databaser.</string>
+	<key>Allow Local Access</key>
+	<string>Tillåt lokal åtkomst</string>
+	<key>An unknown error occurred</key>
+	<string>Ett okänt fel inträffade</string>
+	<key>Analysing database</key>
+	<string>Analyserar databasen</string>
+	<key>App Language</key>
+	<string>App-språk</string>
+	<key>Appearance</key>
+	<string>Utseende</string>
+	<key>Asleep</key>
+	<string>Vilar</string>
+	<key>Authentication failed. Check your API token.</key>
+	<string>Autentiseringen misslyckades. Kontrollera din API-token.</string>
+	<key>Auto-renews yearly unless cancelled.</key>
+	<string>Förnyas automatiskt årligen om det inte avbryts.</string>
+	<key>Avg Consumption</key>
+	<string>Genomsn. förbrukning</string>
+	<key>Avg Speed</key>
+	<string>Medelhastighet</string>
+	<key>Avg Temp</key>
+	<string>Medeltemp.</string>
+	<key>Avg Time</key>
+	<string>Genomsnittstid</string>
+	<key>Back</key>
+	<string>Tillbaka</string>
+	<key>Battery</key>
+	<string>Batteri</string>
+	<key>Battery Health</key>
+	<string>Batterihälsa</string>
+	<key>Battery history will appear here</key>
+	<string>Batterihistorik visas här</string>
+	<key>Caching routes</key>
+	<string>Cachelagrar rutter</string>
+	<key>Calculated from the most recent 100% charge.</key>
+	<string>Beräknat från den senaste 100%%-laddningen.</string>
+	<key>Cancel</key>
+	<string>Avbryt</string>
+	<key>Cancel anytime in Settings</key>
+	<string>Avbryt när som helst i Inställningar</string>
+	<key>Capacity Now</key>
+	<string>Nuvarande kapacitet</string>
+	<key>Capacity Original</key>
+	<string>Ursprunglig kapacitet</string>
+	<key>Car</key>
+	<string>Bil</string>
+	<key>Celsius</key>
+	<string>Celsius</string>
+	<key>Changes apply instantly in this app. Some screens may need a restart.</key>
+	<string>Ändringar gäller omedelbart. Vissa skärmar kan behöva startas om.</string>
+	<key>Charge Count</key>
+	<string>Antal laddningar</string>
+	<key>Charges</key>
+	<string>Laddningar</string>
+	<key>Charging</key>
+	<string>Laddar</string>
+	<key>Charging Stats</key>
+	<string>Laddningsstatistik</string>
+	<key>Charging sessions will appear here</key>
+	<string>Laddningssessioner visas här</string>
+	<key>Choose how much history to sync.</key>
+	<string>Välj hur mycket historik som ska synkroniseras.</string>
+	<key>Choose the model year for your vehicle.</key>
+	<string>Välj modellår för ditt fordon.</string>
+	<key>Cities</key>
+	<string>Städer</string>
+	<key>Clears all local data, settings, and connection info, then restarts onboarding.</key>
+	<string>Rensar alla lokala data, inställningar och anslutningsinfo, och startar sedan onboarding igen.</string>
+	<key>Close</key>
+	<string>Stäng</string>
+	<key>Collapse</key>
+	<string>Fäll ihop</string>
+	<key>Complete!</key>
+	<string>Klart!</string>
+	<key>Configure Connection</key>
+	<string>Konfigurera anslutning</string>
+	<key>Confirm</key>
+	<string>Bekräfta</string>
+	<key>Connect</key>
+	<string>Anslut</string>
+	<key>Connect to Database</key>
+	<string>Anslut till databasen</string>
+	<key>Connect to your PostgreSQL database on your local network.</key>
+	<string>Anslut till din PostgreSQL-databas på ditt lokala nätverk.</string>
+	<key>Connect to your self-hosted PostgreSQL database</key>
+	<string>Anslut till din självhostade PostgreSQL-databas</string>
+	<key>Connected</key>
+	<string>Ansluten</string>
+	<key>Connected successfully (%lld car(s)).</key>
+	<string>Ansluten (%lld bil(ar)).</string>
+	<key>Connected, but no cars found.</key>
+	<string>Ansluten, men inga bilar hittades.</string>
+	<key>Connecting</key>
+	<string>Ansluter</string>
+	<key>Connection</key>
+	<string>Anslutning</string>
+	<key>Connection successful.</key>
+	<string>Anslutningen lyckades.</string>
+	<key>Connects to your self-hosted PostgreSQL database (TeslaMate).</key>
+	<string>Ansluter till din självhostade PostgreSQL-databas (TeslaMate).</string>
+	<key>Contact Dev</key>
+	<string>Kontakta utvecklaren</string>
+	<key>Continue</key>
+	<string>Fortsätt</string>
+	<key>Copy</key>
+	<string>Kopiera</string>
+	<key>Could not verify purchase</key>
+	<string>Köpet kunde inte verifieras</string>
+	<key>Countries</key>
+	<string>Länder</string>
+	<key>Credentials</key>
+	<string>Inloggningsuppgifter</string>
+	<key>Custom usable estimate: %@ kWh</key>
+	<string>Anpassad användbar uppskattning: %@ kWh</string>
+	<key>Cybertruck</key>
+	<string>Cybertruck</string>
+	<key>Cycles</key>
+	<string>Cykler</string>
+	<key>DC %.1f %@</key>
+	<string>DC %.1f %@</string>
+	<key>DC Charging</key>
+	<string>DC-laddning</string>
+	<key>DC Energy</key>
+	<string>DC‑energi</string>
+	<key>Dark (OLED)</key>
+	<string>Mörk (OLED)</string>
+	<key>Data Source</key>
+	<string>Datakälla</string>
+	<key>Database</key>
+	<string>Databas</string>
+	<key>Database is required.</key>
+	<string>Databas krävs.</string>
+	<key>Database server is unavailable</key>
+	<string>Databasservern är inte tillgänglig</string>
+	<key>Day</key>
+	<string>Dag</string>
+	<key>Days</key>
+	<string>Dagar</string>
+	<key>Default</key>
+	<string>Standard</string>
+	<key>Detected</key>
+	<string>Upptäckt</string>
+	<key>Detected from TeslaMate</key>
+	<string>Upptäckt via TeslaMate</string>
+	<key>Detected from VIN</key>
+	<string>Upptäckt från VIN</string>
+	<key>Device</key>
+	<string>Enhet</string>
+	<key>Distance</key>
+	<string>Avstånd</string>
+	<key>Distance Units</key>
+	<string>Avståndsenheter</string>
+	<key>Done</key>
+	<string>Klar</string>
+	<key>Download Full History</key>
+	<string>Ladda ner full historik</string>
+	<key>Downloading</key>
+	<string>Laddar ner</string>
+	<key>Downloading full history</key>
+	<string>Hämtar fullständig historik</string>
+	<key>Downloading history</key>
+	<string>Hämtar historik</string>
+	<key>Downloading your history.</key>
+	<string>Laddar ner din historik.</string>
+	<key>Drive</key>
+	<string>Körning</string>
+	<key>Drive Map</key>
+	<string>Körkarta</string>
+	<key>Drive and charge time will appear here after syncing.</key>
+	<string>Kör- och laddningstid visas här efter synkronisering.</string>
+	<key>Drives</key>
+	<string>Körningar</string>
+	<key>Driving</key>
+	<string>Kör</string>
+	<key>Driving Time</key>
+	<string>Körtid</string>
+	<key>Duration</key>
+	<string>Varaktighet</string>
+	<key>Duration Split</key>
+	<string>Varaktighetsuppdelning</string>
+	<key>Edit Details</key>
+	<string>Redigera detaljer</string>
+	<key>Efficiency</key>
+	<string>Effektivitet</string>
+	<key>Enable</key>
+	<string>Aktivera</string>
+	<key>Enable Full History (ALL)</key>
+	<string>Aktivera full historik (ALLA)</string>
+	<key>Enable Full History?</key>
+	<string>Aktivera fullständig historik?</string>
+	<key>Enabling ALL can create a 1:1 copy of your database on this phone, may take a long time, and is not automatically kept updated. Continue?</key>
+	<string>Att aktivera ALLT kan skapa en 1:1 kopia av din databas på denna telefon, kan ta lång tid och uppdateras inte automatiskt. Fortsätta?</string>
+	<key>End</key>
+	<string>Slut</string>
+	<key>End SoC</key>
+	<string>Slut SoC</string>
+	<key>Ends On</key>
+	<string>Slutar</string>
+	<key>Energy Added</key>
+	<string>Energi tillagd</string>
+	<key>Energy Split</key>
+	<string>Energiuppdelning</string>
+	<key>Energy Summary</key>
+	<string>Energiöversikt</string>
+	<key>Energy Used</key>
+	<string>Använd energi</string>
+	<key>Estimates (for analytics only)</key>
+	<string>Uppskattningar (endast för analys)</string>
+	<key>Expand</key>
+	<string>Expandera</string>
+	<key>Fahrenheit</key>
+	<string>Fahrenheit</string>
+	<key>Failed to decode response: %@</key>
+	<string>Kunde inte avkoda svaret: %@</string>
+	<key>Failed: %@</key>
+	<string>Misslyckades: %@</string>
+	<key>Fetching 1 year</key>
+	<string>Hämtar 1 år</string>
+	<key>Fetching drives</key>
+	<string>Hämtar körningar</string>
+	<key>Finish</key>
+	<string>Slutför</string>
+	<key>Free Trial</key>
+	<string>Gratis provperiod</string>
+	<key>Free for %lld %@</key>
+	<string>Gratis i %lld %@</string>
+	<key>Free for 7 days</key>
+	<string>Gratis i 7 dagar</string>
+	<key>Full Duration</key>
+	<string>Fullständig varaktighet</string>
+	<key>Full Rows</key>
+	<string>Fullständiga rader</string>
+	<key>Full Sync</key>
+	<string>Fullständig synkronisering</string>
+	<key>Full history is an optional, lightly experimental feature. It builds a deeper local archive and can take a long time on large databases. You can continue using the app without it.</key>
+	<string>Full historik är en valfri, lätt experimentell funktion. Den bygger ett djupare lokalt arkiv och kan ta lång tid på stora databaser. Du kan fortsätta använda appen utan den.</string>
+	<key>Gross Consumption</key>
+	<string>Bruttoförbrukning</string>
+	<key>Health</key>
+	<string>Hälsa</string>
+	<key>Hide</key>
+	<string>Dölj</string>
+	<key>History &amp; Storage</key>
+	<string>Historik och lagring</string>
+	<key>Host</key>
+	<string>Värd</string>
+	<key>Host is required.</key>
+	<string>Värd krävs.</string>
+	<key>If you are on a private network, this is the simplest and safest setup for local access.</key>
+	<string>Om du är på ett privat nätverk är detta den enklaste och säkraste inställningen för lokal åtkomst.</string>
+	<key>If you use a firewall, allow port 5432/tcp on your server.</key>
+	<string>Om du använder en brandvägg, tillåt port 5432/tcp på din server.</string>
+	<key>Inactive</key>
+	<string>Inaktiv</string>
+	<key>Invalid Port</key>
+	<string>Ogiltig port</string>
+	<key>Invalid database URL</key>
+	<string>Ogiltig databas-URL</string>
+	<key>Kilometers</key>
+	<string>Kilometer</string>
+	<key>Language</key>
+	<string>Språk</string>
+	<key>Large Data Warning</key>
+	<string>Varning: stora datamängder</string>
+	<key>Last 7 Days</key>
+	<string>Senaste 7 dagarna</string>
+	<key>Last Sync</key>
+	<string>Senaste synkronisering</string>
+	<key>Latest Charge</key>
+	<string>Senaste laddningen</string>
+	<key>Latest Drive</key>
+	<string>Senaste resan</string>
+	<key>Light</key>
+	<string>Ljus</string>
+	<key>Load All</key>
+	<string>Ladda alla</string>
+	<key>Loading 1-year map</key>
+	<string>Läser in karta för 1 år</string>
+	<key>Loading 6-month map</key>
+	<string>Läser in karta för 6 månader</string>
+	<key>Loading map</key>
+	<string>Läser in karta</string>
+	<key>Loading route</key>
+	<string>Laddar rutt</string>
+	<key>Local Access</key>
+	<string>Lokal åtkomst</string>
+	<key>Local sync you control, LAN only</key>
+	<string>Lokal synk under din kontroll, endast LAN</string>
+	<key>Locations</key>
+	<string>Platser</string>
+	<key>Longer ranges are disabled to avoid draining the phone battery.</key>
+	<string>Längre intervall är inaktiverade för att undvika att tömma telefonens batteri.</string>
+	<key>Looks like a Tailscale address. Make sure your phone is on the same tailnet.</key>
+	<string>Det ser ut som en Tailscale-adress. Se till att din telefon är på samma tailnet.</string>
+	<key>Main</key>
+	<string>Huvud</string>
+	<key>Manage Subscription</key>
+	<string>Hantera prenumeration</string>
+	<key>Map shows the last 1 year only.</key>
+	<string>Kartan visar endast det senaste året.</string>
+	<key>Map view available up to 30 days</key>
+	<string>Kartvy tillgänglig upp till 30 dagar</string>
+	<key>Max %@</key>
+	<string>Max %@</string>
+	<key>Mileage</key>
+	<string>Miltal</string>
+	<key>Miles</key>
+	<string>Miles</string>
+	<key>Model</key>
+	<string>Modell</string>
+	<key>Model 3</key>
+	<string>Model 3</string>
+	<key>Model S</key>
+	<string>Model S</string>
+	<key>Model X</key>
+	<string>Model X</string>
+	<key>Model Y</key>
+	<string>Model Y</string>
+	<key>Month</key>
+	<string>Månad</string>
+	<key>Months</key>
+	<string>Månader</string>
+	<key>More info:</key>
+	<string>Mer info:</string>
+	<key>More info: %@</key>
+	<string>Mer info: %@</string>
+	<key>Net Consumption</key>
+	<string>Nettoförbrukning</string>
+	<key>Network error: %@</key>
+	<string>Nätverksfel: %@</string>
+	<key>Next</key>
+	<string>Nästa</string>
+	<key>No</key>
+	<string>Nej</string>
+	<key>No Battery Data Available</key>
+	<string>Inga batteridata tillgängliga</string>
+	<key>No Car Found</key>
+	<string>Ingen bil hittades</string>
+	<key>No Charges</key>
+	<string>Inga laddningar</string>
+	<key>No Data</key>
+	<string>Inga data</string>
+	<key>No Drives Found</key>
+	<string>Inga körningar hittades</string>
+	<key>No Route</key>
+	<string>Ingen rutt</string>
+	<key>No Route Yet</key>
+	<string>Ingen rutt ännu</string>
+	<key>No Routes Yet</key>
+	<string>Inga rutter ännu</string>
+	<key>No Time Data</key>
+	<string>Inga tidsdata</string>
+	<key>No active subscription found</key>
+	<string>Ingen aktiv prenumeration hittades</string>
+	<key>No cars found in the database</key>
+	<string>Inga bilar hittades i databasen</string>
+	<key>No cars found. Check your database.</key>
+	<string>Inga bilar hittades. Kontrollera databasen.</string>
+	<key>No connection configured</key>
+	<string>Ingen anslutning konfigurerad</string>
+	<key>No data available to export.</key>
+	<string>Inga data att exportera.</string>
+	<key>No diagnostics recorded yet.</key>
+	<string>Ingen diagnostik registrerad än.</string>
+	<key>No route points are available for this drive.</key>
+	<string>Inga ruttpunkter finns tillgängliga för denna körning.</string>
+	<key>No sync source configured. Please re-run onboarding.</key>
+	<string>Ingen synkkälla konfigurerad. Kör onboarding igen.</string>
+	<key>No telemetry, we do not collect any data, everything stays on phone and database.</key>
+	<string>Ingen telemetri, vi samlar inte in data, allt stannar på telefonen och i databasen.</string>
+	<key>No telemetry, your data stays yours</key>
+	<string>Ingen telemetri, dina data förblir dina</string>
+	<key>Not connected</key>
+	<string>Inte ansluten</string>
+	<key>Not set</key>
+	<string>Ej inställt</string>
+	<key>OK</key>
+	<string>OK</string>
+	<key>Odometer</key>
+	<string>Vägmätare</string>
+	<key>Offline</key>
+	<string>Offline</string>
+	<key>Offline access to recent history</key>
+	<string>Offlineåtkomst till senaste historik</string>
+	<key>Onboarding</key>
+	<string>Introduktion</string>
+	<key>Online</key>
+	<string>Online</string>
+	<key>Overview</key>
+	<string>Översikt</string>
+	<key>Overview Data Range</key>
+	<string>Översiktsdataintervall</string>
+	<key>Parked</key>
+	<string>Parkerad</string>
+	<key>Password</key>
+	<string>Lösenord</string>
+	<key>Password is required.</key>
+	<string>Lösenord krävs.</string>
+	<key>Percent One Decimal</key>
+	<string>%.1f%%</string>
+	<key>Percent One Decimal Parens</key>
+	<string>(%.1f%%)</string>
+	<key>Percent Range</key>
+	<string>%ld%% → %ld%%</string>
+	<key>Percent Value</key>
+	<string>%ld%%</string>
+	<key>Percent Whole</key>
+	<string>%.0f%%</string>
+	<key>Period</key>
+	<string>Period</string>
+	<key>Please configure your connection in Settings</key>
+	<string>Vänligen konfigurera din anslutning i Inställningar</string>
+	<key>Port</key>
+	<string>Port</string>
+	<key>Port must be a number.</key>
+	<string>Porten måste vara ett nummer.</string>
+	<key>Port must be between 1 and 65535.</key>
+	<string>Porten måste vara mellan 1 och 65535.</string>
+	<key>PostgreSQL (TeslaMate) in your pocket.</key>
+	<string>PostgreSQL (TeslaMate) i fickan.</string>
+	<key>PostgreSQL Database</key>
+	<string>PostgreSQL-databas</string>
+	<key>Preferences</key>
+	<string>Inställningar</string>
+	<key>Preparing maps</key>
+	<string>Förbereder kartor</string>
+	<key>Privacy &amp; Diagnostics</key>
+	<string>Sekretess och diagnostik</string>
+	<key>Privacy Policy</key>
+	<string>Integritetspolicy</string>
+	<key>Processing battery stats</key>
+	<string>Bearbetar batteristatistik</string>
+	<key>Progress</key>
+	<string>Framsteg</string>
+	<key>Pruning old data</key>
+	<string>Rensar gamla data</string>
+	<key>Pull to refresh, or we’ll fetch the route when available.</key>
+	<string>Dra för att uppdatera, eller så hämtar vi rutten när den är tillgänglig.</string>
+	<key>Purchase is pending approval</key>
+	<string>Köpet väntar på godkännande</string>
+	<key>Purchase was cancelled</key>
+	<string>Köpet avbröts</string>
+	<key>Range Lost</key>
+	<string>Förlorad räckvidd</string>
+	<key>Read-only access, never controls your car</key>
+	<string>Skrivskyddad åtkomst, styr aldrig din bil</string>
+	<key>Read-only, no changes made to the database or car.</key>
+	<string>Endast läsning, inga ändringar i databasen eller bilen.</string>
+	<key>Ready!</key>
+	<string>Klar!</string>
+	<key>Received invalid response from server</key>
+	<string>Ogiltigt svar från servern</string>
+	<key>Recent Charges (%lld)</key>
+	<string>Senaste laddningar (%lld)</string>
+	<key>Recent Drives (%lld)</key>
+	<string>Senaste körningar (%lld)</string>
+	<key>Recent Duration</key>
+	<string>Senaste varaktighet</string>
+	<key>Recent Rows</key>
+	<string>Senaste rader</string>
+	<key>Recent Sync</key>
+	<string>Senaste synkronisering</string>
+	<key>Refreshing</key>
+	<string>Uppdaterar</string>
+	<key>Refreshing data</key>
+	<string>Uppdaterar data</string>
+	<key>Regions</key>
+	<string>Regioner</string>
+	<key>Renews On</key>
+	<string>Förnyas</string>
+	<key>Replace expose with ports under the database service.</key>
+	<string>Ersätt expose med ports under databastjänsten.</string>
+	<key>Required data missing from response</key>
+	<string>Nödvändiga data saknas i svaret</string>
+	<key>Reset</key>
+	<string>Återställ</string>
+	<key>Reset App</key>
+	<string>Återställ app</string>
+	<key>Reset App Prompt</key>
+	<string>Återställa appen?</string>
+	<key>Restore Purchases</key>
+	<string>Återställ köp</string>
+	<key>Restore purchase</key>
+	<string>Återställ köp</string>
+	<key>Retry</key>
+	<string>Försök igen</string>
+	<key>Retrying</key>
+	<string>Försöker igen</string>
+	<key>Review and confirm your vehicle profile.</key>
+	<string>Granska och bekräfta din fordonsprofil.</string>
+	<key>Route Prefetch</key>
+	<string>Förhämtning av rutter</string>
+	<key>Routes</key>
+	<string>Rutter</string>
+	<key>Routes will appear after your next sync.</key>
+	<string>Rutter visas efter din nästa synkronisering.</string>
+	<key>Secure connection failed. The server's certificate could not be validated.</key>
+	<string>Säker anslutning misslyckades. Serverns certifikat kunde inte valideras.</string>
+	<key>Select the trim that best matches your car.</key>
+	<string>Välj den version som bäst matchar din bil.</string>
+	<key>Settings</key>
+	<string>Inställningar</string>
+	<key>Show</key>
+	<string>Visa</string>
+	<key>Show Gross Consumption</key>
+	<string>Visa bruttoförbrukning</string>
+	<key>Show all variants</key>
+	<string>Visa alla varianter</string>
+	<key>Size Dimensions</key>
+	<string>%ld×%ld</string>
+	<key>Skip (Debug)</key>
+	<string>Hoppa över (Debug)</string>
+	<key>Something went wrong</key>
+	<string>Något gick fel</string>
+	<key>Start</key>
+	<string>Start</string>
+	<key>Start SoC</key>
+	<string>Start-SoC</string>
+	<key>Start free trial</key>
+	<string>Starta gratis provperiod</string>
+	<key>State of Charge</key>
+	<string>Laddningsnivå</string>
+	<key>Status</key>
+	<string>Status</string>
+	<key>Step %lld of %lld</key>
+	<string>Steg %lld av %lld</string>
+	<key>Step 1 — Edit docker-compose.yml</key>
+	<string>Steg 1 — Redigera docker-compose.yml</string>
+	<key>Step 2 — Restart containers</key>
+	<string>Steg 2 — Starta om behållare</string>
+	<key>Stored Energy</key>
+	<string>Lagrad energi</string>
+	<key>Subscription</key>
+	<string>Prenumeration</string>
+	<key>Subscription product not found</key>
+	<string>Prenumerationsprodukt hittades inte</string>
+	<key>Subscription unlocks battery, drives, and trips. Settings and connection setup are free.</key>
+	<string>Prenumeration låser upp batteri, körningar och resor. Inställningar och anslutningskonfiguration är gratis.</string>
+	<key>Supercharging</key>
+	<string>Snabbladdning</string>
+	<key>Suspended</key>
+	<string>Pausad</string>
+	<key>Switching cars refreshes local data for the selected vehicle.</key>
+	<string>Att byta bil uppdaterar lokala data för det valda fordonet.</string>
+	<key>Sync Diagnostics</key>
+	<string>Synkroniseringsdiagnostik</string>
+	<key>Sync Failed</key>
+	<string>Synkronisering misslyckades</string>
+	<key>Sync manager not initialized</key>
+	<string>Synkhanteraren är inte initierad</string>
+	<key>Syncing Data</key>
+	<string>Synkroniserar data</string>
+	<key>System Default</key>
+	<string>Systemstandard</string>
+	<key>Temperature Units</key>
+	<string>Temperaturenheter</string>
+	<key>Terms</key>
+	<string>Villkor</string>
+	<key>Terms of Service</key>
+	<string>Användarvillkor</string>
+	<key>Teslatlas</key>
+	<string>Teslatlas</string>
+	<key>Teslatlas Premium</key>
+	<string>Teslatlas Premium</string>
+	<key>Teslatlas does not collect or share your data. Connections are made directly to your PostgreSQL database on your network. No analytics or telemetry.</key>
+	<string>Teslatlas samlar inte in eller delar dina data. Anslutningar görs direkt till din PostgreSQL-databas på ditt nätverk. Ingen analys eller telemetri.</string>
+	<key>Test connection</key>
+	<string>Testa anslutning</string>
+	<key>Testing</key>
+	<string>Testar</string>
+	<key>Testing connection</key>
+	<string>Testar anslutning</string>
+	<key>Theme</key>
+	<string>Tema</string>
+	<key>Then %@</key>
+	<string>Sedan %@</string>
+	<key>Then %@ per %@</key>
+	<string>Sedan %@ per %@</string>
+	<key>Then £15/year</key>
+	<string>Sedan £15/år</string>
+	<key>This can create a 1:1 copy of your database on this phone, may take a long time, and is not automatically kept updated. Use only for a one-off archival download.</key>
+	<string>Detta kan skapa en 1:1 kopia av din databas på denna telefon, kan ta lång tid och uppdateras inte automatiskt. Använd endast för en engångsarkivnedladdning.</string>
+	<key>This can take a while on large databases.</key>
+	<string>Detta kan ta en stund i stora databaser.</string>
+	<key>This clears all local data, settings, and your database connection. You will be returned to onboarding.</key>
+	<string>Detta rensar alla lokala data, inställningar och din databasanslutning. Du kommer att återgå till onboarding.</string>
+	<key>This may take a minute on first sync.</key>
+	<string>Detta kan ta en minut vid första synkroniseringen.</string>
+	<key>Time</key>
+	<string>Tid</string>
+	<key>Time Spent</key>
+	<string>Tid spenderad</string>
+	<key>Today Distance</key>
+	<string>Sträcka idag</string>
+	<key>Today Energy</key>
+	<string>Energi idag</string>
+	<key>Top Locations</key>
+	<string>Toppplatser</string>
+	<key>Total Distance</key>
+	<string>Total sträcka</string>
+	<key>Trace Fetch</key>
+	<string>Spårhämtning</string>
+	<key>Trial</key>
+	<string>Provperiod</string>
+	<key>Trip insights and route visualisation</key>
+	<string>Reseinsikter och ruttvisualisering</string>
+	<key>Trips</key>
+	<string>Resor</string>
+	<key>Trips %@</key>
+	<string>Resor %@</string>
+	<key>Try adjusting the time range or refreshing data.</key>
+	<string>Försök justera tidsintervallet eller uppdatera data.</string>
+	<key>Typical usable energy: ~%@–%@ kWh</key>
+	<string>Typisk användbar energi: ~%@–%@ kWh</string>
+	<key>UI Snapshot</key>
+	<string>UI-ögonblicksbild</string>
+	<key>Units are automatically detected from your region but can be customized here.</key>
+	<string>Enheter upptäcks automatiskt från din region men kan anpassas här.</string>
+	<key>Unknown</key>
+	<string>Okänd</string>
+	<key>Unknown location</key>
+	<string>Okänd plats</string>
+	<key>Unknown status</key>
+	<string>Okänd status</string>
+	<key>Unlock advanced battery, trips, and sync features.</key>
+	<string>Lås upp avancerade batteri-, rese- och synkroniseringsfunktioner.</string>
+	<key>Unlock full analytics and maps.</key>
+	<string>Lås upp fullständig analys och kartor.</string>
+	<key>Updated</key>
+	<string>Uppdaterad</string>
+	<key>Updating</key>
+	<string>Uppdaterar</string>
+	<key>Used</key>
+	<string>Använd</string>
+	<key>Username</key>
+	<string>Användarnamn</string>
+	<key>Username is required.</key>
+	<string>Användarnamn krävs.</string>
+	<key>Vehicle</key>
+	<string>Fordon</string>
+	<key>Vehicle Profile</key>
+	<string>Fordonsprofil</string>
+	<key>Version</key>
+	<string>Version</string>
+	<key>We detected your vehicle. Confirm or edit.</key>
+	<string>Vi upptäckte ditt fordon. Bekräfta eller redigera.</string>
+	<key>We preselected your vehicle when possible.</key>
+	<string>Vi förvalde ditt fordon när det var möjligt.</string>
+	<key>Week</key>
+	<string>Vecka</string>
+	<key>Weeks</key>
+	<string>Veckor</string>
+	<key>What model?</key>
+	<string>Vilken modell?</string>
+	<key>What year?</key>
+	<string>Vilket år?</string>
+	<key>Which version?</key>
+	<string>Vilken version?</string>
+	<key>Why is this required?</key>
+	<string>Varför krävs detta?</string>
+	<key>Why this is required</key>
+	<string>Varför detta krävs</string>
+	<key>Year</key>
+	<string>År</string>
+	<key>Years</key>
+	<string>År</string>
+	<key>Yes</key>
+	<string>Ja</string>
+	<key>Your PostgreSQL dashboard on iPhone</key>
+	<string>Din PostgreSQL-instrumentpanel på iPhone</string>
+	<key>Your database runs in Docker, but it cannot be reached with the default settings.</key>
+	<string>Din databas körs i Docker, men kan inte nås med standardinställningarna.</string>
+	<key>Your database runs inside Docker, which keeps it isolated from your local network. Your iPhone cannot connect unless port 5432 is exposed on the host.</key>
+	<string>Din databas körs inuti Docker, vilket håller den isolerad från ditt lokala nätverk. Din iPhone kan inte ansluta om inte port 5432 exponeras på värden.</string>
+	<key>Zoom in for more accurate roads. Refining may take a moment.</key>
+	<string>Zooma in för mer exakta vägar. Förfiningen kan ta en stund.</string>
+	<key>grid %ld</key>
+	<string>rutnät %ld</string>
+	<key>kWh usable</key>
+	<string>kWh användbart</string>
+	<key>£15/year after trial</key>
+	<string>15 £/år efter provperiod</string>
+</dict>
+</plist>

@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct OverviewView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     var onScroll: (CGFloat) -> Void = { _ in }
     @State private var processSort: ProcessSort = .cpu
     @State private var capabilitiesRefreshInProgress = false
@@ -58,6 +58,7 @@ private extension OverviewView {
             DSChip(text: viewModel.hostConfig.distro.displayName, style: .tagAccent, icon: "desktopcomputer")
             DSChip(text: connectionLabel, style: connectionChipStyle, icon: connectionIcon)
         }
+        .padding(.vertical, 4) // Reduced vertical padding
     }
     
     var metricsInstructionsSection: some View {
@@ -133,8 +134,10 @@ private extension OverviewView {
                     )
                     if showInstructions {
                         CardDivider()
+                        ToolsChecklistView(capabilities: viewModel.capabilities)
+                        CardDivider()
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Run on your server:")
+                            Text("Run on your server to install missing:")
                                 .font(DS.rowSubtitleFont.weight(.semibold))
                                 .foregroundStyle(DS.textSecondary)
                             HStack {
@@ -177,6 +180,8 @@ private extension OverviewView {
                     }
                 }
             }
+            .padding(.vertical, 4) // Tighten vertical space around banner
+            .padding(.horizontal, DS.cardPadding) // Ensure banner aligns
         )
     }
     
@@ -253,33 +258,48 @@ private extension OverviewView {
     }
     
     var metricsGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-        return MetricGridCard {
-            LazyVGrid(columns: columns, spacing: 10) {
+        // User requested 25% smaller tiles (0.75 ratio from square).
+        // Using GeometryReader to determine available width for 2 columns.
+        GeometryReader { geo in
+            let spacing: CGFloat = 10
+            let horizontalPadding: CGFloat = DS.cardPadding // Assuming default screen padding
+            let totalSpacing = spacing + (horizontalPadding * 2)
+            let tileWidth = (geo.size.width - totalSpacing) / 2
+            let tileHeight = tileWidth * 0.75
+            
+            let columns = [GridItem(.fixed(tileWidth), spacing: spacing), GridItem(.fixed(tileWidth), spacing: spacing)]
+            
+            LazyVGrid(columns: columns, spacing: spacing) {
                 NavigationLink {
                     CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
                 } label: {
                     metricTileCPU
+                        .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
-
+                
                 NavigationLink {
                     MemoryDetailView(snapshot: viewModel.overview)
                 } label: {
                     metricTileMemory
+                        .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
-
+                
                 NavigationLink {
                     DiskDetailView(snapshot: viewModel.overview)
                 } label: {
                     metricTileDisk
+                        .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
-
+                
                 metricTileSwap
+                    .frame(width: tileWidth, height: tileHeight)
             }
+            .padding(.horizontal, horizontalPadding)
         }
+        .frame(height: (UIScreen.main.bounds.width - (DS.cardPadding * 2) - 10) / 2 * 0.75 * 2 + 10) // explicit height for GeoReader
     }
     
     var metricTileCPU: some View {
@@ -361,6 +381,8 @@ private extension OverviewView {
                 .padding(DS.cardPadding)
             }
         }
+        .padding(.horizontal, DS.cardPadding) // Align with grid
+        .padding(.top, 4) // Minimal spacing from grid
     }
     
     var processSection: some View {
@@ -392,11 +414,15 @@ private extension OverviewView {
                     }
 
                     if viewModel.processes.isEmpty {
-                        Text("No process data available")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .padding(.horizontal, DS.rowHorizontalPadding)
-                            .padding(.vertical, 12)
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.shield")
+                                .foregroundStyle(.orange)
+                            Text("Process list requires Sudo or permissions")
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                        .padding(.horizontal, DS.rowHorizontalPadding)
+                        .padding(.vertical, 12)
                     } else {
                         VStack(spacing: 0) {
                             ForEach(sortedProcesses.prefix(10)) { process in
@@ -410,6 +436,7 @@ private extension OverviewView {
                 }
             }
         }
+        .padding(.horizontal, DS.cardPadding) // Align with rest
     }
     
     var lastUpdatedFooter: some View {
@@ -586,4 +613,40 @@ struct DiskChart: View {
 private enum ProcessSort {
     case cpu
     case memory
+}
+
+private struct ToolsChecklistView: View {
+    let capabilities: ServerCapabilities?
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            toolRow(name: "sysstat", isInstalled: capabilities?.hasSysstat == true)
+            CardDivider()
+            toolRow(name: "lm-sensors", isInstalled: capabilities?.hasSensors == true)
+            CardDivider()
+            toolRow(name: "smartmontools", isInstalled: capabilities?.hasSmart == true)
+            CardDivider()
+            toolRow(name: "ethtool", isInstalled: capabilities?.hasEthtool == true)
+        }
+    }
+    
+    private func toolRow(name: String, isInstalled: Bool) -> some View {
+        HStack {
+            Text(name)
+                .font(DS.rowSubtitleFont)
+                .foregroundStyle(DS.textPrimary)
+            Spacer()
+            if isInstalled {
+                Label("Installed", systemImage: "checkmark.circle.fill")
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.success)
+            } else {
+                Label("Missing", systemImage: "xmark.circle.fill")
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.destructive)
+            }
+        }
+        .padding(.horizontal, DS.rowHorizontalPadding)
+        .padding(.vertical, 8)
+    }
 }

@@ -226,7 +226,7 @@ class NotificationManager: ObservableObject {
 
 struct NotificationSettingsView: View {
     @StateObject private var notificationManager = NotificationManager.shared
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     @State private var showingAuthRequest = false
     
     var body: some View {

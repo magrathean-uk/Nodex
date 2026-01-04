@@ -6,9 +6,9 @@
 import SwiftUI
 
 struct RootTabView: View {
-    @StateObject private var viewModel = AppViewModel()
+    @State private var viewModel = AppViewModel()
     @StateObject private var subscriptionManager = SubscriptionManager.shared
-    @AppStorage("com.nodex.theme") private var themeSelection: Int = 2 // Default to Dark
+    @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
     @Environment(\.scenePhase) private var scenePhase
     @State private var showInitialSync = false
     @State private var initialSyncStart = Date.distantPast
@@ -21,7 +21,7 @@ struct RootTabView: View {
                         draft: ServerDraft.prefilled(),
                         onComplete: handleOnboardingComplete
                     )
-                    .environmentObject(viewModel)
+                    .environment(viewModel)
                 } else {
                     TabView {
                         NavigationStack {
@@ -49,6 +49,8 @@ struct RootTabView: View {
                         }
                         .tabItem { Label("Settings", systemImage: "gearshape") }
                     }
+                    .toolbarBackground(.regularMaterial, for: .tabBar)
+                    .toolbarBackgroundVisibility(.visible, for: .tabBar)
                 }
             }
             
@@ -62,11 +64,11 @@ struct RootTabView: View {
                         showInitialSync = false
                     }
                 )
-                .environmentObject(viewModel)
+                .environment(viewModel)
                 .transition(.opacity)
             }
         }
-        .environmentObject(viewModel)
+        .environment(viewModel)
         .environmentObject(subscriptionManager)
         .preferredColorScheme(colorSchemeOverride)
         .sensoryFeedback(viewModel.hapticEvent.sensoryFeedback, trigger: viewModel.hapticTrigger)
@@ -93,6 +95,8 @@ struct RootTabView: View {
         }
     }
     
+    // Removed private currentView since we are switching back to TabView
+    
     private func handleOnboardingComplete(_ server: HostConfig, shouldConnect: Bool) {
         viewModel.addServer(server)
         if shouldConnect || viewModel.autoConnect {
@@ -111,13 +115,13 @@ struct RootTabView: View {
         case 2:
             return .dark
         default:
-            return .dark // Default to dark for system or other
+            return nil // System
         }
     }
 }
 
 private struct InitialSyncOverlay: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     let startDate: Date
     let onRetry: () -> Void
     let onComplete: () -> Void

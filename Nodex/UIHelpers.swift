@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // MARK: - Components
 
@@ -94,173 +93,42 @@ struct FeatureFlags {
     static let dockerUIEnabled: Bool = false
 }
 
-struct NoAutofillSecureField: UIViewRepresentable {
+/// A secure text field that attempts to disable password autofill.
+/// Uses .oneTimeCode content type and disables autocorrection to minimize
+/// password manager interference.
+struct NoAutofillSecureField: View {
     @Binding var text: String
     var placeholder: String = ""
-    var textAlignment: NSTextAlignment = .left
-    var textColor: UIColor? = UIColor.label
-    var font: UIFont? = UIFont.preferredFont(forTextStyle: .body)
-    var returnKeyType: UIReturnKeyType = .done
     var onCommit: (() -> Void)? = nil
-
-    func makeUIView(context: Context) -> UITextField {
-        let field = UITextField()
-        field.isSecureTextEntry = true
-        field.textContentType = .oneTimeCode
-        field.passwordRules = nil
-        field.setContentHuggingPriority(.required, for: .vertical)
-        field.setContentCompressionResistancePriority(.required, for: .vertical)
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        field.spellCheckingType = .no
-        field.smartDashesType = .no
-        field.smartQuotesType = .no
-        field.smartInsertDeleteType = .no
-        field.keyboardType = .asciiCapable
-        field.returnKeyType = returnKeyType
-        field.delegate = context.coordinator
-        field.addTarget(context.coordinator, action: #selector(Coordinator.textChanged), for: .editingChanged)
-        return field
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize {
-        let height: CGFloat = 44
-        let width = proposal.width ?? uiView.intrinsicContentSize.width
-        return CGSize(width: width, height: height)
-    }
-
-    func updateUIView(_ uiView: UITextField, context: Context) {
-        if uiView.text != text {
-            uiView.text = text
-        }
-        if uiView.placeholder != placeholder {
-            uiView.placeholder = placeholder
-        }
-        uiView.textAlignment = textAlignment
-        if let textColor {
-            uiView.textColor = textColor
-        }
-        if let font {
-            uiView.font = font
-        }
-        if !placeholder.isEmpty {
-            uiView.attributedPlaceholder = NSAttributedString(
-                string: placeholder,
-                attributes: [.foregroundColor: UIColor.secondaryLabel]
-            )
-        }
-        uiView.returnKeyType = returnKeyType
-        uiView.textContentType = .oneTimeCode
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onCommit: onCommit)
-    }
-
-    final class Coordinator: NSObject, UITextFieldDelegate {
-        @Binding var text: String
-        let onCommit: (() -> Void)?
-
-        init(text: Binding<String>, onCommit: (() -> Void)?) {
-            _text = text
-            self.onCommit = onCommit
-        }
-
-        @objc func textChanged(_ sender: UITextField) {
-            text = sender.text ?? ""
-        }
-
-        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-            onCommit?()
-            textField.resignFirstResponder()
-            return true
-        }
+    
+    var body: some View {
+        SecureField(placeholder, text: $text)
+            .textContentType(.oneTimeCode)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .onSubmit {
+                onCommit?()
+            }
     }
 }
 
-struct NoAutofillTextField: UIViewRepresentable {
+/// A plain text field that disables autofill suggestions.
+/// Uses .oneTimeCode content type to prevent standard autofill popups.
+struct NoAutofillTextField: View {
     @Binding var text: String
     var placeholder: String = ""
-    var textAlignment: NSTextAlignment = .left
-    var textColor: UIColor? = UIColor.label
-    var font: UIFont? = UIFont.preferredFont(forTextStyle: .body)
     var keyboardType: UIKeyboardType = .default
-    var returnKeyType: UIReturnKeyType = .done
     var onCommit: (() -> Void)? = nil
-
-    func makeUIView(context: Context) -> UITextField {
-        let field = UITextField()
-        field.isSecureTextEntry = false
-        field.textContentType = .oneTimeCode
-        field.passwordRules = nil
-        field.setContentHuggingPriority(.required, for: .vertical)
-        field.setContentCompressionResistancePriority(.required, for: .vertical)
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        field.spellCheckingType = .no
-        field.smartDashesType = .no
-        field.smartQuotesType = .no
-        field.smartInsertDeleteType = .no
-        field.keyboardType = keyboardType
-        field.returnKeyType = returnKeyType
-        field.delegate = context.coordinator
-        field.addTarget(context.coordinator, action: #selector(Coordinator.textChanged), for: .editingChanged)
-        return field
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize {
-        let height: CGFloat = 44
-        let width = proposal.width ?? uiView.intrinsicContentSize.width
-        return CGSize(width: width, height: height)
-    }
-
-    func updateUIView(_ uiView: UITextField, context: Context) {
-        if uiView.text != text {
-            uiView.text = text
-        }
-        if uiView.placeholder != placeholder {
-            uiView.placeholder = placeholder
-        }
-        uiView.textAlignment = textAlignment
-        if let textColor {
-            uiView.textColor = textColor
-        }
-        if let font {
-            uiView.font = font
-        }
-        if !placeholder.isEmpty {
-            uiView.attributedPlaceholder = NSAttributedString(
-                string: placeholder,
-                attributes: [.foregroundColor: UIColor.secondaryLabel]
-            )
-        }
-        uiView.keyboardType = keyboardType
-        uiView.returnKeyType = returnKeyType
-        uiView.textContentType = .oneTimeCode
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onCommit: onCommit)
-    }
-
-    final class Coordinator: NSObject, UITextFieldDelegate {
-        @Binding var text: String
-        let onCommit: (() -> Void)?
-
-        init(text: Binding<String>, onCommit: (() -> Void)?) {
-            _text = text
-            self.onCommit = onCommit
-        }
-
-        @objc func textChanged(_ sender: UITextField) {
-            text = sender.text ?? ""
-        }
-
-        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-            onCommit?()
-            textField.resignFirstResponder()
-            return true
-        }
+    
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .textContentType(.oneTimeCode)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .keyboardType(keyboardType)
+            .onSubmit {
+                onCommit?()
+            }
     }
 }
 

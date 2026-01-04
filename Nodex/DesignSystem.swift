@@ -3,13 +3,20 @@ import SwiftUI
 // MARK: - Colors
 
 extension Color {
+    // Teslatlas palette
+    static let drivingBlue = Color(red: 0.24, green: 0.54, blue: 0.93)
+    static let chargingGreen = Color(red: 0.27, green: 0.78, blue: 0.54)
+    static let superchargingPurple = Color(red: 0.62, green: 0.44, blue: 0.92)
+    
+    // Semantic colors
     static let semanticGreen = Color(hex: "10B981")
     static let semanticYellow = Color(hex: "F59E0B")
     static let semanticRed = Color(hex: "EF4444")
     static let semanticBlue = Color(hex: "3B82F6")
     
+    // Card backgrounds (Teslatlas-style solid fill)
     static let cardBackgroundDark = Color.white.opacity(0.05)
-    static let cardBackgroundLight = Color.black.opacity(0.05)
+    static let cardBackgroundLight = Color(.secondarySystemBackground)
 }
 
 extension Color {
@@ -65,7 +72,7 @@ enum Radii {
     static let control: CGFloat = 12
 }
 
-// MARK: - Glass
+// MARK: - Glass (Teslatlas-style)
 struct GlassModifier: ViewModifier {
     @Environment(\.colorScheme) var colorScheme
     var padding: CGFloat = 14 // Spacing.m
@@ -73,18 +80,74 @@ struct GlassModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radii.card, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
+                    .fill(cardBackground)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
-                    .stroke(Color.white.opacity(colorScheme == .dark ? 0.1 : 0.2), lineWidth: 0.5)
+                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.1), radius: 10, x: 0, y: 5)
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 10, x: 0, y: 6)
+    }
+    
+    private var cardBackground: Color {
+        colorScheme == .dark ? Color.cardBackgroundDark : Color.cardBackgroundLight
+    }
+}
+
+// iOS 26 Liquid Glass Modifier - Enhanced translucency
+struct LiquidGlassModifier: ViewModifier {
+    @Environment(\.colorScheme) var colorScheme
+    var padding: CGFloat = 14
+    var cornerRadius: CGFloat = Radii.card
+    
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.regularMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(colorScheme == .dark ? 0.08 : 0.15),
+                                        Color.white.opacity(colorScheme == .dark ? 0.02 : 0.05)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(colorScheme == .dark ? 0.2 : 0.4),
+                                        Color.white.opacity(colorScheme == .dark ? 0.05 : 0.1)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.5
+                            )
+                    )
+            }
+            .shadow(color: Color.black.opacity(0.15), radius: 12, x: 0, y: 6)
     }
 }
 
 extension View {
     func glassCard(padding: CGFloat = 14) -> some View {
         modifier(GlassModifier(padding: padding))
+    }
+    
+    /// iOS 26 enhanced liquid glass effect with gradient borders
+    func liquidGlass(padding: CGFloat = 14, cornerRadius: CGFloat = Radii.card) -> some View {
+        modifier(LiquidGlassModifier(padding: padding, cornerRadius: cornerRadius))
     }
 
     func glassBar() -> some View {
@@ -96,6 +159,150 @@ extension View {
                     .foregroundColor(Color.white.opacity(0.15)),
                 alignment: .top
             )
+    }
+    
+    /// Pulsing indicator animation for live status badges
+    func pulseIndicator(_ isActive: Bool = true) -> some View {
+        self.modifier(PulseModifier(isActive: isActive))
+    }
+    
+    /// Bounce on tap symbol effect
+    func bounceOnTap() -> some View {
+        self.modifier(BounceOnTapModifier())
+    }
+}
+
+// MARK: - Animation Modifiers
+
+struct PulseModifier: ViewModifier {
+    let isActive: Bool
+    @State private var isPulsing = false
+    
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isPulsing && isActive ? 1.15 : 1.0)
+            .opacity(isPulsing && isActive ? 0.7 : 1.0)
+            .animation(
+                isActive ? Animation.easeInOut(duration: 1.2).repeatForever(autoreverses: true) : .default,
+                value: isPulsing
+            )
+            .onAppear { isPulsing = true }
+    }
+}
+
+struct BounceOnTapModifier: ViewModifier {
+    @State private var isTapped = false
+    
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isTapped ? 0.9 : 1.0)
+            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isTapped)
+            .onTapGesture {
+                isTapped = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    isTapped = false
+                }
+            }
+    }
+}
+
+// MARK: - Glass Pill (Teslatlas-style pills/badges)
+struct GlassPillModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    var padding: CGFloat = Spacing.s
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.06), radius: 8, x: 0, y: 4)
+    }
+}
+
+extension View {
+    func glassPill(padding: CGFloat = Spacing.s) -> some View {
+        modifier(GlassPillModifier(padding: padding))
+    }
+}
+
+// MARK: - Background Gradient (Teslatlas-style)
+struct BackgroundGradient: View {
+    enum Style {
+        case `default`
+        case connected
+        case alert
+    }
+
+    let style: Style
+    let animated: Bool
+
+    init(style: Style = .default, animated: Bool = false) {
+        self.style = style
+        self.animated = animated
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: gradientColors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+
+            if animated {
+                LinearGradient(
+                    colors: overlayColors,
+                    startPoint: .bottomTrailing,
+                    endPoint: .topLeading
+                )
+                .blendMode(.softLight)
+                .opacity(0.6)
+                .ignoresSafeArea()
+            }
+        }
+    }
+
+    private var gradientColors: [Color] {
+        switch style {
+        case .default:
+            return [Color(.systemBackground), Color(.secondarySystemBackground)]
+        case .connected:
+            return [Color(.systemBackground), Color.chargingGreen.opacity(0.15)]
+        case .alert:
+            return [Color(.systemBackground), Color.semanticRed.opacity(0.15)]
+        }
+    }
+
+    private var overlayColors: [Color] {
+        switch style {
+        case .default:
+            return [Color.white.opacity(0.12), Color.black.opacity(0.06)]
+        case .connected:
+            return [Color.chargingGreen.opacity(0.22), Color.white.opacity(0.05)]
+        case .alert:
+            return [Color.semanticRed.opacity(0.22), Color.white.opacity(0.05)]
+        }
+    }
+}
+
+extension BackgroundGradient {
+    static var `default`: BackgroundGradient { BackgroundGradient(style: .default, animated: false) }
+    static var animatedDefault: BackgroundGradient { BackgroundGradient(style: .default, animated: true) }
+    static var connected: BackgroundGradient { BackgroundGradient(style: .connected, animated: true) }
+    static var alert: BackgroundGradient { BackgroundGradient(style: .alert, animated: true) }
+}
+
+extension View {
+    func appBackground(_ style: BackgroundGradient = .animatedDefault) -> some View {
+        background(style.ignoresSafeArea())
     }
 }
 
@@ -442,5 +649,79 @@ struct CompactToolbarStyle: ButtonStyle {
             .clipShape(Capsule())
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
             .animation(.easeInOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Metric Components (Teslatlas-style)
+
+struct MetricTile: View {
+    let title: LocalizedStringKey
+    let value: String
+    let subtitle: String?
+    let icon: String?
+    let accent: Color // Added for Nodex compatibility
+    var subtitleIsVerbatim: Bool = false
+    
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    
+    init(title: LocalizedStringKey, value: String, subtitle: String? = nil, icon: String? = nil, accent: Color = .primary, subtitleIsVerbatim: Bool = false) {
+        self.title = title
+        self.value = value
+        self.subtitle = subtitle
+        self.icon = icon
+        self.accent = accent
+        self.subtitleIsVerbatim = subtitleIsVerbatim
+    }
+
+    private var aspectRatio: CGFloat {
+        horizontalSizeClass == .regular ? 1.8 : 1.7
+    }
+
+    private func subtitleText(_ subtitle: String) -> Text {
+        subtitleIsVerbatim ? Text(verbatim: subtitle) : Text(LocalizedStringKey(subtitle))
+    }
+    
+    var body: some View {
+        // Compact layout for Nodex Overview
+        // Reduced padding and slightly smaller fonts to fit 4 tiles comfortably
+        VStack(alignment: .center, spacing: 4) {
+            if let icon = icon {
+                Image(systemName: icon)
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .symbolEffect(.bounce, value: value)
+                    .padding(.bottom, 2)
+            }
+
+            Text(title)
+                .font(AppTypography.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(value)
+                .font(.system(.title3, design: .rounded, weight: .bold)) // Reduced from title2
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .multilineTextAlignment(.center)
+                .contentTransition(.numericText(value: Double(value.filter("0123456789.".contains)) ?? 0))
+                .animation(.snappy, value: value)
+
+            if let subtitle = subtitle {
+                subtitleText(subtitle)
+                    .font(AppTypography.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .glassCard(padding: Spacing.s) // Reduced padding from m to s
+        .frame(maxWidth: .infinity)
+        // Aspect ratio removed to allow parent control (25% shorter requirement)
     }
 }

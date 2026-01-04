@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AlertsView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     @State private var selectedAlert: AlertItem?
     @State private var selectedSSHLog: SSHLogEntry?
     @State private var selectedService: ServiceInfo?
@@ -721,7 +721,7 @@ private struct SSHLogRow: View {
 
 private struct ServiceJournalView: View {
     let service: ServiceInfo
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var logs: [String] = []

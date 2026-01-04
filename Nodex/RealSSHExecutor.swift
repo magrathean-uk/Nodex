@@ -11,6 +11,7 @@ actor SSHClient {
     enum CommandChannel {
         case fast
         case ops
+        case logs
     }
     
     private init() {}
@@ -60,6 +61,46 @@ actor SSHClient {
     ) async throws -> String {
         return try await execute(on: server, rawCommand: command.raw, timeout: timeout, channel: channel)
     }
+    
+    /// Execute a command with automatic retry on transient failures.
+    /// Uses exponential backoff between attempts.
+    func executeWithRetry(
+        on server: HostConfig,
+        rawCommand: String,
+        maxRetries: Int = 2,
+        timeout: TimeInterval = 10,
+        channel: CommandChannel = .ops
+    ) async throws -> String {
+        var lastError: Error?
+        for attempt in 0...maxRetries {
+            do {
+                return try await execute(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
+            } catch let error as SSHError {
+                lastError = error
+                
+                // Don't retry auth failures or parse errors
+                switch error {
+                case .authenticationFailed:
+                    throw error
+                case .parseError:
+                    throw error
+                case .timeout, .connectionFailed, .commandFailed:
+                    // These are retriable
+                    if attempt < maxRetries {
+                        let delay = pow(2.0, Double(attempt)) * 0.5  // 0.5s, 1s, 2s...
+                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    }
+                default:
+                    throw error
+                }
+            } catch {
+                lastError = error
+                throw error
+            }
+        }
+        throw lastError ?? SSHError.commandFailed("Max retries exceeded")
+    }
+
 
     func execute(
         on server: HostConfig,
@@ -745,6 +786,7 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
 
     private let command: String
     private let resultPromise: EventLoopPromise<String>
+    private var completionPromise: EventLoopPromise<String>?
     private var output = ""
     private var exitStatus: Int?
     private var completed = false
@@ -759,58 +801,46 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
         context.triggerUserOutboundEvent(exec, promise: nil)
     }
 
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let data = self.unwrapInboundIn(data)
+        if case .byteBuffer(let buffer) = data.data {
+            let str = String(buffer: buffer)
+            output += str
+        }
+    }
+
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
-        if let exit = event as? SSHChannelRequestEvent.ExitStatus {
-            exitStatus = Int(exit.exitStatus)
+        if let event = event as? SSHChannelRequestEvent.ExitStatus {
+            exitStatus = event.exitStatus
         }
         context.fireUserInboundEventTriggered(event)
     }
 
-    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        let channelData = self.unwrapInboundIn(data)
-        switch channelData.data {
-        case .byteBuffer(var buffer):
-            if let string = buffer.readString(length: buffer.readableBytes) {
-                output += string
-            }
-        default:
-            break
-        }
-    }
-
     func channelInactive(context: ChannelHandlerContext) {
-        guard let status = exitStatus else {
-            complete(.failure(SSHError.connectionFailed("Session closed before receiving exit status")))
-            context.fireChannelInactive()
-            return
+        if !completed {
+            completed = true
+            if let status = exitStatus {
+                if status == 0 {
+                    resultPromise.succeed(output)
+                } else {
+                    resultPromise.fail(SSHError.commandFailed("Exit \(status): \(output)"))
+                }
+            } else {
+                resultPromise.fail(SSHError.connectionFailed("Session closed before receiving exit status"))
+            }
         }
-
-        if status == 0 {
-            complete(.success(output))
-        } else {
-            complete(.failure(SSHError.commandFailed("Exit \(status): \(output)")))
-        }
-        context.fireChannelInactive()
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
-        complete(.failure(error))
-        context.close(promise: nil)
-    }
-
-    private func complete(_ result: Result<String, Error>) {
-        guard !completed else { return }
-        completed = true
-        switch result {
-        case .success(let value):
-            resultPromise.succeed(value)
-        case .failure(let error):
+        if !completed {
+            completed = true
             if let sshError = error as? SSHError {
                 resultPromise.fail(sshError)
             } else {
                 resultPromise.fail(SSHError.connectionFailed(error.localizedDescription))
             }
         }
+        context.close(promise: nil)
     }
 }
 
@@ -829,5 +859,82 @@ private final class SSHSessionErrorHandler: ChannelInboundHandler {
             promise.fail(SSHError.connectionFailed(error.localizedDescription))
         }
         context.close(promise: nil)
+    }
+}
+
+private final class SSHSessionStreamHandler: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+
+    private let command: String
+    private let continuation: AsyncThrowingStream<String, Error>.Continuation
+    private var completed = false
+
+    init(command: String, continuation: AsyncThrowingStream<String, Error>.Continuation) {
+        self.command = command
+        self.continuation = continuation
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        let exec = SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
+        context.triggerUserOutboundEvent(exec, promise: nil)
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let data = self.unwrapInboundIn(data)
+        if case .byteBuffer(let buffer) = data.data {
+            let str = String(buffer: buffer)
+            continuation.yield(str)
+        }
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        if !completed {
+            completed = true
+            continuation.finish()
+        }
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        if !completed {
+            completed = true
+            continuation.finish(throwing: error)
+        }
+        context.close(promise: nil)
+    }
+}
+
+extension SSHClient {
+    func executeStream(
+        on server: HostConfig,
+        command: String
+    ) async throws -> AsyncThrowingStream<String, Error> {
+        let connection = try await resolveConnection(for: server)
+        guard let channel = connection.channel, channel.isActive else {
+            throw SSHError.connectionFailed("No active connection")
+        }
+
+        return AsyncThrowingStream { continuation in
+            let promise = channel.eventLoop.makePromise(of: Void.self)
+            
+            channel.pipeline.handler(type: NIOSSHHandler.self).flatMap { sshHandler in
+                let childPromise = channel.eventLoop.makePromise(of: Channel.self)
+                sshHandler.createChannel(childPromise, channelType: .session) { childChannel, channelType in
+                    guard case .session = channelType else {
+                        return childChannel.eventLoop.makeFailedFuture(SSHError.commandFailed("Invalid channel type"))
+                    }
+                    do {
+                        try childChannel.pipeline.syncOperations.addHandler(
+                            SSHSessionStreamHandler(command: command, continuation: continuation)
+                        )
+                        return childChannel.eventLoop.makeSucceededVoidFuture()
+                    } catch {
+                        return childChannel.eventLoop.makeFailedFuture(error)
+                    }
+                }
+                return childPromise.futureResult
+            }.whenFailure { error in
+                continuation.finish(throwing: error)
+            }
+        }
     }
 }

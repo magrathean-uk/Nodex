@@ -18,6 +18,20 @@ enum ByteFormatter {
     }
 
     static func bytesPerSecond(_ value: Int64) -> String {
-        "\(bytes(value))/s"
+        let b = bytes(value)
+        return "\(b)/s"
+    }
+    
+    static func bitRate(_ bytesPerSec: Double) -> String {
+        let bits = bytesPerSec * 8
+        if bits >= 1_000_000_000 {
+            return String(format: "%.1f Gbps", bits / 1_000_000_000)
+        } else if bits >= 1_000_000 {
+            return String(format: "%.1f Mbps", bits / 1_000_000)
+        } else if bits >= 1_000 {
+            return String(format: "%.0f Kbps", bits / 1_000)
+        } else {
+            return String(format: "%.0f bps", bits)
+        }
     }
 }

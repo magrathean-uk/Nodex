@@ -113,13 +113,14 @@ actor MonitoringService {
         self.sshClient = sshClient
     }
     
-    func fetchFastPoll(host: HostConfig, previousCPUSummary: CPUSummary?, previousNetDevRaw: String?) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
+    func fetchFastPoll(host: HostConfig, previousCPUSummary: CPUSummary?, previousNetDevRaw: String?, interval: TimeInterval) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
         let raw = try await sshClient.execute(on: host, command: .fastPoll, timeout: 30, channel: .fast)
         return parseFastPoll(
             raw: raw,
             host: host,
             previousCPUSummary: previousCPUSummary,
-            previousNetDevRaw: previousNetDevRaw
+            previousNetDevRaw: previousNetDevRaw,
+            interval: interval
         )
     }
 
@@ -129,7 +130,8 @@ actor MonitoringService {
             raw: raw,
             host: host,
             previousCPUSummary: previousCPUSummary,
-            previousNetDevRaw: previousNetDevRaw
+            previousNetDevRaw: previousNetDevRaw,
+            interval: 1.0 // Default for one-off
         )
     }
 
@@ -137,7 +139,8 @@ actor MonitoringService {
         raw: String,
         host: HostConfig,
         previousCPUSummary: CPUSummary?,
-        previousNetDevRaw: String?
+        previousNetDevRaw: String?,
+        interval: TimeInterval
     ) -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
         let sections = Parsers.splitSections(raw: raw)
 
@@ -152,14 +155,16 @@ actor MonitoringService {
         let mounts = Parsers.parseMounts(dfRaw: sections["DF"] ?? "")
         let diskstatsRaw = sections["DISKSTATS"] ?? ""
         let netDevRaw = sections["NET_DEV"] ?? ""
+        let netSpeedRaw = sections["NET_SPEED"]
         let thermalTemp = Parsers.parseRawThermalTemp(raw: sections["THERMAL"] ?? "")
 
         let defaultRoute = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
         let interfaces = Parsers.parseInterfaces(
             netDevRaw: netDevRaw,
             ipAddrRaw: sections["IP_ADDR"] ?? "",
+            netSpeedRaw: netSpeedRaw,
             previousNetDevRaw: previousNetDevRaw,
-            intervalSeconds: max(1, Double(host.pollIntervalSeconds)),
+            intervalSeconds: max(0.1, interval),
             defaultRouteIface: defaultRoute
         )
 
@@ -269,6 +274,18 @@ actor MonitoringService {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
     }
+    
+    func fetchServiceLogs(host: HostConfig, service: String, lines: Int, useRoot: Bool) async throws -> [LogEvent] {
+        let escapedUnit = service.replacingOccurrences(of: "'", with: "'\"'\"'")
+        let baseCommand = "journalctl -u '\(escapedUnit)' --output=json --no-pager --lines=\(max(1, lines))"
+        let raw: String
+        if useRoot {
+            raw = try await sshClient.executeWithSudo(on: host, rawCommand: baseCommand, timeout: 30, channel: .logs)
+        } else {
+            raw = try await sshClient.execute(on: host, rawCommand: baseCommand, timeout: 30, channel: .logs)
+        }
+        return try Parsers.parseJournalEvents(from: raw)
+    }
 
     func fetchSmartHealth(host: HostConfig) async throws -> [SmartDeviceHealth] {
         let command = """
@@ -369,5 +386,112 @@ actor DockerService {
     private func sudoWrapped(_ command: String) -> String {
         let escaped = command.replacingOccurrences(of: "'", with: "'\"'\"'")
         return "sudo -n sh -c '\(escaped)'"
+    }
+}
+
+// MARK: - Network Streaming
+
+actor NetworkMonitorService {
+    private var streamTask: Task<Void, Never>?
+    private var lastSnapshot: [String: (rx: Int64, tx: Int64, timestamp: Date)] = [:]
+    private var continuations: [UUID: AsyncStream<[String: (rx: Int64, tx: Int64)]>.Continuation] = [:]
+    
+    func updates() -> AsyncStream<[String: (rx: Int64, tx: Int64)]> {
+        AsyncStream { continuation in
+            let id = UUID()
+            self.continuations[id] = continuation
+            
+            continuation.onTermination = { [weak self] _ in
+                Task { [weak self] in
+                    await self?.removeContinuation(id: id)
+                }
+            }
+        }
+    }
+    
+    private func removeContinuation(id: UUID) {
+        continuations.removeValue(forKey: id)
+    }
+    
+    func startMonitoring(host: HostConfig) {
+        stopMonitoring()
+        
+        streamTask = Task {
+            do {
+                // Buffer to handle partial chunks
+                var buffer = ""
+                // Use a dedicated marker to split snapshots
+                let command = "while true; do cat /proc/net/dev; printf '\\n__NDX_END__\\n'; sleep 0.5; done"
+                
+                let stream = try await SSHClient.shared.executeStream(on: host, command: command)
+                
+                for try await chunk in stream {
+                    buffer += chunk
+                    while let range = buffer.range(of: "__NDX_END__") {
+                        let snapshot = String(buffer[..<range.lowerBound])
+                        buffer.removeSubrange(..<range.upperBound)
+                        await processSnapshot(snapshot)
+                    }
+                }
+            } catch {
+                print("Network stream error: \(error)")
+                // Simple retry
+                if !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if !Task.isCancelled {
+                        startMonitoring(host: host)
+                    }
+                }
+            }
+        }
+    }
+    
+    func stopMonitoring() {
+        streamTask?.cancel()
+        streamTask = nil
+        lastSnapshot = [:]
+    }
+    
+    private func processSnapshot(_ raw: String) async {
+        let now = Date()
+        var newRates: [String: (rx: Int64, tx: Int64)] = [:]
+        
+        let lines = raw.components(separatedBy: .newlines)
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            
+            guard let colonIndex = trimmed.firstIndex(of: ":") else { continue }
+            let name = String(trimmed[..<colonIndex]).trimmingCharacters(in: .whitespaces)
+            let statsPart = String(trimmed[trimmed.index(after: colonIndex)...])
+            
+            let stats = statsPart.split(separator: " ", omittingEmptySubsequences: true)
+            
+            guard stats.count >= 9,
+                  let rxBytes = Int64(stats[0]),
+                  let txBytes = Int64(stats[8]) else { continue }
+            
+            if let previous = lastSnapshot[name] {
+                let timeDiff = now.timeIntervalSince(previous.timestamp)
+                if timeDiff > 0 {
+                    let rxDiff = rxBytes - previous.rx
+                    let txDiff = txBytes - previous.tx
+                    
+                    if rxDiff >= 0 && txDiff >= 0 {
+                        // Calculate rate per second
+                        let rxRate = Int64(Double(rxDiff) / timeDiff)
+                        let txRate = Int64(Double(txDiff) / timeDiff)
+                        newRates[name] = (rx: rxRate, tx: txRate)
+                    }
+                }
+            }
+            
+            lastSnapshot[name] = (rx: rxBytes, tx: txBytes, timestamp: now)
+        }
+        
+        // Broadcast updates
+        for continuation in continuations.values {
+            continuation.yield(newRates)
+        }
     }
 }

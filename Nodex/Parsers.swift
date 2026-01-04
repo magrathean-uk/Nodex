@@ -244,12 +244,30 @@ internal enum Parsers {
     }
     
     // MARK: - Network
+    static func parseNetworkSpeeds(from raw: String) -> [String: String] {
+        var map: [String: String] = [:]
+        for line in raw.split(separator: "\n") {
+            // Expected: /sys/class/net/<iface>/speed:<value>
+            let parts = line.split(separator: ":")
+            guard parts.count >= 2 else { continue }
+            let pathParts = parts[0].split(separator: "/")
+            guard let ifaceIndex = pathParts.lastIndex(where: { $0 == "net" }), 
+                  ifaceIndex + 1 < pathParts.count else { continue }
+            let iface = String(pathParts[ifaceIndex + 1])
+            let speed = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            map[iface] = speed
+        }
+        return map
+    }
+
     static func parseInterfaces(netDevRaw: String,
                                 ipAddrRaw: String,
+                                netSpeedRaw: String? = nil,
                                 previousNetDevRaw: String?,
                                 intervalSeconds: TimeInterval,
                                 defaultRouteIface: String?) -> [NetworkInterfaceSample] {
         let addrMap = parseIpAddrMap(ipAddrRaw)
+        let speedMap = netSpeedRaw.map { parseNetworkSpeeds(from: $0) } ?? [:]
         let current = parseNetDevCounters(netDevRaw)
         let previous = parseNetDevCounters(previousNetDevRaw ?? "")
         var interfaces: [NetworkInterfaceSample] = []
@@ -271,7 +289,8 @@ internal enum Parsers {
                 rxTotalBytes: counters.rxBytes,
                 txTotalBytes: counters.txBytes,
                 isUp: true,
-                isDefaultRoute: defaultRouteIface == name
+                isDefaultRoute: defaultRouteIface == name,
+                speed: speedMap[name]
             )
             interfaces.append(iface)
         }
@@ -422,8 +441,12 @@ internal enum Parsers {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.hasPrefix("Inter") && !trimmed.hasPrefix("face") else { continue }
             guard let colonIndex = trimmed.firstIndex(of: ":") else { continue }
+            
             let name = trimmed[..<colonIndex].trimmingCharacters(in: .whitespaces)
-            let numbers = trimmed[colonIndex...].split(whereSeparator: { $0.isWhitespace }).compactMap { Int64($0) }
+            // Extract the part after the colon and trim leading whitespace explicitly
+            let statsPart = trimmed[trimmed.index(after: colonIndex)...].trimmingCharacters(in: .whitespaces)
+            let numbers = statsPart.split(whereSeparator: { $0.isWhitespace }).compactMap { Int64($0) }
+            
             guard numbers.count >= 9 else { continue }
             result[String(name)] = (rxBytes: numbers[0], txBytes: numbers[8])
         }

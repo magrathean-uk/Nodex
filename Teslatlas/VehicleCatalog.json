@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "model3",
+      "display": "Model 3",
+      "yearMin": 2017,
+      "yearMax": 2025,
+      "yearBands": [
+        {
+          "from": 2017,
+          "to": 2020,
+          "trims": [
+            { "id": "standard_range", "display": "Standard Range", "drive": "RWD", "estUsableKWhMin": 48, "estUsableKWhMax": 50 },
+            { "id": "standard_range_plus", "display": "Standard Range Plus", "drive": "RWD", "estUsableKWhMin": 49, "estUsableKWhMax": 52 },
+            { "id": "mid_range", "display": "Mid Range", "drive": "RWD", "estUsableKWhMin": 60, "estUsableKWhMax": 62 },
+            { "id": "long_range_rwd", "display": "Long Range RWD", "drive": "RWD", "estUsableKWhMin": 74, "estUsableKWhMax": 75 },
+            { "id": "long_range_awd", "display": "Long Range AWD", "drive": "AWD", "estUsableKWhMin": 74, "estUsableKWhMax": 75 },
+            { "id": "performance", "display": "Performance", "drive": "AWD", "estUsableKWhMin": 74, "estUsableKWhMax": 75 }
+          ]
+        },
+        {
+          "from": 2021,
+          "to": 2023,
+          "trims": [
+            { "id": "rwd", "display": "Rear-Wheel Drive", "drive": "RWD", "estUsableKWhMin": 55, "estUsableKWhMax": 60 },
+            { "id": "long_range_awd", "display": "Long Range AWD", "drive": "AWD", "estUsableKWhMin": 75, "estUsableKWhMax": 79 },
+            { "id": "performance", "display": "Performance", "drive": "AWD", "estUsableKWhMin": 75, "estUsableKWhMax": 79 }
+          ]
+        },
+        {
+          "from": 2024,
+          "to": 2025,
+          "trims": [
+            { "id": "rwd_highland", "display": "Rear-Wheel Drive", "drive": "RWD", "estUsableKWhMin": 58, "estUsableKWhMax": 62 },
+            { "id": "long_range_rwd", "display": "Long Range RWD", "drive": "RWD", "estUsableKWhMin": 75, "estUsableKWhMax": 79 },
+            { "id": "long_range_awd", "display": "Long Range AWD", "drive": "AWD", "estUsableKWhMin": 75, "estUsableKWhMax": 79 },
+            { "id": "performance", "display": "Performance", "drive": "AWD", "estUsableKWhMin": 75, "estUsableKWhMax": 79 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "modely",
+      "display": "Model Y",
+      "yearMin": 2020,
+      "yearMax": 2025,
+      "yearBands": [
+        {
+          "from": 2020,
+          "to": 2021,
+          "trims": [
+            { "id": "long_range_awd", "display": "Long Range AWD", "drive": "AWD", "estUsableKWhMin": 74, "estUsableKWhMax": 75 },
+            { "id": "performance", "display": "Performance", "drive": "AWD", "estUsableKWhMin": 74, "estUsableKWhMax": 75 }
+          ]
+        },
+        {
+          "from": 2022,
+          "to": 2025,
+          "trims": [
+            { "id": "rwd", "display": "Rear-Wheel Drive", "drive": "RWD", "estUsableKWhMin": 58, "estUsableKWhMax": 62 },
+            { "id": "long_range_awd", "display": "Long Range AWD", "drive": "AWD", "estUsableKWhMin": 76, "estUsableKWhMax": 82 },
+            { "id": "performance", "display": "Performance", "drive": "AWD", "estUsableKWhMin": 76, "estUsableKWhMax": 82 },
+            { "id": "standard_awd_4680_us", "display": "Standard AWD (US only)", "drive": "AWD", "estUsableKWhMin": 64, "estUsableKWhMax": 68, "notes": "Market-dependent; keep available but not preselected unless detected." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "models",
+      "display": "Model S",
+      "yearMin": 2012,
+      "yearMax": 2025,
+      "yearBands": [
+        {
+          "from": 2012,
+          "to": 2016,
+          "trims": [
+            { "id": "60", "display": "60", "drive": "RWD/AWD", "estUsableKWhMin": 58, "estUsableKWhMax": 60 },
+            { "id": "70", "display": "70 / 70D", "drive": "RWD/AWD", "estUsableKWhMin": 68, "estUsableKWhMax": 70 },
+            { "id": "85", "display": "85 / 85D", "drive": "RWD/AWD", "estUsableKWhMin": 77, "estUsableKWhMax": 81 }
+          ]
+        },
+        {
+          "from": 2012,
+          "to": 2018,
+          "trims": [
+            { "id": "75", "display": "75 / 75D", "drive": "RWD/AWD", "estUsableKWhMin": 72, "estUsableKWhMax": 75 },
+            { "id": "90", "display": "90D / P90D", "drive": "AWD", "estUsableKWhMin": 82, "estUsableKWhMax": 85 }
+          ]
+        },
+        {
+          "from": 2016,
+          "to": 2020,
+          "trims": [
+            { "id": "100", "display": "100D / P100D", "drive": "AWD", "estUsableKWhMin": 95, "estUsableKWhMax": 100 }
+          ]
+        },
+        {
+          "from": 2021,
+          "to": 2025,
+          "trims": [
+            { "id": "long_range", "display": "Long Range", "drive": "AWD", "estUsableKWhMin": 95, "estUsableKWhMax": 100 },
+            { "id": "plaid", "display": "Plaid", "drive": "AWD", "estUsableKWhMin": 95, "estUsableKWhMax": 100 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "modelx",
+      "display": "Model X",
+      "yearMin": 2015,
+      "yearMax": 2025,
+      "yearBands": [
+        {
+          "from": 2015,
+          "to": 2018,
+          "trims": [
+            { "id": "60d_70d_75d", "display": "60D / 70D / 75D", "drive": "AWD", "estUsableKWhMin": 60, "estUsableKWhMax": 75 },
+            { "id": "90d", "display": "90D / P90D", "drive": "AWD", "estUsableKWhMin": 82, "estUsableKWhMax": 85 }
+          ]
+        },
+        {
+          "from": 2016,
+          "to": 2020,
+          "trims": [
+            { "id": "100d", "display": "100D / P100D", "drive": "AWD", "estUsableKWhMin": 95, "estUsableKWhMax": 100 }
+          ]
+        },
+        {
+          "from": 2021,
+          "to": 2025,
+          "trims": [
+            { "id": "long_range", "display": "Long Range", "drive": "AWD", "estUsableKWhMin": 95, "estUsableKWhMax": 100 },
+            { "id": "plaid", "display": "Plaid", "drive": "AWD", "estUsableKWhMin": 95, "estUsableKWhMax": 100 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cybertruck",
+      "display": "Cybertruck",
+      "yearMin": 2024,
+      "yearMax": 2025,
+      "yearBands": [
+        {
+          "from": 2024,
+          "to": 2025,
+          "trims": [
+            { "id": "awd", "display": "All-Wheel Drive", "drive": "AWD", "estUsableKWhMin": 115, "estUsableKWhMax": 123 },
+            { "id": "cyberbeast", "display": "Cyberbeast", "drive": "AWD", "estUsableKWhMin": 115, "estUsableKWhMax": 123 },
+            { "id": "long_range_rwd", "display": "Long Range (RWD)", "drive": "RWD", "estUsableKWhMin": 115, "estUsableKWhMax": 123, "notes": "Market/availability may vary; show only if detected or user explicitly selects." }
+          ]
+        }
+      ]
+    }
+  ]
+}

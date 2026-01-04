@@ -191,6 +191,7 @@ struct HostConfig: Identifiable, Codable, Equatable {
     var port: Int
     var username: String
     var authMethod: AuthMethod = .none
+    var sudoKeychainID: String?  // Optional sudo password stored in keychain
     var pollIntervalSeconds: Int
     var alertLookbackMinutes: Int
     var distro: DistroFamily = .debian
@@ -585,6 +586,7 @@ struct NetworkInterfaceSample: Identifiable, Equatable {
     let txTotalBytes: Int64
     let isUp: Bool
     let isDefaultRoute: Bool
+    let speed: String?
     var rxHistory: [Double] = []
     var txHistory: [Double] = []
     
@@ -594,6 +596,13 @@ struct NetworkInterfaceSample: Identifiable, Equatable {
     var txRate: Double { txBytesPerSec }
     var rxBytes: Int64 { rxTotalBytes }
     var txBytes: Int64 { txTotalBytes }
+
+    var displaySpeed: String {
+        guard let speed = speed, let val = Int(speed), val > 0 else { return "Unknown" }
+        if val >= 10000 { return "\(val / 1000) Gbps" }
+        if val >= 1000 { return "\(val / 1000) Gbps" }
+        return "\(val) Mbps"
+    }
 }
 
 typealias NetworkInterface = NetworkInterfaceSample

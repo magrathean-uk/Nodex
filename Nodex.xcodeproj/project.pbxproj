@@ -43,6 +43,9 @@
 		70B0000C2F30000000000001 /* NodexResources/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 70B0000B2F30000000000001 /* NodexResources/Assets.xcassets */; };
 		70B200022F32000000000001 /* TerminalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B200012F32000000000001 /* TerminalSession.swift */; };
 		70B300012F33000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 70B300002F33000000000001 /* SwiftTerm */; };
+		D0A000112F60000000000001 /* PersistentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000012F60000000000001 /* PersistentModels.swift */; };
+		D0A000122F60000000000001 /* DataContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000022F60000000000001 /* DataContainer.swift */; };
+		D0A000132F60000000000001 /* DataMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000032F60000000000001 /* DataMigration.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -92,6 +95,9 @@
 		70B000092F30000000000001 /* ChartsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ChartsView.swift; sourceTree = "<group>"; };
 		70B0000B2F30000000000001 /* NodexResources/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = NodexResources/Assets.xcassets; sourceTree = "<group>"; };
 		70B200012F32000000000001 /* TerminalSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TerminalSession.swift; sourceTree = "<group>"; };
+		D0A000012F60000000000001 /* PersistentModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PersistentModels.swift; sourceTree = "<group>"; };
+		D0A000022F60000000000001 /* DataContainer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DataContainer.swift; sourceTree = "<group>"; };
+		D0A000032F60000000000001 /* DataMigration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DataMigration.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -152,6 +158,7 @@
 		506964FF2ED891C9008B2E9A /* Nodex */ = {
 			isa = PBXGroup;
 			children = (
+				D0A000042F60000000000001 /* Data */,
 				50A700042F42000000000001 /* UI */,
 				4C4CFE3654E543B89D3E588D /* DesignSystem.swift */,
 				50A000042F00000000000001 /* Models.swift */,
@@ -186,6 +193,16 @@
 				70B200012F32000000000001 /* TerminalSession.swift */,
 			);
 			path = Nodex;
+			sourceTree = "<group>";
+		};
+		D0A000042F60000000000001 /* Data */ = {
+			isa = PBXGroup;
+			children = (
+				D0A000012F60000000000001 /* PersistentModels.swift */,
+				D0A000022F60000000000001 /* DataContainer.swift */,
+				D0A000032F60000000000001 /* DataMigration.swift */,
+			);
+			path = Data;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -328,6 +345,9 @@
 				70B000082F30000000000001 /* NotificationManager.swift in Sources */,
 				70B0000A2F30000000000001 /* ChartsView.swift in Sources */,
 				70B200022F32000000000001 /* TerminalSession.swift in Sources */,
+				D0A000112F60000000000001 /* PersistentModels.swift in Sources */,
+				D0A000122F60000000000001 /* DataContainer.swift in Sources */,
+				D0A000132F60000000000001 /* DataMigration.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

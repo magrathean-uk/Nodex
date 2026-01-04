@@ -8,7 +8,7 @@ import SwiftUI
 struct CpuDetailView: View {
     let snapshot: OverviewMetrics
     var history: [Double] = []
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
 
     var body: some View {
         ScreenScaffold {
@@ -227,7 +227,7 @@ struct MemoryDetailView: View {
 }
 
 struct DiskDetailView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(AppViewModel.self) private var viewModel
     let snapshot: OverviewMetrics
     @State private var showingSmartPassword = false
     @State private var sudoPassword = ""

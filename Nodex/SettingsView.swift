@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
-    @StateObject private var settings: SettingsState
+    @State private var settings: SettingsState
     @State private var showingOnboarding = false
     @State private var editingServer: HostConfig?
     @State private var subscriptionErrorMessage = ""
@@ -15,7 +15,7 @@ struct SettingsView: View {
     @AppStorage("com.nodex.theme") private var themeSelection: Int = 2
 
     init(viewModel: AppViewModel) {
-        _settings = StateObject(wrappedValue: SettingsState(viewModel: viewModel))
+        _settings = State(initialValue: SettingsState(viewModel: viewModel))
     }
 
     var body: some View {
@@ -163,27 +163,33 @@ private extension SettingsView {
                         }
                     )
                     CardDivider()
-                    CardRow(
-                        title: "Alert lookback",
-                        value: "\(active.wrappedValue.alertLookbackMinutes) min",
-                        isMonospaced: true,
-                        accessory: {
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(DS.textSecondary)
+                    Menu {
+                        Picker("", selection: active.alertLookbackMinutes) {
+                            Text("15 min").tag(15)
+                            Text("30 min").tag(30)
+                            Text("60 min").tag(60)
+                            Text("120 min").tag(120)
                         }
-                    )
-                    CardDivider()
-                    DSSegmentedControl(
-                        selection: active.alertLookbackMinutes,
-                        options: [15, 30, 60, 120],
-                        label: { "\($0) min" }
-                    )
+                    } label: {
+                        CardRow(
+                            title: "Alert lookback",
+                            value: "\(active.wrappedValue.alertLookbackMinutes) min",
+                            isMonospaced: true,
+                            accessory: {
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(DS.textSecondary)
+                                    .padding(.leading, 8)
+                                    .padding(.vertical, 8)
+                            }
+                        )
+                    }
+                    .buttonStyle(.plain)
                     Text("Intervals below 5s may increase load on your device and server.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                         .padding(.horizontal, DS.rowHorizontalPadding)
-                        .padding(.bottom, 12)
+                        .padding(.vertical, 12)
                 } else {
                     Text("Select a server to adjust polling settings.")
                         .font(DS.rowSubtitleFont)
@@ -199,18 +205,26 @@ private extension SettingsView {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Appearance")
             Card {
-                CardRow(title: "Theme", value: themeLabel)
-                CardDivider()
-                DSSegmentedControl(
-                    selection: themeBinding,
-                    options: [1, 2],
-                    label: {
-                        switch $0 {
-                        case 1: return "Light"
-                        default: return "Dark"
-                        }
+                Menu {
+                    Picker("Theme", selection: $themeSelection) {
+                        Label("Use Device Settings", systemImage: "gear").tag(0)
+                        Label("Light Mode", systemImage: "sun.max").tag(1)
+                        Label("Dark Mode", systemImage: "moon").tag(2)
                     }
-                )
+                } label: {
+                    CardRow(
+                         title: "Theme",
+                         value: themeLabel,
+                         accessory: {
+                             Image(systemName: "chevron.up.chevron.down")
+                                 .font(.system(size: 11, weight: .semibold))
+                                 .foregroundStyle(DS.textSecondary)
+                                 .padding(.leading, 8)
+                                 .padding(.vertical, 8)
+                         }
+                     )
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -329,13 +343,14 @@ private extension SettingsView {
     var themeLabel: String {
         switch themeSelection {
         case 1: return "Light"
-        default: return "Dark"
+        case 2: return "Dark"
+        default: return "System"
         }
     }
 
     private var themeBinding: Binding<Int> {
         Binding(
-            get: { themeSelection == 1 ? 1 : 2 },
+            get: { themeSelection },
             set: { themeSelection = $0 }
         )
     }
@@ -388,7 +403,7 @@ private extension SettingsView {
 }
 
 struct ServerDetailView: View {
-    @ObservedObject private var settings: SettingsState
+    private let settings: SettingsState
     @Environment(\.dismiss) private var dismiss
     @State private var workingServer: HostConfig
     @State private var authChoice: ServerDraft.AuthChoice
@@ -411,8 +426,8 @@ struct ServerDetailView: View {
         switch server.authMethod {
         case .password(let id):
             _authChoice = State(initialValue: .password)
-            if let data = KeychainHelper.read(id: id), let pwd = String(data: data, encoding: .utf8) {
-                _password = State(initialValue: pwd)
+            if KeychainHelper.read(id: id) != nil {
+                // Determine if we have a saved password without loading it into the UI
             }
         case .keyData(let id):
             _authChoice = State(initialValue: .sshKey)
@@ -434,7 +449,6 @@ struct ServerDetailView: View {
                 Card {
                     CardRow(
                         title: "Display name",
-                        value: workingServer.displayName,
                         action: nil
                     )
                     .overlay(alignment: .trailing) {
@@ -445,7 +459,7 @@ struct ServerDetailView: View {
                             .padding(.trailing, DS.rowHorizontalPadding)
                     }
                     CardDivider()
-                    CardRow(title: "Host", value: workingServer.hostname)
+                    CardRow(title: "Host")
                         .overlay(alignment: .trailing) {
                             TextField("", text: $workingServer.hostname)
                                 .textInputAutocapitalization(.never)
@@ -495,15 +509,14 @@ struct ServerDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 DSSectionHeader(title: "Authentication")
                 Card {
-                    CardRow(title: "Username", value: workingServer.username)
+                    CardRow(title: "Username")
                         .overlay(alignment: .trailing) {
                             NoAutofillTextField(
                                 text: $workingServer.username,
                                 placeholder: "",
-                                textAlignment: .right,
-                                keyboardType: .asciiCapable,
-                                returnKeyType: .done
+                                keyboardType: .asciiCapable
                             )
+                            .multilineTextAlignment(.trailing)
                             .padding(.trailing, DS.rowHorizontalPadding)
                         }
                     CardDivider()
@@ -521,13 +534,13 @@ struct ServerDetailView: View {
                     CardDivider()
                     switch authChoice {
                     case .password:
-                        CardRow(title: "Password", value: String(repeating: "•", count: password.count))
+                        CardRow(title: "Password")
                             .overlay(alignment: .trailing) {
                                 NoAutofillSecureField(
                                     text: $password,
-                                    placeholder: "",
-                                    textAlignment: .right
+                                    placeholder: hasSavedPassword ? "Unchanged" : "Required"
                                 )
+                                .multilineTextAlignment(.trailing)
                                 .padding(.trailing, DS.rowHorizontalPadding)
                             }
                     case .sshKey:
@@ -743,5 +756,12 @@ struct ServerDetailView: View {
                 selectedPowerAction = nil
             }
         }
+    }
+    
+    private var hasSavedPassword: Bool {
+        if case .password = workingServer.authMethod {
+            return true
+        }
+        return false
     }
 }
