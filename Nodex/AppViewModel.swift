@@ -57,6 +57,7 @@ final class AppViewModel {
     var dockerPermissionDenied: Bool = false
     var dockerUseSudo: Bool = false
     private(set) var journalUseRoot: Bool = false
+    var isNetworkStreaming: Bool = false
     var hapticTrigger: Int = 0
     var hapticEvent: HapticEvent = .selection
 
@@ -80,6 +81,7 @@ final class AppViewModel {
     private var alertsPollTask: Task<Void, Never>?
     private var seedTask: Task<Void, Never>?
     private var networkStreamTask: Task<Void, Never>?
+    private var networkStreamToken = UUID()
     
     private var consecutiveFailures = 0
     private let maxConsecutiveFailures = 5
@@ -1228,15 +1230,27 @@ final class AppViewModel {
     func stopNetworkStreaming() async {
         networkStreamTask?.cancel()
         networkStreamTask = nil
+        networkStreamToken = UUID()
+        isNetworkStreaming = false
         await networkMonitor.stopMonitoring()
     }
 
     func startNetworkStreaming() {
         guard connectionState == .connected else { return }
         networkStreamTask?.cancel()
+        let token = UUID()
+        networkStreamToken = token
+        isNetworkStreaming = true
         networkStreamTask = Task { [weak self] in
             guard let self else { return }
             await networkMonitor.startMonitoring(host: hostConfig)
+            defer {
+                Task { @MainActor in
+                    guard self.networkStreamToken == token else { return }
+                    self.isNetworkStreaming = false
+                    self.networkStreamTask = nil
+                }
+            }
 
             for await rates in await networkMonitor.updates() {
                 guard !Task.isCancelled else { break }

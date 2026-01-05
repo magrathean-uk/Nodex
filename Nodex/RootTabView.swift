@@ -13,6 +13,15 @@ struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showInitialSync = false
     @State private var initialSyncStart = Date.distantPast
+    @State private var selectedTab: RootTab = .overview
+
+    private enum RootTab: Hashable {
+        case overview
+        case network
+        case services
+        case alerts
+        case settings
+    }
     
     var body: some View {
         ZStack {
@@ -23,31 +32,36 @@ struct RootTabView: View {
                         onComplete: handleOnboardingComplete
                     )
                 } else {
-                    TabView {
+                    TabView(selection: $selectedTab) {
                         NavigationStack {
                             OverviewView()
                         }
                         .tabItem { Label("Overview", systemImage: "house.fill") }
+                        .tag(RootTab.overview)
                         
                         NavigationStack {
                             NetworkView()
                         }
                         .tabItem { Label("Network", systemImage: "wave.3.right") }
+                        .tag(RootTab.network)
                         
                         NavigationStack {
                             ServicesView()
                         }
                         .tabItem { Label("Services", systemImage: "gearshape.2") }
+                        .tag(RootTab.services)
                         
                         NavigationStack {
                             AlertsView()
                         }
                         .tabItem { Label("Alerts", systemImage: "bell.badge") }
+                        .tag(RootTab.alerts)
                         
                         NavigationStack {
                             SettingsView(viewModel: viewModel)
                         }
                         .tabItem { Label("Settings", systemImage: "gearshape") }
+                        .tag(RootTab.settings)
                     }
                     .toolbarBackground(.regularMaterial, for: .tabBar)
                     .toolbarBackgroundVisibility(.visible, for: .tabBar)
@@ -117,6 +131,13 @@ Verify the server before trusting the new key.
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 await viewModel.connect()
             }
+            updateNetworkStreaming(for: selectedTab)
+        }
+        .onChange(of: selectedTab) { _, newValue in
+            updateNetworkStreaming(for: newValue)
+        }
+        .onChange(of: viewModel.connectionState) { _, _ in
+            updateNetworkStreaming(for: selectedTab)
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -134,6 +155,14 @@ Verify the server before trusting the new key.
     }
     
     // Removed private currentView since we are switching back to TabView
+
+    private func updateNetworkStreaming(for tab: RootTab) {
+        if tab == .network, viewModel.connectionState == .connected {
+            viewModel.startNetworkStreaming()
+        } else {
+            Task { await viewModel.stopNetworkStreaming() }
+        }
+    }
     
     private func handleOnboardingComplete(_ server: HostConfig, shouldConnect: Bool) {
         viewModel.addServer(server)

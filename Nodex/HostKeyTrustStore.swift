@@ -239,3 +239,100 @@ final class KnownHostsStore {
         try context.save()
     }
 }
+
+#if DEBUG
+@MainActor
+enum HostKeyMigrationHarness {
+    struct Report {
+        let legacyMigration: Bool
+        let duplicatesCollapsed: Bool
+        let errorMessage: String?
+    }
+
+    static func run() -> Report {
+        do {
+            let schema = Schema([KnownHostKeyRecord.self])
+            let config = ModelConfiguration(
+                "HostKeyMigrationHarness",
+                schema: schema,
+                isStoredInMemoryOnly: true,
+                cloudKitDatabase: .none
+            )
+            let container = try ModelContainer(for: schema, configurations: [config])
+            let context = container.mainContext
+            let store = KnownHostsStore()
+            store.configure(context: context)
+
+            let host = "example.com"
+            let port = 22
+            let legacy = KnownHostKeyRecord(
+                host: host,
+                port: port,
+                username: "alice",
+                keyType: "ssh-ed25519",
+                fingerprint: "fp-legacy",
+                publicKey: "pub-legacy"
+            )
+            legacy.key = KnownHostKeyRecord.legacyKey(host: host, port: port, username: "alice")
+            context.insert(legacy)
+            try context.save()
+
+            _ = try store.fetch(host: host, port: port, username: "alice")
+            let migratedKey = KnownHostKeyRecord.makeKey(host: host, port: port)
+            var migratedDescriptor = FetchDescriptor<KnownHostKeyRecord>(
+                predicate: #Predicate { $0.key == migratedKey }
+            )
+            migratedDescriptor.fetchLimit = 1
+            let legacyMigration = (try context.fetch(migratedDescriptor).first != nil)
+
+            let dupHost = "dup.example.com"
+            let older = KnownHostKeyRecord(
+                host: dupHost,
+                port: port,
+                username: "bob",
+                keyType: "ssh-ed25519",
+                fingerprint: "fp-old",
+                publicKey: "pub-old",
+                trustedAt: Date().addingTimeInterval(-600),
+                lastSeenAt: Date().addingTimeInterval(-60)
+            )
+            older.key = KnownHostKeyRecord.legacyKey(host: dupHost, port: port, username: "bob")
+
+            let newer = KnownHostKeyRecord(
+                host: dupHost,
+                port: port,
+                username: "carol",
+                keyType: "ssh-ed25519",
+                fingerprint: "fp-new",
+                publicKey: "pub-new",
+                trustedAt: Date().addingTimeInterval(-300),
+                lastSeenAt: Date()
+            )
+            newer.key = KnownHostKeyRecord.legacyKey(host: dupHost, port: port, username: "carol")
+
+            context.insert(older)
+            context.insert(newer)
+            try context.save()
+
+            _ = try store.fetch(host: dupHost, port: port, username: "carol")
+            let dupDescriptor = FetchDescriptor<KnownHostKeyRecord>(
+                predicate: #Predicate { $0.host == dupHost.lowercased() && $0.port == port }
+            )
+            let dupRecords = try context.fetch(dupDescriptor)
+            let duplicatesCollapsed = dupRecords.count == 1 && dupRecords.first?.fingerprint == "fp-new"
+
+            return Report(
+                legacyMigration: legacyMigration,
+                duplicatesCollapsed: duplicatesCollapsed,
+                errorMessage: nil
+            )
+        } catch {
+            return Report(
+                legacyMigration: false,
+                duplicatesCollapsed: false,
+                errorMessage: error.localizedDescription
+            )
+        }
+    }
+}
+#endif

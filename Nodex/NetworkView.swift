@@ -13,6 +13,7 @@ struct NetworkView: View {
     var body: some View {
         ScreenScaffold {
             statusBanner
+            streamingIndicator
             publicIPHeader
             interfacesSection
         }
@@ -22,17 +23,6 @@ struct NetworkView: View {
         .onScrollOffset(in: "networkScroll", perform: onScroll)
         .hapticRefreshable {
             await viewModel.connect()
-        }
-        .task(id: viewModel.connectionState) {
-            switch viewModel.connectionState {
-            case .connected:
-                viewModel.startNetworkStreaming()
-            default:
-                await viewModel.stopNetworkStreaming()
-            }
-        }
-        .onDisappear {
-            Task { await viewModel.stopNetworkStreaming() }
         }
     }
 }
@@ -76,6 +66,17 @@ private extension NetworkView {
                 )
             }
         }
+    }
+
+    var streamingIndicator: some View {
+        let status = streamingStatus
+        return HStack(spacing: 6) {
+            Image(systemName: status.icon)
+            Text(status.text)
+        }
+        .font(.footnote)
+        .foregroundStyle(status.color)
+        .padding(.horizontal, DS.screenPadding)
     }
 
     func banner(title: String, subtitle: String, color: Color, icon: String, showRetry: Bool = false, showProgress: Bool = false) -> some View {
@@ -158,6 +159,22 @@ private extension NetworkView {
     
     var displayInterfaces: [NetworkInterface] {
         viewModel.network.sorted { $0.isDefaultRoute && !$1.isDefaultRoute }
+    }
+
+    var streamingStatus: (text: String, icon: String, color: Color) {
+        switch viewModel.connectionState {
+        case .connected:
+            if viewModel.isNetworkStreaming {
+                return ("Streaming active", "dot.radiowaves.left.and.right", DS.success)
+            }
+            return ("Streaming paused (off-tab)", "pause.circle", DS.textSecondary)
+        case .connecting:
+            return ("Streaming paused (connecting)", "pause.circle", DS.textSecondary)
+        case .error(_):
+            return ("Streaming paused (disconnected)", "pause.circle", DS.textSecondary)
+        case .disconnected:
+            return ("Streaming paused (disconnected)", "pause.circle", DS.textSecondary)
+        }
     }
 }
 
