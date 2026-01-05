@@ -254,6 +254,10 @@ struct OnboardingFlow: View {
                 return "Connection timed out."
             case .notImplemented:
                 return sshError.localizedDescription
+            case .hostKeyMismatch:
+                return "Host key changed. Verify the server fingerprint before continuing."
+            case .hostKeyNotTrusted:
+                return "Host key was not trusted."
             }
         }
         let lower = error.localizedDescription.lowercased()
@@ -463,7 +467,9 @@ private struct FeatureRow: View {
 
 private struct SubscriptionStep: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
-    @AppStorage("com.nodex.devUnlock") private var devUnlock = false
+#if DEBUG || DEV_UNLOCK
+    @AppStorage(BuildGate.devUnlockKey) private var devUnlock = false
+#endif
     @State private var showError = false
     @State private var errorMessage = ""
 
@@ -493,6 +499,7 @@ private struct SubscriptionStep: View {
                     .glassCard(padding: 16)
                     .staggeredReveal(index: 0, trigger: animationTrigger)
 
+#if DEBUG || DEV_UNLOCK
                     HStack {
                         Text("Testing mode (skip payment)")
                             .font(.subheadline.weight(.semibold))
@@ -506,6 +513,7 @@ private struct SubscriptionStep: View {
                     .onChange(of: devUnlock) { _, _ in
                         Task { await subscriptionManager.refreshStatus() }
                     }
+#endif
 
                     if showError {
                         OnboardingInlineNotice(text: errorMessage, kind: .error, isVerbatim: true)
@@ -523,11 +531,11 @@ private struct SubscriptionStep: View {
             },
             bottomBar: {
                 OnboardingBottomBar(
-                    primaryTitle: devUnlock ? "Continue" : "Start free trial",
+                    primaryTitle: devUnlockEnabled ? "Continue" : "Start free trial",
                     primaryDisabled: subscriptionManager.isLoading,
                     isLoading: subscriptionManager.isLoading,
                     onPrimary: {
-                        if devUnlock {
+                        if devUnlockEnabled {
                             onContinue()
                         } else {
                             startTrial()
@@ -539,6 +547,14 @@ private struct SubscriptionStep: View {
         .task {
             await subscriptionManager.loadProduct()
         }
+    }
+
+    private var devUnlockEnabled: Bool {
+#if DEBUG || DEV_UNLOCK
+        return devUnlock
+#else
+        return false
+#endif
     }
 
     private var trialText: String {

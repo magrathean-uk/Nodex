@@ -194,6 +194,7 @@ struct HostConfig: Identifiable, Codable, Equatable {
     var sudoKeychainID: String?  // Optional sudo password stored in keychain
     var pollIntervalSeconds: Int
     var alertLookbackMinutes: Int
+    var publicIPEnabled: Bool = true
     var distro: DistroFamily = .debian
     var capabilities: ServerCapabilities?
 }

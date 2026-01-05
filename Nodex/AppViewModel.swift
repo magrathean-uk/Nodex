@@ -111,13 +111,7 @@ final class AppViewModel {
         self.monitoringService = MonitoringService(sshClient: self.sshClient)
         self.dockerService = DockerService(sshClient: self.sshClient)
         self.overview = AppViewModel.makeEmptyOverview()
-        
-        loadServers()
         loadAutoConnect()
-        
-        if selectedServerID == nil {
-            selectedServerID = servers.first?.id
-        }
     }
 
     func triggerHaptic(_ event: HapticEvent) {
@@ -291,6 +285,10 @@ final class AppViewModel {
     private func seedPublicIPIfNeeded() {
         guard lastPublicIPUpdated == nil else { return }
         let config = hostConfig
+        guard config.publicIPEnabled else {
+            publicIP = nil
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             let ip = try? await self.monitoringService.fetchPublicIPDirect(host: config)
@@ -379,7 +377,7 @@ final class AppViewModel {
         )
         
         // Slow Poll (Public IP)
-        if shouldRunSlowPoll(now: fastStart) {
+        if hostConfig.publicIPEnabled, shouldRunSlowPoll(now: fastStart) {
             let ip = try? await monitoringService.fetchPublicIP(host: hostConfig)
             if let ip {
                 publicIP = ip
@@ -477,6 +475,10 @@ final class AppViewModel {
                 return "SSH response error. Tap to reconnect."
             case .notImplemented:
                 return sshError.localizedDescription
+            case .hostKeyMismatch:
+                return "Host key changed. Verify the fingerprint before reconnecting."
+            case .hostKeyNotTrusted:
+                return "Host key not trusted. Tap to reconnect."
             }
         }
         let description = error.localizedDescription
@@ -670,7 +672,12 @@ final class AppViewModel {
                 )
             }
             let overview = overviewFromSnapshot(fullSnapshot, processesCount: 0, cpuTemp: temps.cpu?.currentCelsius)
-            let publicIP = try? await monitoringService.fetchPublicIP(host: config)
+            let publicIP: String?
+            if config.publicIPEnabled {
+                publicIP = try? await monitoringService.fetchPublicIP(host: config)
+            } else {
+                publicIP = nil
+            }
             let capabilities = try? await monitoringService.fetchCapabilities(host: config)
             return OnboardingPrefetch(
                 overview: overview,
@@ -1029,7 +1036,13 @@ final class AppViewModel {
     
     func updateServer(_ server: HostConfig) {
         if let idx = servers.firstIndex(where: { $0.id == server.id }) {
+            let previous = servers[idx]
             servers[idx] = server
+            if server.id == selectedServerID, previous.publicIPEnabled != server.publicIPEnabled {
+                publicIP = nil
+                lastPublicIPUpdated = nil
+                lastSlowPollDate = nil
+            }
             saveServers()
         }
     }

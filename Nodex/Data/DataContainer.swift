@@ -13,7 +13,8 @@ enum DataContainer {
     static let shared: ModelContainer = {
         let schema = Schema([
             ServerConfigRecord.self,
-            MetricRecordData.self
+            MetricRecordData.self,
+            KnownHostKeyRecord.self
         ])
         
         let config = ModelConfiguration(

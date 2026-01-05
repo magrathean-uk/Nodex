@@ -5,6 +5,8 @@ import NIOPosix
 @preconcurrency import NIOSSH
 import Crypto
 
+extension EventLoopPromise: @unchecked Sendable {}
+
 actor SSHClient {
     static let shared = SSHClient()
 
@@ -367,10 +369,7 @@ actor SSHClient {
                         return channel.eventLoop.makeFailedFuture(error)
                     }
                     
-                    let serverAuth = HostKeyVerificationDelegate(
-                        hostIdentifier: "\(server.hostname):\(server.port)",
-                        trustNewHosts: true
-                    )
+                    let serverAuth = HostKeyVerificationDelegate(server: server)
                     
                     let handler = NIOSSHHandler(
                         role: .client(.init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),
@@ -723,19 +722,82 @@ private final class AuthAttemptTracker: @unchecked Sendable {
 }
 
 private final class HostKeyVerificationDelegate: NIOSSHClientServerAuthenticationDelegate {
-    private let hostIdentifier: String
-    private let trustNewHosts: Bool
+    private let server: HostConfig
 
-    init(hostIdentifier: String, trustNewHosts: Bool) {
-        self.hostIdentifier = hostIdentifier
-        self.trustNewHosts = trustNewHosts
+    init(server: HostConfig) {
+        self.server = server
     }
 
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
-        Task {
-            // Simplified for now - trusting new hosts by default for development speed
-            // In a real refactor we should properly check KnownHostsStore
-            validationCompletePromise.succeed(())
+        let host = server.hostname
+        let port = server.port
+        let username = server.username
+
+        guard let info = HostKeyInfo(hostKey: hostKey) else {
+            Self.complete(promise: validationCompletePromise, result: .failure(.connectionFailed("Invalid host key.")))
+            return
+        }
+
+        Task { @MainActor in
+            do {
+                if let known = try await KnownHostsStore.shared.fetch(host: host, port: port, username: username) {
+                    if known.fingerprint == info.fingerprint && known.keyType == info.keyType {
+                        try await KnownHostsStore.shared.markSeen(host: host, port: port, username: username)
+                        Self.complete(promise: validationCompletePromise, result: .success(()))
+                        return
+                    }
+
+                    let mismatch = HostKeyMismatchAlert(
+                        id: UUID(),
+                        host: host,
+                        port: port,
+                        username: username,
+                        oldFingerprint: known.fingerprint,
+                        newFingerprint: info.fingerprint,
+                        keyType: info.keyType
+                    )
+                    await HostKeyPromptCenter.shared.reportMismatch(mismatch)
+                    let error = SSHError.hostKeyMismatch(
+                        host: host,
+                        oldFingerprint: known.fingerprint,
+                        newFingerprint: info.fingerprint
+                    )
+                    Self.complete(promise: validationCompletePromise, result: .failure(error))
+                    return
+                }
+
+                let prompt = HostKeyTrustPrompt(
+                    id: UUID(),
+                    host: host,
+                    port: port,
+                    username: username,
+                    keyType: info.keyType,
+                    fingerprint: info.fingerprint,
+                    publicKey: info.publicKey
+                )
+                let trusted = await HostKeyPromptCenter.shared.requestTrust(prompt: prompt)
+                if trusted {
+                    try await KnownHostsStore.shared.upsert(host: host, port: port, username: username, info: info)
+                    Self.complete(promise: validationCompletePromise, result: .success(()))
+                } else {
+                    let error = SSHError.hostKeyNotTrusted(host: host)
+                    Self.complete(promise: validationCompletePromise, result: .failure(error))
+                }
+            } catch {
+                let failure = (error as? SSHError) ?? SSHError.connectionFailed(error.localizedDescription)
+                Self.complete(promise: validationCompletePromise, result: .failure(failure))
+            }
+        }
+    }
+
+    private static func complete(promise: EventLoopPromise<Void>, result: Result<Void, SSHError>) {
+        promise.futureResult.eventLoop.execute {
+            switch result {
+            case .success:
+                promise.succeed(())
+            case .failure(let error):
+                promise.fail(error)
+            }
         }
     }
 }

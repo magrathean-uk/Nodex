@@ -185,6 +185,15 @@ private extension SettingsView {
                         )
                     }
                     .buttonStyle(.plain)
+                    CardDivider()
+                    CardRow(
+                        title: "Public IP lookup",
+                        subtitle: "Queries ifconfig.me from the server",
+                        accessory: {
+                            Toggle("", isOn: active.publicIPEnabled)
+                                .labelsHidden()
+                        }
+                    )
                     Text("Intervals below 5s may increase load on your device and server.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)

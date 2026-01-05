@@ -6,7 +6,8 @@
 import SwiftUI
 
 struct RootTabView: View {
-    @State private var viewModel = AppViewModel()
+    @Environment(AppViewModel.self) private var viewModel
+    @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
     @StateObject private var subscriptionManager = SubscriptionManager.shared
     @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
     @Environment(\.scenePhase) private var scenePhase
@@ -21,7 +22,6 @@ struct RootTabView: View {
                         draft: ServerDraft.prefilled(),
                         onComplete: handleOnboardingComplete
                     )
-                    .environment(viewModel)
                 } else {
                     TabView {
                         NavigationStack {
@@ -64,14 +64,52 @@ struct RootTabView: View {
                         showInitialSync = false
                     }
                 )
-                .environment(viewModel)
                 .transition(.opacity)
             }
         }
-        .environment(viewModel)
         .environmentObject(subscriptionManager)
         .preferredColorScheme(colorSchemeOverride)
         .sensoryFeedback(viewModel.hapticEvent.sensoryFeedback, trigger: viewModel.hapticTrigger)
+        .sheet(
+            item: Binding(
+                get: { hostKeyPromptCenter.activePrompt },
+                set: { newValue in
+                    if newValue == nil, let current = hostKeyPromptCenter.activePrompt {
+                        hostKeyPromptCenter.respondToPrompt(id: current.id, trust: false)
+                    }
+                }
+            )
+        ) { prompt in
+            HostKeyTrustPromptView(prompt: prompt)
+        }
+        .alert(
+            item: Binding(
+                get: { hostKeyPromptCenter.activeMismatch },
+                set: { _ in hostKeyPromptCenter.clearMismatch() }
+            )
+        ) { alert in
+            Alert(
+                title: Text("Host key changed"),
+                message: Text("""
+The host key for \(alert.host):\(alert.port) has changed.
+Old: \(alert.oldFingerprint)
+New: \(alert.newFingerprint)
+Verify the server before trusting the new key.
+"""),
+                primaryButton: .destructive(Text("Forget saved key")) {
+                    do {
+                        try KnownHostsStore.shared.remove(
+                            host: alert.host,
+                            port: alert.port,
+                            username: alert.username
+                        )
+                    } catch {
+                        // Best-effort; user can retry.
+                    }
+                },
+                secondaryButton: .cancel()
+            )
+        }
         .task {
             viewModel.loadData()
             if viewModel.autoConnect, !viewModel.servers.isEmpty {
@@ -307,14 +345,20 @@ private struct InitialSyncOverlay: View {
         let hasNetwork = !viewModel.network.isEmpty
         let servicesReady = viewModel.lastServicesUpdated.map { $0 >= startDate } ?? false
         let publicIPReady = viewModel.lastPublicIPUpdated.map { $0 >= startDate } ?? false
-        return [
+        var steps: [SyncStep] = [
             SyncStep(title: "Connecting", status: "Connecting to server", isDone: connected),
             SyncStep(title: "CPU & memory", status: "Pulling CPU & memory", isDone: hasMetrics),
             SyncStep(title: "Disk & mounts", status: "Loading disks & mounts", isDone: hasDisks),
             SyncStep(title: "Network", status: "Loading network interfaces", isDone: hasNetwork),
-            SyncStep(title: "Public IP", status: "Fetching public IP", isDone: publicIPReady),
             SyncStep(title: "Services", status: "Loading services", isDone: servicesReady)
         ]
+        if viewModel.hostConfig.publicIPEnabled {
+            steps.insert(
+                SyncStep(title: "Public IP", status: "Fetching public IP", isDone: publicIPReady),
+                at: 4
+            )
+        }
+        return steps
     }
 
     private var shouldCompleteAfterMaxWait: Bool {

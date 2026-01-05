@@ -25,6 +25,7 @@ final class ServerConfigRecord {
     
     var pollIntervalSeconds: Int
     var alertLookbackMinutes: Int
+    var publicIPEnabled: Bool = true
     var distroRaw: String
     var sudoKeychainID: String?  // Optional sudo password reference
     
@@ -54,6 +55,7 @@ final class ServerConfigRecord {
         keyFilePath: String?,
         pollIntervalSeconds: Int,
         alertLookbackMinutes: Int,
+        publicIPEnabled: Bool,
         distroRaw: String,
         createdAt: Date = Date(),
         lastConnectedAt: Date? = nil
@@ -68,6 +70,7 @@ final class ServerConfigRecord {
         self.keyFilePath = keyFilePath
         self.pollIntervalSeconds = pollIntervalSeconds
         self.alertLookbackMinutes = alertLookbackMinutes
+        self.publicIPEnabled = publicIPEnabled
         self.distroRaw = distroRaw
         self.sudoKeychainID = nil
         self.createdAt = createdAt
@@ -104,6 +107,7 @@ final class ServerConfigRecord {
             keyFilePath: keyFilePath,
             pollIntervalSeconds: config.pollIntervalSeconds,
             alertLookbackMinutes: config.alertLookbackMinutes,
+            publicIPEnabled: config.publicIPEnabled,
             distroRaw: config.distro.rawValue
         )
         
@@ -164,9 +168,52 @@ final class ServerConfigRecord {
             sudoKeychainID: sudoKeychainID,
             pollIntervalSeconds: pollIntervalSeconds,
             alertLookbackMinutes: alertLookbackMinutes,
+            publicIPEnabled: publicIPEnabled,
             distro: distro,
             capabilities: capabilities
         )
+    }
+}
+
+// MARK: - Known Hosts
+
+@Model
+final class KnownHostKeyRecord {
+    @Attribute(.unique) var key: String
+    var host: String
+    var port: Int
+    var username: String
+    var keyType: String
+    var fingerprint: String
+    var publicKey: String
+    var trustedAt: Date
+    var lastSeenAt: Date
+
+    init(
+        host: String,
+        port: Int,
+        username: String,
+        keyType: String,
+        fingerprint: String,
+        publicKey: String,
+        trustedAt: Date = Date(),
+        lastSeenAt: Date = Date()
+    ) {
+        let normalizedHost = host.lowercased()
+        let normalizedUser = username.lowercased()
+        self.key = Self.makeKey(host: normalizedHost, port: port, username: normalizedUser)
+        self.host = normalizedHost
+        self.port = port
+        self.username = normalizedUser
+        self.keyType = keyType
+        self.fingerprint = fingerprint
+        self.publicKey = publicKey
+        self.trustedAt = trustedAt
+        self.lastSeenAt = lastSeenAt
+    }
+
+    static func makeKey(host: String, port: Int, username: String) -> String {
+        "\(host.lowercased())|\(port)|\(username.lowercased())"
     }
 }
 

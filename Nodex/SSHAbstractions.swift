@@ -1,12 +1,14 @@
 import Foundation
 
-enum SSHError: Error, LocalizedError {
+enum SSHError: Error, LocalizedError, Sendable {
     case notImplemented
     case connectionFailed(String)
     case commandFailed(String)
     case authenticationFailed(String)
     case parseError(String)
     case timeout
+    case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
+    case hostKeyNotTrusted(host: String)
 
     var errorDescription: String? {
         switch self {
@@ -22,6 +24,10 @@ enum SSHError: Error, LocalizedError {
             return "Failed to parse response: \(message)"
         case .timeout:
             return "SSH command timed out."
+        case .hostKeyMismatch(let host, _, _):
+            return "Host key mismatch for \(host)."
+        case .hostKeyNotTrusted(let host):
+            return "Host key not trusted for \(host)."
         }
     }
 }

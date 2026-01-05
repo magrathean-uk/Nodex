@@ -26,6 +26,8 @@
 		50A000292F00000000000001 /* Formatters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000F2F00000000000001 /* Formatters.swift */; };
 		50A0002A2F00000000000001 /* OverviewDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000102F00000000000001 /* OverviewDetails.swift */; };
 		50A0002B2F00000000000001 /* UIHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000112F00000000000001 /* UIHelpers.swift */; };
+		70C000022F70000000000001 /* HostKeyTrustStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000012F70000000000001 /* HostKeyTrustStore.swift */; };
+		70C000042F70000000000001 /* HostKeyTrustPromptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000032F70000000000001 /* HostKeyTrustPromptView.swift */; };
 		50A500112F40000000000001 /* SettingsState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500012F40000000000001 /* SettingsState.swift */; };
 		50A500122F40000000000001 /* SubscriptionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500022F40000000000001 /* SubscriptionManager.swift */; };
 		50A500132F40000000000001 /* BuildGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500032F40000000000001 /* BuildGate.swift */; };
@@ -80,6 +82,8 @@
 		50A0000F2F00000000000001 /* Formatters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatters.swift; sourceTree = "<group>"; };
 		50A000102F00000000000001 /* OverviewDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewDetails.swift; sourceTree = "<group>"; };
 		50A000112F00000000000001 /* UIHelpers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = UIHelpers.swift; sourceTree = "<group>"; };
+		70C000012F70000000000001 /* HostKeyTrustStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = HostKeyTrustStore.swift; sourceTree = "<group>"; };
+		70C000032F70000000000001 /* HostKeyTrustPromptView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = HostKeyTrustPromptView.swift; sourceTree = "<group>"; };
 		50A500012F40000000000001 /* SettingsState.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SettingsState.swift; sourceTree = "<group>"; };
 		50A500022F40000000000001 /* SubscriptionManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SubscriptionManager.swift; sourceTree = "<group>"; };
 		50A500032F40000000000001 /* BuildGate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BuildGate.swift; sourceTree = "<group>"; };
@@ -185,6 +189,8 @@
 				50A000102F00000000000001 /* OverviewDetails.swift */,
 				50A200102F20000000000001 /* OnboardingView.swift */,
 				50A000112F00000000000001 /* UIHelpers.swift */,
+				70C000012F70000000000001 /* HostKeyTrustStore.swift */,
+				70C000032F70000000000001 /* HostKeyTrustPromptView.swift */,
 				70B000052F30000000000001 /* MetricsStore.swift */,
 				70B000072F30000000000001 /* NotificationManager.swift */,
 				70B000012F30000000000001 /* DockerView.swift */,
@@ -339,6 +345,8 @@
 				50A0002A2F00000000000001 /* OverviewDetails.swift in Sources */,
 				50A200112F20000000000001 /* OnboardingView.swift in Sources */,
 				50A0002B2F00000000000001 /* UIHelpers.swift in Sources */,
+				70C000022F70000000000001 /* HostKeyTrustStore.swift in Sources */,
+				70C000042F70000000000001 /* HostKeyTrustPromptView.swift in Sources */,
 				70B000022F30000000000001 /* DockerView.swift in Sources */,
 				70B000042F30000000000001 /* TerminalView.swift in Sources */,
 				70B000062F30000000000001 /* MetricsStore.swift in Sources */,

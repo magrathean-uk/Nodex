@@ -96,7 +96,8 @@ private extension NetworkView {
         Card {
             CardRow(
                 title: "Public IP",
-                value: viewModel.publicIP ?? "Fetching…",
+                subtitle: viewModel.hostConfig.publicIPEnabled ? nil : "Disabled in Settings",
+                value: viewModel.hostConfig.publicIPEnabled ? (viewModel.publicIP ?? "Fetching…") : "Disabled",
                 leadingIcon: "globe",
                 isMonospaced: true
             )
