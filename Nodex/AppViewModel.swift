@@ -160,10 +160,6 @@ final class AppViewModel {
             connectionState = .connecting
         }
         
-        await networkMonitor.stopMonitoring()
-        networkStreamTask?.cancel()
-        networkStreamTask = nil
-        
         let primeResult = await primeConnection()
         switch primeResult {
         case .success:
@@ -193,6 +189,7 @@ final class AppViewModel {
         connectionState = .disconnected
         
         Task {
+            await stopNetworkStreaming()
             await sshClient.disconnect(server: hostConfig)
         }
     }
@@ -314,8 +311,9 @@ final class AppViewModel {
         alertsPollTask = nil
         seedTask?.cancel()
         seedTask = nil
-        networkStreamTask?.cancel()
-        networkStreamTask = nil
+        if networkStreamTask != nil {
+            Task { await self.stopNetworkStreaming() }
+        }
     }
     
     // MARK: - Polling Loop
@@ -1227,33 +1225,41 @@ final class AppViewModel {
         cpuHistory = []
     }
 
-    private func startNetworkStreaming() {
+    func stopNetworkStreaming() async {
         networkStreamTask?.cancel()
-        networkStreamTask = Task {
+        networkStreamTask = nil
+        await networkMonitor.stopMonitoring()
+    }
+
+    func startNetworkStreaming() {
+        guard connectionState == .connected else { return }
+        networkStreamTask?.cancel()
+        networkStreamTask = Task { [weak self] in
+            guard let self else { return }
             await networkMonitor.startMonitoring(host: hostConfig)
-            
+
             for await rates in await networkMonitor.updates() {
-                 guard !Task.isCancelled else { break }
-                 
-                 // Re-map the network array to apply updates
-                 self.network = self.network.map { sample in
-                     guard let rate = rates[sample.name] else { return sample }
-                     return NetworkInterfaceSample(
-                         id: sample.id,
-                         name: sample.name,
-                         ipv4: sample.ipv4,
-                         ipv6: sample.ipv6,
-                         rxBytesPerSec: Double(rate.rx),
-                         txBytesPerSec: Double(rate.tx),
-                         rxTotalBytes: sample.rxTotalBytes,
-                         txTotalBytes: sample.txTotalBytes,
-                         isUp: sample.isUp,
-                         isDefaultRoute: sample.isDefaultRoute,
-                         speed: sample.speed,
-                         rxHistory: sample.rxHistory,
-                         txHistory: sample.txHistory
-                     )
-                 }
+                guard !Task.isCancelled else { break }
+
+                // Re-map the network array to apply updates
+                self.network = self.network.map { sample in
+                    guard let rate = rates[sample.name] else { return sample }
+                    return NetworkInterfaceSample(
+                        id: sample.id,
+                        name: sample.name,
+                        ipv4: sample.ipv4,
+                        ipv6: sample.ipv6,
+                        rxBytesPerSec: Double(rate.rx),
+                        txBytesPerSec: Double(rate.tx),
+                        rxTotalBytes: sample.rxTotalBytes,
+                        txTotalBytes: sample.txTotalBytes,
+                        isUp: sample.isUp,
+                        isDefaultRoute: sample.isDefaultRoute,
+                        speed: sample.speed,
+                        rxHistory: sample.rxHistory,
+                        txHistory: sample.txHistory
+                    )
+                }
             }
         }
     }

@@ -201,7 +201,7 @@ final class KnownHostKeyRecord {
     ) {
         let normalizedHost = host.lowercased()
         let normalizedUser = username.lowercased()
-        self.key = Self.makeKey(host: normalizedHost, port: port, username: normalizedUser)
+        self.key = Self.makeKey(host: normalizedHost, port: port)
         self.host = normalizedHost
         self.port = port
         self.username = normalizedUser
@@ -212,7 +212,11 @@ final class KnownHostKeyRecord {
         self.lastSeenAt = lastSeenAt
     }
 
-    static func makeKey(host: String, port: Int, username: String) -> String {
+    static func makeKey(host: String, port: Int) -> String {
+        "\(host.lowercased())|\(port)"
+    }
+
+    static func legacyKey(host: String, port: Int, username: String) -> String {
         "\(host.lowercased())|\(port)|\(username.lowercased())"
     }
 }

@@ -23,6 +23,17 @@ struct NetworkView: View {
         .hapticRefreshable {
             await viewModel.connect()
         }
+        .task(id: viewModel.connectionState) {
+            switch viewModel.connectionState {
+            case .connected:
+                viewModel.startNetworkStreaming()
+            default:
+                await viewModel.stopNetworkStreaming()
+            }
+        }
+        .onDisappear {
+            Task { await viewModel.stopNetworkStreaming() }
+        }
     }
 }
 

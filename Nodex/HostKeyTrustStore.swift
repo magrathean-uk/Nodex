@@ -101,14 +101,81 @@ final class KnownHostsStore {
         self.context = context
     }
 
-    func fetch(host: String, port: Int, username: String) throws -> HostKeyInfo? {
-        guard let context else { throw KnownHostsStoreError.notConfigured }
-        let key = KnownHostKeyRecord.makeKey(host: host, port: port, username: username)
+    private func fetchRecordByKey(_ key: String, context: ModelContext) throws -> KnownHostKeyRecord? {
         var descriptor = FetchDescriptor<KnownHostKeyRecord>(
             predicate: #Predicate { $0.key == key }
         )
         descriptor.fetchLimit = 1
-        guard let record = try context.fetch(descriptor).first else {
+        return try context.fetch(descriptor).first
+    }
+
+    private func fetchRecord(host: String, port: Int, username: String?) throws -> KnownHostKeyRecord? {
+        guard let context else { throw KnownHostsStoreError.notConfigured }
+        let normalizedHost = host.lowercased()
+        let normalizedUser = username?.lowercased()
+        let key = KnownHostKeyRecord.makeKey(host: normalizedHost, port: port)
+
+        if let record = try fetchRecordByKey(key, context: context) {
+            return record
+        }
+
+        if let normalizedUser {
+            let legacyKey = KnownHostKeyRecord.legacyKey(
+                host: normalizedHost,
+                port: port,
+                username: normalizedUser
+            )
+            if let record = try fetchRecordByKey(legacyKey, context: context) {
+                record.key = key
+                record.host = normalizedHost
+                record.port = port
+                record.username = normalizedUser
+                try context.save()
+                return record
+            }
+        }
+
+        let descriptor = FetchDescriptor<KnownHostKeyRecord>(
+            predicate: #Predicate { $0.host == normalizedHost && $0.port == port }
+        )
+        let records = try context.fetch(descriptor)
+        guard let primary = records.sorted(by: { $0.lastSeenAt > $1.lastSeenAt }).first else {
+            return nil
+        }
+
+        var didChange = false
+        if primary.key != key {
+            primary.key = key
+            didChange = true
+        }
+        if primary.host != normalizedHost {
+            primary.host = normalizedHost
+            didChange = true
+        }
+        if primary.port != port {
+            primary.port = port
+            didChange = true
+        }
+        if let normalizedUser, primary.username != normalizedUser {
+            primary.username = normalizedUser
+            didChange = true
+        }
+
+        if records.count > 1 {
+            for record in records where record !== primary {
+                context.delete(record)
+            }
+            didChange = true
+        }
+
+        if didChange {
+            try context.save()
+        }
+        return primary
+    }
+
+    func fetch(host: String, port: Int, username: String) throws -> HostKeyInfo? {
+        guard let record = try fetchRecord(host: host, port: port, username: username) else {
             return nil
         }
         return HostKeyInfo(
@@ -120,21 +187,23 @@ final class KnownHostsStore {
 
     func upsert(host: String, port: Int, username: String, info: HostKeyInfo) throws {
         guard let context else { throw KnownHostsStoreError.notConfigured }
-        let key = KnownHostKeyRecord.makeKey(host: host, port: port, username: username)
-        var descriptor = FetchDescriptor<KnownHostKeyRecord>(
-            predicate: #Predicate { $0.key == key }
-        )
-        descriptor.fetchLimit = 1
-        if let existing = try context.fetch(descriptor).first {
+        let normalizedHost = host.lowercased()
+        let normalizedUser = username.lowercased()
+        let key = KnownHostKeyRecord.makeKey(host: normalizedHost, port: port)
+        if let existing = try fetchRecord(host: normalizedHost, port: port, username: normalizedUser) {
+            existing.key = key
+            existing.host = normalizedHost
+            existing.port = port
+            existing.username = normalizedUser
             existing.keyType = info.keyType
             existing.fingerprint = info.fingerprint
             existing.publicKey = info.publicKey
             existing.lastSeenAt = Date()
         } else {
             let record = KnownHostKeyRecord(
-                host: host,
+                host: normalizedHost,
                 port: port,
-                username: username,
+                username: normalizedUser,
                 keyType: info.keyType,
                 fingerprint: info.fingerprint,
                 publicKey: info.publicKey
@@ -146,12 +215,12 @@ final class KnownHostsStore {
 
     func markSeen(host: String, port: Int, username: String) throws {
         guard let context else { throw KnownHostsStoreError.notConfigured }
-        let key = KnownHostKeyRecord.makeKey(host: host, port: port, username: username)
-        var descriptor = FetchDescriptor<KnownHostKeyRecord>(
-            predicate: #Predicate { $0.key == key }
-        )
-        descriptor.fetchLimit = 1
-        if let existing = try context.fetch(descriptor).first {
+        let normalizedHost = host.lowercased()
+        let normalizedUser = username.lowercased()
+        if let existing = try fetchRecord(host: normalizedHost, port: port, username: normalizedUser) {
+            existing.host = normalizedHost
+            existing.port = port
+            existing.username = normalizedUser
             existing.lastSeenAt = Date()
             try context.save()
         }
@@ -159,9 +228,9 @@ final class KnownHostsStore {
 
     func remove(host: String, port: Int, username: String) throws {
         guard let context else { throw KnownHostsStoreError.notConfigured }
-        let key = KnownHostKeyRecord.makeKey(host: host, port: port, username: username)
+        let normalizedHost = host.lowercased()
         let descriptor = FetchDescriptor<KnownHostKeyRecord>(
-            predicate: #Predicate { $0.key == key }
+            predicate: #Predicate { $0.host == normalizedHost && $0.port == port }
         )
         let records = try context.fetch(descriptor)
         for record in records {

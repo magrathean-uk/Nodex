@@ -450,6 +450,10 @@ actor NetworkMonitorService {
         streamTask?.cancel()
         streamTask = nil
         lastSnapshot = [:]
+        for continuation in continuations.values {
+            continuation.finish()
+        }
+        continuations.removeAll()
     }
     
     private func processSnapshot(_ raw: String) async {

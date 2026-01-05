@@ -976,7 +976,15 @@ extension SSHClient {
         }
 
         return AsyncThrowingStream { continuation in
-            let promise = channel.eventLoop.makePromise(of: Void.self)
+            let childBox = NIOLockedValueBox<Channel?>(nil)
+
+            continuation.onTermination = { @Sendable _ in
+                if let child = childBox.withLockedValue({ $0 }) {
+                    child.eventLoop.execute {
+                        child.close(promise: nil)
+                    }
+                }
+            }
             
             channel.pipeline.handler(type: NIOSSHHandler.self).flatMap { sshHandler in
                 let childPromise = channel.eventLoop.makePromise(of: Channel.self)
@@ -993,7 +1001,10 @@ extension SSHClient {
                         return childChannel.eventLoop.makeFailedFuture(error)
                     }
                 }
-                return childPromise.futureResult
+                return childPromise.futureResult.map { child in
+                    childBox.withLockedValue { $0 = child }
+                    return child
+                }
             }.whenFailure { error in
                 continuation.finish(throwing: error)
             }
