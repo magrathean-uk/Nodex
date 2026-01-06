@@ -315,8 +315,9 @@ enum HostKeyMigrationHarness {
             try context.save()
 
             _ = try store.fetch(host: dupHost, port: port, username: "carol")
+            let normalizedDupHost = dupHost.lowercased()
             let dupDescriptor = FetchDescriptor<KnownHostKeyRecord>(
-                predicate: #Predicate { $0.host == dupHost.lowercased() && $0.port == port }
+                predicate: #Predicate { $0.host == normalizedDupHost && $0.port == port }
             )
             let dupRecords = try context.fetch(dupDescriptor)
             let duplicatesCollapsed = dupRecords.count == 1 && dupRecords.first?.fingerprint == "fp-new"
