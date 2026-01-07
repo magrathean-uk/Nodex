@@ -323,7 +323,7 @@ extension OverviewView {
             }
             .padding(.horizontal, horizontalPadding)
         }
-        .frame(height: 200)  // Give GeometryReader a reasonable height
+        .frame(height: 210)  // Give GeometryReader a reasonable height for 2 rows of tiles + spacing
     }
 
     fileprivate var metricTileCPU: some View {
@@ -406,7 +406,7 @@ extension OverviewView {
             }
         }
         .padding(.horizontal, DS.cardPadding)  // Align with grid
-        .padding(.top, 4)  // Minimal spacing from grid
+        .padding(.top, 16)  // Proper spacing from metricsGrid
     }
 
     fileprivate var processSection: some View {

@@ -1,5 +1,5 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 @main
 @MainActor
@@ -17,11 +17,12 @@ struct NodexApp: App {
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
     }
-    
+
     var body: some Scene {
         WindowGroup {
-            RootTabView()
+            ContentGate()
                 .environment(viewModel)
+                .environmentObject(SubscriptionManager.shared)
                 .environment(HostKeyPromptCenter.shared)
                 .modelContainer(container)
         }
