@@ -51,7 +51,7 @@ final class AppViewModel {
     var isReconnecting: Bool = false
     var reconnectAttempt: Int = 0
     var temperatures: SystemTemperatures = SystemTemperatures()
-    var temperatures: SystemTemperatures = SystemTemperatures()
+
     var dockerContainers: [DockerContainer] = []
     var dockerImages: [DockerImage] = []
     var dockerPermissionDenied: Bool = false
