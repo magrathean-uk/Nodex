@@ -114,7 +114,7 @@ extension OverviewView {
                                 )
                                 .font(DS.rowSubtitleFont)
                                 .foregroundStyle(DS.textSecondary)
-                                Text("Examples: sysstat, lm-sensors, smartmontools, ethtool.")
+                                Text("Examples: sysstat, lm-sensors, ethtool.")
                                     .font(DS.rowSubtitleFont)
                                     .foregroundStyle(DS.textSecondary)
                             }
@@ -196,7 +196,7 @@ extension OverviewView {
     fileprivate func installCommand(for packages: [String]) -> String {
         let pkgs =
             packages.isEmpty
-            ? "sysstat lm-sensors smartmontools ethtool" : packages.joined(separator: " ")
+            ? "sysstat lm-sensors ethtool" : packages.joined(separator: " ")
         switch viewModel.hostConfig.distro.packageManager {
         case .apt: return "sudo apt update && sudo apt install -y \(pkgs)"
         case .dnf: return "sudo dnf install -y \(pkgs)"

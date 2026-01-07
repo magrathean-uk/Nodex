@@ -341,7 +341,7 @@ struct OverviewMetrics: Equatable {
     // CPU
     var cpuUsagePercent: Double
     var cpuCores: [CpuCoreLoad]
-    var cpuTemperature: CpuTemperature?
+    var cpuTemperature: TemperatureReading?
     var load1: Double
     var load5: Double
     var load15: Double
@@ -373,11 +373,6 @@ struct OverviewMetrics: Equatable {
 struct CpuCoreLoad: Identifiable, Equatable {
     var id: Int
     var usagePercent: Double
-}
-
-struct CpuTemperature: Equatable {
-    var current: Double?
-    var high: Double?
 }
 
 enum AlertSeverity: String, Codable {

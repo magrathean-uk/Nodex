@@ -1396,16 +1396,9 @@ final class AppViewModel {
             )
         }
 
-        let cpuTemperature: CpuTemperature? =
-            cpuTemp != nil ? CpuTemperature(current: cpuTemp, high: 85.0) : nil
-
-        return OverviewMetrics(
-            timestamp: Date(),
-            cpuUsagePercent: snapshot.cpu.totalUsage,
-            cpuCores: snapshot.cpu.perCore.map {
                 CpuCoreLoad(id: $0.id, usagePercent: $0.totalUsage)
             },
-            cpuTemperature: cpuTemperature,
+            cpuTemperature: temperatures.cpu,
             load1: snapshot.cpu.load1,
             load5: snapshot.cpu.load5,
             load15: snapshot.cpu.load15,

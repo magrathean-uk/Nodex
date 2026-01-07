@@ -3,7 +3,6 @@ import SwiftUI
 struct AlertsView: View {
     @Environment(AppViewModel.self) private var viewModel
     @State private var selectedAlert: AlertItem?
-    @State private var selectedSSHLog: SSHLogEntry?  // Legacy, can be removed if unused
     @State private var selectedService: ServiceInfo?
     @State private var searchText = ""
     @State private var serviceFilter: ServiceStateFilter = .all
@@ -29,9 +28,6 @@ struct AlertsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedAlert) { alert in
             AlertDetailView(alert: alert)
-        }
-        .sheet(item: $selectedSSHLog) { log in
-            SSHLogDetailView(entry: log)
         }
         .sheet(item: $selectedService) { service in
             ServiceJournalView(service: service)
@@ -734,105 +730,5 @@ private struct ServiceJournalView: View {
             errorMessage = error.localizedDescription
         }
         isLoading = false
-    }
-}
-
-private struct SSHLogDetailView: View {
-    let entry: SSHLogEntry
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScreenScaffold {
-                commandSection
-                outputSection
-            }
-            .navigationTitle("Command Log")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: formattedEntry)
-                }
-            }
-        }
-    }
-
-    private var commandSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Command Details")
-            Card {
-                VStack(spacing: 0) {
-                    commandRow(label: "Command", value: entry.command, isMonospaced: true)
-                    CardDivider()
-                    CardRow(title: "Direction", value: entry.direction.rawValue)
-                    CardDivider()
-                    CardRow(
-                        title: "Time",
-                        value: entry.timestamp.formatted(date: .abbreviated, time: .standard))
-                    if let duration = entry.duration {
-                        CardDivider()
-                        CardRow(
-                            title: "Duration", value: String(format: "%.3f seconds", duration),
-                            isMonospaced: true)
-                    }
-                    if let error = entry.error {
-                        CardDivider()
-                        CardRow(
-                            title: "Error",
-                            accessory: {
-                                Text(error)
-                                    .font(DS.rowTitleFont)
-                                    .foregroundStyle(DS.destructive)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private var outputSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Output")
-            Card {
-                Text(entry.content.isEmpty ? "(no output)" : entry.content)
-                    .font(DS.codeFont)
-                    .textSelection(.enabled)
-                    .foregroundStyle(DS.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(DS.cardPadding)
-            }
-        }
-    }
-
-    private func commandRow(label: String, value: String, isMonospaced: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
-            Text(value)
-                .font(isMonospaced ? DS.codeFont : DS.rowTitleFont)
-                .foregroundStyle(DS.textPrimary)
-                .lineLimit(2)
-        }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
-    }
-
-    private var formattedEntry: String {
-        """
-        SSH Log Entry
-        Command: \(entry.command)
-        Direction: \(entry.direction.rawValue)
-        Timestamp: \(entry.timestamp.formatted())
-        Duration: \(entry.duration.map { String(format: "%.3fs", $0) } ?? "N/A")
-        Error: \(entry.error ?? "None")
-
-        Output:
-        \(entry.content)
-        """
     }
 }
