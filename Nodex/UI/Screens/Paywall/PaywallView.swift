@@ -8,6 +8,9 @@ struct PaywallView: View {
 
     let onSubscribed: () -> Void
 
+    @State private var devTapCount = 0
+    @State private var isDevUnlocked = false
+
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
@@ -17,10 +20,16 @@ struct PaywallView: View {
                 Image(systemName: "chart.bar.xaxis")
                     .font(.system(size: 64))
                     .foregroundStyle(.blue)
+                    .onTapGesture {
+                        handleDevTap()
+                    }
 
                 Text("Unlock Nodex")
                     .font(.title)
                     .fontWeight(.bold)
+                    .onTapGesture {
+                        handleDevTap()
+                    }
 
                 Text("Get unlimited access to all features")
                     .font(.subheadline)
@@ -144,11 +153,29 @@ struct PaywallView: View {
         }
         .background(Color(uiColor: .systemBackground))
         .alert(isPresented: .constant(false)) {
-            // Placeholder for error handling if needed, or simple implementation
             Alert(title: Text("Error"))
         }
         .task {
             await subscriptionManager.loadProduct()
+        }
+    }
+
+    private func handleDevTap() {
+        devTapCount += 1
+        if devTapCount >= 5 {
+            // Secret unlock
+            UserDefaults.standard.set(true, forKey: BuildGate.devUnlockKey)
+            isDevUnlocked = true
+
+            // Refresh subscription status to pick up the change
+            Task {
+                await subscriptionManager.refreshStatus()
+                // Force a check and callback
+                if subscriptionManager.isSubscribed {
+                    onSubscribed()
+                    dismiss()
+                }
+            }
         }
     }
 }
