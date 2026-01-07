@@ -11,7 +11,7 @@ struct OverviewView: View {
     @State private var processSort: ProcessSort = .cpu
     @State private var capabilitiesRefreshInProgress = false
     @State private var showInstructions = false
-    
+
     var body: some View {
         ScreenScaffold {
             headerSection
@@ -30,7 +30,9 @@ struct OverviewView: View {
         .task { await refreshProcessesIfPossible() }
         .onChange(of: viewModel.connectionState) { _, newState in
             Task { await refreshProcessesIfPossible() }
-            if newState == .connected && !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
+            if newState == .connected && !viewModel.capabilitiesReady
+                && !capabilitiesRefreshInProgress
+            {
                 capabilitiesRefreshInProgress = true
                 Task {
                     await viewModel.refreshCapabilities()
@@ -40,8 +42,9 @@ struct OverviewView: View {
         }
         .onAppear {
             if viewModel.connectionState == .connected,
-               !viewModel.capabilitiesReady,
-               !capabilitiesRefreshInProgress {
+                !viewModel.capabilitiesReady,
+                !capabilitiesRefreshInProgress
+            {
                 capabilitiesRefreshInProgress = true
                 Task {
                     await viewModel.refreshCapabilities()
@@ -52,16 +55,18 @@ struct OverviewView: View {
     }
 }
 
-private extension OverviewView {
-    var headerSection: some View {
+extension OverviewView {
+    fileprivate var headerSection: some View {
         HStack(spacing: 8) {
-            DSChip(text: viewModel.hostConfig.distro.displayName, style: .tagAccent, icon: "desktopcomputer")
+            DSChip(
+                text: viewModel.hostConfig.distro.displayName, style: .tagAccent,
+                icon: "desktopcomputer")
             DSChip(text: connectionLabel, style: connectionChipStyle, icon: connectionIcon)
         }
-        .padding(.vertical, 4) // Reduced vertical padding
+        .padding(.vertical, 4)  // Reduced vertical padding
     }
-    
-    var metricsInstructionsSection: some View {
+
+    fileprivate var metricsInstructionsSection: some View {
         if viewModel.connectionState != .connected {
             let subtitle: String
             switch viewModel.connectionState {
@@ -104,9 +109,11 @@ private extension OverviewView {
                         if showInstructions {
                             CardDivider()
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("These are standard system utilities already present on your server. Nodex doesn't install anything; it only reads their output to show extra metrics.")
-                                    .font(DS.rowSubtitleFont)
-                                    .foregroundStyle(DS.textSecondary)
+                                Text(
+                                    "These are standard system utilities already present on your server. Nodex doesn't install anything; it only reads their output to show extra metrics."
+                                )
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(DS.textSecondary)
                                 Text("Examples: sysstat, lm-sensors, smartmontools, ethtool.")
                                     .font(DS.rowSubtitleFont)
                                     .foregroundStyle(DS.textSecondary)
@@ -151,9 +158,10 @@ private extension OverviewView {
                                     Image(systemName: "square.and.arrow.up")
                                         .font(.system(size: 12, weight: .semibold))
                                 }
-                                .simultaneousGesture(TapGesture().onEnded {
-                                    viewModel.triggerHaptic(.selection)
-                                })
+                                .simultaneousGesture(
+                                    TapGesture().onEnded {
+                                        viewModel.triggerHaptic(.selection)
+                                    })
                             }
                             .padding(10)
                             .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10))
@@ -180,13 +188,15 @@ private extension OverviewView {
                     }
                 }
             }
-            .padding(.vertical, 4) // Tighten vertical space around banner
-            .padding(.horizontal, DS.cardPadding) // Ensure banner aligns
+            .padding(.vertical, 4)  // Tighten vertical space around banner
+            .padding(.horizontal, DS.cardPadding)  // Ensure banner aligns
         )
     }
-    
-    func installCommand(for packages: [String]) -> String {
-        let pkgs = packages.isEmpty ? "sysstat lm-sensors smartmontools ethtool" : packages.joined(separator: " ")
+
+    fileprivate func installCommand(for packages: [String]) -> String {
+        let pkgs =
+            packages.isEmpty
+            ? "sysstat lm-sensors smartmontools ethtool" : packages.joined(separator: " ")
         switch viewModel.hostConfig.distro.packageManager {
         case .apt: return "sudo apt update && sudo apt install -y \(pkgs)"
         case .dnf: return "sudo dnf install -y \(pkgs)"
@@ -194,28 +204,33 @@ private extension OverviewView {
         case .zypper: return "sudo zypper install -y \(pkgs)"
         }
     }
-    
+
     @ViewBuilder
-    var connectionQualityChip: some View {
+    fileprivate var connectionQualityChip: some View {
         let quality = viewModel.connectionQuality
-        let style: DSChipStyle = switch quality {
-        case .excellent, .good: .statusSuccess
-        case .fair: .statusWarning
-        case .poor: .statusNeutral
-        case .unknown: .statusNeutral
-        }
+        let style: DSChipStyle =
+            switch quality {
+            case .excellent, .good: .statusSuccess
+            case .fair: .statusWarning
+            case .poor: .statusNeutral
+            case .unknown: .statusNeutral
+            }
         DSChip(text: quality.rawValue, style: style, icon: "antenna.radiowaves.left.and.right")
     }
-    
+
     @ViewBuilder
-    var connectionBanner: some View {
+    fileprivate var connectionBanner: some View {
         switch viewModel.connectionState {
         case .connected:
             if viewModel.isReconnecting {
-                banner(systemImage: "arrow.triangle.2.circlepath", title: "Reconnecting...", color: .orange, showProgress: true)
+                banner(
+                    systemImage: "arrow.triangle.2.circlepath", title: "Reconnecting...",
+                    color: .orange, showProgress: true)
             }
         case .connecting:
-            banner(systemImage: "bolt.horizontal", title: "Connecting…", color: DS.accent, showProgress: true)
+            banner(
+                systemImage: "bolt.horizontal", title: "Connecting…", color: DS.accent,
+                showProgress: true)
         case .disconnected:
             banner(
                 systemImage: "wifi.slash",
@@ -230,12 +245,16 @@ private extension OverviewView {
                 title: message,
                 color: DS.destructive,
                 showProgress: viewModel.isReconnecting,
-                action: viewModel.isReconnecting ? nil : { Task { await viewModel.retryConnection() } }
+                action: viewModel.isReconnecting
+                    ? nil : { Task { await viewModel.retryConnection() } }
             )
         }
     }
-    
-    func banner(systemImage: String, title: String, color: Color, showProgress: Bool = false, action: (() -> Void)? = nil) -> some View {
+
+    fileprivate func banner(
+        systemImage: String, title: String, color: Color, showProgress: Bool = false,
+        action: (() -> Void)? = nil
+    ) -> some View {
         Card {
             CardRow(
                 title: title,
@@ -256,19 +275,22 @@ private extension OverviewView {
             )
         }
     }
-    
-    var metricsGrid: some View {
+
+    fileprivate var metricsGrid: some View {
         // User requested 25% smaller tiles (0.75 ratio from square).
         // Using GeometryReader to determine available width for 2 columns.
         GeometryReader { geo in
             let spacing: CGFloat = 10
-            let horizontalPadding: CGFloat = DS.cardPadding // Assuming default screen padding
+            let horizontalPadding: CGFloat = DS.cardPadding  // Assuming default screen padding
             let totalSpacing = spacing + (horizontalPadding * 2)
             let tileWidth = (geo.size.width - totalSpacing) / 2
             let tileHeight = tileWidth * 0.75
-            
-            let columns = [GridItem(.fixed(tileWidth), spacing: spacing), GridItem(.fixed(tileWidth), spacing: spacing)]
-            
+
+            let columns = [
+                GridItem(.fixed(tileWidth), spacing: spacing),
+                GridItem(.fixed(tileWidth), spacing: spacing),
+            ]
+
             LazyVGrid(columns: columns, spacing: spacing) {
                 NavigationLink {
                     CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
@@ -277,7 +299,7 @@ private extension OverviewView {
                         .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
-                
+
                 NavigationLink {
                     MemoryDetailView(snapshot: viewModel.overview)
                 } label: {
@@ -285,7 +307,7 @@ private extension OverviewView {
                         .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
-                
+
                 NavigationLink {
                     DiskDetailView(snapshot: viewModel.overview)
                 } label: {
@@ -293,29 +315,29 @@ private extension OverviewView {
                         .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
-                
+
                 metricTileSwap
                     .frame(width: tileWidth, height: tileHeight)
             }
             .padding(.horizontal, horizontalPadding)
         }
-        .frame(height: (UIScreen.main.bounds.width - (DS.cardPadding * 2) - 10) / 2 * 0.75 * 2 + 10) // explicit height for GeoReader
+        .frame(height: (UIScreen.main.bounds.width - (DS.cardPadding * 2) - 10) / 2 * 0.75 * 2 + 10)  // explicit height for GeoReader
     }
-    
-    var metricTileCPU: some View {
+
+    fileprivate var metricTileCPU: some View {
         let cpu = viewModel.overview
         let tint = cpuTint(cpu.cpuUsagePercent)
-        
+
         let value = String(format: "%.0f%%", cpu.cpuUsagePercent)
         return MetricTile(title: "CPU", value: value, accent: tint)
     }
-    
+
     private func temperatureText(_ reading: TemperatureReading?) -> String? {
         guard let temp = reading?.currentCelsius else { return nil }
         return String(format: "%.0f°C", temp)
     }
-    
-    var metricTileMemory: some View {
+
+    fileprivate var metricTileMemory: some View {
         let overview = viewModel.overview
         let used = overview.memUsedBytes
         let total = overview.memTotalBytes
@@ -326,34 +348,34 @@ private extension OverviewView {
             accent: tint(for: percent)
         )
     }
-    
-    var metricTileDisk: some View {
+
+    fileprivate var metricTileDisk: some View {
         let overview = viewModel.overview
         let used = overview.rootUsedBytes
         let total = overview.rootTotalBytes
         let percent = percentage(used: used, total: total)
-        
+
         return MetricTile(
             title: "Disk",
             value: "\(String(format: "%.0f", percent))%",
             accent: tint(for: percent)
         )
     }
-    
-    var metricTileSwap: some View {
+
+    fileprivate var metricTileSwap: some View {
         let used = viewModel.overview.swapUsedBytes
         let total = viewModel.overview.swapTotalBytes
         let percent = percentage(used: used, total: total)
         let hasSwap = total > 0
-        
+
         return MetricTile(
             title: "Swap",
             value: hasSwap ? "\(String(format: "%.0f", percent))%" : "None",
             accent: hasSwap ? tint(for: percent) : DS.textSecondary
         )
     }
-    
-    var trafficAndDiskSection: some View {
+
+    fileprivate var trafficAndDiskSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Storage Volumes")
             Card {
@@ -381,11 +403,11 @@ private extension OverviewView {
                 .padding(DS.cardPadding)
             }
         }
-        .padding(.horizontal, DS.cardPadding) // Align with grid
-        .padding(.top, 4) // Minimal spacing from grid
+        .padding(.horizontal, DS.cardPadding)  // Align with grid
+        .padding(.top, 4)  // Minimal spacing from grid
     }
-    
-    var processSection: some View {
+
+    fileprivate var processSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Top Processes")
             Card {
@@ -393,10 +415,14 @@ private extension OverviewView {
                     HStack {
                         Spacer()
                         Menu {
-                            Button { processSort = .cpu } label: {
+                            Button {
+                                processSort = .cpu
+                            } label: {
                                 Label("Sort by CPU", systemImage: "cpu")
                             }
-                            Button { processSort = .memory } label: {
+                            Button {
+                                processSort = .memory
+                            } label: {
                                 Label("Sort by Memory", systemImage: "memorychip")
                             }
                             Button {
@@ -436,10 +462,10 @@ private extension OverviewView {
                 }
             }
         }
-        .padding(.horizontal, DS.cardPadding) // Align with rest
+        .padding(.horizontal, DS.cardPadding)  // Align with rest
     }
-    
-    var lastUpdatedFooter: some View {
+
+    fileprivate var lastUpdatedFooter: some View {
         HStack(spacing: 6) {
             Image(systemName: "clock")
                 .font(.system(size: 11, weight: .semibold))
@@ -449,7 +475,7 @@ private extension OverviewView {
         }
         .foregroundStyle(DS.textSecondary)
     }
-    
+
     private var connectionLabel: String {
         switch viewModel.connectionState {
         case .connected: return "Live"
@@ -467,7 +493,7 @@ private extension OverviewView {
         case .error: return .statusNeutral
         }
     }
-    
+
     private var connectionIcon: String {
         switch viewModel.connectionState {
         case .connected: return "bolt.fill"
@@ -476,34 +502,35 @@ private extension OverviewView {
         case .error: return "exclamationmark.triangle"
         }
     }
-    
-    var lastUpdatedText: String {
+
+    fileprivate var lastUpdatedText: String {
         guard let date = viewModel.lastUpdated else { return "--" }
-        return date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+        return date.formatted(
+            .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
     }
-    
-    func percentage(used: Int64, total: Int64) -> Double {
+
+    fileprivate func percentage(used: Int64, total: Int64) -> Double {
         guard total > 0 else { return 0 }
         return (Double(used) / Double(total)) * 100
     }
-    
-    func tint(for percent: Double) -> Color {
+
+    fileprivate func tint(for percent: Double) -> Color {
         switch percent {
         case ..<60: return DS.success
         case ..<85: return DS.warning
         default: return DS.destructive
         }
     }
-    
-    func cpuTint(_ value: Double) -> Color {
+
+    fileprivate func cpuTint(_ value: Double) -> Color {
         switch value {
         case ..<60: return DS.success
         case ..<85: return DS.warning
         default: return DS.destructive
         }
     }
-    
-    var sortedProcesses: [ProcessInfo] {
+
+    fileprivate var sortedProcesses: [ProcessInfo] {
         switch processSort {
         case .cpu:
             return viewModel.processes.sorted { $0.cpuPercent > $1.cpuPercent }
@@ -511,19 +538,19 @@ private extension OverviewView {
             return viewModel.processes.sorted { $0.memPercent > $1.memPercent }
         }
     }
-    
-    func refreshProcessesIfPossible() async {
+
+    fileprivate func refreshProcessesIfPossible() async {
         guard viewModel.connectionState == .connected else { return }
         await viewModel.refreshTopProcesses()
     }
-    
-    func missingPackages() -> [String] {
+
+    fileprivate func missingPackages() -> [String] {
         guard viewModel.capabilitiesReady else { return [] }
         guard let caps = viewModel.capabilities else { return [] }
         var packages: [String] = []
         if !caps.hasSysstat { packages.append("sysstat") }
         if !caps.hasSensors { packages.append("lm-sensors") }
-        if !caps.hasSmart { packages.append("smartmontools") }
+
         if !caps.hasNvme { packages.append("nvme-cli") }
         if !caps.hasEthtool { packages.append("ethtool") }
         return packages
@@ -532,14 +559,14 @@ private extension OverviewView {
 
 private struct ProcessRow: View {
     let process: ProcessInfo
-    
+
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(process.command)
                     .font(DS.rowTitleFont.weight(.semibold))
                     .lineLimit(1)
-                
+
                 HStack(spacing: 6) {
                     Text("PID \(process.pid)")
                     Text("·")
@@ -548,14 +575,14 @@ private struct ProcessRow: View {
                 .font(DS.rowSubtitleFont)
                 .foregroundStyle(DS.textSecondary)
             }
-            
+
             Spacer()
-            
+
             VStack(alignment: .trailing, spacing: 2) {
                 Text(String(format: "%.1f%% CPU", process.cpuPercent))
                     .font(DS.metricValueFont)
                     .foregroundStyle(process.cpuPercent > 50 ? DS.warning : DS.textPrimary)
-                
+
                 Text(String(format: "%.1f%% MEM", process.memPercent))
                     .font(DS.rowSubtitleFont.monospacedDigit())
                     .foregroundStyle(DS.textSecondary)
@@ -570,7 +597,7 @@ struct DiskChart: View {
     let used: Int64
     let total: Int64
     let title: String
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -581,12 +608,12 @@ struct DiskChart: View {
                     .font(DS.rowSubtitleFont.monospacedDigit())
                     .foregroundStyle(DS.textSecondary)
             }
-            
+
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(DS.cardFillElevated)
-                    
+
                     Capsule()
                         .fill(tint)
                         .frame(width: max(0, min(geo.size.width * percent, geo.size.width)))
@@ -595,12 +622,12 @@ struct DiskChart: View {
             .frame(height: 6)
         }
     }
-    
+
     private var percent: Double {
         guard total > 0 else { return 0 }
         return Double(used) / Double(total)
     }
-    
+
     private var tint: Color {
         switch percent * 100 {
         case ..<70: return DS.success
@@ -617,19 +644,18 @@ private enum ProcessSort {
 
 private struct ToolsChecklistView: View {
     let capabilities: ServerCapabilities?
-    
+
     var body: some View {
         VStack(spacing: 0) {
             toolRow(name: "sysstat", isInstalled: capabilities?.hasSysstat == true)
             CardDivider()
             toolRow(name: "lm-sensors", isInstalled: capabilities?.hasSensors == true)
-            CardDivider()
-            toolRow(name: "smartmontools", isInstalled: capabilities?.hasSmart == true)
+
             CardDivider()
             toolRow(name: "ethtool", isInstalled: capabilities?.hasEthtool == true)
         }
     }
-    
+
     private func toolRow(name: String, isInstalled: Bool) -> some View {
         HStack {
             Text(name)
