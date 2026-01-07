@@ -1,0 +1,280 @@
+import SwiftUI
+import SwiftData
+import Combine
+import UniformTypeIdentifiers
+import SSHCore
+@preconcurrency import NIOSSH
+
+@MainActor
+final class KeyImportViewModel: ObservableObject {
+    @Published var name: String = ""
+    @Published var keyText: String = ""
+    @Published var passphrase: String = ""
+    @Published var savePassphrase: Bool = true
+    @Published var isEncrypted: Bool = false
+    @Published var errorMessage: String?
+
+    func checkEncryption() {
+        let trimmed = keyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            isEncrypted = false
+            return
+        }
+        let keyData = Data(trimmed.utf8)
+        isEncrypted = (try? OpenSSHPrivateKeyParser.isEncrypted(keyData)) ?? false
+    }
+
+    func loadFile(url: URL) {
+        NSLog("KeyImport: loadFile called for \(url.lastPathComponent)")
+        // Need security-scoped access for sandboxed apps
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        NSLog("KeyImport: security scoped access = \(hasAccess)")
+        defer {
+            if hasAccess { url.stopAccessingSecurityScopedResource() }
+        }
+
+        do {
+            let data = try Data(contentsOf: url)
+            NSLog("KeyImport: read \(data.count) bytes")
+            guard let text = String(data: data, encoding: .utf8) else {
+                errorMessage = "Key file must be UTF-8 text."
+                NSLog("KeyImport: ERROR - not UTF-8")
+                return
+            }
+            keyText = text
+            if name.isEmpty {
+                name = url.deletingPathExtension().lastPathComponent
+            }
+            checkEncryption()
+            NSLog("KeyImport: SUCCESS - loaded key, name=\(name), text length=\(text.count), encrypted=\(isEncrypted)")
+            errorMessage = nil
+        } catch {
+            NSLog("KeyImport: ERROR - \(error.localizedDescription)")
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct KeysView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \KeyRecord.name) private var keys: [KeyRecord]
+    @StateObject private var unlockCache = KeyUnlockCache.shared
+
+    var body: some View {
+        List {
+            if keys.isEmpty {
+                Text("No keys imported.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(keys) { key in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(key.displayName)
+                            .font(.headline)
+                        Text(key.keyType)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        if let fingerprint = key.fingerprint {
+                            Text("SHA256:\(fingerprint)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        let state = encryptionState(for: key)
+                        let isUnlocked = state == .unlocked || unlockCache.unlockedIDs.contains(key.keychainID)
+                        let isEncrypted = state == .encrypted
+                        if isUnlocked || isEncrypted || !key.certificateIDs.isEmpty {
+                            HStack(spacing: 6) {
+                                if isEncrypted {
+                                    StatusBadge(text: "Encrypted", color: .orange)
+                                }
+                                if isUnlocked {
+                                    StatusBadge(text: "Unlocked", color: .green)
+                                }
+                                if !key.certificateIDs.isEmpty {
+                                    StatusBadge(text: "Cert-attached", color: .blue)
+                                }
+                                if key.passphraseKeychainID != nil {
+                                    StatusBadge(text: "PP saved", color: .purple)
+                                }
+                            }
+                        }
+                        if !key.certificateIDs.isEmpty {
+                            Text("Certificates: \(key.certificateIDs.count)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .onDelete(perform: delete)
+            }
+        }
+        .navigationTitle("Keys")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    KeyImportView()
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+    }
+
+    private func delete(at offsets: IndexSet) {
+        for index in offsets {
+            let key = keys[index]
+            KeychainHelper.delete(id: key.keychainID)
+            if let passphraseID = key.passphraseKeychainID {
+                KeychainHelper.delete(id: passphraseID)
+            }
+            modelContext.delete(key)
+        }
+        try? modelContext.save()
+    }
+
+    private enum EncryptionState {
+        case unlocked
+        case encrypted
+        case unknown
+    }
+
+    private func encryptionState(for key: KeyRecord) -> EncryptionState {
+        guard let keyData = KeychainHelper.read(id: key.keychainID) else {
+            return .unknown
+        }
+        if (try? OpenSSHPrivateKeyParser.isEncrypted(keyData)) == true {
+            return .encrypted
+        }
+        do {
+            _ = try OpenSSHPrivateKeyParser.parse(keyData, passphrase: nil)
+            return .unlocked
+        } catch {
+            return .unknown
+        }
+    }
+}
+
+struct KeyImportView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    @StateObject private var viewModel = KeyImportViewModel()
+    @State private var showingFileImporter = false
+
+    var body: some View {
+        Form {
+            Section("Key") {
+                TextField("Name", text: $viewModel.name)
+                TextEditor(text: $viewModel.keyText)
+                    .frame(minHeight: 140)
+                    .font(.system(.footnote, design: .monospaced))
+                    .onChange(of: viewModel.keyText) { _, _ in
+                        viewModel.checkEncryption()
+                    }
+                Button("Import From File") {
+                    showingFileImporter = true
+                }
+            }
+
+            if viewModel.isEncrypted {
+                Section("Passphrase") {
+                    SecureField("Passphrase", text: $viewModel.passphrase)
+                        .textContentType(.none)
+                        .autocorrectionDisabled()
+                    Toggle("Save passphrase", isOn: $viewModel.savePassphrase)
+                }
+            }
+
+            if let error = viewModel.errorMessage {
+                Text(error)
+                    .foregroundStyle(.red)
+            }
+        }
+        .navigationTitle("Import Key")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { save() }
+            }
+        }
+        .fileImporter(
+            isPresented: $showingFileImporter,
+            allowedContentTypes: [.data, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.loadFile(url: url)
+            }
+        }
+    }
+
+    private func save() {
+        NSLog("KeyImport: save() called")
+        viewModel.errorMessage = nil
+        let trimmed = viewModel.keyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            viewModel.errorMessage = "Key text is required."
+            NSLog("KeyImport: ERROR - key text is empty")
+            return
+        }
+
+        let name = viewModel.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        NSLog("KeyImport: saving key with name=\(name), text length=\(trimmed.count)")
+
+        do {
+            let keychainID = UUID().uuidString
+            let keyData = Data(trimmed.utf8)
+            NSLog("KeyImport: parsing public key info...")
+            let publicInfo = try OpenSSHPrivateKeyParser.publicKeyInfo(keyData)
+            NSLog("KeyImport: key type = \(publicInfo.type)")
+
+            let isEncrypted = (try? OpenSSHPrivateKeyParser.isEncrypted(keyData)) ?? false
+            var passphraseKeychainID: String? = nil
+
+            if isEncrypted {
+                let passphrase = viewModel.passphrase
+                if !passphrase.isEmpty {
+                    // Validate passphrase works
+                    NSLog("KeyImport: validating passphrase...")
+                    _ = try OpenSSHPrivateKeyParser.parse(keyData, passphrase: passphrase)
+                    NSLog("KeyImport: passphrase valid")
+
+                    // Save passphrase if user opted in
+                    if viewModel.savePassphrase {
+                        let ppID = UUID().uuidString
+                        try KeychainHelper.saveSensitive(id: ppID, data: Data(passphrase.utf8))
+                        passphraseKeychainID = ppID
+                        NSLog("KeyImport: passphrase saved")
+                    }
+                } else {
+                    NSLog("KeyImport: encrypted key, no passphrase provided - will prompt on use")
+                }
+            } else {
+                NSLog("KeyImport: key is not encrypted, validating...")
+                _ = try OpenSSHPrivateKeyParser.parse(keyData, passphrase: nil)
+            }
+
+            let fingerprint = OpenSSHPublicKeyParser.fingerprint(for: publicInfo.data)
+            let keyType = publicInfo.type
+            NSLog("KeyImport: fingerprint = \(fingerprint ?? "nil")")
+
+            try KeychainHelper.saveSensitive(id: keychainID, data: keyData)
+            NSLog("KeyImport: saved to keychain")
+            let record = KeyRecord(
+                name: name,
+                keyType: keyType,
+                keychainID: keychainID,
+                passphraseKeychainID: passphraseKeychainID,
+                publicKeyData: publicInfo.data,
+                fingerprint: fingerprint,
+                comment: nil
+            )
+            modelContext.insert(record)
+            try? modelContext.save()
+            NSLog("KeyImport: SUCCESS - key saved to database")
+            dismiss()
+        } catch {
+            NSLog("KeyImport: ERROR - \(error)")
+            viewModel.errorMessage = "Failed to import key: \(error.localizedDescription)"
+        }
+    }
+}

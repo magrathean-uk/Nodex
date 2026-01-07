@@ -23,7 +23,7 @@ struct CpuDetailView: View {
             await viewModel.refreshTopProcesses()
         }
     }
-    
+
     private var summarySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Summary")
@@ -115,7 +115,7 @@ struct CpuDetailView: View {
         default: return DS.destructive
         }
     }
-    
+
     private func tempColor(_ temp: Double) -> Color {
         if temp >= 80 { return DS.destructive }
         if temp >= 60 { return DS.warning }
@@ -153,7 +153,7 @@ private struct CoreUsageRow: View {
         .padding(.vertical, DS.rowVerticalPadding)
         .contentShape(Rectangle())
     }
-    
+
     private var fraction: Double {
         max(0, min(core.usagePercent / 100, 1))
     }
@@ -171,14 +171,16 @@ struct MemoryDetailView: View {
     let snapshot: OverviewMetrics
 
     private var realUsed: Int64 {
-        let available = snapshot.memAvailableBytes ?? (snapshot.memFreeBytes + snapshot.memBuffersBytes + snapshot.memCachedBytes)
+        let available =
+            snapshot.memAvailableBytes
+            ?? (snapshot.memFreeBytes + snapshot.memBuffersBytes + snapshot.memCachedBytes)
         return max(0, snapshot.memTotalBytes - available)
     }
-    
+
     private var cacheBytes: Int64 {
         snapshot.memBuffersBytes + snapshot.memCachedBytes
     }
-    
+
     private var freeComponent: Int64 {
         max(0, snapshot.memTotalBytes - realUsed - cacheBytes)
     }
@@ -189,23 +191,34 @@ struct MemoryDetailView: View {
         }
         .navigationTitle("Memory Detail")
     }
-    
+
     private var memorySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Memory Usage")
             Card {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        ChartRing(value: Double(realUsed), total: Double(snapshot.memTotalBytes), color: DS.accent)
-                            .frame(width: 120, height: 120)
+                        ChartRing(
+                            value: Double(realUsed), total: Double(snapshot.memTotalBytes),
+                            color: DS.accent
+                        )
+                        .frame(width: 120, height: 120)
 
                         Spacer()
 
                         VStack(alignment: .trailing, spacing: 8) {
-                            statRow(label: "Total", value: ByteFormatter.bytes(snapshot.memTotalBytes), color: DS.textPrimary)
-                            statRow(label: "Used", value: ByteFormatter.bytes(realUsed), color: DS.accent)
-                            statRow(label: "Cache", value: ByteFormatter.bytes(cacheBytes), color: DS.warning)
-                            statRow(label: "Free", value: ByteFormatter.bytes(freeComponent), color: DS.success)
+                            statRow(
+                                label: "Total", value: ByteFormatter.bytes(snapshot.memTotalBytes),
+                                color: DS.textPrimary)
+                            statRow(
+                                label: "Used", value: ByteFormatter.bytes(realUsed),
+                                color: DS.accent)
+                            statRow(
+                                label: "Cache", value: ByteFormatter.bytes(cacheBytes),
+                                color: DS.warning)
+                            statRow(
+                                label: "Free", value: ByteFormatter.bytes(freeComponent),
+                                color: DS.success)
                         }
                     }
                 }
@@ -229,36 +242,18 @@ struct MemoryDetailView: View {
 struct DiskDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
     let snapshot: OverviewMetrics
-    @State private var showingSmartPassword = false
-    @State private var sudoPassword = ""
-    @State private var isLoadingSmart = false
 
     var body: some View {
         ScreenScaffold {
             volumesSection
-            smartHealthSection
         }
         .navigationTitle("Disk Detail")
-        .sheet(isPresented: $showingSmartPassword) {
-            PasswordPromptSheet(
-                title: "SMART Health Check",
-                message: "Enter your sudo password to read SMART health data from disks.",
-                confirmTitle: "Check",
-                password: $sudoPassword,
-                onConfirm: { password in
-                    sudoPassword = password
-                    loadSmartHealth()
-                },
-                onCancel: {}
-            )
-            .presentationDetents([.height(280)])
-        }
     }
 
     private var volumesSorted: [DiskVolume] {
         snapshot.volumes.sorted { $0.usagePercent > $1.usagePercent }
     }
-    
+
     @ViewBuilder
     private var volumesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -274,188 +269,6 @@ struct DiskDetailView: View {
                 }
             }
         }
-    }
-
-    private var smartHealthSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                DSSectionHeader(title: "SMART Health")
-                Spacer()
-                if !viewModel.smartHealth.isEmpty {
-                    Button {
-                        showingSmartPassword = true
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DS.textSecondary)
-                    }
-                }
-            }
-
-            Card {
-                VStack(spacing: 0) {
-                    if viewModel.capabilities?.hasSmart != true {
-                        CardRow(
-                            title: "smartmontools not installed",
-                            leadingIcon: "exclamationmark.triangle.fill",
-                            leadingIconColor: DS.warning
-                        )
-                    } else if viewModel.smartHealth.isEmpty {
-                        if isLoadingSmart {
-                            CardRow(
-                                title: "Loading SMART data...",
-                                leadingIcon: "arrow.triangle.2.circlepath",
-                                accessory: {
-                                    ProgressView().controlSize(.small)
-                                }
-                            )
-                        } else {
-                            CardRow(
-                                title: "Check Disk Health",
-                                subtitle: "Run a SMART scan for connected disks",
-                                leadingIcon: "heart.text.square",
-                                action: { showingSmartPassword = true },
-                                accessory: {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                        .foregroundStyle(DS.textTertiary)
-                                }
-                            )
-                        }
-                    } else {
-                        ForEach(viewModel.smartHealth) { device in
-                            SmartDeviceRow(device: device)
-                            if device.id != viewModel.smartHealth.last?.id {
-                                CardDivider()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    
-    private func loadSmartHealth() {
-        isLoadingSmart = true
-        Task {
-            await viewModel.refreshSmartHealth(sudoPassword: sudoPassword)
-            await MainActor.run {
-                isLoadingSmart = false
-                sudoPassword = ""
-            }
-        }
-    }
-}
-
-private struct SmartDeviceRow: View {
-    let device: SmartDeviceHealth
-    @State private var isExpanded = false
-    @Environment(\.displayScale) private var displayScale
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(device.devicePath)
-                                .font(DS.rowTitleFont.weight(.semibold))
-                                .foregroundStyle(DS.textPrimary)
-                            healthBadge
-                        }
-                        if let model = device.model {
-                            Text(model)
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(DS.textSecondary)
-                        }
-                    }
-                    Spacer()
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                        .foregroundStyle(DS.textTertiary)
-                }
-            }
-            .buttonStyle(.plain)
-
-            HStack(spacing: 16) {
-                if let temp = device.temperature {
-                    quickStat(icon: "thermometer", label: "Temp", value: String(format: "%.0f°C", temp), color: tempColor(temp))
-                }
-                if let hours = device.powerOnHours {
-                    quickStat(icon: "clock", label: "Hours", value: formatHours(hours), color: DS.textSecondary)
-                }
-                if let sectors = device.reallocatedSectors {
-                    quickStat(icon: "exclamationmark.triangle", label: "Bad Sectors", value: "\(sectors)", color: sectors > 0 ? DS.destructive : DS.success)
-                }
-            }
-
-            if isExpanded && !device.attributes.isEmpty {
-                Rectangle()
-                    .fill(DS.divider)
-                    .frame(height: 1 / displayScale)
-                VStack(spacing: 6) {
-                    ForEach(device.attributes.prefix(10)) { attr in
-                        HStack {
-                            Text(attr.name)
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(DS.textSecondary)
-                            Spacer()
-                            Text(attr.rawValue)
-                                .font(DS.rowSubtitleFont.monospacedDigit())
-                                .foregroundStyle(DS.textSecondary)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
-        .contentShape(Rectangle())
-    }
-    
-    private var healthBadge: some View {
-        let style: DSChipStyle = switch device.health {
-        case .passed: .statusSuccess
-        case .failed: .statusDanger
-        case .unknown: .statusWarning
-        }
-        return DSChip(text: device.health.rawValue, style: style)
-    }
-    
-    private func quickStat(icon: String, label: String, value: String, color: Color) -> some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(value)
-                    .font(DS.rowTitleFont.monospacedDigit())
-            }
-            .foregroundStyle(color)
-            Text(label)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
-        }
-    }
-    
-    private func tempColor(_ temp: Double) -> Color {
-        if temp >= 60 { return DS.destructive }
-        if temp >= 45 { return DS.warning }
-        return DS.success
-    }
-    
-    private func formatHours(_ hours: Int) -> String {
-        if hours >= 8760 {
-            return String(format: "%.1f yr", Double(hours) / 8760)
-        } else if hours >= 720 {
-            return String(format: "%.0f mo", Double(hours) / 720)
-        } else if hours >= 24 {
-            return String(format: "%.0f d", Double(hours) / 24)
-        }
-        return "\(hours) h"
     }
 }
 
@@ -482,7 +295,10 @@ private struct VolumeRow: View {
                         .fill(DS.cardFillElevated)
                     Capsule()
                         .fill(tint)
-                        .frame(width: max(0, min(geo.size.width * (volume.usagePercent / 100), geo.size.width)))
+                        .frame(
+                            width: max(
+                                0, min(geo.size.width * (volume.usagePercent / 100), geo.size.width)
+                            ))
                 }
             }
             .frame(height: 6)
@@ -492,9 +308,11 @@ private struct VolumeRow: View {
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
                 Spacer()
-                Text("\(ByteFormatter.bytes(volume.usedBytes)) / \(ByteFormatter.bytes(volume.totalBytes))")
-                    .font(DS.rowSubtitleFont.monospacedDigit())
-                    .foregroundStyle(DS.textSecondary)
+                Text(
+                    "\(ByteFormatter.bytes(volume.usedBytes)) / \(ByteFormatter.bytes(volume.totalBytes))"
+                )
+                .font(DS.rowSubtitleFont.monospacedDigit())
+                .foregroundStyle(DS.textSecondary)
             }
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
@@ -514,21 +332,21 @@ struct ChartRing: View {
     let value: Double
     let total: Double
     let color: Color
-    
+
     var body: some View {
         ZStack {
             Circle()
                 .stroke(lineWidth: 12)
                 .opacity(0.1)
                 .foregroundColor(color)
-            
+
             Circle()
                 .trim(from: 0.0, to: CGFloat(min(value / total, 1.0)))
                 .stroke(style: StrokeStyle(lineWidth: 12, lineCap: .round, lineJoin: .round))
                 .foregroundColor(color)
                 .rotationEffect(Angle(degrees: 270.0))
                 .animation(.linear, value: value)
-            
+
             VStack {
                 Text(String(format: "%.0f%%", (value / total) * 100))
                     .font(DS.metricValueFont)
@@ -540,7 +358,7 @@ struct ChartRing: View {
 struct Sparkline: View {
     let data: [Double]
     let color: Color
-    
+
     var body: some View {
         Canvas { context, size in
             let width = size.width

@@ -56,7 +56,10 @@ struct SettingsView: View {
             OnboardingView(draft: ServerDraft.prefilled()) { server, shouldConnect in
                 settings.addServer(server)
                 if shouldConnect || settings.autoConnect {
-                    Task { await settings.connect(assumeConnected: shouldConnect, preservePrefetch: shouldConnect) }
+                    Task {
+                        await settings.connect(
+                            assumeConnected: shouldConnect, preservePrefetch: shouldConnect)
+                    }
                 }
                 showingOnboarding = false
             }
@@ -74,8 +77,8 @@ struct SettingsView: View {
     }
 }
 
-private extension SettingsView {
-    var serverSection: some View {
+extension SettingsView {
+    fileprivate var serverSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Servers")
             Card {
@@ -87,7 +90,8 @@ private extension SettingsView {
                         .padding(.vertical, 12)
                 } else {
                     VStack(spacing: 0) {
-                        ForEach(Array(settings.servers.enumerated()), id: \.element.id) { index, server in
+                        ForEach(Array(settings.servers.enumerated()), id: \.element.id) {
+                            index, server in
                             CardRow(
                                 title: server.displayName,
                                 subtitle: server.hostname,
@@ -122,21 +126,25 @@ private extension SettingsView {
         let isActive = server.id == settings.selectedServerID
         let isConnected = isActive && settings.connectionState == .connected
         let text = isConnected ? "Active" : (isActive ? "Idle" : "Inactive")
-        let style: DSChipStyle = isConnected ? .statusSuccess : (isActive ? .statusWarning : .statusNeutral)
+        let style: DSChipStyle =
+            isConnected ? .statusSuccess : (isActive ? .statusWarning : .statusNeutral)
         return DSChip(text: text, style: style)
     }
 
-    var connectionSection: some View {
+    fileprivate var connectionSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Connection")
             Card {
                 CardRow(
                     title: "Auto-connect",
                     accessory: {
-                        Toggle("", isOn: Binding(
-                            get: { settings.autoConnect },
-                            set: { settings.setAutoConnect($0) }
-                        ))
+                        Toggle(
+                            "",
+                            isOn: Binding(
+                                get: { settings.autoConnect },
+                                set: { settings.setAutoConnect($0) }
+                            )
+                        )
                         .labelsHidden()
                     }
                 )
@@ -144,7 +152,7 @@ private extension SettingsView {
         }
     }
 
-    var pollingSection: some View {
+    fileprivate var pollingSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Polling & Alerts")
             Card {
@@ -210,7 +218,7 @@ private extension SettingsView {
         }
     }
 
-    var appearanceSection: some View {
+    fileprivate var appearanceSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Appearance")
             Card {
@@ -222,16 +230,16 @@ private extension SettingsView {
                     }
                 } label: {
                     CardRow(
-                         title: "Theme",
-                         value: themeLabel,
-                         accessory: {
-                             Image(systemName: "chevron.up.chevron.down")
-                                 .font(.system(size: 11, weight: .semibold))
-                                 .foregroundStyle(DS.textSecondary)
-                                 .padding(.leading, 8)
-                                 .padding(.vertical, 8)
-                         }
-                     )
+                        title: "Theme",
+                        value: themeLabel,
+                        accessory: {
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(DS.textSecondary)
+                                .padding(.leading, 8)
+                                .padding(.vertical, 8)
+                        }
+                    )
                 }
                 .buttonStyle(.plain)
             }
@@ -239,7 +247,7 @@ private extension SettingsView {
     }
 
     @ViewBuilder
-    var toolsSection: some View {
+    fileprivate var toolsSection: some View {
         if FeatureFlags.dockerUIEnabled {
             VStack(alignment: .leading, spacing: DS.cardSpacing) {
                 DSSectionHeader(title: "Tools")
@@ -264,7 +272,7 @@ private extension SettingsView {
         }
     }
 
-    var subscriptionSection: some View {
+    fileprivate var subscriptionSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Subscription")
             Card {
@@ -275,7 +283,8 @@ private extension SettingsView {
                         CardDivider()
                         CardRow(
                             title: "Renews On",
-                            value: date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted))
+                            value: date.formatted(
+                                Date.FormatStyle(date: .abbreviated, time: .omitted))
                         )
                     }
 
@@ -284,7 +293,8 @@ private extension SettingsView {
                     CardDivider()
                     CardRow(
                         title: "Ends On",
-                        value: endDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted))
+                        value: endDate.formatted(
+                            Date.FormatStyle(date: .abbreviated, time: .omitted))
                     )
 
                 case .inactive:
@@ -309,20 +319,23 @@ private extension SettingsView {
                 }
 
                 CardDivider()
-                CardRow(title: "Manage Subscription", action: {
-                    if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
-                        openURL(url)
-                    }
-                })
+                CardRow(
+                    title: "Manage Subscription",
+                    action: {
+                        if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
+                            openURL(url)
+                        }
+                    })
                 CardDivider()
                 CardRow(title: "Restore Purchases", action: restoreSubscription)
             }
         }
     }
 
-    var activeServerBinding: Binding<HostConfig>? {
+    fileprivate var activeServerBinding: Binding<HostConfig>? {
         guard let selected = settings.selectedServerID,
-              let current = settings.servers.first(where: { $0.id == selected }) else {
+            let current = settings.servers.first(where: { $0.id == selected })
+        else {
             return nil
         }
         return Binding(
@@ -337,9 +350,12 @@ private extension SettingsView {
         )
     }
 
-    var activeServerStatus: (title: String, subtitle: String, icon: String, color: Color)? {
+    fileprivate var activeServerStatus:
+        (title: String, subtitle: String, icon: String, color: Color)?
+    {
         guard let selected = settings.selectedServerID,
-              let server = settings.servers.first(where: { $0.id == selected }) else {
+            let server = settings.servers.first(where: { $0.id == selected })
+        else {
             return nil
         }
         let isConnected = settings.connectionState == .connected
@@ -349,7 +365,7 @@ private extension SettingsView {
         return (server.displayName, subtitle, icon, color)
     }
 
-    var themeLabel: String {
+    fileprivate var themeLabel: String {
         switch themeSelection {
         case 1: return "Light"
         case 2: return "Dark"
@@ -374,7 +390,8 @@ private extension SettingsView {
 
     private var subscriptionPriceText: String {
         guard let product = subscriptionManager.product,
-              let period = product.subscription?.subscriptionPeriod else {
+            let period = product.subscription?.subscriptionPeriod
+        else {
             return "Then £15/year"
         }
         let unit = period.unit.displayName(count: period.value)
@@ -426,12 +443,12 @@ struct ServerDetailView: View {
     @State private var isPowerActionInProgress = false
     @State private var portText: String = ""
     @State private var showDeleteConfirmation = false
-    
+
     init(server: HostConfig, settings: SettingsState) {
         self.settings = settings
         _workingServer = State(initialValue: server)
         _portText = State(initialValue: "\(server.port)")
-        
+
         switch server.authMethod {
         case .password(let id):
             _authChoice = State(initialValue: .password)
@@ -450,7 +467,7 @@ struct ServerDetailView: View {
             _authChoice = State(initialValue: .none)
         }
     }
-    
+
     var body: some View {
         ScreenScaffold {
             VStack(alignment: .leading, spacing: 8) {
@@ -479,7 +496,7 @@ struct ServerDetailView: View {
                                 .padding(.trailing, DS.rowHorizontalPadding)
                         }
                     CardDivider()
-                    CardRow(title: "Port", value: portText, isMonospaced: true)
+                    CardRow(title: "Port")
                         .overlay(alignment: .trailing) {
                             TextField("", text: $portText)
                                 .textContentType(.none)
@@ -585,12 +602,14 @@ struct ServerDetailView: View {
                     CardRow(title: "Status", value: statusText)
                     if workingServer.id != settings.selectedServerID {
                         CardDivider()
-                        CardRow(title: "Mark as active", action: {
-                            settings.selectServer(workingServer.id)
-                            if settings.autoConnect {
-                                Task { await settings.connect() }
-                            }
-                        })
+                        CardRow(
+                            title: "Mark as active",
+                            action: {
+                                settings.selectServer(workingServer.id)
+                                if settings.autoConnect {
+                                    Task { await settings.connect() }
+                                }
+                            })
                     }
                 }
             }
@@ -598,7 +617,9 @@ struct ServerDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 DSSectionHeader(title: "Power Actions")
                 Card {
-                    if settings.selectedServerID == workingServer.id && settings.connectionState == .connected {
+                    if settings.selectedServerID == workingServer.id
+                        && settings.connectionState == .connected
+                    {
                         VStack(spacing: 0) {
                             ForEach(ServerPowerAction.allCases, id: \.self) { action in
                                 CardRow(
@@ -608,7 +629,9 @@ struct ServerDetailView: View {
                                         showPowerActionAlert = true
                                     }
                                 )
-                                .foregroundStyle(action.isDestructive ? DS.destructive : DS.textPrimary)
+                                .foregroundStyle(
+                                    action.isDestructive ? DS.destructive : DS.textPrimary
+                                )
                                 .disabled(isPowerActionInProgress)
                                 if action != ServerPowerAction.allCases.last {
                                     CardDivider()
@@ -618,7 +641,9 @@ struct ServerDetailView: View {
                         if let result = powerActionResult {
                             Text(result)
                                 .font(DS.rowSubtitleFont)
-                                .foregroundStyle(result.hasPrefix("✓") ? DS.success : DS.destructive)
+                                .foregroundStyle(
+                                    result.hasPrefix("✓") ? DS.success : DS.destructive
+                                )
                                 .padding(.horizontal, DS.rowHorizontalPadding)
                                 .padding(.vertical, 8)
                         }
@@ -659,7 +684,8 @@ struct ServerDetailView: View {
         .sheet(isPresented: $showPowerActionAlert) {
             PasswordPromptSheet(
                 title: selectedPowerAction?.displayName ?? "Confirm Action",
-                message: "Are you sure you want to \(selectedPowerAction?.displayName.lowercased() ?? "perform this action")? This action cannot be undone.",
+                message:
+                    "Are you sure you want to \(selectedPowerAction?.displayName.lowercased() ?? "perform this action")? This action cannot be undone.",
                 confirmTitle: selectedPowerAction?.displayName ?? "Execute",
                 confirmRole: .destructive,
                 password: $sudoPassword,
@@ -679,7 +705,10 @@ struct ServerDetailView: View {
             if newValue == .password { password = "" }
             if newValue == .sshKey { keyData = nil }
         }
-        .fileImporter(isPresented: $showingPicker, allowedContentTypes: [.data, .item, .text], allowsMultipleSelection: false) { result in
+        .fileImporter(
+            isPresented: $showingPicker, allowedContentTypes: [.data, .item, .text],
+            allowsMultipleSelection: false
+        ) { result in
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
@@ -693,11 +722,12 @@ struct ServerDetailView: View {
             }
         }
     }
-    
+
     private var connectionBinding: Binding<Bool> {
         Binding<Bool>(
             get: {
-                settings.selectedServerID == workingServer.id && settings.connectionState == .connected
+                settings.selectedServerID == workingServer.id
+                    && settings.connectionState == .connected
             },
             set: { newValue in
                 if newValue {
@@ -709,7 +739,7 @@ struct ServerDetailView: View {
             }
         )
     }
-    
+
     private var statusText: String {
         if settings.selectedServerID != workingServer.id {
             return "Inactive"
@@ -721,11 +751,11 @@ struct ServerDetailView: View {
         case .error(let msg): return msg
         }
     }
-    
+
     private func persist() {
         var updated = workingServer
         let credID = workingServer.id.uuidString
-        
+
         switch authChoice {
         case .password:
             if !password.isEmpty {
@@ -745,14 +775,14 @@ struct ServerDetailView: View {
         }
         settings.updateServer(updated)
     }
-    
+
     private func performPowerAction(_ action: ServerPowerAction) {
         isPowerActionInProgress = true
         powerActionResult = nil
-        
+
         Task {
             let result = await settings.serverPowerAction(action, sudoPassword: sudoPassword)
-            
+
             await MainActor.run {
                 switch result {
                 case .success(let message):
@@ -766,7 +796,7 @@ struct ServerDetailView: View {
             }
         }
     }
-    
+
     private var hasSavedPassword: Bool {
         if case .password = workingServer.authMethod {
             return true

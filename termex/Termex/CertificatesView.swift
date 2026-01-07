@@ -1,0 +1,247 @@
+import SwiftUI
+import SwiftData
+import Combine
+import UniformTypeIdentifiers
+
+@MainActor
+final class CertificateImportViewModel: ObservableObject {
+    @Published var name: String = ""
+    @Published var certText: String = ""
+    @Published var errorMessage: String?
+
+    func loadFile(url: URL) {
+        NSLog("CertImport: loadFile called for \(url.lastPathComponent)")
+        // Need security-scoped access for sandboxed apps
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        NSLog("CertImport: security scoped access = \(hasAccess)")
+
+        let text: String
+        do {
+            let data = try Data(contentsOf: url)
+            NSLog("CertImport: read \(data.count) bytes")
+            if hasAccess { url.stopAccessingSecurityScopedResource() }
+
+            guard let decoded = String(data: data, encoding: .utf8) else {
+                errorMessage = "Certificate file must be UTF-8 text."
+                NSLog("CertImport: ERROR - not UTF-8")
+                return
+            }
+            text = decoded
+        } catch {
+            if hasAccess { url.stopAccessingSecurityScopedResource() }
+            NSLog("CertImport: ERROR - \(error.localizedDescription)")
+            errorMessage = error.localizedDescription
+            return
+        }
+
+        let fileName = url.deletingPathExtension().lastPathComponent
+        NSLog("CertImport: scheduling property update for text length=\(text.count)")
+
+        // Delay property updates to avoid SwiftUI sheet dismissal bug
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            NSLog("CertImport: executing delayed property update")
+            self?.certText = text
+            if self?.name.isEmpty == true {
+                self?.name = fileName
+            }
+            self?.errorMessage = nil
+            NSLog("CertImport: SUCCESS - loaded cert")
+        }
+    }
+}
+
+struct CertificatesView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \CertificateRecord.name) private var certificates: [CertificateRecord]
+    @Query(sort: \KeyRecord.name) private var keys: [KeyRecord]
+
+    var body: some View {
+        List {
+            if certificates.isEmpty {
+                Text("No certificates imported.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(certificates) { cert in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(cert.displayName)
+                            .font(.headline)
+                        Text(cert.certType)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        if let fingerprint = cert.fingerprint {
+                            Text("SHA256:\(fingerprint)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        if isAttached(cert) {
+                            StatusBadge(text: "Attached", color: .blue)
+                        }
+                        if !cert.principals.isEmpty {
+                            Text("Principals: \(cert.principals.joined(separator: ", "))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let validAfter = cert.validAfter, let validBefore = cert.validBefore {
+                            Text("Valid: \(validAfter.formatted()) → \(validBefore.formatted())")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            delete(cert)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Certificates")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    CertificateImportView()
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+    }
+
+    private func delete(_ cert: CertificateRecord) {
+        // Remove cert reference from any keys
+        for key in keys {
+            if key.certificateIDs.contains(cert.id) {
+                var ids = key.certificateIDs
+                ids.removeAll { $0 == cert.id }
+                key.certificateIDs = ids
+            }
+        }
+        modelContext.delete(cert)
+        try? modelContext.save()
+    }
+
+    private func isAttached(_ cert: CertificateRecord) -> Bool {
+        keys.contains { $0.certificateIDs.contains(cert.id) }
+    }
+}
+
+struct CertificateImportView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    @StateObject private var viewModel = CertificateImportViewModel()
+    @State private var showingFileImporter = false
+
+    var body: some View {
+        Form {
+            Section("Certificate") {
+                TextField("Name", text: $viewModel.name)
+                TextEditor(text: $viewModel.certText)
+                    .frame(minHeight: 140)
+                    .font(.system(.footnote, design: .monospaced))
+                Button("Import From File") {
+                    showingFileImporter = true
+                }
+            }
+
+            if let error = viewModel.errorMessage {
+                Text(error)
+                    .foregroundStyle(.red)
+            }
+        }
+        .navigationTitle("Import Certificate")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { save() }
+            }
+        }
+        .fileImporter(
+            isPresented: $showingFileImporter,
+            allowedContentTypes: [.data, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.loadFile(url: url)
+            }
+        }
+    }
+
+    private func save() {
+        NSLog("CertImport: save() called")
+        viewModel.errorMessage = nil
+        let trimmed = viewModel.certText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            viewModel.errorMessage = "Certificate text is required."
+            NSLog("CertImport: ERROR - cert text is empty")
+            return
+        }
+
+        NSLog("CertImport: parsing certificate, text length=\(trimmed.count)")
+        let trimmedName = viewModel.name.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Try to parse, but don't require success - user knows what they're doing
+        let parsed = OpenSSHPublicKeyParser.parseCertificate(trimmed)
+
+        let record: CertificateRecord
+        if let parsed = parsed {
+            NSLog("CertImport: cert type = \(parsed.type)")
+            let name = trimmedName.isEmpty ? (parsed.comment ?? parsed.principals.first ?? parsed.type) : trimmedName
+            let fingerprint = OpenSSHPublicKeyParser.fingerprint(for: parsed.data)
+            NSLog("CertImport: fingerprint = \(fingerprint ?? "nil")")
+            record = CertificateRecord(
+                name: name,
+                certType: parsed.type,
+                publicKeyData: parsed.data,
+                fingerprint: fingerprint,
+                comment: parsed.comment,
+                principalsData: try? JSONEncoder().encode(parsed.principals),
+                validAfter: parsed.validAfter,
+                validBefore: parsed.validBefore,
+                signerKeyID: parsed.signerFingerprint
+            )
+
+            // Try to auto-attach to matching key
+            if let subjectFingerprint = parsed.subjectFingerprint {
+                NSLog("CertImport: looking for key with subject fingerprint: \(subjectFingerprint)")
+                let descriptor = FetchDescriptor<KeyRecord>()
+                if let keys = try? modelContext.fetch(descriptor) {
+                    NSLog("CertImport: checking \(keys.count) keys")
+                    for key in keys {
+                        let keyFingerprint = key.fingerprint ?? key.publicKeyData.map { OpenSSHPublicKeyParser.fingerprint(for: $0) }
+                        NSLog("CertImport: key '\(key.name)' fingerprint: \(keyFingerprint ?? "nil")")
+                        if keyFingerprint == subjectFingerprint {
+                            NSLog("CertImport: MATCH! Attaching cert to key: \(key.name)")
+                            var ids = key.certificateIDs
+                            if !ids.contains(record.id) {
+                                ids.append(record.id)
+                                key.certificateIDs = ids
+                            }
+                            break
+                        }
+                    }
+                }
+            } else {
+                NSLog("CertImport: no subject fingerprint available for matching")
+            }
+        } else {
+            // Parsing failed - store raw data with minimal metadata
+            NSLog("CertImport: parsing failed, storing raw certificate")
+            let components = trimmed.split(separator: " ", maxSplits: 2)
+            let certType = components.first.map(String.init) ?? "unknown"
+            let name = trimmedName.isEmpty ? certType : trimmedName
+            record = CertificateRecord(
+                name: name,
+                certType: certType,
+                publicKeyData: Data(trimmed.utf8)
+            )
+        }
+
+        modelContext.insert(record)
+        try? modelContext.save()
+        NSLog("CertImport: SUCCESS - certificate saved to database")
+        dismiss()
+    }
+}
