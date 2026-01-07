@@ -4,5 +4,3 @@
 //
 //  Bridging header for CBcrypt C library support
 //
-
-#include "bcrypt-kdf.h"
