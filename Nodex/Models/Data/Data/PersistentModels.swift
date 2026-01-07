@@ -17,21 +17,21 @@ final class ServerConfigRecord {
     var hostname: String
     var port: Int
     var username: String
-    
+
     // Auth - credentials stay in Keychain, we store references
     var authType: String  // "password", "keyFile", "keyData", "none"
     var authKeychainID: String?
     var keyFilePath: String?
-    
+
     var pollIntervalSeconds: Int
     var alertLookbackMinutes: Int
     var publicIPEnabled: Bool = true
     var distroRaw: String
     var sudoKeychainID: String?  // Optional sudo password reference
-    
+
     var createdAt: Date
     var lastConnectedAt: Date?
-    
+
     // ServerCapabilities (inline)
     var kernel: String?
     var hasLsblk: Bool = false
@@ -39,11 +39,10 @@ final class ServerConfigRecord {
     var hasIPJSON: Bool = false
     var hasSysstat: Bool = false
     var hasSensors: Bool = false
-    var hasSmart: Bool = false
     var hasNvme: Bool = false
     var hasEthtool: Bool = false
     var hasDocker: Bool = false
-    
+
     init(
         id: UUID,
         displayName: String,
@@ -76,12 +75,12 @@ final class ServerConfigRecord {
         self.createdAt = createdAt
         self.lastConnectedAt = lastConnectedAt
     }
-    
+
     convenience init(from config: HostConfig) {
         var authType = "none"
         var authKeychainID: String? = nil
         var keyFilePath: String? = nil
-        
+
         switch config.authMethod {
         case .password(let keychainID):
             authType = "password"
@@ -95,7 +94,7 @@ final class ServerConfigRecord {
         case .none:
             authType = "none"
         }
-        
+
         self.init(
             id: config.id,
             displayName: config.displayName,
@@ -110,7 +109,7 @@ final class ServerConfigRecord {
             publicIPEnabled: config.publicIPEnabled,
             distroRaw: config.distro.rawValue
         )
-        
+
         if let caps = config.capabilities {
             self.kernel = caps.kernel
             self.hasLsblk = caps.hasLsblk
@@ -118,15 +117,14 @@ final class ServerConfigRecord {
             self.hasIPJSON = caps.hasIPJSON
             self.hasSysstat = caps.hasSysstat
             self.hasSensors = caps.hasSensors
-            self.hasSmart = caps.hasSmart
             self.hasNvme = caps.hasNvme
             self.hasEthtool = caps.hasEthtool
             self.hasDocker = caps.hasDocker
         }
-        
+
         self.sudoKeychainID = config.sudoKeychainID
     }
-    
+
     func toHostConfig() -> HostConfig {
         let authMethod: AuthMethod
         switch authType {
@@ -139,9 +137,9 @@ final class ServerConfigRecord {
         default:
             authMethod = .none
         }
-        
+
         let distro = DistroFamily(rawValue: distroRaw) ?? .debian
-        
+
         var capabilities: ServerCapabilities? = nil
         if kernel != nil || hasLsblk || hasSysstat || hasSensors {
             capabilities = ServerCapabilities(
@@ -151,13 +149,12 @@ final class ServerConfigRecord {
                 hasIPJSON: hasIPJSON,
                 hasSysstat: hasSysstat,
                 hasSensors: hasSensors,
-                hasSmart: hasSmart,
                 hasNvme: hasNvme,
                 hasEthtool: hasEthtool,
                 hasDocker: hasDocker
             )
         }
-        
+
         return HostConfig(
             id: id,
             displayName: displayName,
@@ -234,7 +231,7 @@ final class MetricRecordData {
     var cpuTemperature: Double?
     var networkRxBytes: Int64
     var networkTxBytes: Int64
-    
+
     init(
         id: UUID = UUID(),
         serverId: UUID,
@@ -256,7 +253,7 @@ final class MetricRecordData {
         self.networkRxBytes = networkRxBytes
         self.networkTxBytes = networkTxBytes
     }
-    
+
     convenience init(from record: MetricRecord) {
         self.init(
             id: record.id,
@@ -270,7 +267,7 @@ final class MetricRecordData {
             networkTxBytes: record.networkTxBytes
         )
     }
-    
+
     func toMetricRecord() -> MetricRecord {
         MetricRecord(
             id: id,
