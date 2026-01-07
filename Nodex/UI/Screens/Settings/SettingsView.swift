@@ -35,6 +35,7 @@ struct SettingsView: View {
             pollingSection
             appearanceSection
             toolsSection
+            legalSection
             subscriptionSection
         }
         .navigationTitle("")
@@ -272,6 +273,55 @@ extension SettingsView {
         }
     }
 
+    fileprivate var legalSection: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            DSSectionHeader(title: "Legal & Support")
+            Card {
+                CardRow(
+                    title: "Privacy Policy",
+                    action: {
+                        if let url = URL(string: "https://magrathean.uk/apps/nodex/privacy") {
+                            openURL(url)
+                        }
+                    },
+                    accessory: {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                )
+                CardDivider()
+                CardRow(
+                    title: "Terms of Service",
+                    action: {
+                        if let url = URL(string: "https://magrathean.uk/apps/nodex/terms") {
+                            openURL(url)
+                        }
+                    },
+                    accessory: {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                )
+                CardDivider()
+                CardRow(
+                    title: "Contact Developer",
+                    action: {
+                        if let url = URL(string: "mailto:contact+nodex@magrathean.uk") {
+                            openURL(url)
+                        }
+                    },
+                    accessory: {
+                        Image(systemName: "envelope")
+                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                )
+            }
+        }
+    }
+
     fileprivate var subscriptionSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Subscription")
@@ -328,6 +378,29 @@ extension SettingsView {
                     })
                 CardDivider()
                 CardRow(title: "Restore Purchases", action: restoreSubscription)
+
+                #if DEBUG || DEV_UNLOCK
+                    CardDivider()
+                    CardRow(
+                        title: "Dev: Unlock All Features",
+                        accessory: {
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: {
+                                        UserDefaults.standard.bool(forKey: "com.nodex.devUnlock")
+                                    },
+                                    set: {
+                                        UserDefaults.standard.set($0, forKey: "com.nodex.devUnlock")
+                                        Task { await subscriptionManager.refreshStatus() }
+                                    }
+                                )
+                            )
+                            .labelsHidden()
+                            .tint(DS.accent)
+                        }
+                    )
+                #endif
             }
         }
     }
@@ -395,7 +468,7 @@ extension SettingsView {
             return "Then £15/year"
         }
         let unit = period.unit.displayName(count: period.value)
-        return "Then \(product.displayPrice) per \(unit)"
+        return "Then £10 per \(unit)"
     }
 
     private func startSubscription() {
