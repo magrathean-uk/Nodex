@@ -29,8 +29,8 @@ struct AppShell<Content: View, Footer: View>: View {
     var body: some View {
         content
             .frame(maxWidth: sizeClass == .regular ? 700 : .infinity)
-            .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, sizeClass == .regular ? 24 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background {
                 AppBackground()
             }

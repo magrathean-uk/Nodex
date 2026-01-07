@@ -41,7 +41,9 @@
  * wise caller could do; we just do it for you.
  */
 
+#ifndef BCRYPT_WORDS
 #define BCRYPT_WORDS 8
+#endif
 #define BCRYPT_HASHSIZE (BCRYPT_WORDS * 4)
 
 static void bcrypt_hash(uint8_t *sha2pass, uint8_t *sha2salt, uint8_t *out) {

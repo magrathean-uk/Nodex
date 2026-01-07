@@ -283,12 +283,11 @@ extension OverviewView {
             let spacing: CGFloat = 10
             let horizontalPadding: CGFloat = DS.cardPadding  // Assuming default screen padding
             let totalSpacing = spacing + (horizontalPadding * 2)
-            let tileWidth = (geo.size.width - totalSpacing) / 2
-            let tileHeight = tileWidth * 0.75
+            // let tileWidth = (geo.size.width - totalSpacing) / 2 -- Removed for adaptive
+            // let tileHeight = tileWidth * 0.75 -- Removed for adaptive
 
             let columns = [
-                GridItem(.fixed(tileWidth), spacing: spacing),
-                GridItem(.fixed(tileWidth), spacing: spacing),
+                GridItem(.adaptive(minimum: 160), spacing: spacing)
             ]
 
             LazyVGrid(columns: columns, spacing: spacing) {
@@ -296,7 +295,7 @@ extension OverviewView {
                     CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
                 } label: {
                     metricTileCPU
-                        .frame(width: tileWidth, height: tileHeight)
+                        .aspectRatio(1 / 0.75, contentMode: .fit)
                 }
                 .buttonStyle(.plain)
 
@@ -304,7 +303,7 @@ extension OverviewView {
                     MemoryDetailView(snapshot: viewModel.overview)
                 } label: {
                     metricTileMemory
-                        .frame(width: tileWidth, height: tileHeight)
+                        .aspectRatio(1 / 0.75, contentMode: .fit)
                 }
                 .buttonStyle(.plain)
 
@@ -312,16 +311,16 @@ extension OverviewView {
                     DiskDetailView(snapshot: viewModel.overview)
                 } label: {
                     metricTileDisk
-                        .frame(width: tileWidth, height: tileHeight)
+                        .aspectRatio(1 / 0.75, contentMode: .fit)
                 }
                 .buttonStyle(.plain)
 
                 metricTileSwap
-                    .frame(width: tileWidth, height: tileHeight)
+                    .aspectRatio(1 / 0.75, contentMode: .fit)
             }
             .padding(.horizontal, horizontalPadding)
         }
-        .frame(height: (UIScreen.main.bounds.width - (DS.cardPadding * 2) - 10) / 2 * 0.75 * 2 + 10)  // explicit height for GeoReader
+        }
     }
 
     fileprivate var metricTileCPU: some View {

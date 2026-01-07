@@ -133,6 +133,21 @@ actor MonitoringService {
         try await sshClient.executeDirect(on: host, command: .fastPoll, timeout: 20)
     }
 
+    func fetchFastPollDirect(
+        host: HostConfig,
+        previousCPUSummary: CPUSummary?,
+        previousNetDevRaw: String?
+    ) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
+        let raw = try await fetchFastPollRawDirect(host: host)
+        return parseFastPoll(
+            raw: raw,
+            host: host,
+            previousCPUSummary: previousCPUSummary,
+            previousNetDevRaw: previousNetDevRaw,
+            interval: Double(max(1, host.pollIntervalSeconds))
+        )
+    }
+
     func parseFastPoll(
         raw: String,
         host: HostConfig,

@@ -416,10 +416,10 @@ extension SettingsView {
         guard let product = subscriptionManager.product,
             let period = product.subscription?.subscriptionPeriod
         else {
-            return "Then £15/year"
+            return "Then £10/year"
         }
         let unit = period.unit.displayName(count: period.value)
-        return "Then £10 per \(unit)"
+        return "Then \(product.displayPrice) per \(unit)"
     }
 
     private func startSubscription() {

@@ -1,8 +1,9 @@
+import Crypto
 import Foundation
 import NIOCore
-import Crypto
-import _CryptoExtras
+import NIOFoundationCompat
 @preconcurrency import NIOSSH
+import _CryptoExtras
 
 public enum RSAKeyAlgorithm: Sendable {
     case sshRsa
@@ -45,16 +46,22 @@ public struct RSAKeyMaterial: Sendable, Hashable {
 
 public enum RSAKeySupport {
     public static func registerAlgorithms() {
-        NIOSSHAlgorithms.register(publicKey: RSAPublicKey<RSASHA1Algorithm>.self, signature: RSASignature<RSASHA1Algorithm>.self)
-        NIOSSHAlgorithms.register(publicKey: RSAPublicKey<RSASHA256Algorithm>.self, signature: RSASignature<RSASHA256Algorithm>.self)
-        NIOSSHAlgorithms.register(publicKey: RSAPublicKey<RSASHA512Algorithm>.self, signature: RSASignature<RSASHA512Algorithm>.self)
+        NIOSSHAlgorithms.register(
+            publicKey: RSAPublicKey<RSASHA1Algorithm>.self,
+            signature: RSASignature<RSASHA1Algorithm>.self)
+        NIOSSHAlgorithms.register(
+            publicKey: RSAPublicKey<RSASHA256Algorithm>.self,
+            signature: RSASignature<RSASHA256Algorithm>.self)
+        NIOSSHAlgorithms.register(
+            publicKey: RSAPublicKey<RSASHA512Algorithm>.self,
+            signature: RSASignature<RSASHA512Algorithm>.self)
     }
 
     public static func privateKeys(from material: RSAKeyMaterial) -> [NIOSSHPrivateKey] {
         [
             NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA512Algorithm>(material: material)),
             NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA256Algorithm>(material: material)),
-            NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA1Algorithm>(material: material))
+            NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA1Algorithm>(material: material)),
         ]
     }
 
@@ -62,7 +69,9 @@ public enum RSAKeySupport {
         NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA1Algorithm>(material: material))
     }
 
-    public static func sign(data: Data, material: RSAKeyMaterial, algorithm: RSAKeyAlgorithm) throws -> Data {
+    public static func sign(data: Data, material: RSAKeyMaterial, algorithm: RSAKeyAlgorithm) throws
+        -> Data
+    {
         switch algorithm {
         case .sshRsa:
             return try rsaSign(data: data, material: material, algorithm: RSASHA1Algorithm.self)
@@ -142,8 +151,8 @@ private struct RSAPublicKey<Algorithm: RSAAlgorithm>: NIOSSHPublicKeyProtocol, S
 
     var rawRepresentation: Data {
         var buffer = ByteBuffer()
-        buffer.writeMPInt(material.publicExponent)
-        buffer.writeMPInt(material.modulus)
+        _ = buffer.writeMPInt(material.publicExponent)
+        _ = buffer.writeMPInt(material.modulus)
         return buffer.readData(length: buffer.readableBytes) ?? Data()
     }
 
@@ -151,7 +160,9 @@ private struct RSAPublicKey<Algorithm: RSAAlgorithm>: NIOSSHPublicKeyProtocol, S
         self.material = material
     }
 
-    func isValidSignature<D: DataProtocol>(_ signature: NIOSSHSignatureProtocol, for data: D) -> Bool {
+    func isValidSignature<D: DataProtocol>(_ signature: NIOSSHSignatureProtocol, for data: D)
+        -> Bool
+    {
         guard let signature = signature as? RSASignature<Algorithm> else {
             return false
         }
@@ -172,10 +183,12 @@ private struct RSAPublicKey<Algorithm: RSAAlgorithm>: NIOSSHPublicKeyProtocol, S
 
     static func read(from buffer: inout ByteBuffer) throws -> RSAPublicKey<Algorithm> {
         guard let publicExponent = buffer.readSSHString(),
-              let modulus = buffer.readSSHString() else {
+            let modulus = buffer.readSSHString()
+        else {
             throw RSAKeySupportError.invalidKey
         }
-        return RSAPublicKey(material: RSAKeyMaterial(modulus: modulus, publicExponent: publicExponent))
+        return RSAPublicKey(
+            material: RSAKeyMaterial(modulus: modulus, publicExponent: publicExponent))
     }
 }
 
@@ -203,8 +216,9 @@ private func rsaSign<Algorithm: RSAAlgorithm>(
     algorithm: Algorithm.Type
 ) throws -> Data {
     guard let privateExponent = material.privateExponent,
-          let prime1 = material.prime1,
-          let prime2 = material.prime2 else {
+        let prime1 = material.prime1,
+        let prime2 = material.prime2
+    else {
         throw RSAKeySupportError.missingPrivateComponents
     }
 
@@ -247,8 +261,8 @@ private func encodeMPInt(_ data: Data) -> Data {
     return Data(bytes)
 }
 
-private extension ByteBuffer {
-    mutating func writeSSHString(_ data: Data) -> Int {
+extension ByteBuffer {
+    fileprivate mutating func writeSSHString(_ data: Data) -> Int {
         var length = UInt32(data.count).bigEndian
         let lengthBytes = withUnsafeBytes(of: &length) { Data($0) }
         writeBytes(lengthBytes)
@@ -256,12 +270,12 @@ private extension ByteBuffer {
         return 4 + data.count
     }
 
-    mutating func readSSHString() -> Data? {
+    fileprivate mutating func readSSHString() -> Data? {
         guard let length = readInteger(as: UInt32.self) else { return nil }
         return readData(length: Int(length))
     }
 
-    mutating func writeMPInt(_ data: Data) -> Int {
+    fileprivate mutating func writeMPInt(_ data: Data) -> Int {
         writeSSHString(encodeMPInt(data))
     }
 }

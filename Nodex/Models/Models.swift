@@ -208,6 +208,7 @@ struct ServerCapabilities: Codable, Hashable {
 
     var hasNvme: Bool = false
     var hasEthtool: Bool = false
+    var hasDocker: Bool = false
 }
 
 // MARK: - Temperature Models

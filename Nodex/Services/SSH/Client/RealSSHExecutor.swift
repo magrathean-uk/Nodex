@@ -241,7 +241,7 @@ actor SSHClient {
             throw SSHError.commandFailed("sudo is not available on this host.")
         }
 
-        let result = try await executeWithStatus(
+        _ = try await executeWithStatus(
             on: server,
             rawCommand: "sudo -S -p '' -v",
             timeout: 10,
@@ -775,11 +775,11 @@ private final class HostKeyVerificationDelegate: NIOSSHClientServerAuthenticatio
 
         Task { @MainActor in
             do {
-                if let known = try await KnownHostsStore.shared.fetch(
+                if let known = try KnownHostsStore.shared.fetch(
                     host: host, port: port, username: username)
                 {
                     if known.fingerprint == info.fingerprint && known.keyType == info.keyType {
-                        try await KnownHostsStore.shared.markSeen(
+                        try KnownHostsStore.shared.markSeen(
                             host: host, port: port, username: username)
                         Self.complete(promise: validationCompletePromise, result: .success(()))
                         return

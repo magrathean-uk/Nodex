@@ -593,7 +593,7 @@ private struct SubscriptionStep: View {
         guard let product = subscriptionManager.product,
             let period = product.subscription?.subscriptionPeriod
         else {
-            return "£15/year after trial"
+            return "£10/year after trial"
         }
         let unit = period.unit.displayName(count: period.value)
         return "Then \(product.displayPrice) per \(unit)"

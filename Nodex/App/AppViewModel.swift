@@ -97,6 +97,7 @@ final class AppViewModel {
     private var lastSlowPollDate: Date?
     private var lastJournalTimestamp: Date?
     private var latencyHistory: [TimeInterval] = []
+    private var lastPollInterval: TimeInterval = 2.0
     private let maxLatencyHistory = 10
     private var alertHistoryByServerID: [UUID: [String: AlertItem]] = [:]
     private var hasConnectedOnce = false
@@ -245,7 +246,7 @@ final class AppViewModel {
                         previousCPUSummary: self.previousCPUSummary,
                         previousNetDevRaw: self.previousNetDevRaw
                     )
-                await self.applyFastPollResult(
+                self.applyFastPollResult(
                     snapshot: snapshot,
                     cpuSummary: cpuSummary,
                     tempReading: tempReading,
@@ -369,8 +370,8 @@ final class AppViewModel {
             // Fast metrics
             group.addTask {
                 let raw = try await self.monitoringService.fetchFastPollRaw(host: self.hostConfig)
-                let res = try await Task.detached(priority: .medium) {
-                    return self.monitoringService.parseFastPoll(
+                let res = await Task.detached(priority: .medium) {
+                    return await self.monitoringService.parseFastPoll(
                         raw: raw,
                         host: self.hostConfig,
                         previousCPUSummary: self.previousCPUSummary,
@@ -1029,7 +1030,7 @@ final class AppViewModel {
         // Simple rate calc: assume 1s interval roughly, or just push to history
         // Real implementation would use timestamps. For UI sparklines, raw history is fine.
 
-        for var interface in interfaces {
+        for interface in interfaces {
             let previous = network.first(where: { $0.name == interface.name })
             var rxHist = previous?.rxHistory ?? []
             var txHist = previous?.txHistory ?? []

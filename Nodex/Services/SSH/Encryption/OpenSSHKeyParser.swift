@@ -1,8 +1,9 @@
+import Crypto
 import Foundation
 import NIOCore
-import Crypto
-import _CryptoExtras
+import NIOFoundationCompat
 @preconcurrency import NIOSSH
+import _CryptoExtras
 
 public enum OpenSSHKeyParserError: LocalizedError {
     case invalidFormat
@@ -50,14 +51,18 @@ public struct OpenSSHPrivateKeyParser {
         return preferredPrivateKey(from: parsed)
     }
 
-    public static func parseKeyVariants(_ data: Data, passphrase: String?) throws -> [NIOSSHPrivateKey] {
+    public static func parseKeyVariants(_ data: Data, passphrase: String?) throws
+        -> [NIOSSHPrivateKey]
+    {
         guard let text = String(data: data, encoding: .utf8) else {
             throw OpenSSHKeyParserError.invalidFormat
         }
         return try parseKeyVariants(text, passphrase: passphrase)
     }
 
-    public static func parseKeyVariants(_ text: String, passphrase: String?) throws -> [NIOSSHPrivateKey] {
+    public static func parseKeyVariants(_ text: String, passphrase: String?) throws
+        -> [NIOSSHPrivateKey]
+    {
         let parsed = try parseKeyMaterial(from: text, passphrase: passphrase)
         return privateKeys(from: parsed)
     }
@@ -72,7 +77,8 @@ public struct OpenSSHPrivateKeyParser {
     public static func publicKeyInfo(_ text: String) throws -> OpenSSHPublicKeyInfo {
         let header = try parseHeader(from: text)
         guard header.publicKeys.count == 1,
-              let publicKeyData = header.publicKeys.first else {
+            let publicKeyData = header.publicKeys.first
+        else {
             throw OpenSSHKeyParserError.invalidFormat
         }
         guard let keyType = readKeyType(from: publicKeyData) else {
@@ -137,7 +143,8 @@ public struct OpenSSHPrivateKeyParser {
             throw OpenSSHKeyParserError.invalidFormat
         }
 
-        let base64Payload = trimmed
+        let base64Payload =
+            trimmed
             .replacingOccurrences(of: "-----BEGIN OPENSSH PRIVATE KEY-----", with: "")
             .replacingOccurrences(of: "-----END OPENSSH PRIVATE KEY-----", with: "")
             .replacingOccurrences(of: "\n", with: "")
@@ -149,13 +156,15 @@ public struct OpenSSHPrivateKeyParser {
 
         var buffer = ByteBuffer(data: raw)
         guard buffer.readString(length: "openssh-key-v1".utf8.count) == "openssh-key-v1",
-              buffer.readInteger(as: UInt8.self) == 0x00 else {
+            buffer.readInteger(as: UInt8.self) == 0x00
+        else {
             throw OpenSSHKeyParserError.invalidFormat
         }
 
         guard let cipherName = buffer.readSSHStringAsString(),
-              let kdfName = buffer.readSSHStringAsString(),
-              let kdfOptions = buffer.readSSHString() else {
+            let kdfName = buffer.readSSHStringAsString(),
+            let kdfOptions = buffer.readSSHString()
+        else {
             throw OpenSSHKeyParserError.invalidFormat
         }
 
@@ -188,7 +197,8 @@ public struct OpenSSHPrivateKeyParser {
     private static func parseBcryptOptions(from data: Data) throws -> BcryptOptions {
         var buffer = ByteBuffer(data: data)
         guard let salt = buffer.readSSHString(),
-              let rounds = buffer.readInteger(as: UInt32.self) else {
+            let rounds = buffer.readInteger(as: UInt32.self)
+        else {
             throw OpenSSHKeyParserError.invalidFormat
         }
         return BcryptOptions(salt: salt, rounds: rounds)
@@ -199,7 +209,9 @@ public struct OpenSSHPrivateKeyParser {
         return buffer.readSSHStringAsString()
     }
 
-    private static func parseKeyMaterial(from text: String, passphrase: String?) throws -> ParsedKeyMaterial {
+    private static func parseKeyMaterial(from text: String, passphrase: String?) throws
+        -> ParsedKeyMaterial
+    {
         var privateKeyBuffer = try parsePrivateKeyBuffer(from: text, passphrase: passphrase)
         guard let keyType = privateKeyBuffer.readSSHStringAsString() else {
             throw OpenSSHKeyParserError.invalidKeyType
@@ -221,7 +233,9 @@ public struct OpenSSHPrivateKeyParser {
         }
     }
 
-    private static func parsePrivateKeyBuffer(from text: String, passphrase: String?) throws -> ByteBuffer {
+    private static func parsePrivateKeyBuffer(from text: String, passphrase: String?) throws
+        -> ByteBuffer
+    {
         let header = try parseHeader(from: text)
         if header.cipherName != "none", passphrase == nil {
             throw OpenSSHKeyParserError.encryptedKeyUnsupported
@@ -240,7 +254,8 @@ public struct OpenSSHPrivateKeyParser {
             privateKeyData = header.privateKeyData
         default:
             guard let cipher = CipherInfo.info(for: header.cipherName),
-                  header.kdfName == "bcrypt" else {
+                header.kdfName == "bcrypt"
+            else {
                 throw OpenSSHKeyParserError.unsupportedCipher
             }
             guard let passphrase else {
@@ -258,14 +273,16 @@ public struct OpenSSHPrivateKeyParser {
             let key = keyMaterial.prefix(cipher.keyLength)
             let iv = keyMaterial.suffix(cipher.ivLength)
             let nonce = try AES._CTR.Nonce(nonceBytes: iv)
-            privateKeyData = try AES._CTR.decrypt(header.privateKeyData, using: SymmetricKey(data: key), nonce: nonce)
+            privateKeyData = try AES._CTR.decrypt(
+                header.privateKeyData, using: SymmetricKey(data: key), nonce: nonce)
         }
 
         var privateKeyBuffer = ByteBuffer(data: privateKeyData)
 
         guard let check1 = privateKeyBuffer.readInteger(as: UInt32.self),
-              let check2 = privateKeyBuffer.readInteger(as: UInt32.self),
-              check1 == check2 else {
+            let check2 = privateKeyBuffer.readInteger(as: UInt32.self),
+            check1 == check2
+        else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
 
@@ -302,9 +319,12 @@ public struct OpenSSHPrivateKeyParser {
         }
     }
 
-    private static func parseEd25519Key(from buffer: inout ByteBuffer) throws -> Curve25519.Signing.PrivateKey {
-        guard let _ = buffer.readSSHString(),
-              let privateKeyData = buffer.readSSHString() else {
+    private static func parseEd25519Key(from buffer: inout ByteBuffer) throws
+        -> Curve25519.Signing.PrivateKey
+    {
+        guard buffer.readSSHString() != nil,
+            let privateKeyData = buffer.readSSHString()
+        else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
 
@@ -338,12 +358,15 @@ public struct OpenSSHPrivateKeyParser {
         }
     }
 
-    private static func parseECDSAKey(from buffer: inout ByteBuffer, curve: ECDSACurve) throws -> ParsedKeyMaterial {
+    private static func parseECDSAKey(from buffer: inout ByteBuffer, curve: ECDSACurve) throws
+        -> ParsedKeyMaterial
+    {
         guard let curveName = buffer.readSSHStringAsString(), curveName == curve.curveName else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
-        guard let _ = buffer.readSSHString(),
-              let privateKeyMPInt = buffer.readSSHString() else {
+        guard buffer.readSSHString() != nil,
+            let privateKeyMPInt = buffer.readSSHString()
+        else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
 
@@ -361,11 +384,12 @@ public struct OpenSSHPrivateKeyParser {
 
     private static func parseRSAKey(from buffer: inout ByteBuffer) throws -> RSAKeyMaterial {
         guard let modulus = buffer.readSSHString(),
-              let publicExponent = buffer.readSSHString(),
-              let privateExponent = buffer.readSSHString(),
-              let _ = buffer.readSSHString(),
-              let prime1 = buffer.readSSHString(),
-              let prime2 = buffer.readSSHString() else {
+            let publicExponent = buffer.readSSHString(),
+            let privateExponent = buffer.readSSHString(),
+            buffer.readSSHString() != nil,
+            let prime1 = buffer.readSSHString(),
+            let prime2 = buffer.readSSHString()
+        else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
 
@@ -445,7 +469,8 @@ public enum SSHKeySigner {
             writer.writeString(encodeECDSASignature(signature.rawRepresentation, partSize: 66))
         case .rsa(let material):
             let algorithm = rsaAlgorithm ?? .rsaSha256
-            let signature = try RSAKeySupport.sign(data: data, material: material, algorithm: algorithm)
+            let signature = try RSAKeySupport.sign(
+                data: data, material: material, algorithm: algorithm)
             writer.writeString(algorithm.signaturePrefix.utf8)
             writer.writeString(signature)
         }
@@ -453,16 +478,17 @@ public enum SSHKeySigner {
     }
 }
 
-public extension OpenSSHPrivateKeyParser {
-    static func parseSigner(_ data: Data, passphrase: String?) throws -> SSHKeySigner {
+extension OpenSSHPrivateKeyParser {
+    public static func parseSigner(_ data: Data, passphrase: String?) throws -> SSHKeySigner {
         guard let text = String(data: data, encoding: .utf8) else {
             throw OpenSSHKeyParserError.invalidFormat
         }
         return try parseSigner(text, passphrase: passphrase)
     }
 
-    static func parseSigner(_ text: String, passphrase: String?) throws -> SSHKeySigner {
-        let parsed = try OpenSSHPrivateKeyParser.parseKeyMaterial(from: text, passphrase: passphrase)
+    public static func parseSigner(_ text: String, passphrase: String?) throws -> SSHKeySigner {
+        let parsed = try OpenSSHPrivateKeyParser.parseKeyMaterial(
+            from: text, passphrase: passphrase)
         switch parsed {
         case .ed25519(let key):
             return .ed25519(key)
@@ -517,18 +543,18 @@ private struct SSHWireWriter {
     }
 }
 
-private extension ByteBuffer {
-    mutating func readSSHString() -> Data? {
+extension ByteBuffer {
+    fileprivate mutating func readSSHString() -> Data? {
         guard let length = readInteger(as: UInt32.self) else { return nil }
         return readData(length: Int(length))
     }
 
-    mutating func readSSHStringAsString() -> String? {
+    fileprivate mutating func readSSHStringAsString() -> String? {
         guard let data = readSSHString() else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    mutating func readSSHStringBuffer() -> ByteBuffer? {
+    fileprivate mutating func readSSHStringBuffer() -> ByteBuffer? {
         guard let length = readInteger(as: UInt32.self) else { return nil }
         return readSlice(length: Int(length)).map { ByteBuffer(buffer: $0) }
     }
