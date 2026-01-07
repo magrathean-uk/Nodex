@@ -794,7 +794,7 @@ private final class HostKeyVerificationDelegate: NIOSSHClientServerAuthenticatio
                         newFingerprint: info.fingerprint,
                         keyType: info.keyType
                     )
-                    await HostKeyPromptCenter.shared.reportMismatch(mismatch)
+                    HostKeyPromptCenter.shared.reportMismatch(mismatch)
                     let error = SSHError.hostKeyMismatch(
                         host: host,
                         oldFingerprint: known.fingerprint,
@@ -1057,3 +1057,4 @@ extension SSHClient {
         }
     }
 }
+
