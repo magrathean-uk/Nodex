@@ -41,7 +41,6 @@ final class ServerConfigRecord {
     var hasSensors: Bool = false
     var hasNvme: Bool = false
     var hasEthtool: Bool = false
-    var hasDocker: Bool = false
 
     init(
         id: UUID,
@@ -119,7 +118,6 @@ final class ServerConfigRecord {
             self.hasSensors = caps.hasSensors
             self.hasNvme = caps.hasNvme
             self.hasEthtool = caps.hasEthtool
-            self.hasDocker = caps.hasDocker
         }
 
         self.sudoKeychainID = config.sudoKeychainID
@@ -150,8 +148,7 @@ final class ServerConfigRecord {
                 hasSysstat: hasSysstat,
                 hasSensors: hasSensors,
                 hasNvme: hasNvme,
-                hasEthtool: hasEthtool,
-                hasDocker: hasDocker
+                hasEthtool: hasEthtool
             )
         }
 

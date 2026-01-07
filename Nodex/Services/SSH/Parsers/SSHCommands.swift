@@ -71,7 +71,6 @@ enum SSHCommand {
         command -v sensors >/dev/null 2>&1 && echo HAS_SENSORS || true
         command -v nvme >/dev/null 2>&1 && echo HAS_NVME || true
         command -v ethtool >/dev/null 2>&1 && echo HAS_ETHTOOL || true
-        command -v docker >/dev/null 2>&1 && echo HAS_DOCKER || true
         true
         """
     case .temperature:

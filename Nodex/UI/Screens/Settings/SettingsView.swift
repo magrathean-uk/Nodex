@@ -34,7 +34,6 @@ struct SettingsView: View {
             connectionSection
             pollingSection
             appearanceSection
-            toolsSection
             legalSection
             subscriptionSection
         }
@@ -247,32 +246,6 @@ extension SettingsView {
         }
     }
 
-    @ViewBuilder
-    fileprivate var toolsSection: some View {
-        if FeatureFlags.dockerUIEnabled {
-            VStack(alignment: .leading, spacing: DS.cardSpacing) {
-                DSSectionHeader(title: "Tools")
-                Card {
-                    NavigationLink {
-                        DockerView()
-                    } label: {
-                        CardRow(
-                            title: "Docker",
-                            subtitle: "Manage containers and images",
-                            leadingIcon: "shippingbox",
-                            accessory: {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                    .foregroundStyle(DS.textTertiary)
-                            }
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
     fileprivate var legalSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Legal & Support")
@@ -379,28 +352,6 @@ extension SettingsView {
                 CardDivider()
                 CardRow(title: "Restore Purchases", action: restoreSubscription)
 
-                #if DEBUG || DEV_UNLOCK
-                    CardDivider()
-                    CardRow(
-                        title: "Dev: Unlock All Features",
-                        accessory: {
-                            Toggle(
-                                "",
-                                isOn: Binding(
-                                    get: {
-                                        UserDefaults.standard.bool(forKey: "com.nodex.devUnlock")
-                                    },
-                                    set: {
-                                        UserDefaults.standard.set($0, forKey: "com.nodex.devUnlock")
-                                        Task { await subscriptionManager.refreshStatus() }
-                                    }
-                                )
-                            )
-                            .labelsHidden()
-                            .tint(DS.accent)
-                        }
-                    )
-                #endif
             }
         }
     }

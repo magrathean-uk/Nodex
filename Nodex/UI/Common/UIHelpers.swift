@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Components
 
@@ -19,12 +20,12 @@ struct AppShell<Content: View, Footer: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     let content: Content
     let footer: Footer
-    
+
     init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer = { EmptyView() }) {
         self.content = content()
         self.footer = footer()
     }
-    
+
     var body: some View {
         content
             .frame(maxWidth: sizeClass == .regular ? 700 : .infinity)
@@ -54,7 +55,7 @@ private struct HapticRefreshableModifier: ViewModifier {
     let action: () async -> Void
     @State private var impactTrigger = 0
     @State private var successTrigger = 0
-    
+
     func body(content: Content) -> some View {
         content
             .refreshable {
@@ -73,24 +74,17 @@ extension View {
             .background(
                 GeometryReader { geo in
                     Color.clear
-                        .preference(key: ScrollOffsetPreferenceKey.self, value: geo.frame(in: .named(space)).minY)
+                        .preference(
+                            key: ScrollOffsetPreferenceKey.self,
+                            value: geo.frame(in: .named(space)).minY)
                 }
             )
             .onPreferenceChange(ScrollOffsetPreferenceKey.self, perform: perform)
     }
-    
+
     func hapticRefreshable(action: @escaping () async -> Void) -> some View {
         self.modifier(HapticRefreshableModifier(action: action))
     }
-}
-
-/// Centralised feature flag definitions for Nodex.
-struct FeatureFlags {
-    /// When `true`, the Docker user interface (tab item, navigation routes)
-    /// will be presented in the application. Setting this to `false`
-    /// effectively hides Docker from the UI while retaining the underlying
-    /// implementation. Defaults to `false`.
-    static let dockerUIEnabled: Bool = false
 }
 
 /// A secure text field that attempts to disable password autofill.
@@ -100,7 +94,7 @@ struct NoAutofillSecureField: View {
     @Binding var text: String
     var placeholder: String = ""
     var onCommit: (() -> Void)? = nil
-    
+
     var body: some View {
         SecureField(placeholder, text: $text)
             .textContentType(.oneTimeCode)
@@ -119,7 +113,7 @@ struct NoAutofillTextField: View {
     var placeholder: String = ""
     var keyboardType: UIKeyboardType = .default
     var onCommit: (() -> Void)? = nil
-    
+
     var body: some View {
         TextField(placeholder, text: $text)
             .textContentType(.oneTimeCode)
@@ -161,7 +155,10 @@ struct PasswordPromptSheet: View {
                     .frame(height: 44)
                     .padding(.vertical, 8)
                     .padding(.horizontal, 12)
-                    .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(
+                        DS.cardFillElevated,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(Color.white.opacity(0.12), lineWidth: 1)

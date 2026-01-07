@@ -8,7 +8,7 @@ struct OnboardingFlow: View {
     @Environment(AppViewModel.self) private var viewModel
     var onComplete: (HostConfig, Bool) -> Void
     private let hasExistingServers: Bool
-    
+
     @State private var step: Step
     @State private var draft = ServerDraft.prefilled()
     @State private var portText = "22"
@@ -21,32 +21,40 @@ struct OnboardingFlow: View {
     @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
     @State private var onboardingPrefetchKey: String?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
-    
+
     private enum Step: Int, CaseIterable {
         case welcome
         case subscription
         case connectionDetails
         case connectionAuth
     }
-    
+
     init(onComplete: @escaping (HostConfig, Bool) -> Void, hasExistingServers: Bool) {
         self.onComplete = onComplete
         self.hasExistingServers = hasExistingServers
         self._step = State(initialValue: hasExistingServers ? .connectionDetails : .welcome)
     }
-    
+
     var body: some View {
         NavigationStack {
             Group {
                 switch step {
                 case .welcome:
-                    WelcomeStep(animationTrigger: step.rawValue, onContinue: {
-                        withAnimation(stepAnimation) { step = .subscription }
-                    })
+                    WelcomeStep(
+                        animationTrigger: step.rawValue,
+                        onContinue: {
+                            #if DEBUG
+                                withAnimation(stepAnimation) { step = .connectionDetails }
+                            #else
+                                withAnimation(stepAnimation) { step = .subscription }
+                            #endif
+                        })
                 case .subscription:
-                    SubscriptionStep(animationTrigger: step.rawValue, onContinue: {
-                        withAnimation(stepAnimation) { step = .connectionDetails }
-                    })
+                    SubscriptionStep(
+                        animationTrigger: step.rawValue,
+                        onContinue: {
+                            withAnimation(stepAnimation) { step = .connectionDetails }
+                        })
                 case .connectionDetails:
                     ConnectionDetailsStep(
                         animationTrigger: step.rawValue,
@@ -81,7 +89,9 @@ struct OnboardingFlow: View {
             .toolbar {
                 if step == .connectionAuth {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Button(action: { withAnimation(stepAnimation) { step = .connectionDetails } }) {
+                        Button(action: {
+                            withAnimation(stepAnimation) { step = .connectionDetails }
+                        }) {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.backward")
                                 Text("Back")
@@ -125,10 +135,10 @@ struct OnboardingFlow: View {
     private var stepAnimation: Animation {
         .spring(response: 0.45, dampingFraction: 0.9)
     }
-    
+
     private func testAuthentication() async {
         guard let (config, tempID) = authTestConfig() else { return }
-        
+
         do {
             switch draft.authChoice {
             case .password:
@@ -146,12 +156,12 @@ struct OnboardingFlow: View {
             authTestStatus = "✗ Setup failed: \(error.localizedDescription)"
             return
         }
-        
+
         authTestRunning = true
         authTestStatus = nil
         authTestSucceeded = false
         testPassed = false
-        
+
         do {
             // Test connection
             _ = try await SSHClient.shared.executeDirect(
@@ -159,9 +169,10 @@ struct OnboardingFlow: View {
                 rawCommand: "echo ok",
                 timeout: 8
             )
-            
+
             // Detect distro
-            let osRelease = try await SSHClient.shared.executeDirect(on: config, command: .detectDistro, timeout: 6)
+            let osRelease = try await SSHClient.shared.executeDirect(
+                on: config, command: .detectDistro, timeout: 6)
             if let detected = detectDistro(from: osRelease) {
                 draft.distro = detected
                 authTestStatus = "Connected to \(detected.displayName)"
@@ -177,39 +188,49 @@ struct OnboardingFlow: View {
             authTestSucceeded = false
             viewModel.triggerHaptic(.error)
         }
-        
+
         KeychainHelper.delete(id: tempID)
         authTestRunning = false
     }
-    
+
     private func detectDistro(from output: String) -> DistroFamily? {
         let lines = output.split(separator: "\n")
         var props: [String: String] = [:]
-        
+
         for line in lines {
-            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))}
+            let parts = line.split(separator: "=", maxSplits: 1).map {
+                $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
+            }
             if parts.count == 2 {
                 props[parts[0]] = parts[1].lowercased()
             }
         }
-        
+
         // 1. Try primary ID first (highest accuracy)
         if let id = props["ID"] {
             if id.contains("ubuntu") { return .debian }
             if id.contains("debian") { return .debian }
-            if id.contains("almalinux") || id.contains("rocky") || id.contains("centos") || id.contains("rhel") { return .rhel }
+            if id.contains("almalinux") || id.contains("rocky") || id.contains("centos")
+                || id.contains("rhel")
+            {
+                return .rhel
+            }
             if id.contains("fedora") { return .fedora }
             if id.contains("opensuse") { return .opensuse }
             if id.contains("suse") || id.contains("sled") { return .suse }
             if id.contains("manjaro") { return .arch }
             if id.contains("arch") { return .arch }
-            if id.contains("pop") || id.contains("mint") || id.contains("elementary") { return .debian }
+            if id.contains("pop") || id.contains("mint") || id.contains("elementary") {
+                return .debian
+            }
         }
-        
+
         // 2. Fallback to ID_LIKE or full string search
         let lower = output.lowercased()
         if lower.contains("ubuntu") { return .debian }
-        if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") { return .rhel }
+        if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") {
+            return .rhel
+        }
         if lower.contains("fedora") { return .fedora }
         if lower.contains("debian") { return .debian }
         if lower.contains("rhel") || lower.contains("red hat") { return .rhel }
@@ -217,8 +238,10 @@ struct OnboardingFlow: View {
         if lower.contains("suse") || lower.contains("sled") { return .suse }
         if lower.contains("manjaro") { return .arch }
         if lower.contains("arch") { return .arch }
-        if lower.contains("pop") || lower.contains("mint") || lower.contains("elementary") { return .debian }
-        
+        if lower.contains("pop") || lower.contains("mint") || lower.contains("elementary") {
+            return .debian
+        }
+
         return nil
     }
 
@@ -235,16 +258,24 @@ struct OnboardingFlow: View {
                 if lower.contains("auth") || lower.contains("permission denied") {
                     return "Wrong username or password."
                 }
-                if lower.contains("__nodex") || lower.contains("printf") || lower.contains("export path") || message.contains("\n") || message.count > 140 {
+                if lower.contains("__nodex") || lower.contains("printf")
+                    || lower.contains("export path") || message.contains("\n")
+                    || message.count > 140
+                {
                     return "Connection failed. Check the host and credentials."
                 }
-                if lower.contains("nioposix") || lower.contains("niocore") || lower.contains("operation couldn't be completed") {
+                if lower.contains("nioposix") || lower.contains("niocore")
+                    || lower.contains("operation couldn't be completed")
+                {
                     return "Unable to reach the server. Check the host and port."
                 }
                 return message
             case .commandFailed(let message):
                 let lower = message.lowercased()
-                if lower.contains("__nodex") || lower.contains("printf") || lower.contains("export path") || message.contains("\n") || message.count > 140 {
+                if lower.contains("__nodex") || lower.contains("printf")
+                    || lower.contains("export path") || message.contains("\n")
+                    || message.count > 140
+                {
                     return "Connection failed. Check the host and credentials."
                 }
                 return message
@@ -287,27 +318,29 @@ struct OnboardingFlow: View {
                 guard onboardingPrefetchKey == key else { return }
                 onboardingPrefetch = prefetch
                 if let prefetch,
-                   let selectedID = viewModel.selectedServerID,
-                   let selected = viewModel.servers.first(where: { $0.id == selectedID }),
-                   prefetchKey(for: selected) == key {
+                    let selectedID = viewModel.selectedServerID,
+                    let selected = viewModel.servers.first(where: { $0.id == selectedID }),
+                    prefetchKey(for: selected) == key
+                {
                     viewModel.applyOnboardingPrefetch(prefetch)
                 }
             }
         }
     }
-    
+
     private func authTestConfig() -> (HostConfig, String)? {
         guard !draft.host.isEmpty else { return nil }
         let username = draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
         if draft.authChoice != .none && username.isEmpty { return nil }
-        
+
         let tempID = UUID().uuidString
-        let auth: AuthMethod = switch draft.authChoice {
-        case .password: .password(keychainID: tempID)
-        case .sshKey: .keyData(keychainID: tempID)
-        case .none: .none
-        }
-        
+        let auth: AuthMethod =
+            switch draft.authChoice {
+            case .password: .password(keychainID: tempID)
+            case .sshKey: .keyData(keychainID: tempID)
+            case .none: .none
+            }
+
         let config = HostConfig(
             id: UUID(),
             displayName: draft.serverName.isEmpty ? draft.host : draft.serverName,
@@ -321,7 +354,7 @@ struct OnboardingFlow: View {
         )
         return (config, tempID)
     }
-    
+
     private func importKey(from url: URL) {
         do {
             let data = try Data(contentsOf: url)
@@ -334,12 +367,12 @@ struct OnboardingFlow: View {
             keyImportError = "Failed to read key: \(error.localizedDescription)"
         }
     }
-    
+
     private func finishAndConnect() {
         let serverID = UUID()
         let credID = UUID().uuidString
         let sudoCredID = UUID().uuidString
-        
+
         do {
             switch draft.authChoice {
             case .password:
@@ -352,22 +385,24 @@ struct OnboardingFlow: View {
                 }
             case .none: break
             }
-            
+
             // Save sudo password if provided
             if !draft.sudoPassword.isEmpty,
-               let sudoData = draft.sudoPassword.data(using: .utf8) {
+                let sudoData = draft.sudoPassword.data(using: .utf8)
+            {
                 try KeychainHelper.save(id: sudoCredID, data: sudoData)
             }
         } catch {
             debugPrint("Failed to save credentials: \(error)")
         }
-        
-        let auth: AuthMethod = switch draft.authChoice {
-        case .password: .password(keychainID: credID)
-        case .sshKey: .keyData(keychainID: credID)
-        case .none: .none
-        }
-        
+
+        let auth: AuthMethod =
+            switch draft.authChoice {
+            case .password: .password(keychainID: credID)
+            case .sshKey: .keyData(keychainID: credID)
+            case .none: .none
+            }
+
         let hostConfig = HostConfig(
             id: serverID,
             displayName: draft.serverName.isEmpty ? draft.host : draft.serverName,
@@ -382,7 +417,8 @@ struct OnboardingFlow: View {
         )
         onComplete(hostConfig, testPassed)
         if let prefetch = onboardingPrefetch,
-           onboardingPrefetchKey == prefetchKey(for: hostConfig) {
+            onboardingPrefetchKey == prefetchKey(for: hostConfig)
+        {
             viewModel.applyOnboardingPrefetch(prefetch)
         }
     }
@@ -393,7 +429,7 @@ struct OnboardingFlow: View {
 private struct WelcomeStep: View {
     let animationTrigger: Int
     let onContinue: () -> Void
-    
+
     var body: some View {
         OnboardingContainer(
             title: "",
@@ -419,10 +455,14 @@ private struct WelcomeStep: View {
                     .staggeredReveal(index: 1, trigger: animationTrigger)
 
                     VStack(alignment: .leading, spacing: 14) {
-                        FeatureRow(icon: "bolt.horizontal.fill", text: "Real-time metrics over SSH.")
+                        FeatureRow(
+                            icon: "bolt.horizontal.fill", text: "Real-time metrics over SSH.")
                         FeatureRow(icon: "gearshape.2.fill", text: "Manage systemd services.")
-                        FeatureRow(icon: "lock.shield.fill", text: "No telemetry. We do not collect any data.")
-                        FeatureRow(icon: "iphone", text: "Everything stays on your phone and server.")
+                        FeatureRow(
+                            icon: "lock.shield.fill",
+                            text: "No telemetry. We do not collect any data.")
+                        FeatureRow(
+                            icon: "iphone", text: "Everything stays on your phone and server.")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .glassCard(padding: 16)
@@ -449,14 +489,14 @@ private struct WelcomeStep: View {
 private struct FeatureRow: View {
     let icon: String
     let text: String
-    
+
     var body: some View {
         HStack(spacing: 16) {
             Image(systemName: icon)
                 .font(.title2)
                 .foregroundStyle(DS.accent)
                 .frame(width: 32)
-            
+
             Text(text)
                 .font(.body)
                 .foregroundStyle(DS.textPrimary)
@@ -467,9 +507,9 @@ private struct FeatureRow: View {
 
 private struct SubscriptionStep: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
-#if DEBUG || DEV_UNLOCK
-    @AppStorage(BuildGate.devUnlockKey) private var devUnlock = false
-#endif
+    #if DEBUG || DEV_UNLOCK
+        @AppStorage(BuildGate.devUnlockKey) private var devUnlock = false
+    #endif
     @State private var showError = false
     @State private var errorMessage = ""
 
@@ -499,22 +539,6 @@ private struct SubscriptionStep: View {
                     .glassCard(padding: 16)
                     .staggeredReveal(index: 0, trigger: animationTrigger)
 
-#if DEBUG || DEV_UNLOCK
-                    HStack {
-                        Text("Testing mode (skip payment)")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Toggle("", isOn: $devUnlock)
-                            .labelsHidden()
-                            .tint(DS.accent)
-                    }
-                    .glassCard(padding: 14)
-                    .staggeredReveal(index: 1, trigger: animationTrigger)
-                    .onChange(of: devUnlock) { _, _ in
-                        Task { await subscriptionManager.refreshStatus() }
-                    }
-#endif
-
                     if showError {
                         OnboardingInlineNotice(text: errorMessage, kind: .error, isVerbatim: true)
                     }
@@ -535,11 +559,11 @@ private struct SubscriptionStep: View {
                     primaryDisabled: subscriptionManager.isLoading,
                     isLoading: subscriptionManager.isLoading,
                     onPrimary: {
-                        if devUnlockEnabled {
+                        #if DEBUG
                             onContinue()
-                        } else {
+                        #else
                             startTrial()
-                        }
+                        #endif
                     }
                 )
             }
@@ -550,11 +574,11 @@ private struct SubscriptionStep: View {
     }
 
     private var devUnlockEnabled: Bool {
-#if DEBUG || DEV_UNLOCK
-        return devUnlock
-#else
-        return false
-#endif
+        #if DEBUG
+            return true
+        #else
+            return false
+        #endif
     }
 
     private var trialText: String {
@@ -567,7 +591,8 @@ private struct SubscriptionStep: View {
 
     private var priceText: String {
         guard let product = subscriptionManager.product,
-              let period = product.subscription?.subscriptionPeriod else {
+            let period = product.subscription?.subscriptionPeriod
+        else {
             return "£15/year after trial"
         }
         let unit = period.unit.displayName(count: period.value)
@@ -639,7 +664,9 @@ private struct ConnectionDetailsStep: View {
                             TextField("Server name", text: $draft.serverName)
                                 .focused($focusedField, equals: .name)
                                 .onAppear {
-                                    if draft.serverName.isEmpty && !draft.host.isEmpty { draft.serverName = draft.host }
+                                    if draft.serverName.isEmpty && !draft.host.isEmpty {
+                                        draft.serverName = draft.host
+                                    }
                                 }
                         }
                     }
@@ -677,7 +704,8 @@ private struct ConnectionDetailsStep: View {
             bottomBar: {
                 OnboardingBottomBar(
                     primaryTitle: "Continue",
-                    primaryDisabled: draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    primaryDisabled: draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .isEmpty,
                     onPrimary: onContinue
                 )
             }
@@ -725,7 +753,9 @@ private struct ConnectionAuthStep: View {
                             }
                         }
 
-                        DSSegmentedControl(selection: $draft.authChoice, options: ServerDraft.AuthChoice.allCases) { choice in
+                        DSSegmentedControl(
+                            selection: $draft.authChoice, options: ServerDraft.AuthChoice.allCases
+                        ) { choice in
                             switch choice {
                             case .password: return "Password"
                             case .sshKey: return "Key"
@@ -741,18 +771,22 @@ private struct ConnectionAuthStep: View {
                         authFields
                     }
                     .staggeredReveal(index: 0, trigger: animationTrigger)
-                    
+
                     // Sudo password section (optional)
                     OnboardingFieldGroup(title: "Advanced (Optional)", compact: true) {
                         OnboardingLabeledField(label: "Sudo Password", compact: true) {
-                            NoAutofillSecureField(text: $draft.sudoPassword, placeholder: "Leave empty to skip")
-                                .frame(height: 44)
+                            NoAutofillSecureField(
+                                text: $draft.sudoPassword, placeholder: "Leave empty to skip"
+                            )
+                            .frame(height: 44)
                         }
-                        
-                        Text("Provide your sudo password to enable journal access, service management, and other privileged commands.")
-                            .font(.caption)
-                            .foregroundStyle(DS.textSecondary)
-                            .padding(.top, 2)
+
+                        Text(
+                            "Provide your sudo password to enable journal access, service management, and other privileged commands."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(DS.textSecondary)
+                        .padding(.top, 2)
                     }
                     .staggeredReveal(index: 1, trigger: animationTrigger)
 
@@ -769,7 +803,8 @@ private struct ConnectionAuthStep: View {
             bottomBar: {
                 OnboardingBottomBar(
                     primaryTitle: testPassed ? "Finish & Connect" : "Test Connection",
-                    primaryDisabled: authTestRunning || draft.host.isEmpty || draft.username.isEmpty,
+                    primaryDisabled: authTestRunning || draft.host.isEmpty
+                        || draft.username.isEmpty,
                     isLoading: authTestRunning,
                     onPrimary: {
                         if testPassed {
@@ -1031,7 +1066,8 @@ struct OnboardingPrimaryButtonStyle: ButtonStyle {
             .background(backgroundColor(isPressed: configuration.isPressed))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .opacity(isEnabled ? 1 : 0.6)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
     }
 
     private func backgroundColor(isPressed: Bool) -> Color {
@@ -1061,7 +1097,8 @@ struct OnboardingSecondaryButtonStyle: ButtonStyle {
             )
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .opacity(isEnabled ? 1 : 0.6)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
     }
 
     private var borderColor: Color {
@@ -1111,7 +1148,8 @@ struct OnboardingLabeledField<Field: View>: View {
     let field: Field
     @Environment(\.colorScheme) private var colorScheme
 
-    init(label: String, hint: String? = nil, compact: Bool = false, @ViewBuilder field: () -> Field) {
+    init(label: String, hint: String? = nil, compact: Bool = false, @ViewBuilder field: () -> Field)
+    {
         self.label = label
         self.hint = hint
         self.compact = compact
@@ -1136,7 +1174,9 @@ struct OnboardingLabeledField<Field: View>: View {
                 .font(.body)
                 .foregroundStyle(DS.textPrimary)
                 .padding(fieldPadding)
-                .background(fieldBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(
+                    fieldBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(fieldBorder, lineWidth: 1)
@@ -1175,7 +1215,9 @@ struct OnboardingInlineNotice: View {
         }
         .foregroundStyle(foregroundColor)
         .padding(12)
-        .background(backgroundColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(
+            backgroundColor.opacity(0.12),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var iconName: String {
@@ -1215,14 +1257,14 @@ struct ServerDraft {
     var keyData: Data?
     var serverName: String
     var sudoPassword: String  // Optional sudo password for journal access
-    
+
     enum AuthChoice: String, CaseIterable, Identifiable, Hashable {
         case password
         case sshKey
         case none
         var id: String { rawValue }
     }
-    
+
     static func prefilled() -> ServerDraft {
         ServerDraft(
             host: "",
@@ -1244,7 +1286,7 @@ struct OnboardingView: View {
     @Environment(AppViewModel.self) private var viewModel
     let draft: ServerDraft
     let onComplete: (HostConfig, Bool) -> Void
-    
+
     var body: some View {
         OnboardingFlow(onComplete: onComplete, hasExistingServers: !viewModel.servers.isEmpty)
     }

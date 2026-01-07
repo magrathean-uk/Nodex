@@ -3,6 +3,7 @@
 //  Nodex
 //
 
+import Observation
 import SwiftUI
 
 struct CpuDetailView: View {

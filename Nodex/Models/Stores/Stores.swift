@@ -125,35 +125,15 @@ actor MonitoringService {
         self.sshClient = sshClient
     }
 
-    func fetchFastPoll(
-        host: HostConfig, previousCPUSummary: CPUSummary?, previousNetDevRaw: String?,
-        interval: TimeInterval
-    ) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
-        let raw = try await sshClient.execute(
-            on: host, command: .fastPoll, timeout: 30, channel: .fast)
-        return parseFastPoll(
-            raw: raw,
-            host: host,
-            previousCPUSummary: previousCPUSummary,
-            previousNetDevRaw: previousNetDevRaw,
-            interval: interval
-        )
+    func fetchFastPollRaw(host: HostConfig) async throws -> String {
+        try await sshClient.execute(on: host, command: .fastPoll, timeout: 30, channel: .fast)
     }
 
-    func fetchFastPollDirect(
-        host: HostConfig, previousCPUSummary: CPUSummary?, previousNetDevRaw: String?
-    ) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
-        let raw = try await sshClient.executeDirect(on: host, command: .fastPoll, timeout: 20)
-        return parseFastPoll(
-            raw: raw,
-            host: host,
-            previousCPUSummary: previousCPUSummary,
-            previousNetDevRaw: previousNetDevRaw,
-            interval: 1.0  // Default for one-off
-        )
+    func fetchFastPollRawDirect(host: HostConfig) async throws -> String {
+        try await sshClient.executeDirect(on: host, command: .fastPoll, timeout: 20)
     }
 
-    private func parseFastPoll(
+    func parseFastPoll(
         raw: String,
         host: HostConfig,
         previousCPUSummary: CPUSummary?,
@@ -326,98 +306,6 @@ actor MonitoringService {
         return try Parsers.parseJournalEvents(from: raw)
     }
 
-}
-
-// MARK: - Docker Service
-
-actor DockerService {
-    private let sshClient: SSHClient
-
-    init(sshClient: SSHClient) {
-        self.sshClient = sshClient
-    }
-
-    func fetchContainers(host: HostConfig, useSudo: Bool) async throws -> ([DockerContainer], Bool)
-    {
-        let command = """
-            printf '[DOCKER_PS]\\n'
-            if command -v docker >/dev/null 2>&1; then
-              docker ps -a --format '{{json .}}' 2>&1 || echo 'DOCKER_PERMISSION_DENIED'
-            else
-              echo 'NO_DOCKER'
-            fi
-            printf '\\n[DOCKER_STATS]\\n'
-            if command -v docker >/dev/null 2>&1; then
-              docker stats --no-stream --format '{{json .}}' 2>&1 || echo 'DOCKER_PERMISSION_DENIED'
-            fi
-            """
-        let raw: String
-        var permissionDenied = false
-        let shouldSudo = useSudo && host.username.lowercased() != "root"
-        if shouldSudo {
-            let result = try await sshClient.executeWithStatus(
-                on: host,
-                rawCommand: sudoWrapped(command),
-                timeout: 30,
-                channel: .ops
-            )
-            raw = result.output
-            let lower = raw.lowercased()
-            let sudoError = lower.contains("sudo:") || lower.contains("password is required")
-            permissionDenied =
-                sudoError || raw.contains("DOCKER_PERMISSION_DENIED") || result.exitCode != 0
-        } else {
-            raw = try await sshClient.execute(
-                on: host, rawCommand: command, timeout: 30, channel: .ops)
-            permissionDenied = raw.contains("DOCKER_PERMISSION_DENIED")
-        }
-        let containers = Parsers.parseDockerContainers(from: raw)
-
-        return (containers, permissionDenied)
-    }
-
-    func fetchImages(host: HostConfig, useSudo: Bool) async throws -> [DockerImage] {
-        let command = """
-            printf '[DOCKER_IMAGES]\\n'
-            if command -v docker >/dev/null 2>&1; then
-              docker images --format '{{json .}}' 2>/dev/null || echo 'NO_DOCKER'
-            else
-              echo 'NO_DOCKER'
-            fi
-            """
-        let raw: String
-        let shouldSudo = useSudo && host.username.lowercased() != "root"
-        if shouldSudo {
-            let result = try await sshClient.executeWithStatus(
-                on: host,
-                rawCommand: sudoWrapped(command),
-                timeout: 20,
-                channel: .ops
-            )
-            raw = result.output
-        } else {
-            raw = try await sshClient.execute(
-                on: host, rawCommand: command, timeout: 20, channel: .ops)
-        }
-        return Parsers.parseDockerImages(from: raw)
-    }
-
-    func performAction(
-        _ action: DockerContainerAction, containerId: String, host: HostConfig, useSudo: Bool
-    ) async throws -> String {
-        let command = "docker \(action.rawValue) \(containerId)"
-        if useSudo {
-            return try await sshClient.executeWithSudo(
-                on: host, rawCommand: command, timeout: 60, channel: .ops)
-        }
-        return try await sshClient.execute(
-            on: host, rawCommand: command, timeout: 60, channel: .ops)
-    }
-
-    private func sudoWrapped(_ command: String) -> String {
-        let escaped = command.replacingOccurrences(of: "'", with: "'\"'\"'")
-        return "sudo -n sh -c '\(escaped)'"
-    }
 }
 
 // MARK: - Network Streaming

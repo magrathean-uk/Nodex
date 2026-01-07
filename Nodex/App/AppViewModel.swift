@@ -19,7 +19,6 @@ final class AppViewModel {
     private let sshClient: SSHClient
     private let monitoringService: MonitoringService
     private let networkMonitor = NetworkMonitorService()
-    private let dockerService: DockerService
     private let alertEngine = AlertEngine()
     private var modelContext: ModelContext?
 
@@ -52,10 +51,6 @@ final class AppViewModel {
     var reconnectAttempt: Int = 0
     var temperatures: SystemTemperatures = SystemTemperatures()
 
-    var dockerContainers: [DockerContainer] = []
-    var dockerImages: [DockerImage] = []
-    var dockerPermissionDenied: Bool = false
-    var dockerUseSudo: Bool = false
     private(set) var journalUseRoot: Bool = false
     var isNetworkStreaming: Bool = false
     var hapticTrigger: Int = 0
@@ -111,7 +106,6 @@ final class AppViewModel {
     init() {
         self.sshClient = SSHClient.shared
         self.monitoringService = MonitoringService(sshClient: self.sshClient)
-        self.dockerService = DockerService(sshClient: self.sshClient)
         self.overview = AppViewModel.makeEmptyOverview()
         loadAutoConnect()
     }
@@ -360,39 +354,62 @@ final class AppViewModel {
         }
     }
 
+    private enum PollResult {
+        case fast((SystemSnapshot, CPUSummary, Double?, String, String, String))
+        case slow(String?)
+    }
+
     private func pollOnce() async throws {
         let fastStart = Date()
-
-        // Calculate dynamic interval for accurate rate
         let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
-        // If first run or extremely long gap, default to live interval or configured max
         let interval = elapsed > 0 ? elapsed : livePollInterval
+        self.lastPollInterval = interval  // Set the property here
 
-        // Use MonitoringService
-        let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
-            try await monitoringService.fetchFastPoll(
-                host: hostConfig,
-                previousCPUSummary: previousCPUSummary,
-                previousNetDevRaw: previousNetDevRaw,
-                interval: interval
-            )
-        applyFastPollResult(
-            snapshot: snapshot,
-            cpuSummary: cpuSummary,
-            tempReading: tempReading,
-            diskstatsRaw: diskstatsRaw,
-            netDevRaw: netDevRaw,
-            fastStart: fastStart
-        )
-
-        // Slow Poll (Public IP)
-        if hostConfig.publicIPEnabled, shouldRunSlowPoll(now: fastStart) {
-            let ip = try? await monitoringService.fetchPublicIP(host: hostConfig)
-            if let ip {
-                publicIP = ip
+        try await withThrowingTaskGroup(of: PollResult.self) { group in
+            // Fast metrics
+            group.addTask {
+                let raw = try await self.monitoringService.fetchFastPollRaw(host: self.hostConfig)
+                let res = try await Task.detached(priority: .medium) {
+                    return self.monitoringService.parseFastPoll(
+                        raw: raw,
+                        host: self.hostConfig,
+                        previousCPUSummary: self.previousCPUSummary,
+                        previousNetDevRaw: self.previousNetDevRaw,
+                        interval: self.lastPollInterval
+                    )
+                }.value
+                return .fast(res)
             }
-            lastPublicIPUpdated = Date()
-            lastSlowPollDate = fastStart
+
+            // Public IP (when due)
+            if self.hostConfig.publicIPEnabled, self.shouldRunSlowPoll(now: fastStart) {
+                group.addTask {
+                    let ip = try? await self.monitoringService.fetchPublicIP(host: self.hostConfig)
+                    return .slow(ip)
+                }
+            }
+
+            while let result = try await group.next() {
+                switch result {
+                case .fast(let res):
+                    await MainActor.run {
+                        self.applyFastPollResult(
+                            snapshot: res.0,
+                            cpuSummary: res.1,
+                            tempReading: res.2,
+                            diskstatsRaw: res.4,
+                            netDevRaw: res.5,
+                            fastStart: fastStart
+                        )
+                    }
+                case .slow(let ip):
+                    await MainActor.run {
+                        if let ip { self.publicIP = ip }
+                        self.lastPublicIPUpdated = Date()
+                        self.lastSlowPollDate = fastStart
+                    }
+                }
+            }
         }
     }
 
@@ -933,43 +950,6 @@ final class AppViewModel {
         }
     }
 
-    func refreshDockerContainers(useSudo: Bool = false) async {
-        do {
-            let containers: [DockerContainer]
-            let denied: Bool
-            (containers, denied) = try await dockerService.fetchContainers(
-                host: hostConfig, useSudo: useSudo)
-
-            dockerContainers = containers
-            dockerPermissionDenied = denied
-        } catch {
-            // log error
-        }
-    }
-
-    func refreshDockerImages(useSudo: Bool = false) async {
-        do {
-            dockerImages = try await dockerService.fetchImages(host: hostConfig, useSudo: useSudo)
-        } catch {
-            // log error
-        }
-    }
-
-    func manageDockerContainer(_ containerId: String, action: DockerContainerAction, useSudo: Bool)
-        async -> QuickActionResult
-    {
-        do {
-            let result = try await dockerService.performAction(
-                action, containerId: containerId, host: hostConfig, useSudo: useSudo)
-            await refreshDockerContainers(useSudo: useSudo)
-            triggerHaptic(.success)
-            return .success(result.isEmpty ? "Success" : result)
-        } catch {
-            triggerHaptic(.error)
-            return .failure(error.localizedDescription)
-        }
-    }
-
     // MARK: - Actions (Service, Process, Power)
 
     func manageService(_ serviceName: String, action: ServiceAction, sudoPassword: String?) async
@@ -1078,6 +1058,10 @@ final class AppViewModel {
     }
 
     func addServer(_ server: HostConfig) {
+        #if !DEBUG
+            guard SubscriptionManager.shared.isSubscribed else { return }
+        #endif
+
         if !servers.contains(where: { $0.id == server.id }) {
             servers.append(server)
             saveServers()

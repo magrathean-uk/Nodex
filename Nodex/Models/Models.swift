@@ -208,7 +208,6 @@ struct ServerCapabilities: Codable, Hashable {
 
     var hasNvme: Bool = false
     var hasEthtool: Bool = false
-    var hasDocker: Bool = false
 }
 
 // MARK: - Temperature Models
@@ -257,82 +256,6 @@ struct SystemTemperatures: Equatable {
     var averageCpuTemp: Double? {
         cpu?.currentCelsius
     }
-}
-
-// MARK: - Docker Models
-
-struct DockerContainer: Identifiable, Equatable {
-    let id: String
-    let name: String
-    let image: String
-    let status: ContainerStatus
-    let state: String
-    let createdAt: Date?
-    var stats: ContainerStats?
-    var ports: [PortMapping] = []
-}
-
-enum ContainerStatus: String, Equatable {
-    case running = "running"
-    case exited = "exited"
-    case paused = "paused"
-    case restarting = "restarting"
-    case dead = "dead"
-    case created = "created"
-    case unknown = "unknown"
-
-    var color: String {
-        switch self {
-        case .running: return "green"
-        case .exited: return "red"
-        case .paused: return "orange"
-        case .restarting: return "yellow"
-        case .dead: return "red"
-        case .created: return "gray"
-        case .unknown: return "gray"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .running: return "play.fill"
-        case .exited: return "stop.fill"
-        case .paused: return "pause.fill"
-        case .restarting: return "arrow.clockwise"
-        case .dead: return "xmark.circle.fill"
-        case .created: return "plus.circle"
-        case .unknown: return "questionmark.circle"
-        }
-    }
-}
-
-struct ContainerStats: Equatable {
-    let cpuPercent: Double
-    let memoryUsed: Int64
-    let memoryLimit: Int64
-    let networkRx: Int64
-    let networkTx: Int64
-    let blockRead: Int64
-    let blockWrite: Int64
-
-    var memoryPercent: Double {
-        guard memoryLimit > 0 else { return 0 }
-        return (Double(memoryUsed) / Double(memoryLimit)) * 100
-    }
-}
-
-struct PortMapping: Equatable {
-    let hostPort: String
-    let containerPort: String
-    let protocol_: String
-}
-
-struct DockerImage: Identifiable, Equatable {
-    let id: String
-    let repository: String
-    let tag: String
-    let size: Int64
-    let createdAt: Date?
 }
 
 struct OverviewMetrics: Equatable {
@@ -718,39 +641,4 @@ enum ServerPowerAction: String, CaseIterable, Equatable {
         }
     }
     var isDestructive: Bool { true }
-}
-
-enum DockerContainerAction: String, CaseIterable, Equatable {
-    case start = "start"
-    case stop = "stop"
-    case restart = "restart"
-    case pause = "pause"
-    case unpause = "unpause"
-    case remove = "rm -f"
-    case logs = "logs --tail 100"
-
-    var displayName: String {
-        switch self {
-        case .start: return "Start"
-        case .stop: return "Stop"
-        case .restart: return "Restart"
-        case .pause: return "Pause"
-        case .unpause: return "Unpause"
-        case .remove: return "Remove"
-        case .logs: return "View Logs"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .start: return "play.fill"
-        case .stop: return "stop.fill"
-        case .restart: return "arrow.clockwise"
-        case .pause: return "pause.fill"
-        case .unpause: return "play"
-        case .remove: return "trash"
-        case .logs: return "doc.text"
-        }
-    }
-    var isDestructive: Bool { self == .stop || self == .remove }
 }
