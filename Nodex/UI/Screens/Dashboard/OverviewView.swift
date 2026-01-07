@@ -320,7 +320,6 @@ extension OverviewView {
             }
             .padding(.horizontal, horizontalPadding)
         }
-        }
     }
 
     fileprivate var metricTileCPU: some View {
