@@ -277,25 +277,28 @@ extension OverviewView {
     }
 
     fileprivate var metricsGrid: some View {
-        // User requested 25% smaller tiles (0.75 ratio from square).
-        // Using GeometryReader to determine available width for 2 columns.
+        // Responsive grid: 2 columns on iPhone, more on iPad based on available width
         GeometryReader { geo in
             let spacing: CGFloat = 10
-            let horizontalPadding: CGFloat = DS.cardPadding  // Assuming default screen padding
-            let totalSpacing = spacing + (horizontalPadding * 2)
-            // let tileWidth = (geo.size.width - totalSpacing) / 2 -- Removed for adaptive
-            // let tileHeight = tileWidth * 0.75 -- Removed for adaptive
+            let horizontalPadding: CGFloat = DS.cardPadding
+            let availableWidth = geo.size.width - (horizontalPadding * 2)
 
-            let columns = [
-                GridItem(.adaptive(minimum: 160), spacing: spacing)
-            ]
+            // Calculate number of columns based on available width (min 160pt per tile)
+            let minTileWidth: CGFloat = 160
+            let columnCount = max(2, Int(availableWidth / (minTileWidth + spacing)))
+            let tileWidth =
+                (availableWidth - (CGFloat(columnCount - 1) * spacing)) / CGFloat(columnCount)
+            let tileHeight = tileWidth * 0.75
+
+            let columns = Array(
+                repeating: GridItem(.fixed(tileWidth), spacing: spacing), count: columnCount)
 
             LazyVGrid(columns: columns, spacing: spacing) {
                 NavigationLink {
                     CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
                 } label: {
                     metricTileCPU
-                        .aspectRatio(1 / 0.75, contentMode: .fit)
+                        .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
 
@@ -303,7 +306,7 @@ extension OverviewView {
                     MemoryDetailView(snapshot: viewModel.overview)
                 } label: {
                     metricTileMemory
-                        .aspectRatio(1 / 0.75, contentMode: .fit)
+                        .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
 
@@ -311,15 +314,16 @@ extension OverviewView {
                     DiskDetailView(snapshot: viewModel.overview)
                 } label: {
                     metricTileDisk
-                        .aspectRatio(1 / 0.75, contentMode: .fit)
+                        .frame(width: tileWidth, height: tileHeight)
                 }
                 .buttonStyle(.plain)
 
                 metricTileSwap
-                    .aspectRatio(1 / 0.75, contentMode: .fit)
+                    .frame(width: tileWidth, height: tileHeight)
             }
             .padding(.horizontal, horizontalPadding)
         }
+        .frame(height: 200)  // Give GeometryReader a reasonable height
     }
 
     fileprivate var metricTileCPU: some View {

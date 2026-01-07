@@ -815,7 +815,7 @@ private final class HostKeyVerificationDelegate: NIOSSHClientServerAuthenticatio
                 )
                 let trusted = await HostKeyPromptCenter.shared.requestTrust(prompt: prompt)
                 if trusted {
-                    try await KnownHostsStore.shared.upsert(
+                    try KnownHostsStore.shared.upsert(
                         host: host, port: port, username: username, info: info)
                     Self.complete(promise: validationCompletePromise, result: .success(()))
                 } else {
