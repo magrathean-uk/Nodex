@@ -439,6 +439,7 @@ struct ServerDetailView: View {
     @State private var showPowerActionAlert = false
     @State private var selectedPowerAction: ServerPowerAction?
     @State private var sudoPassword = ""
+    @State private var savedSudoPassword: String = ""  // For persisting to Keychain
     @State private var powerActionResult: String?
     @State private var isPowerActionInProgress = false
     @State private var portText: String = ""
@@ -586,6 +587,28 @@ struct ServerDetailView: View {
                             .padding(.horizontal, DS.rowHorizontalPadding)
                             .padding(.vertical, 10)
                     }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                DSSectionHeader(title: "Sudo Password")
+                Card {
+                    CardRow(title: "Password")
+                        .overlay(alignment: .trailing) {
+                            NoAutofillSecureField(
+                                text: $savedSudoPassword,
+                                placeholder: hasSavedSudoPassword ? "Saved" : "Optional"
+                            )
+                            .multilineTextAlignment(.trailing)
+                            .padding(.trailing, DS.rowHorizontalPadding)
+                        }
+                    Text(
+                        "Used for elevated commands like journal access and power actions. Saved securely in Keychain."
+                    )
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textSecondary)
+                    .padding(.horizontal, DS.rowHorizontalPadding)
+                    .padding(.vertical, 10)
                 }
             }
 
@@ -773,6 +796,14 @@ struct ServerDetailView: View {
             KeychainHelper.delete(id: credID)
             updated.authMethod = .none
         }
+
+        // Save sudo password if provided
+        let sudoCredID = "sudo-\(workingServer.id.uuidString)"
+        if !savedSudoPassword.isEmpty {
+            try? KeychainHelper.save(id: sudoCredID, data: Data(savedSudoPassword.utf8))
+            updated.sudoKeychainID = sudoCredID
+        }
+
         settings.updateServer(updated)
     }
 
@@ -802,5 +833,10 @@ struct ServerDetailView: View {
             return true
         }
         return false
+    }
+
+    private var hasSavedSudoPassword: Bool {
+        workingServer.sudoKeychainID != nil
+            && KeychainHelper.read(id: workingServer.sudoKeychainID!) != nil
     }
 }

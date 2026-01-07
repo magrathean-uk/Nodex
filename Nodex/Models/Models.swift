@@ -1,6 +1,4 @@
 import Foundation
-
-import Foundation
 import Security
 
 // MARK: - Keychain Helper
@@ -11,42 +9,42 @@ enum KeychainHelper {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: id,
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
         ]
-        
+
         SecItemDelete(query as CFDictionary)
         let status = SecItemAdd(query as CFDictionary, nil)
-        
+
         if status != errSecSuccess {
             throw KeychainError.saveFailed(status)
         }
     }
-    
+
     static func read(id: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: id,
             kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
+            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
-        
+
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        
+
         if status == errSecSuccess {
             return result as? Data
         }
         return nil
     }
-    
+
     static func delete(id: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: id
+            kSecAttrAccount as String: id,
         ]
         SecItemDelete(query as CFDictionary)
     }
-    
+
     enum KeychainError: Error {
         case saveFailed(OSStatus)
     }
@@ -54,14 +52,14 @@ enum KeychainHelper {
 
 enum AuthMethod: Codable, Equatable {
     case password(keychainID: String)
-    case keyFile(String) // path to key file
-    case keyData(keychainID: String)   // raw key data stored in keychain
+    case keyFile(String)  // path to key file
+    case keyData(keychainID: String)  // raw key data stored in keychain
     case none
-    
+
     private enum CodingKeys: String, CodingKey {
         case password, keyFile, keyData, none
     }
-    
+
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
@@ -75,7 +73,7 @@ enum AuthMethod: Codable, Equatable {
             try container.encode(true, forKey: .none)
         }
     }
-    
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if let id = try container.decodeIfPresent(String.self, forKey: .password) {
@@ -100,9 +98,9 @@ enum DistroFamily: String, Codable, CaseIterable, Identifiable {
     case suse
     case opensuse
     case arch
-    
+
     var id: String { rawValue }
-    
+
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let rawValue = try container.decode(String.self)
@@ -113,12 +111,13 @@ enum DistroFamily: String, Codable, CaseIterable, Identifiable {
         case "sled": self = .suse
         default:
             guard let val = DistroFamily(rawValue: rawValue) else {
-                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid DistroFamily: \(rawValue)")
+                throw DecodingError.dataCorruptedError(
+                    in: container, debugDescription: "Invalid DistroFamily: \(rawValue)")
             }
             self = val
         }
     }
-    
+
     var displayName: String {
         switch self {
         case .debian: return "Debian"
@@ -129,7 +128,7 @@ enum DistroFamily: String, Codable, CaseIterable, Identifiable {
         case .arch: return "Arch"
         }
     }
-    
+
     var packageManager: PackageManager {
         switch self {
         case .debian:
@@ -142,7 +141,7 @@ enum DistroFamily: String, Codable, CaseIterable, Identifiable {
             return .pacman
         }
     }
-    
+
     var group: DistroGroup {
         switch self {
         case .debian:
@@ -169,7 +168,7 @@ enum PackageManager: String {
     case dnf = "dnf"
     case zypper = "zypper"
     case pacman = "pacman"
-    
+
     var updateCommand: String {
         switch self {
         case .apt:
@@ -206,7 +205,7 @@ struct ServerCapabilities: Codable, Hashable {
     var hasIPJSON: Bool = false
     var hasSysstat: Bool = false
     var hasSensors: Bool = false
-    var hasSmart: Bool = false
+
     var hasNvme: Bool = false
     var hasEthtool: Bool = false
     var hasDocker: Bool = false
@@ -221,7 +220,7 @@ struct TemperatureReading: Identifiable, Equatable {
     let currentCelsius: Double
     let highCelsius: Double?
     let criticalCelsius: Double?
-    
+
     var temperatureStatus: TemperatureStatus {
         if let critical = criticalCelsius, currentCelsius >= critical {
             return .critical
@@ -240,7 +239,7 @@ enum TemperatureStatus {
     case normal
     case warning
     case critical
-    
+
     var color: String {
         switch self {
         case .normal: return "green"
@@ -254,47 +253,10 @@ struct SystemTemperatures: Equatable {
     var cpu: TemperatureReading?
     var gpu: TemperatureReading?
     var all: [TemperatureReading] = []
-    
+
     var averageCpuTemp: Double? {
         cpu?.currentCelsius
     }
-}
-
-// MARK: - SMART Health Models
-
-struct SmartDeviceHealth: Identifiable, Equatable {
-    let id: String
-    let devicePath: String
-    let model: String?
-    let serial: String?
-    let health: SmartHealthStatus
-    let temperature: Double?
-    let powerOnHours: Int?
-    let reallocatedSectors: Int?
-    var attributes: [SmartAttribute] = []
-}
-
-enum SmartHealthStatus: String, Equatable {
-    case passed = "PASSED"
-    case failed = "FAILED"
-    case unknown = "UNKNOWN"
-    
-    var color: String {
-        switch self {
-        case .passed: return "green"
-        case .failed: return "red"
-        case .unknown: return "orange"
-        }
-    }
-}
-
-struct SmartAttribute: Identifiable, Equatable {
-    let id: Int
-    let name: String
-    let value: Int
-    let worst: Int
-    let threshold: Int
-    let rawValue: String
 }
 
 // MARK: - Docker Models
@@ -318,7 +280,7 @@ enum ContainerStatus: String, Equatable {
     case dead = "dead"
     case created = "created"
     case unknown = "unknown"
-    
+
     var color: String {
         switch self {
         case .running: return "green"
@@ -330,7 +292,7 @@ enum ContainerStatus: String, Equatable {
         case .unknown: return "gray"
         }
     }
-    
+
     var icon: String {
         switch self {
         case .running: return "play.fill"
@@ -352,7 +314,7 @@ struct ContainerStats: Equatable {
     let networkTx: Int64
     let blockRead: Int64
     let blockWrite: Int64
-    
+
     var memoryPercent: Double {
         guard memoryLimit > 0 else { return 0 }
         return (Double(memoryUsed) / Double(memoryLimit)) * 100
@@ -465,7 +427,7 @@ struct AlertItem: Identifiable, Equatable {
     var lastSeen: Date
     var occurrenceCount: Int
     var relatedLogs: [String]
-    
+
     var isResolved: Bool {
         switch currentServiceState {
         case .running, .stopped:
@@ -477,7 +439,7 @@ struct AlertItem: Identifiable, Equatable {
             return false
         }
     }
-    
+
     var statusLabel: String {
         if currentServiceState == .failed {
             return "Failed"
@@ -590,7 +552,7 @@ struct NetworkInterfaceSample: Identifiable, Equatable {
     let speed: String?
     var rxHistory: [Double] = []
     var txHistory: [Double] = []
-    
+
     var ipv4Address: String? { ipv4 }
     var ipv6Address: String? { ipv6 }
     var rxRate: Double { rxBytesPerSec }
@@ -658,7 +620,7 @@ struct SSHLogEntry: Identifiable, Equatable {
     let content: String
     let duration: TimeInterval?
     let error: String?
-    
+
     enum Direction: String, Equatable {
         case sent = "TX"
         case received = "RX"
@@ -672,7 +634,7 @@ enum ConnectionQuality: String, Equatable {
     case fair = "Fair"
     case poor = "Poor"
     case unknown = "Unknown"
-    
+
     var color: String {
         switch self {
         case .excellent: return "green"
@@ -698,7 +660,7 @@ enum ServiceAction: String, CaseIterable, Equatable {
     case enable = "enable"
     case disable = "disable"
     case status = "status"
-    
+
     var displayName: String { rawValue.capitalized }
     var icon: String {
         switch self {
@@ -710,7 +672,7 @@ enum ServiceAction: String, CaseIterable, Equatable {
         case .status: return "info.circle"
         }
     }
-    
+
     var isDestructive: Bool {
         return self == .stop || self == .disable
     }
@@ -721,7 +683,7 @@ enum ProcessSignal: String, Equatable {
     case kill = "SIGKILL"
     case hup = "SIGHUP"
     case int = "SIGINT"
-    
+
     var flag: String {
         switch self {
         case .term: return "-15"
@@ -736,7 +698,7 @@ enum ServerPowerAction: String, CaseIterable, Equatable {
     case reboot = "reboot"
     case shutdown = "shutdown"
     case poweroff = "poweroff"
-    
+
     var displayName: String {
         switch self {
         case .reboot: return "Reboot"
@@ -744,7 +706,7 @@ enum ServerPowerAction: String, CaseIterable, Equatable {
         case .poweroff: return "Power Off"
         }
     }
-    
+
     var command: String {
         switch self {
         case .reboot: return "shutdown -r now"
@@ -752,7 +714,7 @@ enum ServerPowerAction: String, CaseIterable, Equatable {
         case .poweroff: return "shutdown -h now"
         }
     }
-    
+
     var icon: String {
         switch self {
         case .reboot: return "arrow.clockwise"
@@ -771,7 +733,7 @@ enum DockerContainerAction: String, CaseIterable, Equatable {
     case unpause = "unpause"
     case remove = "rm -f"
     case logs = "logs --tail 100"
-    
+
     var displayName: String {
         switch self {
         case .start: return "Start"
@@ -783,7 +745,7 @@ enum DockerContainerAction: String, CaseIterable, Equatable {
         case .logs: return "View Logs"
         }
     }
-    
+
     var icon: String {
         switch self {
         case .start: return "play.fill"

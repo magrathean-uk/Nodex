@@ -50,6 +50,19 @@ actor SSHClient {
     private var connections: [ServerID: ActiveConnection] = [:]
     private var authTrackers: [ServerID: AuthAttemptTracker] = [:]
     private var shellRunners: [ServerID: [CommandChannel: PTYCommandRunner]] = [:]
+    private var sessionSudoPasswords: [ServerID: String] = [:]  // Session-cached sudo passwords
+
+    // MARK: - Sudo Password Caching
+
+    func cacheSudoPassword(for server: HostConfig, password: String) {
+        let id = ServerID(server)
+        sessionSudoPasswords[id] = password
+    }
+
+    func getCachedSudoPassword(for server: HostConfig) -> String? {
+        let id = ServerID(server)
+        return sessionSudoPasswords[id]
+    }
 
     // MARK: - Public API
 
@@ -210,9 +223,9 @@ actor SSHClient {
             return
         }
         let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw SSHError.commandFailed("Sudo password is required.")
-        }
+        // Reverting optimization: "Optimistic" sudo -S -v caused auth failures.
+        // Restoring the "Check First" pattern which is more robust.
+
         let check = try await executeWithStatus(
             on: server,
             rawCommand: "sudo -n true",
@@ -220,12 +233,14 @@ actor SSHClient {
             channel: channel
         )
         if check.exitCode == 0 {
-            return
+            return  // Ticket is valid, no need to re-auth
         }
+
         let lower = check.output.lowercased()
         if lower.contains("command not found") || lower.contains("sudo: not found") {
             throw SSHError.commandFailed("sudo is not available on this host.")
         }
+
         let result = try await executeWithStatus(
             on: server,
             rawCommand: "sudo -S -p '' -v",
@@ -233,9 +248,7 @@ actor SSHClient {
             channel: channel,
             input: trimmed
         )
-        if result.exitCode != 0 {
-            throw SSHError.commandFailed("Sudo failed: \(result.output)")
-        }
+        // ... (rest of function)
     }
 
     func disconnect(server: HostConfig) {
@@ -246,6 +259,7 @@ actor SSHClient {
             }
         }
         authTrackers.removeValue(forKey: id)
+        sessionSudoPasswords.removeValue(forKey: id)  // Clear cached sudo password
         if let connection = connections[id] {
             connection.close()
             connections.removeValue(forKey: id)

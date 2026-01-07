@@ -3,17 +3,16 @@ import SwiftUI
 struct AlertsView: View {
     @Environment(AppViewModel.self) private var viewModel
     @State private var selectedAlert: AlertItem?
-    @State private var selectedSSHLog: SSHLogEntry?
+    @State private var selectedSSHLog: SSHLogEntry?  // Legacy, can be removed if unused
     @State private var selectedService: ServiceInfo?
     @State private var searchText = ""
-    @State private var severityFilter: AlertSeverity?
-    @State private var statusFilter: AlertStatusFilter = .active
+    @State private var serviceFilter: ServiceStateFilter = .all
     @State private var showRootPrompt = false
     @State private var sudoPassword = ""
     @State private var showRootError = false
     @State private var rootErrorMessage = ""
     @State private var isEnablingRoot = false
-    
+
     var body: some View {
         ScreenScaffold {
             header
@@ -24,7 +23,6 @@ struct AlertsView: View {
             SearchField(placeholder: "Search alerts, services, commands", text: $searchText)
             filters
             alertsSection
-            sshSection
             serviceJournalSection
         }
         .navigationTitle("Alerts")
@@ -71,19 +69,6 @@ struct AlertsView: View {
         } message: {
             Text(rootErrorMessage)
         }
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Menu {
-                    Button("All severities") { severityFilter = nil }
-                    Divider()
-                    Button("Critical") { severityFilter = .critical }
-                    Button("Warning") { severityFilter = .warning }
-                    Button("Info") { severityFilter = .info }
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                }
-            }
-        }
         .hapticRefreshable {
             await viewModel.refreshAlertsNow()
             await viewModel.refreshServices()
@@ -97,7 +82,7 @@ struct AlertsView: View {
             viewModel.stopServicesPolling()
         }
     }
-    
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Failed services and critical system warnings")
@@ -127,7 +112,7 @@ struct AlertsView: View {
             )
         }
     }
-    
+
     @ViewBuilder
     private var connectionBanner: some View {
         Group {
@@ -137,7 +122,8 @@ struct AlertsView: View {
                     subtitle: message,
                     color: DS.destructive,
                     icon: "exclamationmark.triangle.fill",
-                    action: viewModel.isReconnecting ? nil : { Task { await viewModel.retryConnection() } }
+                    action: viewModel.isReconnecting
+                        ? nil : { Task { await viewModel.retryConnection() } }
                 )
             } else if viewModel.connectionState == .disconnected {
                 banner(
@@ -150,8 +136,10 @@ struct AlertsView: View {
             }
         }
     }
-    
-    func banner(title: String, subtitle: String, color: Color, icon: String, action: (() -> Void)? = nil) -> some View {
+
+    func banner(
+        title: String, subtitle: String, color: Color, icon: String, action: (() -> Void)? = nil
+    ) -> some View {
         Card {
             CardRow(
                 title: title,
@@ -169,20 +157,18 @@ struct AlertsView: View {
             )
         }
     }
-    
+
     private var filters: some View {
-        DSSegmentedControl(selection: $statusFilter, options: AlertStatusFilter.allCases) { filter in
-            switch filter {
-            case .active: return "Active \(alertCounts.active)"
-            case .resolved: return "Resolved \(alertCounts.resolved)"
-            case .all: return "All \(alertCounts.all)"
-            }
+        DSSegmentedControl(selection: $serviceFilter, options: ServiceStateFilter.allCases) {
+            filter in
+            filter.rawValue
         }
     }
-    
+
     private var alertsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Alerts \(alertCounts.active) active • \(alertCounts.resolved) resolved")
+            DSSectionHeader(
+                title: "Alerts \(alertCounts.active) active • \(alertCounts.resolved) resolved")
             if filteredAlerts.isEmpty {
                 EmptyStateCard(
                     icon: "checkmark.seal.fill",
@@ -203,34 +189,7 @@ struct AlertsView: View {
             }
         }
     }
-    
-    private var sshSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Recent Commands")
-            if filteredSSHLogs.isEmpty {
-                EmptyStateCard(
-                    icon: "terminal",
-                    title: "No SSH commands recorded",
-                    subtitle: "Commands you run over SSH will appear here."
-                )
-            } else {
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(filteredSSHLogs) { entry in
-                            SSHLogRow(entry: entry)
-                                .contentShape(Rectangle())
-                                .onTapGesture { selectedSSHLog = entry }
 
-                            if entry.id != filteredSSHLogs.last?.id {
-                                CardDivider()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    
     private var serviceJournalSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Service Journal")
@@ -262,7 +221,8 @@ struct AlertsView: View {
             EmptyStateCard(
                 icon: "tray",
                 title: "No services found",
-                subtitle: searchText.isEmpty ? "No systemd services detected." : "Try a different search."
+                subtitle: searchText.isEmpty
+                    ? "No systemd services detected." : "Try a different search."
             )
         } else {
             Card {
@@ -279,7 +239,7 @@ struct AlertsView: View {
             }
         }
     }
-    
+
     private var alertCounts: (active: Int, resolved: Int, all: Int) {
         let active = viewModel.alerts.filter { !$0.isResolved }.count
         let resolved = viewModel.alerts.filter { $0.isResolved }.count
@@ -287,19 +247,11 @@ struct AlertsView: View {
     }
 
     private var emptyAlertsTitle: String {
-        switch statusFilter {
-        case .active: return "No active alerts"
-        case .resolved: return "No resolved alerts yet"
-        case .all: return "No alerts found"
-        }
+        return "No active alerts"
     }
 
     private var emptyAlertsSubtitle: String {
-        switch statusFilter {
-        case .active: return "Everything looks healthy right now."
-        case .resolved: return "Resolved alerts stay here for 72 hours."
-        case .all: return "Nothing to show in the last 72 hours."
-        }
+        return "Everything looks healthy right now."
     }
 
     private var isRootUser: Bool {
@@ -342,48 +294,52 @@ struct AlertsView: View {
             }
         )
     }
-    
+
     private var filteredAlerts: [AlertItem] {
         viewModel.alerts.filter { alert in
-            let matchesSeverity = severityFilter == nil || alert.severity == severityFilter
-            let matchesSearch = searchText.isEmpty ||
-            alert.title.localizedCaseInsensitiveContains(searchText) ||
-            (alert.serviceName?.localizedCaseInsensitiveContains(searchText) ?? false) ||
-            alert.message.localizedCaseInsensitiveContains(searchText)
-            let matchesStatus: Bool
-            switch statusFilter {
-            case .all: matchesStatus = true
-            case .active: matchesStatus = !alert.isResolved
-            case .resolved: matchesStatus = alert.isResolved
-            }
-            return matchesSeverity && matchesSearch && matchesStatus
+            let matchesSearch =
+                searchText.isEmpty || alert.title.localizedCaseInsensitiveContains(searchText)
+                || (alert.serviceName?.localizedCaseInsensitiveContains(searchText) ?? false)
+                || alert.message.localizedCaseInsensitiveContains(searchText)
+
+            return matchesSearch && !alert.isResolved
         }
         .sorted { $0.lastSeen > $1.lastSeen }
     }
-    
+
     private var filteredServiceUnits: [ServiceInfo] {
         let sorted = viewModel.services.sorted { $0.name < $1.name }
-        guard !searchText.isEmpty else { return sorted }
-        return sorted.filter {
-            $0.name.localizedCaseInsensitiveContains(searchText) ||
-            $0.description.localizedCaseInsensitiveContains(searchText)
+
+        let stateFiltered: [ServiceInfo]
+        switch serviceFilter {
+        case .all:
+            stateFiltered = sorted
+        case .running:
+            stateFiltered = sorted.filter { $0.state == .running }
+        case .exited:
+            stateFiltered = sorted.filter {
+                if $0.state == .failed { return true }
+                if case .other(let s) = $0.state, s.lowercased().contains("exited") { return true }
+                return false
+            }
+        case .stopped:
+            stateFiltered = sorted.filter { $0.state == .stopped }
+        }
+
+        guard !searchText.isEmpty else { return stateFiltered }
+        return stateFiltered.filter {
+            $0.name.localizedCaseInsensitiveContains(searchText)
+                || $0.description.localizedCaseInsensitiveContains(searchText)
         }
     }
-    
-    private var filteredSSHLogs: [SSHLogEntry] {
-        let filtered = viewModel.sshLogs.filter { entry in
-            guard !searchText.isEmpty else { return true }
-            return entry.command.localizedCaseInsensitiveContains(searchText) ||
-            entry.content.localizedCaseInsensitiveContains(searchText)
-        }
-        return filtered.sorted { $0.timestamp > $1.timestamp }.prefix(10).map { $0 }
-    }
+
 }
 
-private enum AlertStatusFilter: CaseIterable {
-    case active
-    case resolved
-    case all
+private enum ServiceStateFilter: String, CaseIterable {
+    case all = "All"
+    case running = "Running"
+    case exited = "Exited"
+    case stopped = "Stopped"
 }
 
 private struct AlertCard: View {
@@ -408,7 +364,7 @@ private struct AlertCard: View {
         let date = alert.lastSeen.formatted(date: .abbreviated, time: .shortened)
         return "\(service) • \(date)"
     }
-    
+
     private var iconName: String {
         switch alert.severity {
         case .critical: return "exclamationmark.triangle.fill"
@@ -416,7 +372,7 @@ private struct AlertCard: View {
         case .info: return "info.circle.fill"
         }
     }
-    
+
     private var iconColor: Color {
         switch alert.severity {
         case .critical: return DS.destructive
@@ -438,9 +394,9 @@ private struct AlertCard: View {
 private struct AlertDetailView: View {
     let alert: AlertItem
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var showRawLog = false
-    
+
     var body: some View {
         NavigationStack {
             ScreenScaffold {
@@ -458,21 +414,21 @@ private struct AlertDetailView: View {
             }
         }
     }
-    
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(alert.title)
                 .font(DS.titleFont)
                 .foregroundStyle(DS.textPrimary)
                 .multilineTextAlignment(.leading)
-            
+
             HStack(spacing: 8) {
                 DSChip(text: alert.severity.rawValue.capitalized, style: severityStyle)
                 DSChip(text: alert.categoryText, style: .tagAccent)
             }
         }
     }
-    
+
     private var statusSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Status")
@@ -487,16 +443,21 @@ private struct AlertDetailView: View {
                     CardDivider()
                     CardRow(title: "State", value: alert.currentServiceStateText)
                     CardDivider()
-                    CardRow(title: "First Seen", value: alert.firstSeen.formatted(date: .abbreviated, time: .shortened))
+                    CardRow(
+                        title: "First Seen",
+                        value: alert.firstSeen.formatted(date: .abbreviated, time: .shortened))
                     CardDivider()
-                    CardRow(title: "Last Seen", value: alert.lastSeen.formatted(date: .abbreviated, time: .shortened))
+                    CardRow(
+                        title: "Last Seen",
+                        value: alert.lastSeen.formatted(date: .abbreviated, time: .shortened))
                     CardDivider()
-                    CardRow(title: "Occurrences", value: "\(alert.occurrenceCount)", isMonospaced: true)
+                    CardRow(
+                        title: "Occurrences", value: "\(alert.occurrenceCount)", isMonospaced: true)
                 }
             }
         }
     }
-    
+
     private var timelineSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Recent log lines")
@@ -514,7 +475,8 @@ private struct AlertDetailView: View {
                                 .foregroundStyle(DS.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
-                                .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 8))
+                                .background(
+                                    DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 8))
                         }
                         .padding(DS.cardPadding)
                     }
@@ -522,7 +484,7 @@ private struct AlertDetailView: View {
             }
         }
     }
-    
+
     private var rawLogSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Raw log")
@@ -543,7 +505,7 @@ private struct AlertDetailView: View {
                     if showRawLog {
                         CardDivider()
                     }
-                    
+
                     if showRawLog {
                         Text(alert.rawLog.isEmpty ? "(empty)" : alert.rawLog)
                             .font(DS.codeFont)
@@ -567,7 +529,7 @@ private struct AlertDetailView: View {
         case .info: return .tagAccent
         }
     }
-    
+
     private var statusStyle: DSChipStyle {
         switch alert.currentServiceState {
         case .failed: return .statusDanger
@@ -578,8 +540,8 @@ private struct AlertDetailView: View {
     }
 }
 
-private extension AlertItem {
-    var categoryText: String {
+extension AlertItem {
+    fileprivate var categoryText: String {
         switch category {
         case .cpu: return "CPU"
         case .memory: return "Memory"
@@ -591,8 +553,8 @@ private extension AlertItem {
         case .other: return "Other"
         }
     }
-    
-    var currentServiceStateText: String {
+
+    fileprivate var currentServiceStateText: String {
         switch currentServiceState {
         case .running: return "Running"
         case .failed: return "Failed"
@@ -652,70 +614,6 @@ private struct JournalLineRow: View {
             .padding(.horizontal, DS.rowHorizontalPadding)
             .padding(.vertical, DS.rowVerticalPadding)
             .contentShape(Rectangle())
-    }
-}
-
-private struct SSHLogRow: View {
-    let entry: SSHLogEntry
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            directionBadge
-            
-            VStack(alignment: .leading, spacing: 4) {
-                Text(entry.command)
-                    .font(DS.codeEmphasisFont)
-                    .foregroundStyle(DS.textPrimary)
-                    .lineLimit(1)
-                
-                if !entry.content.isEmpty {
-                    Text(entry.content)
-                        .font(DS.codeFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .lineLimit(1)
-                }
-                
-                HStack(spacing: 6) {
-                    Text(entry.timestamp.formatted(date: .omitted, time: .standard))
-                    if let duration = entry.duration {
-                        Text("• \(String(format: "%.2fs", duration))")
-                    }
-                    if let error = entry.error {
-                        Text("• \(error)")
-                            .foregroundStyle(DS.destructive)
-                    }
-                }
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
-            }
-            
-            Spacer()
-            
-            Image(systemName: "chevron.right")
-                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                .foregroundStyle(DS.textTertiary)
-                .padding(.top, 4)
-        }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
-        .contentShape(Rectangle())
-    }
-
-    private var directionBadge: some View {
-        Text(entry.direction.rawValue)
-            .font(.system(size: 9, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .background(badgeColor.opacity(0.2), in: RoundedRectangle(cornerRadius: 5))
-            .foregroundStyle(badgeColor)
-    }
-
-    private var badgeColor: Color {
-        switch entry.direction {
-        case .sent: return DS.accent
-        case .received: return DS.success
-        case .error: return DS.destructive
-        }
     }
 }
 
@@ -871,10 +769,14 @@ private struct SSHLogDetailView: View {
                     CardDivider()
                     CardRow(title: "Direction", value: entry.direction.rawValue)
                     CardDivider()
-                    CardRow(title: "Time", value: entry.timestamp.formatted(date: .abbreviated, time: .standard))
+                    CardRow(
+                        title: "Time",
+                        value: entry.timestamp.formatted(date: .abbreviated, time: .standard))
                     if let duration = entry.duration {
                         CardDivider()
-                        CardRow(title: "Duration", value: String(format: "%.3f seconds", duration), isMonospaced: true)
+                        CardRow(
+                            title: "Duration", value: String(format: "%.3f seconds", duration),
+                            isMonospaced: true)
                     }
                     if let error = entry.error {
                         CardDivider()
@@ -891,12 +793,12 @@ private struct SSHLogDetailView: View {
             }
         }
     }
-    
+
     private var outputSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Output")
             Card {
-                    Text(entry.content.isEmpty ? "(no output)" : entry.content)
+                Text(entry.content.isEmpty ? "(no output)" : entry.content)
                     .font(DS.codeFont)
                     .textSelection(.enabled)
                     .foregroundStyle(DS.textSecondary)
@@ -905,7 +807,7 @@ private struct SSHLogDetailView: View {
             }
         }
     }
-    
+
     private func commandRow(label: String, value: String, isMonospaced: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
@@ -928,7 +830,7 @@ private struct SSHLogDetailView: View {
         Timestamp: \(entry.timestamp.formatted())
         Duration: \(entry.duration.map { String(format: "%.3fs", $0) } ?? "N/A")
         Error: \(entry.error ?? "None")
-        
+
         Output:
         \(entry.content)
         """

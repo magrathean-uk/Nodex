@@ -5,4 +5,4 @@
 //  Bridging header for CBcrypt C library support
 //
 
-#include "SSH/CBcrypt/include/bcrypt-kdf.h"
+#include "bcrypt-kdf.h"

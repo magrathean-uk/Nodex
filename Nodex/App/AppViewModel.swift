@@ -1,7 +1,7 @@
 import Combine
 import Foundation
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 @Observable @MainActor
 final class AppViewModel {
@@ -22,7 +22,7 @@ final class AppViewModel {
     private let dockerService: DockerService
     private let alertEngine = AlertEngine()
     private var modelContext: ModelContext?
-    
+
     // MARK: - State
     var connectionState: ConnectionState = .disconnected
     var servers: [HostConfig] = []
@@ -51,7 +51,7 @@ final class AppViewModel {
     var isReconnecting: Bool = false
     var reconnectAttempt: Int = 0
     var temperatures: SystemTemperatures = SystemTemperatures()
-    var smartHealth: [SmartDeviceHealth] = []
+    var temperatures: SystemTemperatures = SystemTemperatures()
     var dockerContainers: [DockerContainer] = []
     var dockerImages: [DockerImage] = []
     var dockerPermissionDenied: Bool = false
@@ -82,7 +82,7 @@ final class AppViewModel {
     private var seedTask: Task<Void, Never>?
     private var networkStreamTask: Task<Void, Never>?
     private var networkStreamToken = UUID()
-    
+
     private var consecutiveFailures = 0
     private let maxConsecutiveFailures = 5
     private let maxReconnectAttempts = 10
@@ -90,10 +90,10 @@ final class AppViewModel {
     private let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
     private let userDefaultsServersKey = "com.nodex.servers"
     private let userDefaultsAutoConnectKey = "com.nodex.autoconnect"
-    
+
     private var isManuallyDisconnected = false
     private var distroDetectionAttempted = false
-    
+
     // Polling State Helpers
     private var previousCPUSummary: CPUSummary?
     private var previousNetDevRaw: String?
@@ -105,9 +105,9 @@ final class AppViewModel {
     private let maxLatencyHistory = 10
     private var alertHistoryByServerID: [UUID: [String: AlertItem]] = [:]
     private var hasConnectedOnce = false
-    
+
     // MARK: - Initialization
-    
+
     init() {
         self.sshClient = SSHClient.shared
         self.monitoringService = MonitoringService(sshClient: self.sshClient)
@@ -120,14 +120,15 @@ final class AppViewModel {
         hapticEvent = event
         hapticTrigger += 1
     }
-    
+
     func loadData() {
         // Called on view appear if needed
     }
-    
+
     var hostConfig: HostConfig {
         get {
-            guard let id = selectedServerID, let server = servers.first(where: { $0.id == id }) else {
+            guard let id = selectedServerID, let server = servers.first(where: { $0.id == id })
+            else {
                 return servers.first ?? AppViewModel.createDefaultServer()
             }
             return server
@@ -139,9 +140,9 @@ final class AppViewModel {
             }
         }
     }
-    
+
     // MARK: - Connection Management
-    
+
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
         isManuallyDisconnected = false
         if pollTask != nil {
@@ -153,7 +154,7 @@ final class AppViewModel {
         if connectionState != .connected {
             await sshClient.disconnect(server: hostConfig)
         }
-        
+
         resetConnectionState(preservingPrefetch: preservePrefetch)
         servicesError = nil
         if assumeConnected {
@@ -161,7 +162,7 @@ final class AppViewModel {
         } else {
             connectionState = .connecting
         }
-        
+
         let primeResult = await primeConnection()
         switch primeResult {
         case .success:
@@ -182,25 +183,25 @@ final class AppViewModel {
             Task { await self.detectAndUpdateDistro() }
         }
     }
-    
+
     func disconnect() {
         isManuallyDisconnected = true
         cancelAllTasks()
         resetLiveData()
         resetConnectionState()
         connectionState = .disconnected
-        
+
         Task {
             await stopNetworkStreaming()
             await sshClient.disconnect(server: hostConfig)
         }
     }
-    
+
     func retryConnection() async {
         cancelAllTasks()
         await connect()
     }
-    
+
     private func resetConnectionState(preservingPrefetch: Bool = false) {
         consecutiveFailures = 0
         reconnectAttempt = 0
@@ -223,8 +224,14 @@ final class AppViewModel {
     private func primeConnection() async -> Result<Void, Error> {
         do {
             _ = try await sshClient.executeDirect(on: hostConfig, rawCommand: "echo ok", timeout: 8)
-            Task { _ = try? await self.sshClient.execute(on: self.hostConfig, rawCommand: "echo ok", timeout: 8, channel: .fast) }
-            Task { _ = try? await self.sshClient.execute(on: self.hostConfig, rawCommand: "echo ok", timeout: 8, channel: .ops) }
+            Task {
+                _ = try? await self.sshClient.execute(
+                    on: self.hostConfig, rawCommand: "echo ok", timeout: 8, channel: .fast)
+            }
+            Task {
+                _ = try? await self.sshClient.execute(
+                    on: self.hostConfig, rawCommand: "echo ok", timeout: 8, channel: .ops)
+            }
             return .success(())
         } catch {
             return .failure(error)
@@ -238,11 +245,12 @@ final class AppViewModel {
             guard let self else { return }
             do {
                 let fastStart = Date()
-                let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) = try await self.monitoringService.fetchFastPollDirect(
-                    host: config,
-                    previousCPUSummary: self.previousCPUSummary,
-                    previousNetDevRaw: self.previousNetDevRaw
-                )
+                let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
+                    try await self.monitoringService.fetchFastPollDirect(
+                        host: config,
+                        previousCPUSummary: self.previousCPUSummary,
+                        previousNetDevRaw: self.previousNetDevRaw
+                    )
                 await self.applyFastPollResult(
                     snapshot: snapshot,
                     cpuSummary: cpuSummary,
@@ -299,7 +307,7 @@ final class AppViewModel {
             }
         }
     }
-    
+
     private func cancelAllTasks() {
         pollTask?.cancel()
         pollTask = nil
@@ -317,13 +325,13 @@ final class AppViewModel {
             Task { await self.stopNetworkStreaming() }
         }
     }
-    
+
     // MARK: - Polling Loop
-    
+
     // MARK: - Polling Loop
-    
+
     private let livePollInterval: TimeInterval = 2.0
-    
+
     private func pollLoop() async {
         defer { pollTask = nil }
         while !Task.isCancelled && !isManuallyDisconnected {
@@ -334,7 +342,7 @@ final class AppViewModel {
                     connectionState = .connected
                 }
                 hasConnectedOnce = true
-                
+
                 if !capabilitiesReady {
                     await refreshCapabilities()
                 }
@@ -346,27 +354,28 @@ final class AppViewModel {
                     return
                 }
             }
-            
+
             // "Live" polling mode: use fixed fast interval
             try? await Task.sleep(nanoseconds: UInt64(livePollInterval * 1_000_000_000))
         }
     }
-    
+
     private func pollOnce() async throws {
         let fastStart = Date()
-        
+
         // Calculate dynamic interval for accurate rate
         let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
         // If first run or extremely long gap, default to live interval or configured max
         let interval = elapsed > 0 ? elapsed : livePollInterval
-        
+
         // Use MonitoringService
-        let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) = try await monitoringService.fetchFastPoll(
-            host: hostConfig,
-            previousCPUSummary: previousCPUSummary,
-            previousNetDevRaw: previousNetDevRaw,
-            interval: interval
-        )
+        let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
+            try await monitoringService.fetchFastPoll(
+                host: hostConfig,
+                previousCPUSummary: previousCPUSummary,
+                previousNetDevRaw: previousNetDevRaw,
+                interval: interval
+            )
         applyFastPollResult(
             snapshot: snapshot,
             cpuSummary: cpuSummary,
@@ -375,7 +384,7 @@ final class AppViewModel {
             netDevRaw: netDevRaw,
             fastStart: fastStart
         )
-        
+
         // Slow Poll (Public IP)
         if hostConfig.publicIPEnabled, shouldRunSlowPoll(now: fastStart) {
             let ip = try? await monitoringService.fetchPublicIP(host: hostConfig)
@@ -403,7 +412,9 @@ final class AppViewModel {
         network = updatedInterfaces
         previousNetDevRaw = netDevRaw
 
-        let interval = max(fastStart.timeIntervalSince(lastFastPollDate ?? fastStart), Double(hostConfig.pollIntervalSeconds))
+        let interval = max(
+            fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
+            Double(hostConfig.pollIntervalSeconds))
         let currentDiskstats = Parsers.parseDiskstats(
             currentRaw: diskstatsRaw,
             previousRaw: previousDiskstatsRaw,
@@ -431,12 +442,14 @@ final class AppViewModel {
             interfaces: updatedInterfaces
         )
 
-        overview = overviewFromSnapshot(fullSnapshot, processesCount: processes.count, cpuTemp: temperatures.cpu?.currentCelsius)
+        overview = overviewFromSnapshot(
+            fullSnapshot, processesCount: processes.count, cpuTemp: temperatures.cpu?.currentCelsius
+        )
         checkMetricThresholds(snapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage)
         updateWidgetData()
         lastUpdated = fastStart
     }
-    
+
     private func handlePollError(_ error: Error) {
         consecutiveFailures += 1
         if !hasConnectedOnce {
@@ -446,7 +459,10 @@ final class AppViewModel {
             return
         }
         connectionState = .error(message: displayErrorMessage(error))
-        appendSSHLog(SSHLogEntry(timestamp: Date(), direction: .error, command: "Poll Loop", content: "", duration: 0, error: error.localizedDescription))
+        appendSSHLog(
+            SSHLogEntry(
+                timestamp: Date(), direction: .error, command: "Poll Loop", content: "",
+                duration: 0, error: error.localizedDescription))
     }
 
     private func displayErrorMessage(_ error: Error) -> String {
@@ -454,7 +470,9 @@ final class AppViewModel {
             switch sshError {
             case .commandFailed(let message):
                 let lower = message.lowercased()
-                if lower.contains("__nodex") || lower.contains("printf") || lower.contains("export path") {
+                if lower.contains("__nodex") || lower.contains("printf")
+                    || lower.contains("export path")
+                {
                     return "SSH command failed. Tap to reconnect."
                 }
                 if message.contains("\n") || message.count > 140 {
@@ -465,7 +483,10 @@ final class AppViewModel {
                 return "Authentication failed. Tap to reconnect."
             case .connectionFailed(let message):
                 let lower = message.lowercased()
-                if lower.contains("__nodex") || lower.contains("printf") || lower.contains("export path") || message.contains("\n") || message.count > 140 {
+                if lower.contains("__nodex") || lower.contains("printf")
+                    || lower.contains("export path") || message.contains("\n")
+                    || message.count > 140
+                {
                     return "SSH connection failed. Tap to reconnect."
                 }
                 return sshError.localizedDescription
@@ -487,35 +508,38 @@ final class AppViewModel {
         }
         return description
     }
-    
+
     // MARK: - Reconnection
-    
+
     private func reconnectWithBackoff() async {
         guard !isManuallyDisconnected, reconnectTask == nil else { return }
-        
+
         isReconnecting = true
         reconnectTask = Task {
-            while !Task.isCancelled && !isManuallyDisconnected && reconnectAttempt < maxReconnectAttempts {
+            while !Task.isCancelled && !isManuallyDisconnected
+                && reconnectAttempt < maxReconnectAttempts
+            {
                 reconnectAttempt += 1
                 let delay = min(pow(2.0, Double(reconnectAttempt)), 60.0)
                 connectionState = .error(message: "Reconnecting in \(Int(delay))s...")
-                
+
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 if isManuallyDisconnected { break }
-                
+
                 connectionState = .connecting
-                
+
                 do {
                     await sshClient.disconnect(server: hostConfig)
                     // Test connection
-                    _ = try await sshClient.executeDirect(on: hostConfig, rawCommand: "echo ok", timeout: 10)
+                    _ = try await sshClient.executeDirect(
+                        on: hostConfig, rawCommand: "echo ok", timeout: 10)
                     // Success
                     consecutiveFailures = 0
                     reconnectAttempt = 0
                     isReconnecting = false
                     connectionState = .connected
                     reconnectTask = nil
-                    
+
                     if pollTask == nil {
                         pollTask = Task { await self.pollLoop() }
                     }
@@ -524,7 +548,7 @@ final class AppViewModel {
                     // Retry
                 }
             }
-            
+
             isReconnecting = false
             reconnectTask = nil
             if !isManuallyDisconnected {
@@ -532,9 +556,9 @@ final class AppViewModel {
             }
         }
     }
-    
+
     // MARK: - Capabilities
-    
+
     func refreshCapabilities() async {
         guard connectionState == .connected else { return }
         do {
@@ -552,10 +576,11 @@ final class AppViewModel {
     }
 
     // MARK: - Distro Detection
-    
+
     private func detectAndUpdateDistro() async {
         do {
-            let osRelease = try await sshClient.execute(on: hostConfig, command: .detectDistro, timeout: 5, channel: .ops)
+            let osRelease = try await sshClient.execute(
+                on: hostConfig, command: .detectDistro, timeout: 5, channel: .ops)
             guard let detected = detectDistro(from: osRelease) else { return }
             if detected != hostConfig.distro {
                 var updated = hostConfig
@@ -566,11 +591,11 @@ final class AppViewModel {
             // Best-effort; keep existing distro if detection fails.
         }
     }
-    
+
     private func detectDistro(from output: String) -> DistroFamily? {
         let lines = output.split(separator: "\n")
         var props: [String: String] = [:]
-        
+
         for line in lines {
             let parts = line.split(separator: "=", maxSplits: 1).map {
                 $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
@@ -579,74 +604,68 @@ final class AppViewModel {
                 props[parts[0]] = parts[1].lowercased()
             }
         }
-        
+
         if let id = props["ID"] {
-            if id.contains("debian") || id.contains("ubuntu") || id.contains("pop") || id.contains("mint") || id.contains("elementary") { return .debian }
-            if id.contains("almalinux") || id.contains("rocky") || id.contains("centos") || id.contains("rhel") { return .rhel }
+            if id.contains("debian") || id.contains("ubuntu") || id.contains("pop")
+                || id.contains("mint") || id.contains("elementary")
+            {
+                return .debian
+            }
+            if id.contains("almalinux") || id.contains("rocky") || id.contains("centos")
+                || id.contains("rhel")
+            {
+                return .rhel
+            }
             if id.contains("fedora") { return .fedora }
             if id.contains("opensuse") { return .opensuse }
             if id.contains("suse") || id.contains("sled") { return .suse }
             if id.contains("manjaro") || id.contains("arch") { return .arch }
         }
-        
+
         let lower = output.lowercased()
-        if lower.contains("debian") || lower.contains("ubuntu") || lower.contains("pop") || lower.contains("mint") || lower.contains("elementary") { return .debian }
-        if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") { return .rhel }
+        if lower.contains("debian") || lower.contains("ubuntu") || lower.contains("pop")
+            || lower.contains("mint") || lower.contains("elementary")
+        {
+            return .debian
+        }
+        if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") {
+            return .rhel
+        }
         if lower.contains("fedora") { return .fedora }
         if lower.contains("rhel") || lower.contains("red hat") { return .rhel }
         if lower.contains("opensuse") { return .opensuse }
         if lower.contains("suse") || lower.contains("sled") { return .suse }
         if lower.contains("manjaro") || lower.contains("arch") { return .arch }
-        
+
         return nil
     }
-    
-        // MARK: - Ad-hoc Refresh
-    
-        
-    
-        func refreshTemperatures() async {
-    
-            guard connectionState == .connected else { return }
-    
-            do {
-    
-                temperatures = try await monitoringService.fetchTemperatures(host: hostConfig)
-    
-            } catch {
-    
-                // log error
-    
-            }
-    
-        }
-    
-        
-    
-        func refreshSmartHealth(sudoPassword: String) async {
 
-            guard connectionState == .connected else { return }
+    // MARK: - Ad-hoc Refresh
 
-            guard capabilities?.hasSmart == true else { return }
+    func refreshTemperatures() async {
 
-            do {
-                try await sshClient.primeSudoTicket(on: hostConfig, password: sudoPassword, channel: .ops)
-                smartHealth = try await monitoringService.fetchSmartHealth(host: hostConfig)
-            } catch {
+        guard connectionState == .connected else { return }
 
-                // log error
+        do {
 
-            }
+            temperatures = try await monitoringService.fetchTemperatures(host: hostConfig)
+
+        } catch {
+
+            // log error
 
         }
+
+    }
 
     func prefetchOnboardingData(for config: HostConfig) async -> OnboardingPrefetch? {
         do {
-            let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) = try await monitoringService.fetchFastPollDirect(
-                host: config,
-                previousCPUSummary: nil,
-                previousNetDevRaw: nil
-            )
+            let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
+                try await monitoringService.fetchFastPollDirect(
+                    host: config,
+                    previousCPUSummary: nil,
+                    previousNetDevRaw: nil
+                )
             let interval = Double(max(1, config.pollIntervalSeconds))
             let diskstats = Parsers.parseDiskstats(
                 currentRaw: diskstatsRaw,
@@ -671,7 +690,8 @@ final class AppViewModel {
                     criticalCelsius: 100.0
                 )
             }
-            let overview = overviewFromSnapshot(fullSnapshot, processesCount: 0, cpuTemp: temps.cpu?.currentCelsius)
+            let overview = overviewFromSnapshot(
+                fullSnapshot, processesCount: 0, cpuTemp: temps.cpu?.currentCelsius)
             let publicIP: String?
             if config.publicIPEnabled {
                 publicIP = try? await monitoringService.fetchPublicIP(host: config)
@@ -717,43 +737,44 @@ final class AppViewModel {
         }
         lastUpdated = prefetch.timestamp
     }
-    
-    
-    
-        // MARK: - Feature Polling
-    
+
+    // MARK: - Feature Polling
+
     // (Network, Services, Docker, etc.)
-    
+
     func startServicesPolling() {
         guard servicesPollTask == nil else { return }
         servicesPollTask = Task {
             while !Task.isCancelled && !isManuallyDisconnected {
                 await refreshServices()
-                try? await Task.sleep(nanoseconds: UInt64(max(30, hostConfig.pollIntervalSeconds)) * 1_000_000_000)
+                try? await Task.sleep(
+                    nanoseconds: UInt64(max(30, hostConfig.pollIntervalSeconds)) * 1_000_000_000)
             }
         }
     }
-    
+
     func stopServicesPolling() {
         servicesPollTask?.cancel()
         servicesPollTask = nil
     }
-    
+
     func startAlertsPolling() {
         guard alertsPollTask == nil else { return }
         alertsPollTask = Task {
             while !Task.isCancelled && !isManuallyDisconnected {
                 await refreshAlertsNow()
-                try? await Task.sleep(nanoseconds: UInt64(max(60, hostConfig.pollIntervalSeconds * 2)) * 1_000_000_000)
+                try? await Task.sleep(
+                    nanoseconds: UInt64(max(60, hostConfig.pollIntervalSeconds * 2)) * 1_000_000_000
+                )
             }
         }
     }
-    
+
     func stopAlertsPolling() {
         alertsPollTask?.cancel()
         alertsPollTask = nil
     }
-    
+
     func refreshAlertsNow() async {
         guard connectionState == .connected else { return }
         do {
@@ -821,22 +842,23 @@ final class AppViewModel {
     func enableJournalRoot(password: String) async -> Bool {
         do {
             try await sshClient.primeSudoTicket(on: hostConfig, password: password, channel: .ops)
+            await sshClient.cacheSudoPassword(for: hostConfig, password: password)
             journalUseRoot = true
             return true
         } catch {
             return false
         }
     }
-    
+
     func fetchServiceLogs(service: String) async -> [LogEvent] {
         guard connectionState == .connected else { return [] }
         do {
-            return try await monitoringService.fetchServiceLogs(host: hostConfig, service: service, lines: 50, useRoot: journalUseRoot)
+            return try await monitoringService.fetchServiceLogs(
+                host: hostConfig, service: service, lines: 50, useRoot: journalUseRoot)
         } catch {
             return []
         }
     }
-
 
     func disableJournalRoot() {
         journalUseRoot = false
@@ -845,10 +867,27 @@ final class AppViewModel {
     func primeSudo(password: String) async -> Bool {
         do {
             try await sshClient.primeSudoTicket(on: hostConfig, password: password, channel: .ops)
+            await sshClient.cacheSudoPassword(for: hostConfig, password: password)
             return true
         } catch {
             return false
         }
+    }
+
+    /// Get cached sudo password for the current session, or load from Keychain if saved
+    func getSudoPassword() async -> String? {
+        // First check session cache
+        if let cached = await sshClient.getCachedSudoPassword(for: hostConfig) {
+            return cached
+        }
+        // Try loading from Keychain if saved during onboarding
+        if let keychainID = hostConfig.sudoKeychainID,
+            let data = KeychainHelper.read(id: keychainID),
+            let password = String(data: data, encoding: .utf8)
+        {
+            return password
+        }
+        return nil
     }
 
     func fetchServiceJournal(serviceName: String, lines: Int = 200) async throws -> [String] {
@@ -866,7 +905,7 @@ final class AppViewModel {
             useRoot: journalUseRoot
         )
     }
-    
+
     func refreshServices() async {
         if connectionState == .disconnected || connectionState == .connecting {
             servicesError = nil
@@ -885,7 +924,7 @@ final class AppViewModel {
             lastServicesUpdated = Date()
         }
     }
-    
+
     func refreshTopProcesses() async {
         do {
             processes = try await monitoringService.fetchTopProcesses(host: hostConfig)
@@ -893,20 +932,21 @@ final class AppViewModel {
             // log error
         }
     }
-    
+
     func refreshDockerContainers(useSudo: Bool = false) async {
         do {
             let containers: [DockerContainer]
             let denied: Bool
-            (containers, denied) = try await dockerService.fetchContainers(host: hostConfig, useSudo: useSudo)
-            
+            (containers, denied) = try await dockerService.fetchContainers(
+                host: hostConfig, useSudo: useSudo)
+
             dockerContainers = containers
             dockerPermissionDenied = denied
         } catch {
             // log error
         }
     }
-    
+
     func refreshDockerImages(useSudo: Bool = false) async {
         do {
             dockerImages = try await dockerService.fetchImages(host: hostConfig, useSudo: useSudo)
@@ -914,10 +954,13 @@ final class AppViewModel {
             // log error
         }
     }
-    
-    func manageDockerContainer(_ containerId: String, action: DockerContainerAction, useSudo: Bool) async -> QuickActionResult {
+
+    func manageDockerContainer(_ containerId: String, action: DockerContainerAction, useSudo: Bool)
+        async -> QuickActionResult
+    {
         do {
-            let result = try await dockerService.performAction(action, containerId: containerId, host: hostConfig, useSudo: useSudo)
+            let result = try await dockerService.performAction(
+                action, containerId: containerId, host: hostConfig, useSudo: useSudo)
             await refreshDockerContainers(useSudo: useSudo)
             triggerHaptic(.success)
             return .success(result.isEmpty ? "Success" : result)
@@ -926,18 +969,23 @@ final class AppViewModel {
             return .failure(error.localizedDescription)
         }
     }
-    
+
     // MARK: - Actions (Service, Process, Power)
-    
-    func manageService(_ serviceName: String, action: ServiceAction, sudoPassword: String?) async -> QuickActionResult {
+
+    func manageService(_ serviceName: String, action: ServiceAction, sudoPassword: String?) async
+        -> QuickActionResult
+    {
         do {
             let base = "systemctl \(action.rawValue) \(serviceName)"
             let res: String
             if let sudoPassword, !sudoPassword.isEmpty {
-                try await sshClient.primeSudoTicket(on: hostConfig, password: sudoPassword, channel: .ops)
-                res = try await sshClient.executeWithSudo(on: hostConfig, rawCommand: base, timeout: 30, channel: .ops)
+                try await sshClient.primeSudoTicket(
+                    on: hostConfig, password: sudoPassword, channel: .ops)
+                res = try await sshClient.executeWithSudo(
+                    on: hostConfig, rawCommand: base, timeout: 30, channel: .ops)
             } else {
-                res = try await sshClient.execute(on: hostConfig, rawCommand: base, timeout: 30, channel: .ops)
+                res = try await sshClient.execute(
+                    on: hostConfig, rawCommand: base, timeout: 30, channel: .ops)
             }
             await refreshServices()
             triggerHaptic(.success)
@@ -947,15 +995,20 @@ final class AppViewModel {
             return .failure(error.localizedDescription)
         }
     }
-    
-    func killProcess(pid: Int, signal: ProcessSignal = .term, sudoPassword: String?) async -> QuickActionResult {
+
+    func killProcess(pid: Int, signal: ProcessSignal = .term, sudoPassword: String?) async
+        -> QuickActionResult
+    {
         do {
             let base = "kill \(signal.flag) \(pid)"
             if let sudoPassword, !sudoPassword.isEmpty {
-                try await sshClient.primeSudoTicket(on: hostConfig, password: sudoPassword, channel: .ops)
-                _ = try await sshClient.executeWithSudo(on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
+                try await sshClient.primeSudoTicket(
+                    on: hostConfig, password: sudoPassword, channel: .ops)
+                _ = try await sshClient.executeWithSudo(
+                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
             } else {
-                _ = try await sshClient.execute(on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
+                _ = try await sshClient.execute(
+                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
             }
             await refreshTopProcesses()
             triggerHaptic(.success)
@@ -965,11 +1018,15 @@ final class AppViewModel {
             return .failure(error.localizedDescription)
         }
     }
-    
-    func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async -> QuickActionResult {
+
+    func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async
+        -> QuickActionResult
+    {
         do {
-            try await sshClient.primeSudoTicket(on: hostConfig, password: sudoPassword, channel: .ops)
-            _ = try await sshClient.executeWithSudo(on: hostConfig, rawCommand: action.command, timeout: 15, channel: .ops)
+            try await sshClient.primeSudoTicket(
+                on: hostConfig, password: sudoPassword, channel: .ops)
+            _ = try await sshClient.executeWithSudo(
+                on: hostConfig, rawCommand: action.command, timeout: 15, channel: .ops)
             triggerHaptic(.success)
             if action == .reboot || action == .shutdown { disconnect() }
             return .success("\(action.displayName) initiated")
@@ -982,22 +1039,24 @@ final class AppViewModel {
             return .failure(error.localizedDescription)
         }
     }
-    
+
     // MARK: - Helpers & Data Management
-    
-    private func rateAwareNetwork(from interfaces: [NetworkInterfaceSample]) -> [NetworkInterfaceSample] {
+
+    private func rateAwareNetwork(from interfaces: [NetworkInterfaceSample])
+        -> [NetworkInterfaceSample]
+    {
         var updatedInterfaces: [NetworkInterfaceSample] = []
         // Simple rate calc: assume 1s interval roughly, or just push to history
         // Real implementation would use timestamps. For UI sparklines, raw history is fine.
-        
+
         for var interface in interfaces {
             let previous = network.first(where: { $0.name == interface.name })
             var rxHist = previous?.rxHistory ?? []
             var txHist = previous?.txHistory ?? []
-            
+
             rxHist.append(interface.rxBytesPerSec)
             txHist.append(interface.txBytesPerSec)
-            
+
             let sample = NetworkInterfaceSample(
                 id: interface.id,
                 name: interface.name,
@@ -1017,7 +1076,7 @@ final class AppViewModel {
         }
         return updatedInterfaces
     }
-    
+
     func addServer(_ server: HostConfig) {
         if !servers.contains(where: { $0.id == server.id }) {
             servers.append(server)
@@ -1025,7 +1084,7 @@ final class AppViewModel {
             selectServer(server.id)
         }
     }
-    
+
     func selectServer(_ id: UUID) {
         if selectedServerID != id {
             disconnect()
@@ -1033,7 +1092,7 @@ final class AppViewModel {
             saveServers()
         }
     }
-    
+
     func updateServer(_ server: HostConfig) {
         if let idx = servers.firstIndex(where: { $0.id == server.id }) {
             let previous = servers[idx]
@@ -1046,7 +1105,7 @@ final class AppViewModel {
             saveServers()
         }
     }
-    
+
     func deleteServer(_ id: UUID) {
         if let server = servers.first(where: { $0.id == id }) {
             // Cleanup Keychain
@@ -1068,7 +1127,7 @@ final class AppViewModel {
         }
         saveServers()
     }
-    
+
     private func saveServers() {
         guard let context = modelContext else {
             // Fallback to UserDefaults if context not available
@@ -1077,7 +1136,7 @@ final class AppViewModel {
             }
             return
         }
-        
+
         // Delete existing records
         let descriptor = FetchDescriptor<ServerConfigRecord>()
         if let existing = try? context.fetch(descriptor) {
@@ -1085,35 +1144,36 @@ final class AppViewModel {
                 context.delete(record)
             }
         }
-        
+
         // Insert current servers
         for server in servers {
             let record = ServerConfigRecord(from: server)
             context.insert(record)
         }
-        
+
         try? context.save()
     }
-    
+
     private func loadServers() {
         guard let context = modelContext else {
             // Fallback to UserDefaults if context not available
             if let data = UserDefaults.standard.data(forKey: userDefaultsServersKey),
-               let decoded = try? JSONDecoder().decode([HostConfig].self, from: data) {
+                let decoded = try? JSONDecoder().decode([HostConfig].self, from: data)
+            {
                 servers = decoded
             }
             return
         }
-        
+
         let descriptor = FetchDescriptor<ServerConfigRecord>(
             sortBy: [SortDescriptor(\.createdAt)]
         )
-        
+
         if let records = try? context.fetch(descriptor) {
             servers = records.map { $0.toHostConfig() }
         }
     }
-    
+
     /// Called from the app entry point to inject the SwiftData context
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
@@ -1122,11 +1182,11 @@ final class AppViewModel {
             selectedServerID = servers.first?.id
         }
     }
-    
+
     private func saveAutoConnect() {
         UserDefaults.standard.set(autoConnect, forKey: userDefaultsAutoConnectKey)
     }
-    
+
     private func loadAutoConnect() {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: userDefaultsAutoConnectKey) == nil {
@@ -1136,12 +1196,12 @@ final class AppViewModel {
             autoConnect = defaults.bool(forKey: userDefaultsAutoConnectKey)
         }
     }
-    
+
     private func shouldRunSlowPoll(now: Date) -> Bool {
         guard let last = lastSlowPollDate else { return true }
         return now.timeIntervalSince(last) >= 60
     }
-    
+
     private func startHeartbeat() {
         heartbeatTask?.cancel()
         heartbeatTask = Task {
@@ -1150,7 +1210,8 @@ final class AppViewModel {
                 if connectionState == .connected {
                     let start = Date()
                     do {
-                        _ = try await sshClient.execute(on: hostConfig, rawCommand: "echo ok", timeout: 10, channel: .fast)
+                        _ = try await sshClient.execute(
+                            on: hostConfig, rawCommand: "echo ok", timeout: 10, channel: .fast)
                         let latency = Date().timeIntervalSince(start)
                         updateConnectionQuality(latency: latency)
                     } catch {
@@ -1160,20 +1221,26 @@ final class AppViewModel {
             }
         }
     }
-    
+
     private func updateConnectionQuality(latency: TimeInterval) {
         lastPingLatency = latency
         latencyHistory.append(latency)
         if latencyHistory.count > 10 { latencyHistory.removeFirst() }
         let avg = latencyHistory.reduce(0, +) / Double(latencyHistory.count)
-        connectionQuality = avg < 0.2 ? .excellent : (avg < 0.5 ? .good : (avg < 1.0 ? .fair : .poor))
+        connectionQuality =
+            avg < 0.2 ? .excellent : (avg < 0.5 ? .good : (avg < 1.0 ? .fair : .poor))
     }
-    
+
     private func checkMetricThresholds(snapshot: SystemSnapshot, cpuUsage: Double) {
-        let memPercent = snapshot.memory.totalBytes > 0 ? (Double(snapshot.memory.usedBytes) / Double(snapshot.memory.totalBytes)) * 100 : 0
+        let memPercent =
+            snapshot.memory.totalBytes > 0
+            ? (Double(snapshot.memory.usedBytes) / Double(snapshot.memory.totalBytes)) * 100 : 0
         let rootVolume = snapshot.mounts.first(where: { $0.mountPoint == "/" })
-        let diskPercent = rootVolume.map { $0.totalBytes > 0 ? (Double($0.usedBytes) / Double($0.totalBytes)) * 100 : 0 } ?? 0
-        
+        let diskPercent =
+            rootVolume.map {
+                $0.totalBytes > 0 ? (Double($0.usedBytes) / Double($0.totalBytes)) * 100 : 0
+            } ?? 0
+
         NotificationManager.shared.processMetrics(
             cpu: cpuUsage,
             memory: memPercent,
@@ -1181,11 +1248,11 @@ final class AppViewModel {
             serverName: hostConfig.displayName
         )
     }
-    
+
     private func updateWidgetData() {
         // Implement widget sharing if needed
     }
-    
+
     private func appendSSHLog(_ entry: SSHLogEntry) {
         sshLogs.append(entry)
         if sshLogs.count > maxSSHLogEntries { sshLogs.removeFirst() }
@@ -1213,7 +1280,7 @@ final class AppViewModel {
         }
         return .other("inactive")
     }
-    
+
     private func resetLiveData() {
         overview = AppViewModel.makeEmptyOverview()
         network = []
@@ -1277,7 +1344,7 @@ final class AppViewModel {
             }
         }
     }
-    
+
     private static func makeEmptyOverview() -> OverviewMetrics {
         OverviewMetrics(
             timestamp: Date(),
@@ -1302,7 +1369,7 @@ final class AppViewModel {
             uptimeSeconds: 0
         )
     }
-    
+
     static func createDefaultServer() -> HostConfig {
         HostConfig(
             id: UUID(),
@@ -1315,8 +1382,10 @@ final class AppViewModel {
             alertLookbackMinutes: 60
         )
     }
-    
-    private func overviewFromSnapshot(_ snapshot: SystemSnapshot, processesCount: Int, cpuTemp: Double?) -> OverviewMetrics {
+
+    private func overviewFromSnapshot(
+        _ snapshot: SystemSnapshot, processesCount: Int, cpuTemp: Double?
+    ) -> OverviewMetrics {
         let rootVolume = snapshot.mounts.first(where: { $0.mountPoint == "/" })
         let volumes = snapshot.mounts.map {
             DiskVolume(
@@ -1326,13 +1395,16 @@ final class AppViewModel {
                 fsType: $0.fsType
             )
         }
-        
-        let cpuTemperature: CpuTemperature? = cpuTemp != nil ? CpuTemperature(current: cpuTemp, high: 85.0) : nil
-        
+
+        let cpuTemperature: CpuTemperature? =
+            cpuTemp != nil ? CpuTemperature(current: cpuTemp, high: 85.0) : nil
+
         return OverviewMetrics(
             timestamp: Date(),
             cpuUsagePercent: snapshot.cpu.totalUsage,
-            cpuCores: snapshot.cpu.perCore.map { CpuCoreLoad(id: $0.id, usagePercent: $0.totalUsage) },
+            cpuCores: snapshot.cpu.perCore.map {
+                CpuCoreLoad(id: $0.id, usagePercent: $0.totalUsage)
+            },
             cpuTemperature: cpuTemperature,
             load1: snapshot.cpu.load1,
             load5: snapshot.cpu.load5,
