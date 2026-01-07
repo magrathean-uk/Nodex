@@ -1396,6 +1396,10 @@ final class AppViewModel {
             )
         }
 
+        return OverviewMetrics(
+            timestamp: Date(),
+            cpuUsagePercent: snapshot.cpu.totalUsage,
+            cpuCores: snapshot.cpu.perCore.map {
                 CpuCoreLoad(id: $0.id, usagePercent: $0.totalUsage)
             },
             cpuTemperature: temperatures.cpu,

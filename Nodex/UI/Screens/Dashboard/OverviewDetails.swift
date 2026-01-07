@@ -59,7 +59,7 @@ struct CpuDetailView: View {
             DSSectionHeader(title: "Temperature")
             Card {
                 let temp = snapshot.cpuTemperature
-                let current = temp?.current
+                let current = temp?.currentCelsius
                 CardRow(
                     title: "CPU Temperature",
                     leadingIcon: "thermometer.medium",
