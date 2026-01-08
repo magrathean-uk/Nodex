@@ -279,7 +279,7 @@ struct AlertsView: View {
                     if isRootUser {
                         Task { await viewModel.refreshAlertsNow() }
                     } else {
-                        showRootPrompt = true
+                        attemptEnableRootAccess()
                     }
                 } else {
                     if isRootUser {
@@ -290,6 +290,28 @@ struct AlertsView: View {
                 }
             }
         )
+    }
+
+    private func attemptEnableRootAccess() {
+        isEnablingRoot = true
+        Task {
+            if let saved = await viewModel.getSudoPassword(), !saved.isEmpty {
+                let success = await viewModel.enableJournalRoot(password: saved)
+                await viewModel.refreshAlertsNow()
+                await MainActor.run {
+                    isEnablingRoot = false
+                    if !success {
+                        sudoPassword = ""
+                        showRootPrompt = true
+                    }
+                }
+            } else {
+                await MainActor.run {
+                    isEnablingRoot = false
+                    showRootPrompt = true
+                }
+            }
+        }
     }
 
     private var filteredAlerts: [AlertItem] {

@@ -595,6 +595,23 @@ enum ServiceAction: String, CaseIterable, Equatable {
     var isDestructive: Bool {
         return self == .stop || self == .disable
     }
+
+    var requiresSudo: Bool {
+        self != .status
+    }
+
+    var refreshesServices: Bool {
+        self != .status
+    }
+
+    func command(for serviceName: String) -> String {
+        switch self {
+        case .status:
+            return "systemctl is-active \(serviceName)"
+        default:
+            return "systemctl \(rawValue) \(serviceName)"
+        }
+    }
 }
 
 enum ProcessSignal: String, Equatable {

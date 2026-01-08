@@ -63,4 +63,8 @@ final class SettingsState {
     func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async -> QuickActionResult {
         await viewModel.serverPowerAction(action, sudoPassword: sudoPassword)
     }
+
+    func getSudoPassword() async -> String? {
+        await viewModel.getSudoPassword()
+    }
 }

@@ -102,7 +102,7 @@ struct ServicesView: View {
                     VStack(spacing: 0) {
                         ForEach(filteredServices) { service in
                             NavigationLink {
-                                ServiceDetailView(service: service, logs: viewModel.logEvents.filter { $0.sourceService == service.name })
+                                ServiceDetailView(service: service)
                             } label: {
                                 ServiceRow(service: service)
                             }
@@ -187,6 +187,36 @@ struct ServicesView: View {
     }
 }
 
+private struct ServiceActionLogEntry: Identifiable {
+    enum Status {
+        case running
+        case success
+        case failure
+    }
+
+    let id: UUID
+    let action: ServiceAction
+    let command: String
+    let startedAt: Date
+    var status: Status
+    var output: String?
+    var finishedAt: Date?
+
+    var outputText: String {
+        if let output, !output.isEmpty {
+            return output
+        }
+        switch status {
+        case .running:
+            return "Running..."
+        case .success:
+            return "Done"
+        case .failure:
+            return "Failed"
+        }
+    }
+}
+
 private struct ServiceRow: View {
     let service: ServiceInfo
 
@@ -222,33 +252,21 @@ private struct ServiceRow: View {
 private struct ServiceDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
     let service: ServiceInfo
-    let logs: [LogEvent]
-    
-    @State private var specificLogs: [LogEvent] = []
-    @State private var isLoadingLogs = false
+
     @State private var showPasswordPrompt = false
     @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
-    @State private var actionResult: String?
     @State private var isPerformingAction = false
+    @State private var actionHistory: [ServiceActionLogEntry] = []
+    private let maxActionHistory = 12
     
     var body: some View {
         ScreenScaffold {
             statusSection
             quickActionsSection
-            logsSection
+            commandOutputSection
         }
         .navigationTitle(service.name)
-        .task {
-            isLoadingLogs = true
-            specificLogs = await viewModel.fetchServiceLogs(service: service.name)
-            isLoadingLogs = false
-        }
-        .refreshable {
-            isLoadingLogs = true
-            specificLogs = await viewModel.fetchServiceLogs(service: service.name)
-            isLoadingLogs = false
-        }
         .sheet(isPresented: $showPasswordPrompt) {
             PasswordPromptSheet(
                 title: "Enter Sudo Password",
@@ -258,7 +276,7 @@ private struct ServiceDetailView: View {
                 onConfirm: { password in
                     sudoPassword = password
                     if let action = selectedAction {
-                        performAction(action)
+                        performAction(action, sudoPassword: password)
                     }
                 },
                 onCancel: {
@@ -295,44 +313,27 @@ private struct ServiceDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Quick Actions")
             Card {
-                VStack(spacing: 10) {
-                    quickActionsGrid
-                    if let result = actionResult {
-                        Text(result)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(result.hasPrefix("✓") ? DS.success : DS.destructive)
-                            .padding(.bottom, 4)
-                    }
-                }
-                .padding(DS.cardPadding)
+                quickActionsGrid
+                    .padding(DS.cardPadding)
             }
         }
     }
     
-    private var logsSection: some View {
+    private var commandOutputSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Recent Logs")
-            if isLoadingLogs {
-                Card {
-                    HStack {
-                        Spacer()
-                        ProgressView("Fetching journalctl...")
-                        Spacer()
-                    }
-                    .padding()
-                }
-            } else if specificLogs.isEmpty {
+            DSSectionHeader(title: "Command Output")
+            if actionHistory.isEmpty {
                 EmptyStateCard(
-                    icon: "text.alignleft",
-                    title: "No recent logs",
-                    subtitle: "No recent journal entries found."
+                    icon: "terminal",
+                    title: "No commands yet",
+                    subtitle: "Run a quick action to see the command output here."
                 )
             } else {
                 Card {
                     VStack(spacing: 0) {
-                        ForEach(specificLogs) { log in
-                            serviceLogRow(log)
-                            if log.id != specificLogs.last?.id {
+                        ForEach(actionHistory) { entry in
+                            actionHistoryRow(entry)
+                            if entry.id != actionHistory.last?.id {
                                 CardDivider()
                             }
                         }
@@ -356,9 +357,7 @@ private struct ServiceDetailView: View {
     @ViewBuilder
     private func actionButton(for action: ServiceAction) -> some View {
         Button {
-            viewModel.triggerHaptic(.selection)
-            selectedAction = action
-            showPasswordPrompt = true
+            handleActionTap(action)
         } label: {
             VStack(spacing: 6) {
                 if isPerformingAction && selectedAction == action {
@@ -381,36 +380,158 @@ private struct ServiceDetailView: View {
         .disabled(isPerformingAction || viewModel.connectionState != .connected)
     }
     
-    private func serviceLogRow(_ log: LogEvent) -> some View {
-        CardRow(
-            title: log.message,
-            subtitle: log.timestamp.formatted(date: .omitted, time: .standard),
-            accessory: {
-                if let source = log.sourceService, !source.isEmpty {
-                    DSChip(text: source, style: .tagSecondary)
-                }
+    private func actionHistoryRow(_ entry: ServiceActionLogEntry) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(entry.action.displayName)
+                    .font(DS.rowTitleFont.weight(.semibold))
+                    .foregroundStyle(DS.textPrimary)
+                Text(entry.startedAt.formatted(date: .omitted, time: .shortened))
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textTertiary)
+                Spacer()
+                actionStatusIndicator(entry.status)
             }
-        )
+            Text(entry.command)
+                .font(DS.codeEmphasisFont)
+                .foregroundStyle(DS.textSecondary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Text(entry.outputText)
+                .font(DS.codeFont)
+                .foregroundStyle(statusColor(entry.status))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, DS.rowHorizontalPadding)
+        .padding(.vertical, DS.rowVerticalPadding)
+    }
+
+    @ViewBuilder
+    private func actionStatusIndicator(_ status: ServiceActionLogEntry.Status) -> some View {
+        switch status {
+        case .running:
+            ProgressView()
+                .controlSize(.small)
+        case .success:
+            DSChip(text: "Success", style: .statusSuccess)
+        case .failure:
+            DSChip(text: "Failed", style: .statusDanger)
+        }
+    }
+
+    private func statusColor(_ status: ServiceActionLogEntry.Status) -> Color {
+        switch status {
+        case .running:
+            return DS.textSecondary
+        case .success:
+            return DS.success
+        case .failure:
+            return DS.destructive
+        }
     }
     
-    private func performAction(_ action: ServiceAction) {
+    private func handleActionTap(_ action: ServiceAction) {
+        viewModel.triggerHaptic(.selection)
+        selectedAction = action
+
+        if action.requiresSudo {
+            Task {
+                if let saved = await viewModel.getSudoPassword(), !saved.isEmpty {
+                    performAction(action, sudoPassword: saved, allowPromptOnFailure: true)
+                } else {
+                    await MainActor.run {
+                        showPasswordPrompt = true
+                    }
+                }
+            }
+        } else {
+            performAction(action, sudoPassword: nil)
+        }
+    }
+
+    private func performAction(
+        _ action: ServiceAction,
+        sudoPassword: String?,
+        allowPromptOnFailure: Bool = false
+    ) {
         isPerformingAction = true
-        actionResult = nil
-        
+        let entryID = appendActionHistory(for: action, sudoPassword: sudoPassword)
+
         Task {
-            let result = await viewModel.manageService(service.name, action: action, sudoPassword: sudoPassword)
+            let result = await viewModel.manageService(
+                service.name,
+                action: action,
+                sudoPassword: sudoPassword
+            )
             
             await MainActor.run {
+                var shouldClearSelection = true
+                finalizeActionHistory(entryID, result: result)
                 switch result {
-                case .success(let message):
-                    actionResult = "✓ \(message)"
+                case .success:
+                    shouldClearSelection = true
                 case .failure(let error):
-                    actionResult = "✗ \(error)"
+                    let shouldPrompt = allowPromptOnFailure && shouldPromptForSudo(error)
+                    if shouldPrompt {
+                        self.sudoPassword = ""
+                        showPasswordPrompt = true
+                        selectedAction = action
+                        shouldClearSelection = false
+                    } else {
+                        shouldClearSelection = true
+                    }
                 }
                 isPerformingAction = false
-                sudoPassword = ""
-                selectedAction = nil
+                self.sudoPassword = ""
+                if shouldClearSelection {
+                    selectedAction = nil
+                }
             }
         }
+    }
+
+    private func appendActionHistory(for action: ServiceAction, sudoPassword: String?) -> UUID {
+        let command = action.command(for: service.name)
+        let displayCommand =
+            (action.requiresSudo && (sudoPassword?.isEmpty == false)) ? "sudo \(command)" : command
+        let entry = ServiceActionLogEntry(
+            id: UUID(),
+            action: action,
+            command: displayCommand,
+            startedAt: Date(),
+            status: .running,
+            output: nil,
+            finishedAt: nil
+        )
+        actionHistory.insert(entry, at: 0)
+        if actionHistory.count > maxActionHistory {
+            actionHistory.removeLast(actionHistory.count - maxActionHistory)
+        }
+        return entry.id
+    }
+
+    private func finalizeActionHistory(_ id: UUID, result: QuickActionResult) {
+        guard let index = actionHistory.firstIndex(where: { $0.id == id }) else { return }
+        let status: ServiceActionLogEntry.Status
+        let message: String
+        switch result {
+        case .success(let output):
+            status = .success
+            message = output
+        case .failure(let error):
+            status = .failure
+            message = error
+        }
+        actionHistory[index].status = status
+        actionHistory[index].output = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        actionHistory[index].finishedAt = Date()
+    }
+
+    private func shouldPromptForSudo(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("sudo")
+            || lower.contains("permission")
+            || lower.contains("password")
+            || lower.contains("authentication")
     }
 }

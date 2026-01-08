@@ -7,6 +7,7 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     var onScroll: (CGFloat) -> Void = { _ in }
     @State private var processSort: ProcessSort = .cpu
     @State private var capabilitiesRefreshInProgress = false
@@ -277,53 +278,41 @@ extension OverviewView {
     }
 
     fileprivate var metricsGrid: some View {
-        // Responsive grid: 2 columns on iPhone, more on iPad based on available width
-        GeometryReader { geo in
-            let spacing: CGFloat = 10
-            let horizontalPadding: CGFloat = DS.cardPadding
-            let availableWidth = geo.size.width - (horizontalPadding * 2)
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: DS.cardSpacing),
+            count: horizontalSizeClass == .regular ? 4 : 2
+        )
+        let aspectRatio: CGFloat = horizontalSizeClass == .regular ? 2.3 : 2.0
 
-            // Calculate number of columns based on available width (min 160pt per tile)
-            let minTileWidth: CGFloat = 160
-            let columnCount = max(2, Int(availableWidth / (minTileWidth + spacing)))
-            let tileWidth =
-                (availableWidth - (CGFloat(columnCount - 1) * spacing)) / CGFloat(columnCount)
-            let tileHeight = tileWidth * 0.75
-
-            let columns = Array(
-                repeating: GridItem(.fixed(tileWidth), spacing: spacing), count: columnCount)
-
-            LazyVGrid(columns: columns, spacing: spacing) {
-                NavigationLink {
-                    CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
-                } label: {
-                    metricTileCPU
-                        .frame(width: tileWidth, height: tileHeight)
-                }
-                .buttonStyle(.plain)
-
-                NavigationLink {
-                    MemoryDetailView(snapshot: viewModel.overview)
-                } label: {
-                    metricTileMemory
-                        .frame(width: tileWidth, height: tileHeight)
-                }
-                .buttonStyle(.plain)
-
-                NavigationLink {
-                    DiskDetailView(snapshot: viewModel.overview)
-                } label: {
-                    metricTileDisk
-                        .frame(width: tileWidth, height: tileHeight)
-                }
-                .buttonStyle(.plain)
-
-                metricTileSwap
-                    .frame(width: tileWidth, height: tileHeight)
+        return LazyVGrid(columns: columns, spacing: DS.cardSpacing) {
+            NavigationLink {
+                CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
+            } label: {
+                metricTileCPU
+                    .aspectRatio(aspectRatio, contentMode: .fit)
             }
-            .padding(.horizontal, horizontalPadding)
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                MemoryDetailView(snapshot: viewModel.overview)
+            } label: {
+                metricTileMemory
+                    .aspectRatio(aspectRatio, contentMode: .fit)
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                DiskDetailView(snapshot: viewModel.overview)
+            } label: {
+                metricTileDisk
+                    .aspectRatio(aspectRatio, contentMode: .fit)
+            }
+            .buttonStyle(.plain)
+
+            metricTileSwap
+                .aspectRatio(aspectRatio, contentMode: .fit)
         }
-        .frame(height: 210)  // Give GeometryReader a reasonable height for 2 rows of tiles + spacing
+        .padding(.horizontal, DS.cardPadding)
     }
 
     fileprivate var metricTileCPU: some View {

@@ -12,6 +12,7 @@ actor SSHClient {
         case fast
         case ops
         case logs
+        case actions
     }
 
     private init() {}
@@ -156,6 +157,41 @@ actor SSHClient {
     ) async throws -> String {
         let connection = try await resolveConnection(for: server)
         return try await run(command: rawCommand, using: connection, timeout: timeout)
+    }
+
+    func executeDirectWithRetry(
+        on server: HostConfig,
+        rawCommand: String,
+        maxRetries: Int = 1,
+        timeout: TimeInterval = 10
+    ) async throws -> String {
+        var lastError: Error?
+        for attempt in 0...maxRetries {
+            do {
+                return try await executeDirect(
+                    on: server, rawCommand: rawCommand, timeout: timeout)
+            } catch let error as SSHError {
+                lastError = error
+                switch error {
+                case .authenticationFailed, .parseError:
+                    throw error
+                default:
+                    disconnect(server: server)
+                    if attempt < maxRetries {
+                        continue
+                    }
+                    throw error
+                }
+            } catch {
+                lastError = error
+                disconnect(server: server)
+                if attempt < maxRetries {
+                    continue
+                }
+                throw error
+            }
+        }
+        throw lastError ?? SSHError.commandFailed("Max retries exceeded")
     }
 
     func executeWithStatus(
@@ -1057,4 +1093,3 @@ extension SSHClient {
         }
     }
 }
-

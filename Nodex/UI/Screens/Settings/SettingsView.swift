@@ -468,18 +468,20 @@ struct ServerDetailView: View {
     @State private var isPowerActionInProgress = false
     @State private var portText: String = ""
     @State private var showDeleteConfirmation = false
+    @State private var hasSavedPassword: Bool
+    @State private var hasSavedSudoPassword: Bool
 
     init(server: HostConfig, settings: SettingsState) {
         self.settings = settings
         _workingServer = State(initialValue: server)
         _portText = State(initialValue: "\(server.port)")
+        var initialHasSavedPassword = false
+        var initialHasSavedSudoPassword = false
 
         switch server.authMethod {
         case .password(let id):
             _authChoice = State(initialValue: .password)
-            if KeychainHelper.read(id: id) != nil {
-                // Determine if we have a saved password without loading it into the UI
-            }
+            initialHasSavedPassword = KeychainHelper.read(id: id) != nil
         case .keyData(let id):
             _authChoice = State(initialValue: .sshKey)
             if let data = KeychainHelper.read(id: id) {
@@ -491,6 +493,13 @@ struct ServerDetailView: View {
         case .none:
             _authChoice = State(initialValue: .none)
         }
+
+        if let sudoID = server.sudoKeychainID, KeychainHelper.read(id: sudoID) != nil {
+            initialHasSavedSudoPassword = true
+        }
+
+        _hasSavedPassword = State(initialValue: initialHasSavedPassword)
+        _hasSavedSudoPassword = State(initialValue: initialHasSavedSudoPassword)
     }
 
     var body: some View {
@@ -672,8 +681,7 @@ struct ServerDetailView: View {
                                 CardRow(
                                     title: action.displayName,
                                     action: {
-                                        selectedPowerAction = action
-                                        showPowerActionAlert = true
+                                        handlePowerActionTap(action)
                                     }
                                 )
                                 .foregroundStyle(
@@ -739,7 +747,7 @@ struct ServerDetailView: View {
                 onConfirm: { password in
                     sudoPassword = password
                     if let action = selectedPowerAction {
-                        performPowerAction(action)
+                        performPowerAction(action, sudoPassword: password)
                     }
                 },
                 onCancel: {
@@ -808,6 +816,7 @@ struct ServerDetailView: View {
             if !password.isEmpty {
                 try? KeychainHelper.save(id: credID, data: Data(password.utf8))
                 updated.authMethod = .password(keychainID: credID)
+                hasSavedPassword = true
             }
         case .sshKey:
             if let keyData {
@@ -816,9 +825,11 @@ struct ServerDetailView: View {
             } else {
                 updated.authMethod = .none
             }
+            hasSavedPassword = false
         case .none:
             KeychainHelper.delete(id: credID)
             updated.authMethod = .none
+            hasSavedPassword = false
         }
 
         // Save sudo password if provided
@@ -826,12 +837,30 @@ struct ServerDetailView: View {
         if !savedSudoPassword.isEmpty {
             try? KeychainHelper.save(id: sudoCredID, data: Data(savedSudoPassword.utf8))
             updated.sudoKeychainID = sudoCredID
+            hasSavedSudoPassword = true
         }
 
         settings.updateServer(updated)
     }
 
-    private func performPowerAction(_ action: ServerPowerAction) {
+    private func handlePowerActionTap(_ action: ServerPowerAction) {
+        selectedPowerAction = action
+        Task {
+            if let saved = await settings.getSudoPassword(), !saved.isEmpty {
+                performPowerAction(action, sudoPassword: saved, allowPromptOnFailure: true)
+            } else {
+                await MainActor.run {
+                    showPowerActionAlert = true
+                }
+            }
+        }
+    }
+
+    private func performPowerAction(
+        _ action: ServerPowerAction,
+        sudoPassword: String,
+        allowPromptOnFailure: Bool = false
+    ) {
         isPowerActionInProgress = true
         powerActionResult = nil
 
@@ -839,28 +868,35 @@ struct ServerDetailView: View {
             let result = await settings.serverPowerAction(action, sudoPassword: sudoPassword)
 
             await MainActor.run {
+                var shouldClearSelection = true
                 switch result {
                 case .success(let message):
                     powerActionResult = "✓ \(message)"
                 case .failure(let error):
                     powerActionResult = "✗ \(error)"
+                    let shouldPrompt = allowPromptOnFailure && shouldPromptForSudo(error)
+                    if shouldPrompt {
+                        self.sudoPassword = ""
+                        showPowerActionAlert = true
+                        selectedPowerAction = action
+                        shouldClearSelection = false
+                    }
                 }
                 isPowerActionInProgress = false
-                sudoPassword = ""
-                selectedPowerAction = nil
+                self.sudoPassword = ""
+                if shouldClearSelection {
+                    selectedPowerAction = nil
+                }
             }
         }
     }
 
-    private var hasSavedPassword: Bool {
-        if case .password = workingServer.authMethod {
-            return true
-        }
-        return false
+    private func shouldPromptForSudo(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("sudo")
+            || lower.contains("permission")
+            || lower.contains("password")
+            || lower.contains("authentication")
     }
 
-    private var hasSavedSudoPassword: Bool {
-        workingServer.sudoKeychainID != nil
-            && KeychainHelper.read(id: workingServer.sudoKeychainID!) != nil
-    }
 }

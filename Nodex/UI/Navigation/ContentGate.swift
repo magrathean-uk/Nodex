@@ -12,7 +12,7 @@ struct ContentGate: View {
             if !hasCompletedOnboarding || !viewModel.hasAnyServers {
                 // First launch or no servers: show onboarding
                 // Note: OnboardingView already handles its own internal subscription step logic
-                OnboardingView(
+                OnboardingFlow(
                     onComplete: { config, success in
                         Task {
                             // Add the new server

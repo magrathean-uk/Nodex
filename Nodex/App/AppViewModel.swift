@@ -25,6 +25,7 @@ final class AppViewModel {
     // MARK: - State
     var connectionState: ConnectionState = .disconnected
     var servers: [HostConfig] = []
+    var hasAnyServers: Bool { !servers.isEmpty }
     var selectedServerID: UUID?
     var overview: OverviewMetrics
     var network: [NetworkInterfaceSample] = []
@@ -66,6 +67,11 @@ final class AppViewModel {
         let netDevRaw: String?
         let diskstatsRaw: String?
         let timestamp: Date
+    }
+
+    private struct AlertsAggregationResult {
+        let history: [String: AlertItem]
+        let alerts: [AlertItem]
     }
 
     // MARK: - Internal State
@@ -218,14 +224,14 @@ final class AppViewModel {
 
     private func primeConnection() async -> Result<Void, Error> {
         do {
-            _ = try await sshClient.executeDirect(on: hostConfig, rawCommand: "echo ok", timeout: 8)
+            _ = try await sshClient.executeDirect(on: hostConfig, rawCommand: "echo ok", timeout: 12)
             Task {
                 _ = try? await self.sshClient.execute(
-                    on: self.hostConfig, rawCommand: "echo ok", timeout: 8, channel: .fast)
+                    on: self.hostConfig, rawCommand: "echo ok", timeout: 12, channel: .fast)
             }
             Task {
                 _ = try? await self.sshClient.execute(
-                    on: self.hostConfig, rawCommand: "echo ok", timeout: 8, channel: .ops)
+                    on: self.hostConfig, rawCommand: "echo ok", timeout: 12, channel: .ops)
             }
             return .success(())
         } catch {
@@ -246,7 +252,7 @@ final class AppViewModel {
                         previousCPUSummary: self.previousCPUSummary,
                         previousNetDevRaw: self.previousNetDevRaw
                     )
-                self.applyFastPollResult(
+                await self.applyFastPollResult(
                     snapshot: snapshot,
                     cpuSummary: cpuSummary,
                     tempReading: tempReading,
@@ -393,16 +399,14 @@ final class AppViewModel {
             while let result = try await group.next() {
                 switch result {
                 case .fast(let res):
-                    await MainActor.run {
-                        self.applyFastPollResult(
-                            snapshot: res.0,
-                            cpuSummary: res.1,
-                            tempReading: res.2,
-                            diskstatsRaw: res.4,
-                            netDevRaw: res.5,
-                            fastStart: fastStart
-                        )
-                    }
+                    await self.applyFastPollResult(
+                        snapshot: res.0,
+                        cpuSummary: res.1,
+                        tempReading: res.2,
+                        diskstatsRaw: res.4,
+                        netDevRaw: res.5,
+                        fastStart: fastStart
+                    )
                 case .slow(let ip):
                     await MainActor.run {
                         if let ip { self.publicIP = ip }
@@ -421,23 +425,32 @@ final class AppViewModel {
         diskstatsRaw: String,
         netDevRaw: String,
         fastStart: Date
-    ) {
+    ) async {
         previousCPUSummary = cpuSummary
         cpuHistory.append(cpuSummary.totalUsage)
         if cpuHistory.count > 360 { cpuHistory.removeFirst() }
 
-        let updatedInterfaces = rateAwareNetwork(from: snapshot.interfaces)
-        network = updatedInterfaces
-        previousNetDevRaw = netDevRaw
-
         let interval = max(
             fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
             Double(hostConfig.pollIntervalSeconds))
-        let currentDiskstats = Parsers.parseDiskstats(
-            currentRaw: diskstatsRaw,
-            previousRaw: previousDiskstatsRaw,
-            intervalSeconds: interval
-        )
+        let previousNetwork = network
+        let previousDiskstats = previousDiskstatsRaw
+        let computed = await Task.detached(priority: .userInitiated) {
+            let updatedInterfaces = Self.rateAwareNetwork(
+                from: snapshot.interfaces,
+                previous: previousNetwork
+            )
+            let currentDiskstats = Parsers.parseDiskstats(
+                currentRaw: diskstatsRaw,
+                previousRaw: previousDiskstats,
+                intervalSeconds: interval
+            )
+            return (updatedInterfaces, currentDiskstats)
+        }.value
+        guard !Task.isCancelled else { return }
+
+        network = computed.0
+        previousNetDevRaw = netDevRaw
         previousDiskstatsRaw = diskstatsRaw
         lastFastPollDate = fastStart
 
@@ -456,8 +469,8 @@ final class AppViewModel {
             cpu: snapshot.cpu,
             memory: snapshot.memory,
             mounts: snapshot.mounts,
-            disks: currentDiskstats,
-            interfaces: updatedInterfaces
+            disks: computed.1,
+            interfaces: computed.0
         )
 
         overview = overviewFromSnapshot(
@@ -802,56 +815,78 @@ final class AppViewModel {
                 minutesBack: hostConfig.alertLookbackMinutes,
                 useRoot: journalUseRoot
             )
-            let incomingAlerts = alertEngine.aggregateAlerts(
-                events: events,
-                services: services,
-                lookbackMinutes: hostConfig.alertLookbackMinutes
-            )
             let serverID = hostConfig.id
-            var history = alertHistoryByServerID[serverID] ?? [:]
-            var newKeys = Set<String>()
+            let servicesSnapshot = services
+            let historySnapshot = alertHistoryByServerID[serverID] ?? [:]
+            let lookbackMinutes = hostConfig.alertLookbackMinutes
+            let retentionSeconds = alertRetentionSeconds
+            let alertEngine = alertEngine
 
-            for alert in incomingAlerts {
-                let key = alertKey(for: alert)
-                newKeys.insert(key)
-                if var existing = history[key] {
-                    existing.lastSeen = max(existing.lastSeen, alert.lastSeen)
-                    existing.firstSeen = min(existing.firstSeen, alert.firstSeen)
-                    existing.occurrenceCount = max(existing.occurrenceCount, alert.occurrenceCount)
-                    existing.currentServiceState = alert.currentServiceState
-                    existing.severity = maxSeverity(existing.severity, alert.severity)
-                    existing.timestamp = alert.timestamp
-                    existing.message = alert.message
-                    existing.title = alert.title
-                    existing.rawLog = alert.rawLog
-                    existing.relatedLogs = alert.relatedLogs
-                    existing.category = alert.category
-                    history[key] = existing
-                } else {
-                    history[key] = alert
+            let result = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    var history = historySnapshot
+                    let incomingAlerts = alertEngine.aggregateAlerts(
+                        events: events,
+                        services: servicesSnapshot,
+                        lookbackMinutes: lookbackMinutes
+                    )
+                    var newKeys = Set<String>()
+
+                    func serviceState(for name: String?) -> ServiceState {
+                        guard let name,
+                            let match = servicesSnapshot.first(where: { $0.name == name })
+                        else { return .other("inactive") }
+                        return match.state
+                    }
+
+                    for alert in incomingAlerts {
+                        let key = Self.alertKey(for: alert)
+                        newKeys.insert(key)
+                        if var existing = history[key] {
+                            existing.lastSeen = max(existing.lastSeen, alert.lastSeen)
+                            existing.firstSeen = min(existing.firstSeen, alert.firstSeen)
+                            existing.occurrenceCount = max(existing.occurrenceCount, alert.occurrenceCount)
+                            existing.currentServiceState = alert.currentServiceState
+                            existing.severity = Self.maxSeverity(existing.severity, alert.severity)
+                            existing.timestamp = alert.timestamp
+                            existing.message = alert.message
+                            existing.title = alert.title
+                            existing.rawLog = alert.rawLog
+                            existing.relatedLogs = alert.relatedLogs
+                            existing.category = alert.category
+                            history[key] = existing
+                        } else {
+                            history[key] = alert
+                        }
+                    }
+
+                    for (key, var alert) in history {
+                        if let serviceName = alert.serviceName {
+                            alert.currentServiceState = serviceState(for: serviceName)
+                        } else if !newKeys.contains(key) {
+                            alert.currentServiceState = .other("inactive")
+                        }
+                        history[key] = alert
+                    }
+
+                    let cutoff = now.addingTimeInterval(-retentionSeconds)
+                    history = history.filter { _, alert in
+                        if alert.isResolved {
+                            return alert.lastSeen >= cutoff
+                        }
+                        return true
+                    }
+
+                    let sortedAlerts = history.values.sorted { $0.lastSeen > $1.lastSeen }
+                    continuation.resume(
+                        returning: AlertsAggregationResult(history: history, alerts: sortedAlerts)
+                    )
                 }
             }
 
-            for (key, var alert) in history {
-                if let serviceName = alert.serviceName {
-                    alert.currentServiceState = serviceState(for: serviceName)
-                } else if !newKeys.contains(key) {
-                    alert.currentServiceState = .other("inactive")
-                }
-                history[key] = alert
-            }
-
-            let cutoff = now.addingTimeInterval(-alertRetentionSeconds)
-            history = history.filter { _, alert in
-                if alert.isResolved {
-                    return alert.lastSeen >= cutoff
-                }
-                return true
-            }
-
-            alertHistoryByServerID[serverID] = history
-            self.logEvents = events
-            self.alerts = history.values.sorted { $0.lastSeen > $1.lastSeen }
+            alertHistoryByServerID[serverID] = result.history
+            logEvents = events
+            alerts = result.alerts
         } catch {
             // log error
         }
@@ -859,7 +894,8 @@ final class AppViewModel {
 
     func enableJournalRoot(password: String) async -> Bool {
         do {
-            try await sshClient.primeSudoTicket(on: hostConfig, password: password, channel: .ops)
+            try await sshClient.primeSudoTicket(
+                on: hostConfig, password: password, channel: .actions)
             await sshClient.cacheSudoPassword(for: hostConfig, password: password)
             journalUseRoot = true
             return true
@@ -884,7 +920,8 @@ final class AppViewModel {
 
     func primeSudo(password: String) async -> Bool {
         do {
-            try await sshClient.primeSudoTicket(on: hostConfig, password: password, channel: .ops)
+            try await sshClient.primeSudoTicket(
+                on: hostConfig, password: password, channel: .actions)
             await sshClient.cacheSudoPassword(for: hostConfig, password: password)
             return true
         } catch {
@@ -957,20 +994,24 @@ final class AppViewModel {
         -> QuickActionResult
     {
         do {
-            let base = "systemctl \(action.rawValue) \(serviceName)"
+            let command = action.command(for: serviceName)
+            let shouldUseSudo = action.requiresSudo && (sudoPassword?.isEmpty == false)
             let res: String
-            if let sudoPassword, !sudoPassword.isEmpty {
+            if shouldUseSudo, let sudoPassword {
                 try await sshClient.primeSudoTicket(
-                    on: hostConfig, password: sudoPassword, channel: .ops)
+                    on: hostConfig, password: sudoPassword, channel: .actions)
                 res = try await sshClient.executeWithSudo(
-                    on: hostConfig, rawCommand: base, timeout: 30, channel: .ops)
+                    on: hostConfig, rawCommand: command, timeout: 30, channel: .actions)
             } else {
                 res = try await sshClient.execute(
-                    on: hostConfig, rawCommand: base, timeout: 30, channel: .ops)
+                    on: hostConfig, rawCommand: command, timeout: 30, channel: .actions)
             }
-            await refreshServices()
+            if action.refreshesServices {
+                Task { await refreshServices() }
+            }
             triggerHaptic(.success)
-            return .success(res.isEmpty ? "Done" : res)
+            let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .success(trimmed.isEmpty ? "Done" : trimmed)
         } catch {
             triggerHaptic(.error)
             return .failure(error.localizedDescription)
@@ -984,12 +1025,12 @@ final class AppViewModel {
             let base = "kill \(signal.flag) \(pid)"
             if let sudoPassword, !sudoPassword.isEmpty {
                 try await sshClient.primeSudoTicket(
-                    on: hostConfig, password: sudoPassword, channel: .ops)
+                    on: hostConfig, password: sudoPassword, channel: .actions)
                 _ = try await sshClient.executeWithSudo(
-                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
+                    on: hostConfig, rawCommand: base, timeout: 15, channel: .actions)
             } else {
                 _ = try await sshClient.execute(
-                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
+                    on: hostConfig, rawCommand: base, timeout: 15, channel: .actions)
             }
             await refreshTopProcesses()
             triggerHaptic(.success)
@@ -1005,9 +1046,9 @@ final class AppViewModel {
     {
         do {
             try await sshClient.primeSudoTicket(
-                on: hostConfig, password: sudoPassword, channel: .ops)
+                on: hostConfig, password: sudoPassword, channel: .actions)
             _ = try await sshClient.executeWithSudo(
-                on: hostConfig, rawCommand: action.command, timeout: 15, channel: .ops)
+                on: hostConfig, rawCommand: action.command, timeout: 15, channel: .actions)
             triggerHaptic(.success)
             if action == .reboot || action == .shutdown { disconnect() }
             return .success("\(action.displayName) initiated")
@@ -1023,17 +1064,21 @@ final class AppViewModel {
 
     // MARK: - Helpers & Data Management
 
-    private func rateAwareNetwork(from interfaces: [NetworkInterfaceSample])
-        -> [NetworkInterfaceSample]
-    {
+    nonisolated private static func rateAwareNetwork(
+        from interfaces: [NetworkInterfaceSample],
+        previous: [NetworkInterfaceSample]
+    ) -> [NetworkInterfaceSample] {
+        let previousByName = Dictionary(
+            uniqueKeysWithValues: previous.map { ($0.name, $0) }
+        )
         var updatedInterfaces: [NetworkInterfaceSample] = []
-        // Simple rate calc: assume 1s interval roughly, or just push to history
+        // Simple rate calc: assume 1s interval roughly, or just push to history.
         // Real implementation would use timestamps. For UI sparklines, raw history is fine.
 
         for interface in interfaces {
-            let previous = network.first(where: { $0.name == interface.name })
-            var rxHist = previous?.rxHistory ?? []
-            var txHist = previous?.txHistory ?? []
+            let previousSample = previousByName[interface.name]
+            var rxHist = previousSample?.rxHistory ?? []
+            var txHist = previousSample?.txHistory ?? []
 
             rxHist.append(interface.rxBytesPerSec)
             txHist.append(interface.txBytesPerSec)
@@ -1059,10 +1104,6 @@ final class AppViewModel {
     }
 
     func addServer(_ server: HostConfig) {
-        #if !DEBUG
-            guard SubscriptionManager.shared.isSubscribed else { return }
-        #endif
-
         if !servers.contains(where: { $0.id == server.id }) {
             servers.append(server)
             saveServers()
@@ -1243,12 +1284,12 @@ final class AppViewModel {
         if sshLogs.count > maxSSHLogEntries { sshLogs.removeFirst() }
     }
 
-    private func alertKey(for alert: AlertItem) -> String {
+    nonisolated private static func alertKey(for alert: AlertItem) -> String {
         let service = alert.serviceName ?? "system"
         return "\(service)|\(alert.category.rawValue)|\(alert.message)"
     }
 
-    private func maxSeverity(_ lhs: AlertSeverity, _ rhs: AlertSeverity) -> AlertSeverity {
+    nonisolated private static func maxSeverity(_ lhs: AlertSeverity, _ rhs: AlertSeverity) -> AlertSeverity {
         let rank: (AlertSeverity) -> Int = { severity in
             switch severity {
             case .info: return 0

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 struct OnboardingFlow: View {
     @Environment(AppViewModel.self) private var viewModel
+    @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
     var onComplete: (HostConfig, Bool) -> Void
     private let hasExistingServers: Bool
 
@@ -43,11 +44,11 @@ struct OnboardingFlow: View {
                     WelcomeStep(
                         animationTrigger: step.rawValue,
                         onContinue: {
-                            #if DEBUG
+                            if BuildGate.isDevUnlocked {
                                 withAnimation(stepAnimation) { step = .connectionDetails }
-                            #else
+                            } else {
                                 withAnimation(stepAnimation) { step = .subscription }
-                            #endif
+                            }
                         })
                 case .subscription:
                     SubscriptionStep(
@@ -125,6 +126,47 @@ struct OnboardingFlow: View {
                     keyImportError = "Key import failed: \(error.localizedDescription)"
                 }
             }
+            .sheet(
+                item: Binding(
+                    get: { hostKeyPromptCenter.activePrompt },
+                    set: { newValue in
+                        if newValue == nil,
+                           let current = hostKeyPromptCenter.activePrompt {
+                            hostKeyPromptCenter.respondToPrompt(id: current.id, trust: false)
+                        }
+                    }
+                )
+            ) { prompt in
+                HostKeyTrustPromptView(prompt: prompt)
+            }
+            .alert(
+                item: Binding(
+                    get: { hostKeyPromptCenter.activeMismatch },
+                    set: { _ in hostKeyPromptCenter.clearMismatch() }
+                )
+            ) { alert in
+                Alert(
+                    title: Text("Host key changed"),
+                    message: Text("""
+The host key for \(alert.host):\(alert.port) has changed.
+Old: \(alert.oldFingerprint)
+New: \(alert.newFingerprint)
+Verify the server before trusting the new key.
+"""),
+                    primaryButton: .destructive(Text("Forget saved key")) {
+                        do {
+                            try KnownHostsStore.shared.remove(
+                                host: alert.host,
+                                port: alert.port,
+                                username: alert.username
+                            )
+                        } catch {
+                            // Best-effort; user can retry.
+                        }
+                    },
+                    secondaryButton: .cancel()
+                )
+            }
         }
     }
 
@@ -158,27 +200,35 @@ struct OnboardingFlow: View {
         }
 
         authTestRunning = true
-        authTestStatus = nil
+        authTestStatus = "Connecting…"
         authTestSucceeded = false
         testPassed = false
 
+        defer {
+            KeychainHelper.delete(id: tempID)
+            authTestRunning = false
+        }
+
         do {
             // Test connection
-            _ = try await SSHClient.shared.executeDirect(
+            _ = try await SSHClient.shared.executeDirectWithRetry(
                 on: config,
                 rawCommand: "echo ok",
-                timeout: 8
+                maxRetries: 1,
+                timeout: 12
             )
 
-            // Detect distro
-            let osRelease = try await SSHClient.shared.executeDirect(
-                on: config, command: .detectDistro, timeout: 6)
-            if let detected = detectDistro(from: osRelease) {
+            // Detect distro (best-effort)
+            if let osRelease = try? await SSHClient.shared.executeDirect(
+                on: config, command: .detectDistro, timeout: 10),
+                let detected = detectDistro(from: osRelease)
+            {
                 draft.distro = detected
                 authTestStatus = "Connected to \(detected.displayName)"
             } else {
                 authTestStatus = "Authentication succeeded"
             }
+
             testPassed = true
             authTestSucceeded = true
             startPrefetch(for: config)
@@ -188,9 +238,6 @@ struct OnboardingFlow: View {
             authTestSucceeded = false
             viewModel.triggerHaptic(.error)
         }
-
-        KeychainHelper.delete(id: tempID)
-        authTestRunning = false
     }
 
     private func detectDistro(from output: String) -> DistroFamily? {
@@ -507,7 +554,7 @@ private struct FeatureRow: View {
 
 private struct SubscriptionStep: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
-    #if DEBUG || DEV_UNLOCK
+    #if DEV_UNLOCK
         @AppStorage(BuildGate.devUnlockKey) private var devUnlock = false
     #endif
     @State private var showError = false
@@ -559,11 +606,11 @@ private struct SubscriptionStep: View {
                     primaryDisabled: subscriptionManager.isLoading,
                     isLoading: subscriptionManager.isLoading,
                     onPrimary: {
-                        #if DEBUG
+                        if devUnlockEnabled {
                             onContinue()
-                        #else
+                        } else {
                             startTrial()
-                        #endif
+                        }
                     }
                 )
             }
@@ -574,8 +621,10 @@ private struct SubscriptionStep: View {
     }
 
     private var devUnlockEnabled: Bool {
-        #if DEBUG
+        #if NO_PAYWALL
             return true
+        #elseif DEV_UNLOCK
+            return devUnlock
         #else
             return false
         #endif
