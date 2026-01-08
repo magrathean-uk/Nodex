@@ -572,6 +572,13 @@ private struct SubscriptionStep: View {
             ignoreKeyboard: true,
             content: {
                 VStack(spacing: 16) {
+                    ViewThatFits(in: .vertical) {
+                        heroIcon(size: 88)
+                        heroIcon(size: 76)
+                        heroIcon(size: 64)
+                    }
+                    .staggeredReveal(index: 0, trigger: animationTrigger)
+                    
                     VStack(spacing: 8) {
                         Text(trialText)
                             .font(.title2.bold())
@@ -586,7 +593,7 @@ private struct SubscriptionStep: View {
                             .multilineTextAlignment(.center)
                     }
                     .glassCard(padding: 16)
-                    .staggeredReveal(index: 0, trigger: animationTrigger)
+                    .staggeredReveal(index: 1, trigger: animationTrigger)
 
                     if showError {
                         OnboardingInlineNotice(text: errorMessage, kind: .error, isVerbatim: true)
@@ -620,6 +627,16 @@ private struct SubscriptionStep: View {
         .task {
             await subscriptionManager.loadProduct()
         }
+    }
+
+    @ViewBuilder
+    private func heroIcon(size: CGFloat) -> some View {
+        Image("NodexLogo")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            .shadow(color: Color.black.opacity(0.2), radius: 14, x: 0, y: 10)
     }
 
     private var devUnlockEnabled: Bool {
