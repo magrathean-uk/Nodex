@@ -26,7 +26,9 @@ struct AlertsView: View {
             serviceJournalSection
         }
         .navigationTitle("Alerts")
+#if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+#endif
         .sheet(item: $selectedAlert) { alert in
             AlertDetailView(alert: alert)
         }
@@ -424,8 +426,10 @@ private struct AlertDetailView: View {
                 timelineSection
                 rawLogSection
             }
-            .navigationTitle("Alert Details")
+            .navigationTitle("Alerts")
+#if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+#endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
@@ -652,7 +656,9 @@ private struct ServiceJournalView: View {
                 journalSection
             }
             .navigationTitle(service.name)
+#if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+#endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }

@@ -322,7 +322,7 @@ struct HistoryView: View {
         }
         .navigationTitle("History")
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .confirmationAction) {
                 Menu {
                     Button {
                         exportData()
@@ -355,7 +355,9 @@ struct HistoryView: View {
                     }
                     .padding()
                     .navigationTitle("Export")
+#if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
+#endif
                 }
             }
         }

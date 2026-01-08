@@ -89,7 +89,7 @@ struct OnboardingFlow: View {
             .animation(stepAnimation, value: step)
             .toolbar {
                 if step == .connectionAuth {
-                    ToolbarItem(placement: .navigationBarLeading) {
+                    ToolbarItem(placement: .confirmationAction) {
                         Button(action: {
                             withAnimation(stepAnimation) { step = .connectionDetails }
                         }) {
@@ -100,7 +100,7 @@ struct OnboardingFlow: View {
                         }
                     }
                 } else if step == .connectionDetails && !hasExistingServers {
-                    ToolbarItem(placement: .navigationBarLeading) {
+                    ToolbarItem(placement: .confirmationAction) {
                         Button(action: { withAnimation(stepAnimation) { step = .subscription } }) {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.backward")
@@ -110,9 +110,11 @@ struct OnboardingFlow: View {
                     }
                 }
             }
+#if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(DS.backgroundStart, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+#endif
             .fileImporter(
                 isPresented: $isDocumentPickerPresented,
                 allowedContentTypes: [.data, .item, .text],
@@ -725,7 +727,9 @@ private struct ConnectionDetailsStep: View {
                         OnboardingLabeledField(label: "Host", compact: true) {
                             TextField("Host", text: $draft.host)
                                 .focused($focusedField, equals: .host)
+#if os(iOS)
                                 .textInputAutocapitalization(.never)
+#endif
                                 .autocorrectionDisabled()
                                 .textContentType(.none)
                                 .onChange(of: draft.host) {
@@ -790,12 +794,21 @@ private struct ConnectionAuthStep: View {
                 VStack(spacing: 8) {
                     OnboardingFieldGroup(title: "Credentials", compact: true) {
                         OnboardingLabeledField(label: "Username", compact: true) {
+                            Group {
+#if os(iOS)
                             NoAutofillTextField(
                                 text: $draft.username,
                                 placeholder: "Username",
                                 keyboardType: .asciiCapable
                             )
-                            .onChange(of: draft.username) {
+#else
+                            NoAutofillTextField(
+                                text: $draft.username,
+                                placeholder: "Username"
+                            )
+#endif
+                            }
+                            .onChange(of: draft.username) { old, new in
                                 testPassed = false
                                 authTestStatus = nil
                                 authTestSucceeded = false

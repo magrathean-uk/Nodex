@@ -18,7 +18,7 @@ struct NetworkView: View {
             interfacesSection
         }
         .navigationTitle("Network")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitleDisplayMode(.inline)
         .coordinateSpace(name: "networkScroll")
         .onScrollOffset(in: "networkScroll", perform: onScroll)
         .hapticRefreshable {
@@ -189,7 +189,7 @@ private struct InterfaceDetail: View {
             totalTrafficSection
         }
         .navigationTitle(interface.name)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitleDisplayMode(.inline)
     }
 
     private var linkStatusSection: some View {

@@ -1,5 +1,24 @@
 import SwiftUI
+
+#if os(iOS)
+extension View {
+    func navigationTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View {
+        self.navigationBarTitleDisplayMode(mode)
+    }
+}
+#else
+enum TitleDisplayMode {
+    case inline, large, automatic
+}
+extension View {
+    func navigationTitleDisplayMode(_ mode: TitleDisplayMode) -> some View {
+        self
+    }
+}
+#endif
+#if canImport(UIKit)
 import UIKit
+#endif
 
 // MARK: - Components
 
@@ -99,7 +118,9 @@ struct NoAutofillSecureField: View {
         SecureField(placeholder, text: $text)
             .textContentType(.oneTimeCode)
             .autocorrectionDisabled()
+#if os(iOS)
             .textInputAutocapitalization(.never)
+#endif
             .onSubmit {
                 onCommit?()
             }
@@ -111,15 +132,21 @@ struct NoAutofillSecureField: View {
 struct NoAutofillTextField: View {
     @Binding var text: String
     var placeholder: String = ""
+#if os(iOS)
     var keyboardType: UIKeyboardType = .default
+#endif
     var onCommit: (() -> Void)? = nil
 
     var body: some View {
         TextField(placeholder, text: $text)
             .textContentType(.oneTimeCode)
             .autocorrectionDisabled()
+#if os(iOS)
             .textInputAutocapitalization(.never)
+#endif
+#if os(iOS)
             .keyboardType(keyboardType)
+#endif
             .onSubmit {
                 onCommit?()
             }

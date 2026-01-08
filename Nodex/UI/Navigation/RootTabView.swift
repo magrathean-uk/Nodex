@@ -63,8 +63,10 @@ struct RootTabView: View {
                         .tabItem { Label("Settings", systemImage: "gearshape") }
                         .tag(RootTab.settings)
                     }
+#if os(iOS)
                     .toolbarBackground(.regularMaterial, for: .tabBar)
                     .toolbarBackgroundVisibility(.visible, for: .tabBar)
+#endif
                 }
             }
             
@@ -133,13 +135,13 @@ Verify the server before trusting the new key.
             }
             updateNetworkStreaming(for: selectedTab)
         }
-        .onChange(of: selectedTab) { _, newValue in
+        .onChange(of: selectedTab) { old, newValue in
             updateNetworkStreaming(for: newValue)
         }
-        .onChange(of: viewModel.connectionState) { _, _ in
+        .onChange(of: viewModel.connectionState) { old, _ in
             updateNetworkStreaming(for: selectedTab)
         }
-        .onChange(of: scenePhase) { _, newPhase in
+        .onChange(of: scenePhase) { old, newPhase in
             switch newPhase {
             case .active:
                 guard viewModel.autoConnect, !viewModel.servers.isEmpty else { return }

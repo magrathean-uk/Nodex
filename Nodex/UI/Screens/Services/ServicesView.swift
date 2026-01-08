@@ -39,7 +39,7 @@ struct ServicesView: View {
             mainScrollContent
         }
         .navigationTitle("Services")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitleDisplayMode(.inline)
         .task {
             if viewModel.services.isEmpty && !isRefreshing {
                 await refresh()

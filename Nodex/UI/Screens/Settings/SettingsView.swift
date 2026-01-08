@@ -522,7 +522,9 @@ struct ServerDetailView: View {
                     CardRow(title: "Host")
                         .overlay(alignment: .trailing) {
                             TextField("", text: $workingServer.hostname)
+#if os(iOS)
                                 .textInputAutocapitalization(.never)
+#endif
                                 .textContentType(.none)
                                 .textFieldStyle(.plain)
                                 .foregroundStyle(DS.textSecondary)
@@ -538,7 +540,7 @@ struct ServerDetailView: View {
                                 .foregroundStyle(DS.textSecondary)
                                 .multilineTextAlignment(.trailing)
                                 .padding(.trailing, DS.rowHorizontalPadding)
-                                .onChange(of: portText) { _, newValue in
+                                .onChange(of: portText) { old, newValue in
                                     let filtered = newValue.filter(\.isNumber)
                                     if filtered != newValue { portText = filtered }
                                     workingServer.port = Int(filtered) ?? workingServer.port
@@ -571,11 +573,20 @@ struct ServerDetailView: View {
                 Card {
                     CardRow(title: "Username")
                         .overlay(alignment: .trailing) {
+                            Group {
+#if os(iOS)
                             NoAutofillTextField(
                                 text: $workingServer.username,
                                 placeholder: "",
                                 keyboardType: .asciiCapable
                             )
+#else
+                            NoAutofillTextField(
+                                text: $workingServer.username,
+                                placeholder: ""
+                            )
+#endif
+                            }
                             .multilineTextAlignment(.trailing)
                             .padding(.trailing, DS.rowHorizontalPadding)
                         }
@@ -756,7 +767,7 @@ struct ServerDetailView: View {
             )
             .presentationDetents([.height(300)])
         }
-        .onChange(of: authChoice) { _, newValue in
+        .onChange(of: authChoice) { old, newValue in
             if newValue == .password { password = "" }
             if newValue == .sshKey { keyData = nil }
         }

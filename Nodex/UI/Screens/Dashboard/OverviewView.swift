@@ -27,9 +27,9 @@ struct OverviewView: View {
         .onScrollOffset(in: "overviewScroll", perform: onScroll)
         .hapticRefreshable { await viewModel.connect() }
         .navigationTitle(viewModel.hostConfig.displayName)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitleDisplayMode(.inline)
         .task { await refreshProcessesIfPossible() }
-        .onChange(of: viewModel.connectionState) { _, newState in
+        .onChange(of: viewModel.connectionState) { old, newState in
             Task { await refreshProcessesIfPossible() }
             if newState == .connected && !viewModel.capabilitiesReady
                 && !capabilitiesRefreshInProgress

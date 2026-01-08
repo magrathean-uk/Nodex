@@ -80,7 +80,7 @@ struct PaywallView: View {
                 }
                 .padding()
                 .frame(maxWidth: .infinity)
-                .background(Color(.secondarySystemBackground))
+                .background(Color.gray.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .padding(.horizontal, 24)
             }
@@ -152,7 +152,7 @@ struct PaywallView: View {
             .foregroundStyle(.secondary)
             .padding(.bottom, 16)
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(DS.backgroundEnd)
         .alert(isPresented: .constant(false)) {
             Alert(title: Text("Error"))
         }

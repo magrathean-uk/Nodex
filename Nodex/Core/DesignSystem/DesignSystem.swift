@@ -16,7 +16,11 @@ extension Color {
     
     // Card backgrounds (Teslatlas-style solid fill)
     static let cardBackgroundDark = Color.white.opacity(0.05)
+    #if os(iOS)
     static let cardBackgroundLight = Color(.secondarySystemBackground)
+    #else
+    static let cardBackgroundLight = Color.gray.opacity(0.2)
+    #endif
 }
 
 extension Color {
@@ -273,11 +277,23 @@ struct BackgroundGradient: View {
     private var gradientColors: [Color] {
         switch style {
         case .default:
+            #if os(iOS)
             return [Color(.systemBackground), Color(.secondarySystemBackground)]
+            #else
+            return [Color.white, Color.gray.opacity(0.1)]
+            #endif
         case .connected:
+            #if os(iOS)
             return [Color(.systemBackground), Color.chargingGreen.opacity(0.15)]
+            #else
+            return [Color.white, Color.chargingGreen.opacity(0.15)]
+            #endif
         case .alert:
+            #if os(iOS)
             return [Color(.systemBackground), Color.semanticRed.opacity(0.15)]
+            #else
+            return [Color.white, Color.semanticRed.opacity(0.15)]
+            #endif
         }
     }
 
