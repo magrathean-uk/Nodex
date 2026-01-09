@@ -1,7 +1,6 @@
 import Crypto
 import Foundation
 import NIOCore
-import _CryptoExtras
 
 public final class AgentServerHandler: ChannelInboundHandler {
     public typealias InboundIn = ByteBuffer
@@ -228,15 +227,21 @@ private enum ParsedSignature {
     case rsa(Data, RSAAgentAlgorithm)
 }
 
-private struct RSAKeyMaterial {
-    let modulus: Data
-    let publicExponent: Data
-}
-
 private enum RSAAgentAlgorithm {
     case sshRsa
     case rsaSha256
     case rsaSha512
+
+    var rsaAlgorithm: RSAKeyAlgorithm {
+        switch self {
+        case .sshRsa:
+            return .sshRsa
+        case .rsaSha256:
+            return .rsaSha256
+        case .rsaSha512:
+            return .rsaSha512
+        }
+    }
 }
 
 private func parseHostKey(blob: Data) -> ParsedHostKey? {
@@ -374,25 +379,10 @@ private func verifyRSASignature(
     key: RSAKeyMaterial,
     data: Data
 ) -> Bool {
-    do {
-        let publicKey = try _RSA.Signing.PublicKey(n: key.modulus, e: key.publicExponent)
-        let rsaSignature = _RSA.Signing.RSASignature(rawRepresentation: signature)
-
-        switch algorithm {
-        case .sshRsa:
-            let digest = Insecure.SHA1.hash(data: data)
-            return publicKey.isValidSignature(
-                rsaSignature, for: digest, padding: .insecurePKCS1v1_5)
-        case .rsaSha256:
-            let digest = SHA256.hash(data: data)
-            return publicKey.isValidSignature(
-                rsaSignature, for: digest, padding: .insecurePKCS1v1_5)
-        case .rsaSha512:
-            let digest = SHA512.hash(data: data)
-            return publicKey.isValidSignature(
-                rsaSignature, for: digest, padding: .insecurePKCS1v1_5)
-        }
-    } catch {
-        return false
-    }
+    RSAKeySupport.verify(
+        signature: signature,
+        data: data,
+        material: key,
+        algorithm: algorithm.rsaAlgorithm
+    )
 }

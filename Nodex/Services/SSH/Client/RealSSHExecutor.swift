@@ -42,9 +42,13 @@ actor SSHClient {
             self.authTracker = authTracker
         }
 
-        func close() {
+        func close() async {
             channel?.close(promise: nil)
-            try? group.syncShutdownGracefully()
+            await withCheckedContinuation { continuation in
+                group.shutdownGracefully { _ in
+                    continuation.resume()
+                }
+            }
         }
     }
 
@@ -176,7 +180,7 @@ actor SSHClient {
                 case .authenticationFailed, .parseError:
                     throw error
                 default:
-                    disconnect(server: server)
+                    await disconnect(server: server)
                     if attempt < maxRetries {
                         continue
                     }
@@ -184,7 +188,7 @@ actor SSHClient {
                 }
             } catch {
                 lastError = error
-                disconnect(server: server)
+                await disconnect(server: server)
                 if attempt < maxRetries {
                     continue
                 }
@@ -287,7 +291,7 @@ actor SSHClient {
         // ... (rest of function)
     }
 
-    func disconnect(server: HostConfig) {
+    func disconnect(server: HostConfig) async {
         let id = ServerID(server)
         if let runners = shellRunners.removeValue(forKey: id) {
             for runner in runners.values {
@@ -296,9 +300,8 @@ actor SSHClient {
         }
         authTrackers.removeValue(forKey: id)
         sessionSudoPasswords.removeValue(forKey: id)  // Clear cached sudo password
-        if let connection = connections[id] {
-            connection.close()
-            connections.removeValue(forKey: id)
+        if let connection = connections.removeValue(forKey: id) {
+            await connection.close()
         }
     }
 
@@ -358,8 +361,8 @@ actor SSHClient {
             return connection
         } catch {
             connection.connectionTask = nil
-            connection.close()
             connections.removeValue(forKey: id)
+            await connection.close()
             throw error
         }
     }
@@ -520,10 +523,17 @@ actor SSHClient {
 
         return try await withCheckedThrowingContinuation { continuation in
             let promise = channel.eventLoop.makePromise(of: String.self)
+            let completionGate = PromiseCompletionGate()
+            let childBox = NIOLockedValueBox<Channel?>(nil)
 
             // Timeout handling
             let timeoutTask = channel.eventLoop.scheduleTask(in: .seconds(Int64(timeout))) {
-                promise.fail(SSHError.timeout)
+                if completionGate.tryComplete() {
+                    promise.fail(SSHError.timeout)
+                    if let child = childBox.withLockedValue({ $0 }) {
+                        child.close(promise: nil)
+                    }
+                }
             }
 
             promise.futureResult.whenComplete { result in
@@ -546,17 +556,29 @@ actor SSHClient {
                     }
                     do {
                         try childChannel.pipeline.syncOperations.addHandlers(
-                            SSHSessionCommandHandler(command: command, resultPromise: promise),
-                            SSHSessionErrorHandler(resultPromise: promise)
+                            SSHSessionCommandHandler(
+                                command: command,
+                                resultPromise: promise,
+                                completionGate: completionGate
+                            ),
+                            SSHSessionErrorHandler(
+                                resultPromise: promise,
+                                completionGate: completionGate
+                            )
                         )
                         return childChannel.eventLoop.makeSucceededVoidFuture()
                     } catch {
                         return childChannel.eventLoop.makeFailedFuture(error)
                     }
                 }
-                return childPromise.futureResult
+                return childPromise.futureResult.map { child in
+                    childBox.withLockedValue { $0 = child }
+                    return child
+                }
             }.whenFailure { error in
-                promise.fail(error)
+                if completionGate.tryComplete() {
+                    promise.fail(error)
+                }
             }
         }
     }
@@ -927,14 +949,18 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
 
     private let command: String
     private let resultPromise: EventLoopPromise<String>
-    private var completionPromise: EventLoopPromise<String>?
+    private let completionGate: PromiseCompletionGate
     private var output = ""
     private var exitStatus: Int?
-    private var completed = false
 
-    init(command: String, resultPromise: EventLoopPromise<String>) {
+    init(
+        command: String,
+        resultPromise: EventLoopPromise<String>,
+        completionGate: PromiseCompletionGate
+    ) {
         self.command = command
         self.resultPromise = resultPromise
+        self.completionGate = completionGate
     }
 
     func channelActive(context: ChannelHandlerContext) {
@@ -958,29 +984,25 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        if !completed {
-            completed = true
-            if let status = exitStatus {
-                if status == 0 {
-                    resultPromise.succeed(output)
-                } else {
-                    resultPromise.fail(SSHError.commandFailed("Exit \(status): \(output)"))
-                }
+        guard completionGate.tryComplete() else { return }
+        if let status = exitStatus {
+            if status == 0 {
+                resultPromise.succeed(output)
             } else {
-                resultPromise.fail(
-                    SSHError.connectionFailed("Session closed before receiving exit status"))
+                resultPromise.fail(SSHError.commandFailed("Exit \(status): \(output)"))
             }
+        } else {
+            resultPromise.fail(
+                SSHError.connectionFailed("Session closed before receiving exit status"))
         }
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
-        if !completed {
-            completed = true
-            if let sshError = error as? SSHError {
-                resultPromise.fail(sshError)
-            } else {
-                resultPromise.fail(SSHError.connectionFailed(error.localizedDescription))
-            }
+        guard completionGate.tryComplete() else { return }
+        if let sshError = error as? SSHError {
+            resultPromise.fail(sshError)
+        } else {
+            resultPromise.fail(SSHError.connectionFailed(error.localizedDescription))
         }
         context.close(promise: nil)
     }
@@ -989,18 +1011,35 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
 private final class SSHSessionErrorHandler: ChannelInboundHandler {
     typealias InboundIn = NIOAny
     private let promise: EventLoopPromise<String>
+    private let completionGate: PromiseCompletionGate
 
-    init(resultPromise: EventLoopPromise<String>) {
+    init(resultPromise: EventLoopPromise<String>, completionGate: PromiseCompletionGate) {
         self.promise = resultPromise
+        self.completionGate = completionGate
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
+        guard completionGate.tryComplete() else { return }
         if let sshError = error as? SSHError {
             promise.fail(sshError)
         } else {
             promise.fail(SSHError.connectionFailed(error.localizedDescription))
         }
         context.close(promise: nil)
+    }
+}
+
+final class PromiseCompletionGate: @unchecked Sendable {
+    private let completed = NIOLockedValueBox(false)
+
+    func tryComplete() -> Bool {
+        completed.withLockedValue { value in
+            if value {
+                return false
+            }
+            value = true
+            return true
+        }
     }
 }
 

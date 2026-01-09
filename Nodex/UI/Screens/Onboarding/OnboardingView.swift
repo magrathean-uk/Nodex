@@ -222,11 +222,22 @@ Verify the server before trusting the new key.
 
             // Detect distro (best-effort)
             if let osRelease = try? await SSHClient.shared.executeDirect(
-                on: config, command: .detectDistro, timeout: 10),
-                let detected = detectDistro(from: osRelease)
+                on: config, command: .detectDistro, timeout: 10)
             {
-                draft.distro = detected
-                authTestStatus = "Connected to \(detected.displayName)"
+                switch detectDistro(from: osRelease) {
+                case .supported(let detected):
+                    draft.distro = detected
+                    authTestStatus = "Connected to \(detected.displayName)"
+                case .unsupported(let name):
+                    authTestStatus =
+                        "Connected to \(name). This Linux distro isn't supported yet."
+                    authTestSucceeded = false
+                    testPassed = false
+                    viewModel.triggerHaptic(.error)
+                    return
+                case .unknown:
+                    authTestStatus = "Authentication succeeded"
+                }
             } else {
                 authTestStatus = "Authentication succeeded"
             }
@@ -242,56 +253,70 @@ Verify the server before trusting the new key.
         }
     }
 
-    private func detectDistro(from output: String) -> DistroFamily? {
+    private enum DistroDetection {
+        case supported(DistroFamily)
+        case unsupported(String)
+        case unknown
+    }
+
+    private func detectDistro(from output: String) -> DistroDetection {
         let lines = output.split(separator: "\n")
         var props: [String: String] = [:]
+        var propsLower: [String: String] = [:]
 
         for line in lines {
             let parts = line.split(separator: "=", maxSplits: 1).map {
                 $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
             }
             if parts.count == 2 {
-                props[parts[0]] = parts[1].lowercased()
+                let key = parts[0]
+                let value = parts[1]
+                props[key] = value
+                propsLower[key] = value.lowercased()
             }
         }
 
         // 1. Try primary ID first (highest accuracy)
-        if let id = props["ID"] {
-            if id.contains("ubuntu") { return .debian }
-            if id.contains("debian") { return .debian }
+        if let id = propsLower["ID"] {
+            if id.contains("ubuntu") { return .supported(.debian) }
+            if id.contains("debian") { return .supported(.debian) }
             if id.contains("almalinux") || id.contains("rocky") || id.contains("centos")
                 || id.contains("rhel")
             {
-                return .rhel
+                return .supported(.rhel)
             }
-            if id.contains("fedora") { return .fedora }
-            if id.contains("opensuse") { return .opensuse }
-            if id.contains("suse") || id.contains("sled") { return .suse }
-            if id.contains("manjaro") { return .arch }
-            if id.contains("arch") { return .arch }
+            if id.contains("fedora") { return .supported(.fedora) }
+            if id.contains("opensuse") { return .supported(.opensuse) }
+            if id.contains("suse") || id.contains("sled") { return .supported(.suse) }
+            if id.contains("manjaro") { return .supported(.arch) }
+            if id.contains("arch") { return .supported(.arch) }
             if id.contains("pop") || id.contains("mint") || id.contains("elementary") {
-                return .debian
+                return .supported(.debian)
             }
         }
 
         // 2. Fallback to ID_LIKE or full string search
         let lower = output.lowercased()
-        if lower.contains("ubuntu") { return .debian }
+        if lower.contains("ubuntu") { return .supported(.debian) }
         if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") {
-            return .rhel
+            return .supported(.rhel)
         }
-        if lower.contains("fedora") { return .fedora }
-        if lower.contains("debian") { return .debian }
-        if lower.contains("rhel") || lower.contains("red hat") { return .rhel }
-        if lower.contains("opensuse") { return .opensuse }
-        if lower.contains("suse") || lower.contains("sled") { return .suse }
-        if lower.contains("manjaro") { return .arch }
-        if lower.contains("arch") { return .arch }
+        if lower.contains("fedora") { return .supported(.fedora) }
+        if lower.contains("debian") { return .supported(.debian) }
+        if lower.contains("rhel") || lower.contains("red hat") { return .supported(.rhel) }
+        if lower.contains("opensuse") { return .supported(.opensuse) }
+        if lower.contains("suse") || lower.contains("sled") { return .supported(.suse) }
+        if lower.contains("manjaro") { return .supported(.arch) }
+        if lower.contains("arch") { return .supported(.arch) }
         if lower.contains("pop") || lower.contains("mint") || lower.contains("elementary") {
-            return .debian
+            return .supported(.debian)
         }
 
-        return nil
+        if let name = props["NAME"] ?? props["ID"] {
+            return .unsupported(name)
+        }
+
+        return .unknown
     }
 
     private func authErrorMessage(from error: Error) -> String {
@@ -661,10 +686,14 @@ private struct SubscriptionStep: View {
         guard let product = subscriptionManager.product,
             let period = product.subscription?.subscriptionPeriod
         else {
-            return "£10/year after trial"
+            return "Then yearly subscription"
         }
         let unit = period.unit.displayName(count: period.value)
-        return "Then \(product.displayPrice) per \(unit)"
+        if period.value == 1 {
+            return "Then \(unit)ly subscription"
+        } else {
+            return "Then subscription"
+        }
     }
 
     private func startTrial() {

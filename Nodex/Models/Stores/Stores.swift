@@ -349,19 +349,40 @@ actor NetworkMonitorService {
     }
 
     func startMonitoring(host: HostConfig) {
-        stopMonitoring()
+        cancelStream(resetSnapshot: true)
+        streamTask = Task { [weak self] in
+            guard let self else { return }
+            await self.monitorLoop(host: host)
+        }
+    }
 
-        streamTask = Task {
+    func stopMonitoring() {
+        cancelStream(resetSnapshot: true)
+        for continuation in continuations.values {
+            continuation.finish()
+        }
+        continuations.removeAll()
+    }
+
+    private func cancelStream(resetSnapshot: Bool) {
+        streamTask?.cancel()
+        streamTask = nil
+        if resetSnapshot {
+            lastSnapshot = [:]
+        }
+    }
+
+    private func monitorLoop(host: HostConfig) async {
+        let command =
+            "while true; do cat /proc/net/dev; printf '\\n__NDX_END__\\n'; sleep 0.5; done"
+
+        while !Task.isCancelled {
+            lastSnapshot = [:]
+            var buffer = ""
             do {
-                // Buffer to handle partial chunks
-                var buffer = ""
-                // Use a dedicated marker to split snapshots
-                let command =
-                    "while true; do cat /proc/net/dev; printf '\\n__NDX_END__\\n'; sleep 0.5; done"
-
                 let stream = try await SSHClient.shared.executeStream(on: host, command: command)
-
                 for try await chunk in stream {
+                    if Task.isCancelled { break }
                     buffer += chunk
                     while let range = buffer.range(of: "__NDX_END__") {
                         let snapshot = String(buffer[..<range.lowerBound])
@@ -370,26 +391,13 @@ actor NetworkMonitorService {
                     }
                 }
             } catch {
+                if Task.isCancelled { break }
                 print("Network stream error: \(error)")
-                // Simple retry
-                if !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    if !Task.isCancelled {
-                        startMonitoring(host: host)
-                    }
-                }
             }
-        }
-    }
 
-    func stopMonitoring() {
-        streamTask?.cancel()
-        streamTask = nil
-        lastSnapshot = [:]
-        for continuation in continuations.values {
-            continuation.finish()
+            if Task.isCancelled { break }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
         }
-        continuations.removeAll()
     }
 
     private func processSnapshot(_ raw: String) async {

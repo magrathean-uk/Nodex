@@ -1,9 +1,9 @@
+import CommonCrypto
 import Crypto
 import Foundation
 import NIOCore
 import NIOFoundationCompat
 @preconcurrency import NIOSSH
-import _CryptoExtras
 
 public enum OpenSSHKeyParserError: LocalizedError {
     case invalidFormat
@@ -204,6 +204,75 @@ public struct OpenSSHPrivateKeyParser {
         return BcryptOptions(salt: salt, rounds: rounds)
     }
 
+    private static func aesCTRDecrypt(_ data: Data, key: Data, iv: Data) throws -> Data {
+        guard iv.count == kCCBlockSizeAES128 else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
+
+        var cryptor: CCCryptorRef?
+        let status = key.withUnsafeBytes { keyBytes in
+            iv.withUnsafeBytes { ivBytes in
+                CCCryptorCreateWithMode(
+                    CCOperation(kCCDecrypt),
+                    CCMode(kCCModeCTR),
+                    CCAlgorithm(kCCAlgorithmAES128),
+                    CCPadding(ccNoPadding),
+                    ivBytes.baseAddress,
+                    keyBytes.baseAddress,
+                    key.count,
+                    nil,
+                    0,
+                    0,
+                    CCModeOptions(kCCModeOptionCTR_BE),
+                    &cryptor
+                )
+            }
+        }
+
+        guard status == kCCSuccess, let cryptor else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
+        defer { CCCryptorRelease(cryptor) }
+
+        var output = Data(count: data.count + kCCBlockSizeAES128)
+        let outputCapacity = output.count
+        var outputLength = 0
+        let updateStatus = output.withUnsafeMutableBytes { outBytes in
+            data.withUnsafeBytes { inBytes in
+                CCCryptorUpdate(
+                    cryptor,
+                    inBytes.baseAddress,
+                    data.count,
+                    outBytes.baseAddress,
+                    outputCapacity,
+                    &outputLength
+                )
+            }
+        }
+
+        guard updateStatus == kCCSuccess else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
+
+        var finalLength = 0
+        let remainingCapacity = outputCapacity - outputLength
+        let finalStatus = output.withUnsafeMutableBytes { outBytes in
+            CCCryptorFinal(
+                cryptor,
+                outBytes.baseAddress?.advanced(by: outputLength),
+                remainingCapacity,
+                &finalLength
+            )
+        }
+
+        guard finalStatus == kCCSuccess else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
+
+        output.count = outputLength + finalLength
+        return output
+    }
+
     private static func readKeyType(from publicKeyData: Data) -> String? {
         var buffer = ByteBuffer(data: publicKeyData)
         return buffer.readSSHStringAsString()
@@ -270,11 +339,13 @@ public struct OpenSSHPrivateKeyParser {
                 rounds: options.rounds,
                 length: cipher.keyLength + cipher.ivLength
             )
-            let key = keyMaterial.prefix(cipher.keyLength)
-            let iv = keyMaterial.suffix(cipher.ivLength)
-            let nonce = try AES._CTR.Nonce(nonceBytes: iv)
-            privateKeyData = try AES._CTR.decrypt(
-                header.privateKeyData, using: SymmetricKey(data: key), nonce: nonce)
+            let key = Data(keyMaterial.prefix(cipher.keyLength))
+            let iv = Data(keyMaterial.suffix(cipher.ivLength))
+            privateKeyData = try aesCTRDecrypt(
+                header.privateKeyData,
+                key: key,
+                iv: iv
+            )
         }
 
         var privateKeyBuffer = ByteBuffer(data: privateKeyData)
@@ -386,7 +457,7 @@ public struct OpenSSHPrivateKeyParser {
         guard let modulus = buffer.readSSHString(),
             let publicExponent = buffer.readSSHString(),
             let privateExponent = buffer.readSSHString(),
-            buffer.readSSHString() != nil,
+            let coefficient = buffer.readSSHString(),
             let prime1 = buffer.readSSHString(),
             let prime2 = buffer.readSSHString()
         else {
@@ -398,7 +469,8 @@ public struct OpenSSHPrivateKeyParser {
             publicExponent: publicExponent,
             privateExponent: privateExponent,
             prime1: prime1,
-            prime2: prime2
+            prime2: prime2,
+            coefficient: coefficient
         )
     }
 

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1B2C3D4E5F60718293A4B50 /* NodexTests/SSHTimeoutCompletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B51 /* NodexTests/SSHTimeoutCompletionTests.swift */; };
 		4A5393214A7043E18B814D60 /* Nodex/UI/Navigation/ContentGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ECA3755CA4D4B57A307A439 /* Nodex/UI/Navigation/ContentGate.swift */; };
 		5066181E2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618192F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift */; };
 		5066181F2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618142F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift */; };
@@ -44,7 +45,6 @@
 		50A900112F50000000000001 /* Nodex/Services/SSH/PTY/PTYCommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A900012F50000000000001 /* Nodex/Services/SSH/PTY/PTYCommandRunner.swift */; };
 		50A900122F50000000000001 /* Nodex/Services/SSH/PTY/PTYShellSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A900022F50000000000001 /* Nodex/Services/SSH/PTY/PTYShellSession.swift */; };
 		50C001022F0F000000000001 /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = 50C001012F0F000000000001 /* Crypto */; };
-		50C001042F0F000000000001 /* _CryptoExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 50C001032F0F000000000001 /* _CryptoExtras */; };
 		5EBEDD67A37942FEEE06B1B8 /* Nodex/Core/DesignSystem/DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4CFE3654E543B89D3E588D /* Nodex/Core/DesignSystem/DesignSystem.swift */; };
 		70B000042F30000000000001 /* Nodex/UI/Screens/Terminal/TerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000032F30000000000001 /* Nodex/UI/Screens/Terminal/TerminalView.swift */; };
 		70B000062F30000000000001 /* Nodex/Models/Stores/MetricsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000052F30000000000001 /* Nodex/Models/Stores/MetricsStore.swift */; };
@@ -73,6 +73,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A1B2C3D4E5F60718293A4B51 /* NodexTests/SSHTimeoutCompletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodexTests/SSHTimeoutCompletionTests.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A4B52 /* NodexTests/Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = NodexTests/Info.plist; sourceTree = SOURCE_ROOT; };
 		4C4CFE3654E543B89D3E588D /* Nodex/Core/DesignSystem/DesignSystem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/DesignSystem/DesignSystem.swift; sourceTree = SOURCE_ROOT; };
 		506618092F0E6F5B00DFEB4C /* Nodex/Services/SSH/Agent/AgentProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Agent/AgentProtocol.swift; sourceTree = SOURCE_ROOT; };
 		5066180A2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Agent/AgentServerHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Agent/AgentServerHandler.swift; sourceTree = SOURCE_ROOT; };
@@ -141,7 +143,6 @@
 				70B300012F33000000000001 /* SwiftTerm in Frameworks */,
 				50A001022F00000000000001 /* NIOSSH in Frameworks */,
 				50C001022F0F000000000001 /* Crypto in Frameworks */,
-				50C001042F0F000000000001 /* _CryptoExtras in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -306,10 +307,20 @@
 			path = SSH;
 			sourceTree = "<group>";
 		};
+		A1B2C3D4E5F60718293A4B53 /* NodexTests */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F60718293A4B51 /* NodexTests/SSHTimeoutCompletionTests.swift */,
+				A1B2C3D4E5F60718293A4B52 /* NodexTests/Info.plist */,
+			);
+			path = NodexTests;
+			sourceTree = "<group>";
+		};
 		506964F42ED891C9008B2E9A = {
 			isa = PBXGroup;
 			children = (
 				506964FF2ED891C9008B2E9A /* Nodex */,
+				A1B2C3D4E5F60718293A4B53 /* NodexTests */,
 				506964FE2ED891C9008B2E9A /* Products */,
 			);
 			sourceTree = "<group>";
@@ -503,7 +514,6 @@
 				50A001012F00000000000001 /* NIOSSH */,
 				70B300002F33000000000001 /* SwiftTerm */,
 				50C001012F0F000000000001 /* Crypto */,
-				50C001032F0F000000000001 /* _CryptoExtras */,
 			);
 			productName = Nodex;
 			productReference = 506964FD2ED891C9008B2E9A /* Nodex.app */;
@@ -557,6 +567,7 @@
 			packageReferences = (
 				50L001002F0F000000000001 /* XCLocalSwiftPackageReference "Packages/swift-nio-ssh" */,
 				70B300FF2F33000000000001 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				50C001002F0F000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 506964FE2ED891C9008B2E9A /* Products */;
@@ -647,6 +658,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1B2C3D4E5F60718293A4B50 /* NodexTests/SSHTimeoutCompletionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -994,11 +1006,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 50C001002F0F000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */;
 			productName = Crypto;
-		};
-		50C001032F0F000000000001 /* _CryptoExtras */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 50C001002F0F000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */;
-			productName = _CryptoExtras;
 		};
 		70B300002F33000000000001 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
