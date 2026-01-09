@@ -19,6 +19,7 @@ struct OnboardingFlow: View {
     @State private var authTestSucceeded = false
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
+    @State private var connectionDetailsBackStep: Step = .welcome
     @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
     @State private var onboardingPrefetchKey: String?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
@@ -45,6 +46,7 @@ struct OnboardingFlow: View {
                         animationTrigger: step.rawValue,
                         onContinue: {
                             if BuildGate.isDevUnlocked {
+                                connectionDetailsBackStep = .welcome
                                 withAnimation(stepAnimation) { step = .connectionDetails }
                             } else {
                                 withAnimation(stepAnimation) { step = .subscription }
@@ -54,6 +56,7 @@ struct OnboardingFlow: View {
                     SubscriptionStep(
                         animationTrigger: step.rawValue,
                         onContinue: {
+                            connectionDetailsBackStep = .subscription
                             withAnimation(stepAnimation) { step = .connectionDetails }
                         })
                 case .connectionDetails:
@@ -89,7 +92,7 @@ struct OnboardingFlow: View {
             .animation(stepAnimation, value: step)
             .toolbar {
                 if step == .connectionAuth {
-                    ToolbarItem(placement: .confirmationAction) {
+                    ToolbarItem(placement: .topBarLeading) {
                         Button(action: {
                             withAnimation(stepAnimation) { step = .connectionDetails }
                         }) {
@@ -100,8 +103,10 @@ struct OnboardingFlow: View {
                         }
                     }
                 } else if step == .connectionDetails && !hasExistingServers {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(action: { withAnimation(stepAnimation) { step = .subscription } }) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: {
+                            withAnimation(stepAnimation) { step = connectionDetailsBackStep }
+                        }) {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.backward")
                                 Text("Back")
