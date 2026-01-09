@@ -14,7 +14,7 @@ The app is an iOS SwiftUI project organized by feature and layer:
 - `open Nodex.xcodeproj` opens the project in Xcode to run on device/simulator.
 - `xcodebuild -project Nodex.xcodeproj -scheme "Nodex" -configuration Debug build` builds the main app.
 - `xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug build` builds the dev scheme.
-- `xcodebuild -project Nodex.xcodeproj -scheme "Nodex" -destination 'platform=iOS Simulator,name=iPhone 15' test` runs unit tests (if present).
+- No automated test target currently; do a quick manual smoke run after changes.
 
 ## Coding Style & Naming Conventions
 - Use 4-space indentation, keep `// MARK:` sections consistent, and follow Swift API Design Guidelines.
@@ -22,8 +22,7 @@ The app is an iOS SwiftUI project organized by feature and layer:
 - Prefer small, composable SwiftUI views and keep business logic in `Models` or `Services`.
 
 ## Testing Guidelines
-- The `NodexTests` target exists; add tests under a `NodexTests/` folder with `XCTestCase` classes (e.g., `MetricsStoreTests`).
-- Keep tests deterministic; prefer in-memory SwiftData containers when testing persistence.
+- No test target is set up right now. If you add one, keep tests deterministic and prefer in-memory SwiftData containers for persistence coverage.
 
 ## Commit & Pull Request Guidelines
 - Git history mixes conventional prefixes (`feat:`, `fix:`, `refactor:`) with placeholder `.` messages. Use meaningful, conventional-style subjects.

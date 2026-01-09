@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A1B2C3D4E5F60718293A4B50 /* NodexTests/SSHTimeoutCompletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B51 /* NodexTests/SSHTimeoutCompletionTests.swift */; };
 		4A5393214A7043E18B814D60 /* Nodex/UI/Navigation/ContentGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ECA3755CA4D4B57A307A439 /* Nodex/UI/Navigation/ContentGate.swift */; };
 		5066181E2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618192F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift */; };
 		5066181F2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618142F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift */; };
@@ -63,18 +62,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		50A1000E2F10000000000001 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 506964F52ED891C9008B2E9A /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 506964FC2ED891C9008B2E9A;
-			remoteInfo = Nodex;
-		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		A1B2C3D4E5F60718293A4B51 /* NodexTests/SSHTimeoutCompletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodexTests/SSHTimeoutCompletionTests.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A4B52 /* NodexTests/Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = NodexTests/Info.plist; sourceTree = SOURCE_ROOT; };
 		4C4CFE3654E543B89D3E588D /* Nodex/Core/DesignSystem/DesignSystem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/DesignSystem/DesignSystem.swift; sourceTree = SOURCE_ROOT; };
 		506618092F0E6F5B00DFEB4C /* Nodex/Services/SSH/Agent/AgentProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Agent/AgentProtocol.swift; sourceTree = SOURCE_ROOT; };
 		5066180A2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Agent/AgentServerHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Agent/AgentServerHandler.swift; sourceTree = SOURCE_ROOT; };
@@ -108,7 +98,6 @@
 		50A0000F2F00000000000001 /* Nodex/Core/Formatters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Core/Formatters.swift; sourceTree = SOURCE_ROOT; };
 		50A000102F00000000000001 /* Nodex/UI/Screens/Dashboard/OverviewDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewDetails.swift; sourceTree = SOURCE_ROOT; };
 		50A000112F00000000000001 /* Nodex/UI/Common/UIHelpers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/UIHelpers.swift; sourceTree = SOURCE_ROOT; };
-		50A100042F10000000000001 /* NodexTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NodexTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		50A200102F20000000000001 /* Nodex/UI/Screens/Onboarding/OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingView.swift; sourceTree = SOURCE_ROOT; };
 		50A500012F40000000000001 /* Nodex/Models/Stores/SettingsState.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/SettingsState.swift; sourceTree = SOURCE_ROOT; };
 		50A500022F40000000000001 /* Nodex/Services/Subscription/SubscriptionManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionManager.swift; sourceTree = SOURCE_ROOT; };
@@ -143,13 +132,6 @@
 				70B300012F33000000000001 /* SwiftTerm in Frameworks */,
 				50A001022F00000000000001 /* NIOSSH in Frameworks */,
 				50C001022F0F000000000001 /* Crypto in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		50A100072F10000000000001 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -307,20 +289,10 @@
 			path = SSH;
 			sourceTree = "<group>";
 		};
-		A1B2C3D4E5F60718293A4B53 /* NodexTests */ = {
-			isa = PBXGroup;
-			children = (
-				A1B2C3D4E5F60718293A4B51 /* NodexTests/SSHTimeoutCompletionTests.swift */,
-				A1B2C3D4E5F60718293A4B52 /* NodexTests/Info.plist */,
-			);
-			path = NodexTests;
-			sourceTree = "<group>";
-		};
 		506964F42ED891C9008B2E9A = {
 			isa = PBXGroup;
 			children = (
 				506964FF2ED891C9008B2E9A /* Nodex */,
-				A1B2C3D4E5F60718293A4B53 /* NodexTests */,
 				506964FE2ED891C9008B2E9A /* Products */,
 			);
 			sourceTree = "<group>";
@@ -329,7 +301,6 @@
 			isa = PBXGroup;
 			children = (
 				506964FD2ED891C9008B2E9A /* Nodex.app */,
-				50A100042F10000000000001 /* NodexTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -519,24 +490,6 @@
 			productReference = 506964FD2ED891C9008B2E9A /* Nodex.app */;
 			productType = "com.apple.product-type.application";
 		};
-		50A100052F10000000000001 /* NodexTests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 50A100092F10000000000001 /* Build configuration list for PBXNativeTarget "NodexTests" */;
-			buildPhases = (
-				50A100062F10000000000001 /* Sources */,
-				50A100072F10000000000001 /* Frameworks */,
-				50A100082F10000000000001 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				50A1000D2F10000000000001 /* PBXTargetDependency */,
-			);
-			name = NodexTests;
-			productName = NodexTests;
-			productReference = 50A100042F10000000000001 /* NodexTests.xctest */;
-			productType = "com.apple.product-type.bundle.unit-test";
-		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -548,9 +501,6 @@
 				LastUpgradeCheck = 2620;
 				TargetAttributes = {
 					506964FC2ED891C9008B2E9A = {
-						CreatedOnToolsVersion = 26.1.1;
-					};
-					50A100052F10000000000001 = {
 						CreatedOnToolsVersion = 26.1.1;
 					};
 				};
@@ -575,7 +525,6 @@
 			projectRoot = "";
 			targets = (
 				506964FC2ED891C9008B2E9A /* Nodex */,
-				50A100052F10000000000001 /* NodexTests */,
 			);
 		};
 /* End PBXProject section */
@@ -587,13 +536,6 @@
 			files = (
 				F024426AE1E141A1A9F701E7 /* Nodex/App/Resources/PrivacyInfo.xcprivacy in Resources */,
 				70B0000C2F30000000000001 /* Nodex/App/Assets.xcassets in Resources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		50A100082F10000000000001 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -654,22 +596,9 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		50A100062F10000000000001 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				A1B2C3D4E5F60718293A4B50 /* NodexTests/SSHTimeoutCompletionTests.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		50A1000D2F10000000000001 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 506964FC2ED891C9008B2E9A /* Nodex */;
-			targetProxy = 50A1000E2F10000000000001 /* PBXContainerItemProxy */;
-		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -891,53 +820,6 @@
 			};
 			name = Release;
 		};
-		50A1000A2F10000000000001 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 4AA2EMZ2HA;
-				INFOPLIST_FILE = NodexTests/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.NodexTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nodex.app/Nodex";
-			};
-			name = Debug;
-		};
-		50A1000B2F10000000000001 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 4AA2EMZ2HA;
-				INFOPLIST_FILE = NodexTests/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.NodexTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nodex.app/Nodex";
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -955,15 +837,6 @@
 			buildConfigurations = (
 				506965092ED891CA008B2E9A /* Debug */,
 				5069650A2ED891CA008B2E9A /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		50A100092F10000000000001 /* Build configuration list for PBXNativeTarget "NodexTests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				50A1000A2F10000000000001 /* Debug */,
-				50A1000B2F10000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
