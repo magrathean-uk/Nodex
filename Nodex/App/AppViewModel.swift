@@ -107,6 +107,25 @@ final class AppViewModel {
     private let maxLatencyHistory = 10
     private var alertHistoryByServerID: [UUID: [String: AlertItem]] = [:]
     private var hasConnectedOnce = false
+    
+    // MARK: - Demo Mode
+    var isDemoMode: Bool = UserDefaults.standard.bool(forKey: "isDemoMode") {
+        didSet { UserDefaults.standard.set(isDemoMode, forKey: "isDemoMode") }
+    }
+    
+    static let demoServerConfig = HostConfig(
+        id: UUID(uuidString: "00000000-0000-0000-0000-000000000000") ?? UUID(),
+        displayName: "Demo Server",
+        hostname: "demo.nodex.app",
+        port: 22,
+        username: "demo",
+        authMethod: .none,
+        sudoKeychainID: nil,
+        pollIntervalSeconds: 2,
+        alertLookbackMinutes: 60,
+        publicIPEnabled: false,
+        distro: .debian
+    )
 
     // MARK: - Initialization
 
@@ -154,6 +173,12 @@ final class AppViewModel {
         }
         if connectionState != .connected {
             await sshClient.disconnect(server: hostConfig)
+        }
+
+        if isDemoMode {
+            connectionState = .connected
+            pollTask = Task { await self.pollLoop() }
+            return
         }
 
         resetConnectionState(preservingPrefetch: preservePrefetch)
@@ -336,23 +361,27 @@ final class AppViewModel {
     private func pollLoop() async {
         defer { pollTask = nil }
         while !Task.isCancelled && !isManuallyDisconnected {
-            do {
-                try await pollOnce()
-                consecutiveFailures = 0
-                if connectionState != .connected {
-                    connectionState = .connected
-                }
-                hasConnectedOnce = true
+            if isDemoMode {
+                await pollDemoOnce()
+            } else {
+                do {
+                    try await pollOnce()
+                    consecutiveFailures = 0
+                    if connectionState != .connected {
+                        connectionState = .connected
+                    }
+                    hasConnectedOnce = true
 
-                if !capabilitiesReady {
-                    await refreshCapabilities()
-                }
-            } catch {
-                if Task.isCancelled { return }
-                handlePollError(error)
-                if consecutiveFailures >= maxConsecutiveFailures {
-                    await reconnectWithBackoff()
-                    return
+                    if !capabilitiesReady {
+                        await refreshCapabilities()
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    handlePollError(error)
+                    if consecutiveFailures >= maxConsecutiveFailures {
+                        await reconnectWithBackoff()
+                        return
+                    }
                 }
             }
 
@@ -767,6 +796,100 @@ final class AppViewModel {
             capabilitiesReady = false
         }
         lastUpdated = prefetch.timestamp
+    }
+
+    // MARK: - Demo Mode Implementation
+
+    func enableDemoMode() {
+        isDemoMode = true
+        // Add demo server if not present
+        if !servers.contains(where: { $0.id == Self.demoServerConfig.id }) {
+            servers.append(Self.demoServerConfig)
+            saveServers()
+        }
+        selectedServerID = Self.demoServerConfig.id
+        connect(assumeConnected: true)
+    }
+
+    private func pollDemoOnce() async {
+        let fastStart = Date()
+        
+        // Randomize CPU
+        let totalUsage = Double.random(in: 15...35)
+        var cores: [CPUCoreSample] = []
+        for i in 0..<4 {
+            let usage = Double.random(in: 10...40)
+            cores.append(CPUCoreSample(id: i, user: usage, system: 5, idle: 100 - usage - 5, iowait: 0, totalUsage: usage + 5))
+        }
+        let cpuSummary = CPUSummary(
+            totalUsage: totalUsage,
+            perCore: cores,
+            load1: Double.random(in: 0.5...1.5),
+            load5: Double.random(in: 0.8...1.2),
+            load15: Double.random(in: 0.9...1.1),
+            uptimeSeconds: 86400 * 3 + 3600 * 5,
+            rawTotals: [:]
+        )
+        
+        // Randomize Memory
+        let memTotal: Int64 = 8 * 1024 * 1024 * 1024
+        let memUsed: Int64 = Int64(Double(memTotal) * Double.random(in: 0.4...0.6))
+        let memInfo = MemoryInfo(
+            totalBytes: memTotal,
+            usedBytes: memUsed,
+            freeBytes: memTotal - memUsed,
+            availableBytes: memTotal - memUsed + 1024*1024*100,
+            cachedBytes: 1024*1024*500,
+            buffersBytes: 1024*1024*100,
+            swapTotalBytes: 0,
+            swapUsedBytes: 0
+        )
+        
+        // Network
+        let rx = Double.random(in: 1000...500000)
+        let tx = Double.random(in: 1000...200000)
+        let net = NetworkInterfaceSample(
+            id: "eth0", name: "eth0", ipv4: "192.168.1.50", ipv6: nil,
+            rxBytesPerSec: rx, txBytesPerSec: tx,
+            rxTotalBytes: 1000000, txTotalBytes: 1000000,
+            isUp: true, isDefaultRoute: true, speed: "1000"
+        )
+        
+        // Disks
+        let root = DiskMount(
+            id: "/", device: "/dev/sda1", mountPoint: "/", fsType: "ext4",
+            totalBytes: 256 * 1024 * 1024 * 1024,
+            usedBytes: 120 * 1024 * 1024 * 1024
+        )
+        
+        let snapshot = SystemSnapshot(
+            cpu: cpuSummary,
+            memory: memInfo,
+            mounts: [root],
+            disks: [],
+            interfaces: [net]
+        )
+        
+        await applyFastPollResult(
+            snapshot: snapshot,
+            cpuSummary: cpuSummary,
+            tempReading: Double.random(in: 40...55),
+            diskstatsRaw: "",
+            netDevRaw: "",
+            fastStart: fastStart
+        )
+        
+        // Mock Services if empty
+        if services.isEmpty {
+            await MainActor.run {
+                services = [
+                    ServiceInfo(id: "ssh", name: "ssh", description: "OpenBSD Secure Shell server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "docker", name: "docker", description: "Docker Application Container Engine", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "nginx", name: "nginx", description: "A high performance web server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "fail2ban", name: "fail2ban", description: "Fail2Ban Service", loadState: "loaded", activeState: "active", subState: "running", state: .running)
+                ]
+            }
+        }
     }
 
     // MARK: - Feature Polling

@@ -51,7 +51,12 @@ struct OnboardingFlow: View {
                             } else {
                                 withAnimation(stepAnimation) { step = .subscription }
                             }
-                        })
+                        },
+                        onDemoMode: {
+                            viewModel.enableDemoMode()
+                            onComplete(AppViewModel.demoServerConfig, true)
+                        }
+                    )
                 case .subscription:
                     SubscriptionStep(
                         animationTrigger: step.rawValue,
@@ -508,6 +513,7 @@ Verify the server before trusting the new key.
 private struct WelcomeStep: View {
     let animationTrigger: Int
     let onContinue: () -> Void
+    var onDemoMode: (() -> Void)? = nil
 
     var body: some View {
         OnboardingContainer(
@@ -521,7 +527,15 @@ private struct WelcomeStep: View {
                         heroIcon(size: 92)
                         heroIcon(size: 80)
                     }
+                    ViewThatFits(in: .vertical) {
+                        heroIcon(size: 108)
+                        heroIcon(size: 92)
+                        heroIcon(size: 80)
+                    }
                     .staggeredReveal(index: 0, trigger: animationTrigger)
+                    .onTapGesture(count: 5) {
+                        onDemoMode?()
+                    }
 
                     VStack(spacing: 8) {
                         Text("Nodex")

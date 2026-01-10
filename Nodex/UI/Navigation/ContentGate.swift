@@ -22,7 +22,7 @@ struct ContentGate: View {
                             hasCompletedOnboarding = true
 
                             // If not subscribed (release build), show paywall
-                            if !subscriptionManager.isSubscribed {
+                            if !subscriptionManager.isSubscribed && !viewModel.isDemoMode {
                                 showPaywall = true
                             }
                         }
@@ -36,7 +36,7 @@ struct ContentGate: View {
                     }
                     .interactiveDismissDisabled()
                 }
-            } else if subscriptionManager.isSubscribed {
+            } else if subscriptionManager.isSubscribed || viewModel.isDemoMode {
                 // Active subscription or DEBUG bypass -> Main App
                 RootTabView()
             } else {
