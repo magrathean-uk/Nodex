@@ -930,6 +930,7 @@ final class AppViewModel {
     }
 
     func refreshAlertsNow() async {
+        if isDemoMode { return }
         guard connectionState == .connected else { return }
         do {
             let now = Date()
@@ -1008,7 +1009,6 @@ final class AppViewModel {
             }
 
             alertHistoryByServerID[serverID] = result.history
-            logEvents = events
             alerts = result.alerts
         } catch {
             // log error
@@ -1016,6 +1016,10 @@ final class AppViewModel {
     }
 
     func enableJournalRoot(password: String) async -> Bool {
+        if isDemoMode {
+            journalUseRoot = true
+            return true
+        }
         do {
             try await sshClient.primeSudoTicket(
                 on: hostConfig, password: password, channel: .actions)
@@ -1028,6 +1032,30 @@ final class AppViewModel {
     }
 
     func fetchServiceLogs(service: String) async -> [LogEvent] {
+         if isDemoMode {
+            return [
+                 LogEvent(
+                    cursor: nil,
+                    timestamp: Date(),
+                    message: "Started \(service) service",
+                    priority: .info,
+                    identifier: "systemd",
+                    pid: 123,
+                    namespace: nil,
+                    source: "system"
+                ),
+                LogEvent(
+                    cursor: nil,
+                    timestamp: Date().addingTimeInterval(-60),
+                    message: "Configuration loaded",
+                    priority: .info,
+                    identifier: service,
+                    pid: 123,
+                    namespace: nil,
+                    source: "service"
+                )
+             ]
+         }
         guard connectionState == .connected else { return [] }
         do {
             return try await monitoringService.fetchServiceLogs(
@@ -1042,6 +1070,7 @@ final class AppViewModel {
     }
 
     func primeSudo(password: String) async -> Bool {
+        if isDemoMode { return true }
         do {
             try await sshClient.primeSudoTicket(
                 on: hostConfig, password: password, channel: .actions)
@@ -1054,6 +1083,7 @@ final class AppViewModel {
 
     /// Get cached sudo password for the current session, or load from Keychain if saved
     func getSudoPassword() async -> String? {
+        if isDemoMode { return "demo" }
         // First check session cache
         if let cached = await sshClient.getCachedSudoPassword(for: hostConfig) {
             return cached
@@ -1069,6 +1099,14 @@ final class AppViewModel {
     }
 
     func fetchServiceJournal(serviceName: String, lines: Int = 200) async throws -> [String] {
+        if isDemoMode {
+            return [
+                "Oct 10 10:00:00 demo systemd[1]: Starting \(serviceName)...",
+                "Oct 10 10:00:01 demo systemd[1]: Started \(serviceName).",
+                "Oct 10 10:05:00 demo \(serviceName)[1234]: Processing incoming request...",
+                "Oct 10 10:10:00 demo \(serviceName)[1234]: Request handled successfully."
+            ]
+        }
         guard connectionState == .connected else {
             throw NSError(
                 domain: "Nodex",
@@ -1085,6 +1123,7 @@ final class AppViewModel {
     }
 
     func refreshServices() async {
+        if isDemoMode { return }
         if connectionState == .disconnected || connectionState == .connecting {
             servicesError = nil
             return
@@ -1104,6 +1143,17 @@ final class AppViewModel {
     }
 
     func refreshTopProcesses() async {
+        if isDemoMode {
+            await MainActor.run {
+                processes = [
+                    ProcessInfo(pid: 1, user: "root", cpu: 0.1, mem: 0.5, command: "systemd"),
+                    ProcessInfo(pid: 234, user: "root", cpu: 12.5, mem: 4.2, command: "python3 backend.py"),
+                    ProcessInfo(pid: 456, user: "www-data", cpu: 5.2, mem: 8.1, command: "nginx worker"),
+                    ProcessInfo(pid: 789, user: "postgres", cpu: 2.1, mem: 15.3, command: "postgres")
+                ]
+            }
+            return
+        }
         do {
             processes = try await monitoringService.fetchTopProcesses(host: hostConfig)
         } catch {
@@ -1116,6 +1166,11 @@ final class AppViewModel {
     func manageService(_ serviceName: String, action: ServiceAction, sudoPassword: String?) async
         -> QuickActionResult
     {
+        if isDemoMode {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            triggerHaptic(.success)
+            return .success("simulated success")
+        }
         do {
             let command = action.command(for: serviceName)
             let shouldUseSudo = action.requiresSudo && (sudoPassword?.isEmpty == false)
@@ -1144,6 +1199,13 @@ final class AppViewModel {
     func killProcess(pid: Int, signal: ProcessSignal = .term, sudoPassword: String?) async
         -> QuickActionResult
     {
+        if isDemoMode {
+             try? await Task.sleep(nanoseconds: 500_000_000)
+             triggerHaptic(.success)
+            // remove from list manually
+             processes.removeAll { $0.pid == pid }
+             return .success("Killed \(pid)")
+        }
         do {
             let base = "kill \(signal.flag) \(pid)"
             if let sudoPassword, !sudoPassword.isEmpty {
@@ -1167,6 +1229,11 @@ final class AppViewModel {
     func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async
         -> QuickActionResult
     {
+        if isDemoMode {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            triggerHaptic(.success)
+            return .success("\(action.displayName) initiated")
+        }
         do {
             try await sshClient.primeSudoTicket(
                 on: hostConfig, password: sudoPassword, channel: .actions)
