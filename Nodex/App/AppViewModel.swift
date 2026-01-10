@@ -808,7 +808,7 @@ final class AppViewModel {
             saveServers()
         }
         selectedServerID = Self.demoServerConfig.id
-        connect(assumeConnected: true)
+        Task { await connect(assumeConnected: true) }
     }
 
     private func pollDemoOnce() async {
