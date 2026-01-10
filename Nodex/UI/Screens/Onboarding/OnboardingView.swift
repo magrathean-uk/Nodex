@@ -522,11 +522,7 @@ private struct WelcomeStep: View {
             ignoreKeyboard: true,
             content: {
                 VStack(spacing: 20) {
-                    ViewThatFits(in: .vertical) {
-                        heroIcon(size: 108)
-                        heroIcon(size: 92)
-                        heroIcon(size: 80)
-                    }
+
                     ViewThatFits(in: .vertical) {
                         heroIcon(size: 108)
                         heroIcon(size: 92)
