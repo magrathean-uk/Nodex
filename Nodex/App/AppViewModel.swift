@@ -1035,24 +1035,20 @@ final class AppViewModel {
          if isDemoMode {
             return [
                  LogEvent(
-                    cursor: nil,
+                    id: UUID(),
                     timestamp: Date(),
+                    category: .system,
+                    severity: .info,
                     message: "Started \(service) service",
-                    priority: .info,
-                    identifier: "systemd",
-                    pid: 123,
-                    namespace: nil,
-                    source: "system"
+                    sourceService: "system"
                 ),
                 LogEvent(
-                    cursor: nil,
+                    id: UUID(),
                     timestamp: Date().addingTimeInterval(-60),
+                    category: .service,
+                    severity: .info,
                     message: "Configuration loaded",
-                    priority: .info,
-                    identifier: service,
-                    pid: 123,
-                    namespace: nil,
-                    source: "service"
+                    sourceService: service
                 )
              ]
          }
@@ -1146,10 +1142,10 @@ final class AppViewModel {
         if isDemoMode {
             await MainActor.run {
                 processes = [
-                    ProcessInfo(pid: 1, user: "root", cpu: 0.1, mem: 0.5, command: "systemd"),
-                    ProcessInfo(pid: 234, user: "root", cpu: 12.5, mem: 4.2, command: "python3 backend.py"),
-                    ProcessInfo(pid: 456, user: "www-data", cpu: 5.2, mem: 8.1, command: "nginx worker"),
-                    ProcessInfo(pid: 789, user: "postgres", cpu: 2.1, mem: 15.3, command: "postgres")
+                    ProcessInfo(id: 1, pid: 1, ppid: 0, user: "root", cpuPercent: 0.1, memPercent: 0.5, command: "systemd"),
+                    ProcessInfo(id: 234, pid: 234, ppid: 1, user: "root", cpuPercent: 12.5, memPercent: 4.2, command: "python3 backend.py"),
+                    ProcessInfo(id: 456, pid: 456, ppid: 1, user: "www-data", cpuPercent: 5.2, memPercent: 8.1, command: "nginx worker"),
+                    ProcessInfo(id: 789, pid: 789, ppid: 1, user: "postgres", cpuPercent: 2.1, memPercent: 15.3, command: "postgres")
                 ]
             }
             return
