@@ -63,7 +63,12 @@ struct OnboardingFlow: View {
                         onContinue: {
                             connectionDetailsBackStep = .subscription
                             withAnimation(stepAnimation) { step = .connectionDetails }
-                        })
+                        },
+                        onDemoMode: {
+                            viewModel.enableDemoMode()
+                            onComplete(AppViewModel.demoServerConfig, true)
+                        }
+                    )
                 case .connectionDetails:
                     ConnectionDetailsStep(
                         animationTrigger: step.rawValue,
@@ -96,29 +101,27 @@ struct OnboardingFlow: View {
             .transition(stepTransition)
             .animation(stepAnimation, value: step)
             .toolbar {
+                #if os(iOS)
                 if step == .connectionAuth {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(action: {
-                            withAnimation(stepAnimation) { step = .connectionDetails }
-                        }) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chevron.backward")
-                                Text("Back")
-                            }
-                        }
+                        backButton(to: .connectionDetails)
                     }
                 } else if step == .connectionDetails && !hasExistingServers {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(action: {
-                            withAnimation(stepAnimation) { step = connectionDetailsBackStep }
-                        }) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chevron.backward")
-                                Text("Back")
-                            }
-                        }
+                        backButton(to: connectionDetailsBackStep)
                     }
                 }
+                #else
+                if step == .connectionAuth {
+                    ToolbarItem(placement: .automatic) {
+                        backButton(to: .connectionDetails)
+                    }
+                } else if step == .connectionDetails && !hasExistingServers {
+                    ToolbarItem(placement: .automatic) {
+                        backButton(to: connectionDetailsBackStep)
+                    }
+                }
+                #endif
             }
 #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -188,6 +191,17 @@ Verify the server before trusting the new key.
 
     private var stepAnimation: Animation {
         .spring(response: 0.45, dampingFraction: 0.9)
+    }
+
+    private func backButton(to destination: Step) -> some View {
+        Button(action: {
+            withAnimation(stepAnimation) { step = destination }
+        }) {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.backward")
+                Text("Back")
+            }
+        }
     }
 
     private func testAuthentication() async {
@@ -604,6 +618,7 @@ private struct SubscriptionStep: View {
 
     let animationTrigger: Int
     let onContinue: () -> Void
+    var onDemoMode: (() -> Void)? = nil
 
     var body: some View {
         OnboardingContainer(
@@ -618,6 +633,9 @@ private struct SubscriptionStep: View {
                         heroIcon(size: 64)
                     }
                     .staggeredReveal(index: 0, trigger: animationTrigger)
+                    .onTapGesture(count: 5) {
+                        onDemoMode?()
+                    }
                     
                     VStack(spacing: 8) {
                         Text(trialText)

@@ -50,6 +50,7 @@
 		70B000082F30000000000001 /* Nodex/Services/Notifications/NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000072F30000000000001 /* Nodex/Services/Notifications/NotificationManager.swift */; };
 		70B0000A2F30000000000001 /* Nodex/UI/Common/ChartsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000092F30000000000001 /* Nodex/UI/Common/ChartsView.swift */; };
 		70B0000C2F30000000000001 /* Nodex/App/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 70B0000B2F30000000000001 /* Nodex/App/Assets.xcassets */; };
+		97021E25D67A4380944AF495 /* nodex.icon in Resources */ = {isa = PBXBuildFile; fileRef = 17BAF42A278B4DBD93301678 /* nodex.icon */; };
 		70B200022F32000000000001 /* Nodex/UI/Screens/Terminal/TerminalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B200012F32000000000001 /* Nodex/UI/Screens/Terminal/TerminalSession.swift */; };
 		70B300012F33000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 70B300002F33000000000001 /* SwiftTerm */; };
 		70C000022F70000000000001 /* Nodex/Models/Stores/HostKeyTrustStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C000012F70000000000001 /* Nodex/Models/Stores/HostKeyTrustStore.swift */; };
@@ -109,6 +110,7 @@
 		70B000072F30000000000001 /* Nodex/Services/Notifications/NotificationManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Notifications/NotificationManager.swift; sourceTree = SOURCE_ROOT; };
 		70B000092F30000000000001 /* Nodex/UI/Common/ChartsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/ChartsView.swift; sourceTree = SOURCE_ROOT; };
 		70B0000B2F30000000000001 /* Nodex/App/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Nodex/App/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		17BAF42A278B4DBD93301678 /* nodex.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = nodex.icon; sourceTree = SOURCE_ROOT; };
 		70B200012F32000000000001 /* Nodex/UI/Screens/Terminal/TerminalSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Terminal/TerminalSession.swift; sourceTree = SOURCE_ROOT; };
 		70C000012F70000000000001 /* Nodex/Models/Stores/HostKeyTrustStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/HostKeyTrustStore.swift; sourceTree = SOURCE_ROOT; };
 		70C000032F70000000000001 /* Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift; sourceTree = SOURCE_ROOT; };
@@ -290,6 +292,7 @@
 			isa = PBXGroup;
 			children = (
 				506964FF2ED891C9008B2E9A /* Nodex */,
+				17BAF42A278B4DBD93301678 /* nodex.icon */,
 				506964FE2ED891C9008B2E9A /* Products */,
 			);
 			sourceTree = "<group>";
@@ -533,6 +536,7 @@
 			files = (
 				F024426AE1E141A1A9F701E7 /* Nodex/App/Resources/PrivacyInfo.xcprivacy in Resources */,
 				70B0000C2F30000000000001 /* Nodex/App/Assets.xcassets in Resources */,
+				97021E25D67A4380944AF495 /* nodex.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -717,7 +721,7 @@
 		506965092ED891CA008B2E9A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = nodex;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -776,7 +780,7 @@
 		5069650A2ED891CA008B2E9A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = nodex;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
