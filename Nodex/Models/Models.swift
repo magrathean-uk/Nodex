@@ -4,28 +4,58 @@ import Security
 // MARK: - Keychain Helper
 
 enum KeychainHelper {
+    private static let service = Bundle.main.bundleIdentifier ?? "Nodex"
+
     static func save(id: String, data: Data) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: id,
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
         ]
 
-        SecItemDelete(query as CFDictionary)
         let status = SecItemAdd(query as CFDictionary, nil)
-
-        if status != errSecSuccess {
-            throw KeychainError.saveFailed(status)
+        if status == errSecDuplicateItem {
+            let updateQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: id,
+                kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+            ]
+            let attributes: [String: Any] = [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+            ]
+            let updateStatus = SecItemUpdate(updateQuery as CFDictionary, attributes as CFDictionary)
+            if updateStatus != errSecSuccess {
+                #if targetEnvironment(simulator)
+                    saveSimulatorFallback(id: id, data: data)
+                    return
+                #else
+                    throw KeychainError.updateFailed(updateStatus)
+                #endif
+            }
+        } else if status != errSecSuccess {
+            #if targetEnvironment(simulator)
+                saveSimulatorFallback(id: id, data: data)
+                return
+            #else
+                throw KeychainError.saveFailed(status)
+            #endif
         }
     }
 
     static func read(id: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: id,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
         ]
 
         var result: AnyObject?
@@ -34,19 +64,61 @@ enum KeychainHelper {
         if status == errSecSuccess {
             return result as? Data
         }
-        return nil
+        #if targetEnvironment(simulator)
+            return readSimulatorFallback(id: id)
+        #else
+            return nil
+        #endif
     }
 
     static func delete(id: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: id,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
         ]
         SecItemDelete(query as CFDictionary)
+        #if targetEnvironment(simulator)
+            deleteSimulatorFallback(id: id)
+        #endif
     }
 
     enum KeychainError: Error {
         case saveFailed(OSStatus)
+        case updateFailed(OSStatus)
+    }
+
+    fileprivate static func errorMessage(for status: OSStatus) -> String {
+        if let message = SecCopyErrorMessageString(status, nil) as String? {
+            return message
+        }
+        return "Keychain error \(status)"
+    }
+
+    private static let simulatorFallbackPrefix = "nodex.keychain.simulator."
+
+    private static func saveSimulatorFallback(id: String, data: Data) {
+        UserDefaults.standard.set(data, forKey: simulatorFallbackPrefix + id)
+    }
+
+    private static func readSimulatorFallback(id: String) -> Data? {
+        UserDefaults.standard.data(forKey: simulatorFallbackPrefix + id)
+    }
+
+    private static func deleteSimulatorFallback(id: String) {
+        UserDefaults.standard.removeObject(forKey: simulatorFallbackPrefix + id)
+    }
+}
+
+extension KeychainHelper.KeychainError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .saveFailed(let status):
+            return "Keychain save failed: \(KeychainHelper.errorMessage(for: status))"
+        case .updateFailed(let status):
+            return "Keychain update failed: \(KeychainHelper.errorMessage(for: status))"
+        }
     }
 }
 

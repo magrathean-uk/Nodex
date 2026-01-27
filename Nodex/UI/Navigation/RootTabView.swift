@@ -207,7 +207,7 @@ private struct InitialSyncOverlay: View {
         ZStack {
             AppBackground()
             VStack(spacing: 20) {
-                Image("NodexLogo")
+                Image("NodexIcon")
                     .resizable()
                     .scaledToFit()
                     .frame(width: 88, height: 88)

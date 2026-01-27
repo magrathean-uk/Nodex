@@ -22,6 +22,7 @@ struct ContentGate: View {
                             hasCompletedOnboarding = true
 
                             // If not subscribed (release build), show paywall
+                            await subscriptionManager.refreshStatus()
                             if !subscriptionManager.isSubscribed && !viewModel.isDemoMode {
                                 showPaywall = true
                             }

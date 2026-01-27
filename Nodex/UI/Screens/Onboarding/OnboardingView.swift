@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct OnboardingFlow: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
+    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     var onComplete: (HostConfig, Bool) -> Void
     private let hasExistingServers: Bool
 
@@ -19,16 +20,17 @@ struct OnboardingFlow: View {
     @State private var authTestSucceeded = false
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
-    @State private var connectionDetailsBackStep: Step = .welcome
+    @State private var pendingHostConfig: HostConfig?
+    @State private var didCompleteOnboarding = false
     @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
     @State private var onboardingPrefetchKey: String?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
 
     private enum Step: Int, CaseIterable {
         case welcome
-        case subscription
         case connectionDetails
         case connectionAuth
+        case subscription
     }
 
     init(onComplete: @escaping (HostConfig, Bool) -> Void, hasExistingServers: Bool) {
@@ -38,96 +40,26 @@ struct OnboardingFlow: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch step {
-                case .welcome:
-                    WelcomeStep(
-                        animationTrigger: step.rawValue,
-                        onContinue: {
-                            if BuildGate.isDevUnlocked {
-                                connectionDetailsBackStep = .welcome
-                                withAnimation(stepAnimation) { step = .connectionDetails }
-                            } else {
-                                withAnimation(stepAnimation) { step = .subscription }
-                            }
-                        },
-                        onDemoMode: {
-                            viewModel.enableDemoMode()
-                            onComplete(AppViewModel.demoServerConfig, true)
-                        }
-                    )
-                case .subscription:
-                    SubscriptionStep(
-                        animationTrigger: step.rawValue,
-                        onContinue: {
-                            connectionDetailsBackStep = .subscription
-                            withAnimation(stepAnimation) { step = .connectionDetails }
-                        },
-                        onDemoMode: {
-                            viewModel.enableDemoMode()
-                            onComplete(AppViewModel.demoServerConfig, true)
-                        }
-                    )
-                case .connectionDetails:
-                    ConnectionDetailsStep(
-                        animationTrigger: step.rawValue,
-                        draft: $draft,
-                        portText: $portText,
-                        authTestStatus: $authTestStatus,
-                        authTestSucceeded: $authTestSucceeded,
-                        testPassed: $testPassed,
-                        onContinue: {
-                            withAnimation(stepAnimation) { step = .connectionAuth }
-                        }
-                    )
-                case .connectionAuth:
-                    ConnectionAuthStep(
-                        animationTrigger: step.rawValue,
-                        draft: $draft,
-                        authTestRunning: $authTestRunning,
-                        authTestStatus: $authTestStatus,
-                        authTestSucceeded: $authTestSucceeded,
-                        testPassed: $testPassed,
-                        isDocumentPickerPresented: $isDocumentPickerPresented,
-                        keyImportError: $keyImportError,
-                        onTest: { Task { await testAuthentication() } },
-                        onComplete: {
-                            finishAndConnect()
-                        }
-                    )
-                }
-            }
-            .transition(stepTransition)
-            .animation(stepAnimation, value: step)
-            .toolbar {
-                #if os(iOS)
-                if step == .connectionAuth {
-                    ToolbarItem(placement: .topBarLeading) {
-                        backButton(to: .connectionDetails)
-                    }
-                } else if step == .connectionDetails && !hasExistingServers {
-                    ToolbarItem(placement: .topBarLeading) {
-                        backButton(to: connectionDetailsBackStep)
-                    }
-                }
-                #else
-                if step == .connectionAuth {
-                    ToolbarItem(placement: .automatic) {
-                        backButton(to: .connectionDetails)
-                    }
-                } else if step == .connectionDetails && !hasExistingServers {
-                    ToolbarItem(placement: .automatic) {
-                        backButton(to: connectionDetailsBackStep)
-                    }
-                }
-                #endif
-            }
+        let base = NavigationStack {
+            stepContent
+                .transition(stepTransition)
+                .animation(stepAnimation, value: step)
+        }
+
+        let withToolbar = base.toolbar {
+            toolbarContent
+        }
+
 #if os(iOS)
+        let withNavChrome = withToolbar
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(DS.backgroundStart, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+#else
+        let withNavChrome = withToolbar
 #endif
+
+        return withNavChrome
             .fileImporter(
                 isPresented: $isDocumentPickerPresented,
                 allowedContentTypes: [.data, .item, .text],
@@ -141,25 +73,10 @@ struct OnboardingFlow: View {
                     keyImportError = "Key import failed: \(error.localizedDescription)"
                 }
             }
-            .sheet(
-                item: Binding(
-                    get: { hostKeyPromptCenter.activePrompt },
-                    set: { newValue in
-                        if newValue == nil,
-                           let current = hostKeyPromptCenter.activePrompt {
-                            hostKeyPromptCenter.respondToPrompt(id: current.id, trust: false)
-                        }
-                    }
-                )
-            ) { prompt in
+            .sheet(item: hostKeyPromptBinding) { prompt in
                 HostKeyTrustPromptView(prompt: prompt)
             }
-            .alert(
-                item: Binding(
-                    get: { hostKeyPromptCenter.activeMismatch },
-                    set: { _ in hostKeyPromptCenter.clearMismatch() }
-                )
-            ) { alert in
+            .alert(item: hostKeyMismatchBinding) { alert in
                 Alert(
                     title: Text("Host key changed"),
                     message: Text("""
@@ -182,6 +99,104 @@ Verify the server before trusting the new key.
                     secondaryButton: .cancel()
                 )
             }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        if let destination = toolbarBackDestination {
+#if os(iOS)
+            ToolbarItem(placement: .topBarLeading) {
+                backButton(to: destination)
+            }
+#else
+            ToolbarItem(placement: .automatic) {
+                backButton(to: destination)
+            }
+#endif
+        }
+    }
+
+    private var toolbarBackDestination: Step? {
+        switch step {
+        case .connectionAuth:
+            return .connectionDetails
+        case .subscription:
+            return .connectionAuth
+        case .connectionDetails:
+            return hasExistingServers ? nil : .welcome
+        case .welcome:
+            return nil
+        }
+    }
+
+    private var hostKeyPromptBinding: Binding<HostKeyTrustPrompt?> {
+        Binding(
+            get: { hostKeyPromptCenter.activePrompt },
+            set: { newValue in
+                if newValue == nil,
+                   let current = hostKeyPromptCenter.activePrompt {
+                    hostKeyPromptCenter.respondToPrompt(id: current.id, trust: false)
+                }
+            }
+        )
+    }
+
+    private var hostKeyMismatchBinding: Binding<HostKeyMismatchAlert?> {
+        Binding(
+            get: { hostKeyPromptCenter.activeMismatch },
+            set: { _ in hostKeyPromptCenter.clearMismatch() }
+        )
+    }
+
+    @ViewBuilder
+    private var stepContent: some View {
+        switch step {
+        case .welcome:
+            WelcomeStep(
+                animationTrigger: step.rawValue,
+                onContinue: {
+                    withAnimation(stepAnimation) { step = .connectionDetails }
+                },
+                onDemoMode: {
+                    viewModel.enableDemoMode()
+                    completeOnboarding(with: AppViewModel.demoServerConfig)
+                }
+            )
+        case .connectionDetails:
+            ConnectionDetailsStep(
+                animationTrigger: step.rawValue,
+                draft: $draft,
+                portText: $portText,
+                authTestStatus: $authTestStatus,
+                authTestSucceeded: $authTestSucceeded,
+                testPassed: $testPassed,
+                onContinue: {
+                    withAnimation(stepAnimation) { step = .connectionAuth }
+                }
+            )
+        case .connectionAuth:
+            ConnectionAuthStep(
+                animationTrigger: step.rawValue,
+                draft: $draft,
+                authTestRunning: $authTestRunning,
+                authTestStatus: $authTestStatus,
+                authTestSucceeded: $authTestSucceeded,
+                testPassed: $testPassed,
+                isDocumentPickerPresented: $isDocumentPickerPresented,
+                keyImportError: $keyImportError,
+                onTest: { Task { await testAuthentication() } },
+                onComplete: {
+                    finishAndConnect()
+                }
+            )
+        case .subscription:
+            SubscriptionStep(
+                animationTrigger: step.rawValue,
+                onContinue: {
+                    guard let config = pendingHostConfig else { return }
+                    completeOnboarding(with: config)
+                }
+            )
         }
     }
 
@@ -205,6 +220,20 @@ Verify the server before trusting the new key.
     }
 
     private func testAuthentication() async {
+        if viewModel.isDemoMode {
+            authTestRunning = true
+            authTestStatus = "Demo mode: connection simulated"
+            authTestSucceeded = false
+            testPassed = false
+            defer { authTestRunning = false }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            authTestStatus = "Demo connection ready"
+            testPassed = true
+            authTestSucceeded = true
+            viewModel.triggerHaptic(.success)
+            return
+        }
+
         guard let (config, tempID) = authTestConfig() else { return }
 
         do {
@@ -467,6 +496,11 @@ Verify the server before trusting the new key.
     }
 
     private func finishAndConnect() {
+        if viewModel.isDemoMode {
+            pendingHostConfig = AppViewModel.demoServerConfig
+            completeOnboarding(with: AppViewModel.demoServerConfig)
+            return
+        }
         let serverID = UUID()
         let credID = UUID().uuidString
         let sudoCredID = UUID().uuidString
@@ -513,6 +547,18 @@ Verify the server before trusting the new key.
             alertLookbackMinutes: 60,
             distro: draft.distro
         )
+        pendingHostConfig = hostConfig
+
+        if BuildGate.isDevUnlocked || viewModel.isDemoMode || subscriptionManager.isSubscribed {
+            completeOnboarding(with: hostConfig)
+        } else {
+            withAnimation(stepAnimation) { step = .subscription }
+        }
+    }
+
+    private func completeOnboarding(with hostConfig: HostConfig) {
+        guard !didCompleteOnboarding else { return }
+        didCompleteOnboarding = true
         onComplete(hostConfig, testPassed)
         if let prefetch = onboardingPrefetch,
             onboardingPrefetchKey == prefetchKey(for: hostConfig)
@@ -580,7 +626,7 @@ private struct WelcomeStep: View {
 
     @ViewBuilder
     private func heroIcon(size: CGFloat) -> some View {
-        Image("NodexLogo")
+        Image("NodexIcon")
             .resizable()
             .scaledToFit()
             .frame(width: size, height: size)
@@ -618,7 +664,7 @@ private struct SubscriptionStep: View {
 
     let animationTrigger: Int
     let onContinue: () -> Void
-    var onDemoMode: (() -> Void)? = nil
+    private var product: Product? { subscriptionManager.product }
 
     var body: some View {
         OnboardingContainer(
@@ -633,25 +679,35 @@ private struct SubscriptionStep: View {
                         heroIcon(size: 64)
                     }
                     .staggeredReveal(index: 0, trigger: animationTrigger)
-                    .onTapGesture(count: 5) {
-                        onDemoMode?()
+
+                    if let product {
+                        VStack(spacing: 8) {
+                            Text(trialText(for: product))
+                                .font(.title2.bold())
+                                .multilineTextAlignment(.center)
+                            Text(priceText(for: product))
+                                .font(.subheadline)
+                                .foregroundStyle(DS.textSecondary)
+                                .multilineTextAlignment(.center)
+                            Text("Cancel anytime in Settings")
+                                .font(.caption)
+                                .foregroundStyle(DS.textTertiary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .glassCard(padding: 16)
+                        .staggeredReveal(index: 1, trigger: animationTrigger)
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .scaleEffect(0.9)
+                            Text("Loading subscription…")
+                                .font(.subheadline)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .glassCard(padding: 16)
+                        .staggeredReveal(index: 1, trigger: animationTrigger)
                     }
-                    
-                    VStack(spacing: 8) {
-                        Text(trialText)
-                            .font(.title2.bold())
-                            .multilineTextAlignment(.center)
-                        Text(priceText)
-                            .font(.subheadline)
-                            .foregroundStyle(DS.textSecondary)
-                            .multilineTextAlignment(.center)
-                        Text("Cancel anytime in Settings")
-                            .font(.caption)
-                            .foregroundStyle(DS.textTertiary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .glassCard(padding: 16)
-                    .staggeredReveal(index: 1, trigger: animationTrigger)
 
                     if showError {
                         OnboardingInlineNotice(text: errorMessage, kind: .error, isVerbatim: true)
@@ -669,11 +725,11 @@ private struct SubscriptionStep: View {
             },
             bottomBar: {
                 OnboardingBottomBar(
-                    primaryTitle: devUnlockEnabled ? "Continue" : "Start free trial",
+                    primaryTitle: primaryTitle,
                     primaryDisabled: subscriptionManager.isLoading,
                     isLoading: subscriptionManager.isLoading,
                     onPrimary: {
-                        if devUnlockEnabled {
+                        if canContinueWithoutPurchase {
                             onContinue()
                         } else {
                             startTrial()
@@ -684,12 +740,13 @@ private struct SubscriptionStep: View {
         )
         .task {
             await subscriptionManager.loadProduct()
+            await subscriptionManager.refreshStatus()
         }
     }
 
     @ViewBuilder
     private func heroIcon(size: CGFloat) -> some View {
-        Image("NodexLogo")
+        Image("NodexIcon")
             .resizable()
             .scaledToFit()
             .frame(width: size, height: size)
@@ -697,7 +754,8 @@ private struct SubscriptionStep: View {
             .shadow(color: Color.black.opacity(0.2), radius: 14, x: 0, y: 10)
     }
 
-    private var devUnlockEnabled: Bool {
+    private var canContinueWithoutPurchase: Bool {
+        if subscriptionManager.isSubscribed { return true }
         #if NO_PAYWALL
             return true
         #elseif DEV_UNLOCK
@@ -707,26 +765,41 @@ private struct SubscriptionStep: View {
         #endif
     }
 
-    private var trialText: String {
-        if let offer = subscriptionManager.product?.subscription?.introductoryOffer {
-            let unit = offer.period.unit.displayName(count: offer.period.value)
-            return "Free for \(offer.period.value) \(unit)"
-        }
-        return "Free for 7 days"
+    private var primaryTitle: String {
+        if canContinueWithoutPurchase { return "Continue" }
+        return hasTrial ? "Start free trial" : "Subscribe"
     }
 
-    private var priceText: String {
-        guard let product = subscriptionManager.product,
-            let period = product.subscription?.subscriptionPeriod
-        else {
-            return "Then yearly subscription"
+    private var hasTrial: Bool {
+        guard let product else { return true }
+        return product.subscription?.introductoryOffer != nil
+    }
+
+    private func trialText(for product: Product) -> String {
+        guard let offer = product.subscription?.introductoryOffer else {
+            return "Subscription required"
+        }
+        let period = offer.period
+        switch period.unit {
+        case .week:
+            return "\(period.value * 7)-day free trial"
+        case .day:
+            return "\(period.value)-day free trial"
+        default:
+            let unit = period.unit.displayName(count: period.value)
+            return "Free for \(period.value) \(unit)"
+        }
+    }
+
+    private func priceText(for product: Product) -> String {
+        guard let period = product.subscription?.subscriptionPeriod else {
+            return "Then \(product.displayPrice)/year"
         }
         let unit = period.unit.displayName(count: period.value)
-        if period.value == 1 {
-            return "Then \(unit)ly subscription"
-        } else {
-            return "Then subscription"
+        if period.unit == .year && period.value == 1 {
+            return "Then \(product.displayPrice)/year"
         }
+        return "Then \(product.displayPrice)/\(unit)"
     }
 
     private func startTrial() {
