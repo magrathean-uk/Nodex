@@ -705,7 +705,6 @@ struct MetricTile: View {
                 Image(systemName: icon)
                     .font(.headline)
                     .foregroundStyle(.secondary)
-                    .symbolEffect(.bounce, value: value)
                     .padding(.bottom, 2)
             }
 

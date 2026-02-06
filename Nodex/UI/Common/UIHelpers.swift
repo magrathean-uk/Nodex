@@ -33,6 +33,73 @@ struct AppBackground: View {
     }
 }
 
+struct AppIconView: View {
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let shadowRadius: CGFloat
+    let shadowOffset: CGSize
+
+    init(
+        size: CGFloat,
+        cornerRadius: CGFloat,
+        shadowRadius: CGFloat = 0,
+        shadowOffset: CGSize = .zero
+    ) {
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.shadowRadius = shadowRadius
+        self.shadowOffset = shadowOffset
+    }
+
+    var body: some View {
+        iconContent
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .shadow(color: Color.black.opacity(0.2), radius: shadowRadius, x: shadowOffset.width, y: shadowOffset.height)
+    }
+
+    @ViewBuilder
+    private var iconContent: some View {
+        if let image = AppIconProvider.image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(DS.cardFillElevated)
+                Image(systemName: "app.fill")
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(DS.textSecondary)
+            }
+        }
+    }
+}
+
+private enum AppIconProvider {
+    static let image: UIImage? = {
+        let info = Bundle.main.infoDictionary
+        let fileName =
+            iconFileName(from: info?["CFBundleIcons"] as? [String: Any])
+            ?? iconFileName(from: info?["CFBundleIcons~ipad"] as? [String: Any])
+
+        guard let fileName else { return nil }
+        return UIImage(named: fileName)
+    }()
+
+    private static func iconFileName(from icons: [String: Any]?) -> String? {
+        guard
+            let icons,
+            let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+            let files = primary["CFBundleIconFiles"] as? [String],
+            let name = files.last
+        else {
+            return nil
+        }
+        return name
+    }
+}
+
 // MARK: - Layout Shell
 
 struct AppShell<Content: View, Footer: View>: View {

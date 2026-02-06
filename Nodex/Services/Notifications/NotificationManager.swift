@@ -35,7 +35,9 @@ class NotificationManager: ObservableObject {
     
     func requestAuthorization() async -> Bool {
         do {
-            let granted = try await notificationCenter.requestAuthorization(options: [.alert, .sound, .badge])
+            let granted = try await notificationCenter.requestAuthorization(
+                options: [.alert, .sound, .badge, .criticalAlert]
+            )
             await MainActor.run {
                 isAuthorized = granted
                 if granted {
@@ -52,7 +54,10 @@ class NotificationManager: ObservableObject {
     func checkAuthorizationStatus() async {
         let settings = await notificationCenter.notificationSettings()
         await MainActor.run {
-            isAuthorized = settings.authorizationStatus == .authorized
+            isAuthorized =
+                settings.authorizationStatus == .authorized
+                || settings.authorizationStatus == .provisional
+                || settings.authorizationStatus == .ephemeral
         }
     }
     
@@ -93,7 +98,8 @@ class NotificationManager: ObservableObject {
             sendMetricAlert(
                 title: "High CPU Usage",
                 body: "\(serverName): CPU at \(Int(cpu))%",
-                category: .cpu
+                category: .cpu,
+                serverName: serverName
             )
         }
         
@@ -101,7 +107,8 @@ class NotificationManager: ObservableObject {
             sendMetricAlert(
                 title: "High Memory Usage",
                 body: "\(serverName): Memory at \(Int(memory))%",
-                category: .memory
+                category: .memory,
+                serverName: serverName
             )
         }
         
@@ -109,7 +116,8 @@ class NotificationManager: ObservableObject {
             sendMetricAlert(
                 title: "Disk Space Low",
                 body: "\(serverName): Disk at \(Int(disk))%",
-                category: .disk
+                category: .disk,
+                serverName: serverName
             )
         }
     }
@@ -143,9 +151,14 @@ class NotificationManager: ObservableObject {
         }
     }
     
-    private func sendMetricAlert(title: String, body: String, category: AlertCategory) {
+    private func sendMetricAlert(
+        title: String,
+        body: String,
+        category: AlertCategory,
+        serverName: String
+    ) {
         // Rate limit: don't send the same metric alert more than once per 5 minutes
-        let alertKey = "metric-\(category.rawValue)-\(title)"
+        let alertKey = "metric-\(serverName.lowercased())-\(category.rawValue)-\(title)"
         guard !notifiedAlerts.contains(alertKey) else { return }
         
         let content = UNMutableNotificationContent()

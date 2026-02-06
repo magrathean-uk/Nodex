@@ -48,11 +48,14 @@
 
 static void bcrypt_hash(uint8_t *sha2pass, uint8_t *sha2salt, uint8_t *out) {
   blf_ctx state;
-  uint8_t ciphertext[BCRYPT_HASHSIZE] = "OxychromaticBlowfishSwatDynamite";
+  static const uint8_t bcrypt_magic[] = "OxychromaticBlowfishSwatDynamite";
+  uint8_t ciphertext[BCRYPT_HASHSIZE];
   uint32_t cdata[BCRYPT_WORDS];
   int i;
   uint16_t j;
   size_t shalen = SHA512_DIGEST_LENGTH;
+
+  memcpy(ciphertext, bcrypt_magic, BCRYPT_HASHSIZE);
 
   /* key expansion */
   citadel_Blowfish_initstate(&state);

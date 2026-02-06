@@ -21,10 +21,14 @@ enum DataMigration {
             return
         }
         
-        var migrated = false
+        var migratedServers = false
+        var migratedMetrics = false
+        var foundLegacyServers = false
+        var foundLegacyMetrics = false
         
         // Migrate servers
         if let data = UserDefaults.standard.data(forKey: legacyServersKey) {
+            foundLegacyServers = true
             do {
                 let servers = try JSONDecoder().decode([HostConfig].self, from: data)
                 for server in servers {
@@ -32,7 +36,7 @@ enum DataMigration {
                     context.insert(record)
                 }
                 try context.save()
-                migrated = true
+                migratedServers = true
                 #if DEBUG
                 print("[DataMigration] Migrated \(servers.count) servers from UserDefaults")
                 #endif
@@ -45,6 +49,7 @@ enum DataMigration {
         
         // Migrate metrics history
         if let data = UserDefaults.standard.data(forKey: legacyMetricsKey) {
+            foundLegacyMetrics = true
             do {
                 let metrics = try JSONDecoder().decode([MetricRecord].self, from: data)
                 for metric in metrics {
@@ -52,7 +57,7 @@ enum DataMigration {
                     context.insert(record)
                 }
                 try context.save()
-                migrated = true
+                migratedMetrics = true
                 #if DEBUG
                 print("[DataMigration] Migrated \(metrics.count) metric records from UserDefaults")
                 #endif
@@ -63,20 +68,22 @@ enum DataMigration {
             }
         }
         
-        if migrated {
-            // Mark migration complete
-            UserDefaults.standard.set(true, forKey: migrationKey)
-            
-            // Clean up legacy data
+        if migratedServers {
             UserDefaults.standard.removeObject(forKey: legacyServersKey)
+        }
+        if migratedMetrics {
             UserDefaults.standard.removeObject(forKey: legacyMetricsKey)
-            
-            #if DEBUG
-            print("[DataMigration] Migration complete, legacy data cleaned up")
-            #endif
-        } else {
-            // No legacy data found, mark as migrated anyway
+        }
+
+        let shouldMarkMigrated = (!foundLegacyServers || migratedServers)
+            && (!foundLegacyMetrics || migratedMetrics)
+        if shouldMarkMigrated {
             UserDefaults.standard.set(true, forKey: migrationKey)
+            #if DEBUG
+            if foundLegacyServers || foundLegacyMetrics {
+                print("[DataMigration] Migration complete, legacy data cleaned up")
+            }
+            #endif
         }
     }
 }

@@ -356,7 +356,11 @@ final class AppViewModel {
 
     // MARK: - Polling Loop
 
-    private let livePollInterval: TimeInterval = 2.0
+    private let minimumPollInterval: TimeInterval = 2.0
+
+    private var configuredPollInterval: TimeInterval {
+        max(minimumPollInterval, TimeInterval(hostConfig.pollIntervalSeconds))
+    }
 
     private func pollLoop() async {
         defer { pollTask = nil }
@@ -385,65 +389,88 @@ final class AppViewModel {
                 }
             }
 
-            // "Live" polling mode: use fixed fast interval
-            try? await Task.sleep(nanoseconds: UInt64(livePollInterval * 1_000_000_000))
+            let interval = configuredPollInterval
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
         }
-    }
-
-    private enum PollResult {
-        case fast((SystemSnapshot, CPUSummary, Double?, String, String, String))
-        case slow(String?)
     }
 
     private func pollOnce() async throws {
         let fastStart = Date()
         let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
-        let interval = elapsed > 0 ? elapsed : livePollInterval
+        let interval = elapsed > 0 ? elapsed : configuredPollInterval
         self.lastPollInterval = interval  // Set the property here
 
+        enum PollResult {
+            case fastRaw(String)
+            case staticRaw(String?)
+            case publicIP(String?)
+        }
+
+        var fastRaw: String?
+        var staticRaw: String?
+        var publicIP: String?
+        let shouldRunStatic = shouldRunSlowPoll(now: fastStart)
+
         try await withThrowingTaskGroup(of: PollResult.self) { group in
-            // Fast metrics
             group.addTask {
                 let raw = try await self.monitoringService.fetchFastPollRaw(host: self.hostConfig)
-                let res = await Task.detached(priority: .medium) {
-                    return await self.monitoringService.parseFastPoll(
-                        raw: raw,
-                        host: self.hostConfig,
-                        previousCPUSummary: self.previousCPUSummary,
-                        previousNetDevRaw: self.previousNetDevRaw,
-                        interval: self.lastPollInterval
-                    )
-                }.value
-                return .fast(res)
+                return .fastRaw(raw)
             }
 
-            // Public IP (when due)
-            if self.hostConfig.publicIPEnabled, self.shouldRunSlowPoll(now: fastStart) {
+            if shouldRunStatic {
+                group.addTask {
+                    let raw = try? await self.monitoringService.fetchStaticPollRaw(host: self.hostConfig)
+                    return .staticRaw(raw)
+                }
+            }
+
+            if self.hostConfig.publicIPEnabled && shouldRunStatic {
                 group.addTask {
                     let ip = try? await self.monitoringService.fetchPublicIP(host: self.hostConfig)
-                    return .slow(ip)
+                    return .publicIP(ip)
                 }
             }
 
             while let result = try await group.next() {
                 switch result {
-                case .fast(let res):
-                    await self.applyFastPollResult(
-                        snapshot: res.0,
-                        cpuSummary: res.1,
-                        tempReading: res.2,
-                        diskstatsRaw: res.4,
-                        netDevRaw: res.5,
-                        fastStart: fastStart
-                    )
-                case .slow(let ip):
-                    await MainActor.run {
-                        if let ip { self.publicIP = ip }
-                        self.lastPublicIPUpdated = Date()
-                        self.lastSlowPollDate = fastStart
-                    }
+                case .fastRaw(let raw):
+                    fastRaw = raw
+                case .staticRaw(let raw):
+                    staticRaw = raw
+                case .publicIP(let ip):
+                    publicIP = ip
                 }
             }
+        }
+
+        if let fastRaw {
+            let res = await Task.detached(priority: .medium) {
+                return await self.monitoringService.parseFastPoll(
+                    raw: fastRaw,
+                    host: self.hostConfig,
+                    previousCPUSummary: self.previousCPUSummary,
+                    previousNetDevRaw: self.previousNetDevRaw,
+                    interval: self.lastPollInterval,
+                    staticRaw: staticRaw
+                )
+            }.value
+            await applyFastPollResult(
+                snapshot: res.0,
+                cpuSummary: res.1,
+                tempReading: res.2,
+                diskstatsRaw: res.4,
+                netDevRaw: res.5,
+                fastStart: fastStart
+            )
+        }
+
+        if let ip = publicIP {
+            self.publicIP = ip
+            self.lastPublicIPUpdated = Date()
+        }
+
+        if shouldRunStatic {
+            self.lastSlowPollDate = fastStart
         }
     }
 
@@ -461,7 +488,7 @@ final class AppViewModel {
 
         let interval = max(
             fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
-            Double(hostConfig.pollIntervalSeconds))
+            configuredPollInterval)
         let previousNetwork = network
         let previousDiskstats = previousDiskstatsRaw
         let computed = await Task.detached(priority: .userInitiated) {
@@ -809,6 +836,89 @@ final class AppViewModel {
         }
         selectedServerID = Self.demoServerConfig.id
         Task { await connect(assumeConnected: true) }
+    }
+
+    func disableDemoMode(removeDemoServer: Bool = true) {
+        guard isDemoMode else { return }
+        isDemoMode = false
+        let demoID = Self.demoServerConfig.id
+
+        if selectedServerID == demoID {
+            disconnect()
+            selectedServerID = nil
+        }
+
+        if removeDemoServer {
+            servers.removeAll { $0.id == demoID }
+            alertHistoryByServerID.removeValue(forKey: demoID)
+        }
+
+        if selectedServerID == nil {
+            selectedServerID = servers.first?.id
+        }
+        saveServers()
+    }
+
+    func resetAppData() {
+        disconnect()
+        cancelAllTasks()
+        resetLiveData()
+        resetConnectionState()
+        connectionState = .disconnected
+        isManuallyDisconnected = false
+        isReconnecting = false
+        reconnectAttempt = 0
+        consecutiveFailures = 0
+        latencyHistory = []
+        lastPollInterval = minimumPollInterval
+        lastJournalTimestamp = nil
+        journalUseRoot = false
+        logEvents = []
+        sshLogs = []
+        temperatures = SystemTemperatures()
+        alertHistoryByServerID.removeAll()
+        distroDetectionAttempted = false
+        hasConnectedOnce = false
+        capabilities = nil
+        capabilitiesReady = false
+        capabilityDetectionError = nil
+        isDemoMode = false
+        servers.removeAll()
+        selectedServerID = nil
+
+        KeychainHelper.deleteAll()
+        MetricsStore.shared.resetAll()
+
+        if let context = modelContext {
+            let serverDescriptor = FetchDescriptor<ServerConfigRecord>()
+            if let records = try? context.fetch(serverDescriptor) {
+                for record in records {
+                    context.delete(record)
+                }
+            }
+
+            let hostDescriptor = FetchDescriptor<KnownHostKeyRecord>()
+            if let records = try? context.fetch(hostDescriptor) {
+                for record in records {
+                    context.delete(record)
+                }
+            }
+
+            try? context.save()
+        }
+
+        if let bundleID = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: bundleID)
+        }
+        UserDefaults.standard.removeObject(forKey: userDefaultsServersKey)
+        UserDefaults.standard.removeObject(forKey: userDefaultsAutoConnectKey)
+        UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
+        UserDefaults.standard.removeObject(forKey: BuildGate.devUnlockKey)
+        UserDefaults.standard.removeObject(forKey: "isDemoMode")
+        UserDefaults.standard.synchronize()
+
+        autoConnect = true
+        saveServers()
     }
 
     private func pollDemoOnce() async {
@@ -1254,6 +1364,7 @@ final class AppViewModel {
         from interfaces: [NetworkInterfaceSample],
         previous: [NetworkInterfaceSample]
     ) -> [NetworkInterfaceSample] {
+        let maxNetworkHistorySamples = 240
         let previousByName = Dictionary(
             uniqueKeysWithValues: previous.map { ($0.name, $0) }
         )
@@ -1268,6 +1379,12 @@ final class AppViewModel {
 
             rxHist.append(interface.rxBytesPerSec)
             txHist.append(interface.txBytesPerSec)
+            if rxHist.count > maxNetworkHistorySamples {
+                rxHist.removeFirst(rxHist.count - maxNetworkHistorySamples)
+            }
+            if txHist.count > maxNetworkHistorySamples {
+                txHist.removeFirst(txHist.count - maxNetworkHistorySamples)
+            }
 
             let sample = NetworkInterfaceSample(
                 id: interface.id,
@@ -1290,6 +1407,10 @@ final class AppViewModel {
     }
 
     func addServer(_ server: HostConfig) {
+        if isDemoMode && server.id != Self.demoServerConfig.id {
+            triggerHaptic(.warning)
+            return
+        }
         if !servers.contains(where: { $0.id == server.id }) {
             servers.append(server)
             saveServers()
@@ -1298,6 +1419,10 @@ final class AppViewModel {
     }
 
     func selectServer(_ id: UUID) {
+        if isDemoMode && id != Self.demoServerConfig.id {
+            triggerHaptic(.warning)
+            return
+        }
         if selectedServerID != id {
             disconnect()
             selectedServerID = id
@@ -1319,12 +1444,19 @@ final class AppViewModel {
     }
 
     func deleteServer(_ id: UUID) {
+        if isDemoMode && id == Self.demoServerConfig.id {
+            triggerHaptic(.warning)
+            return
+        }
         if let server = servers.first(where: { $0.id == id }) {
             // Cleanup Keychain
             switch server.authMethod {
             case .password(let kid), .keyData(let kid):
                 KeychainHelper.delete(id: kid)
             default: break
+            }
+            if let sudoID = server.sudoKeychainID {
+                KeychainHelper.delete(id: sudoID)
             }
             // Disconnect if active
             if selectedServerID == id {
@@ -1367,31 +1499,87 @@ final class AppViewModel {
     }
 
     private func loadServers() {
-        guard let context = modelContext else {
+        if let context = modelContext {
+            let descriptor = FetchDescriptor<ServerConfigRecord>(
+                sortBy: [SortDescriptor(\.createdAt)]
+            )
+
+            if let records = try? context.fetch(descriptor) {
+                servers = records.map { $0.toHostConfig() }
+            }
+        } else {
             // Fallback to UserDefaults if context not available
             if let data = UserDefaults.standard.data(forKey: userDefaultsServersKey),
                 let decoded = try? JSONDecoder().decode([HostConfig].self, from: data)
             {
                 servers = decoded
             }
-            return
         }
 
-        let descriptor = FetchDescriptor<ServerConfigRecord>(
-            sortBy: [SortDescriptor(\.createdAt)]
-        )
-
-        if let records = try? context.fetch(descriptor) {
-            servers = records.map { $0.toHostConfig() }
-        }
+        normalizeKeychainIDsIfNeeded()
     }
 
     /// Called from the app entry point to inject the SwiftData context
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
         loadServers()
+        if isDemoMode && !servers.contains(where: { $0.id == Self.demoServerConfig.id }) {
+            isDemoMode = false
+        }
         if selectedServerID == nil {
             selectedServerID = servers.first?.id
+        }
+    }
+
+    private func normalizeKeychainIDsIfNeeded() {
+        guard !servers.isEmpty else { return }
+        var updatedServers: [HostConfig] = []
+        var didChange = false
+
+        for server in servers {
+            var updated = server
+            let targetAuthID = KeychainID.auth(for: server.id)
+            switch server.authMethod {
+            case .password(let id):
+                if migrateKeychainData(from: id, to: targetAuthID) {
+                    updated.authMethod = .password(keychainID: targetAuthID)
+                    didChange = true
+                }
+            case .keyData(let id):
+                if migrateKeychainData(from: id, to: targetAuthID) {
+                    updated.authMethod = .keyData(keychainID: targetAuthID)
+                    didChange = true
+                }
+            case .keyFile, .none:
+                break
+            }
+
+            if let sudoID = server.sudoKeychainID {
+                let targetSudoID = KeychainID.sudo(for: server.id)
+                if migrateKeychainData(from: sudoID, to: targetSudoID) {
+                    updated.sudoKeychainID = targetSudoID
+                    didChange = true
+                }
+            }
+
+            updatedServers.append(updated)
+        }
+
+        if didChange {
+            servers = updatedServers
+            saveServers()
+        }
+    }
+
+    private func migrateKeychainData(from oldID: String, to newID: String) -> Bool {
+        guard oldID != newID else { return false }
+        guard let data = KeychainHelper.read(id: oldID) else { return false }
+        do {
+            try KeychainHelper.save(id: newID, data: data)
+            KeychainHelper.delete(id: oldID)
+            return true
+        } catch {
+            return false
         }
     }
 

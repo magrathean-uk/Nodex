@@ -8,6 +8,7 @@ struct PaywallView: View {
 
     let onSubscribed: () -> Void
 
+    @State private var errorMessage: String?
     #if DEV_UNLOCK
         @State private var devTapCount = 0
     #endif
@@ -19,15 +20,15 @@ struct PaywallView: View {
 
             // Header
             VStack(spacing: 12) {
-                Image("NodexIcon")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 80, height: 80)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .shadow(color: Color.black.opacity(0.2), radius: 12, x: 0, y: 6)
-                    .onTapGesture {
-                        handleDevTap()
-                    }
+                AppIconView(
+                    size: 80,
+                    cornerRadius: 18,
+                    shadowRadius: 12,
+                    shadowOffset: CGSize(width: 0, height: 6)
+                )
+                .onTapGesture {
+                    handleDevTap()
+                }
 
                 Text("Nodex Premium")
                     .font(.title)
@@ -112,7 +113,12 @@ struct PaywallView: View {
                             onSubscribed()
                         }
                     } catch {
-                        // Error is handled by alert
+                        if let subError = error as? SubscriptionError,
+                            case .userCancelled = subError
+                        {
+                            return
+                        }
+                        errorMessage = error.localizedDescription
                     }
                 }
             } label: {
@@ -137,7 +143,7 @@ struct PaywallView: View {
                 .padding()
                 .background(
                     LinearGradient(
-                        colors: [.blue, .purple],
+                        colors: [DS.accent, DS.success],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -156,7 +162,7 @@ struct PaywallView: View {
                             onSubscribed()
                         }
                     } catch {
-                        // Error is handled by alert
+                        errorMessage = error.localizedDescription
                     }
                 }
             }
@@ -175,8 +181,16 @@ struct PaywallView: View {
             .padding(.bottom, 16)
         }
         .background(DS.backgroundEnd)
-        .alert(isPresented: .constant(false)) {
-            Alert(title: Text("Error"))
+        .alert(
+            "Error",
+            isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "Something went wrong.")
         }
         .task {
             await subscriptionManager.loadProduct()

@@ -234,6 +234,14 @@ Verify the server before trusting the new key.
             return
         }
 
+        if draft.authChoice == .sshKey && draft.keyData == nil {
+            authTestStatus = "Select a private key before testing."
+            authTestSucceeded = false
+            testPassed = false
+            viewModel.triggerHaptic(.warning)
+            return
+        }
+
         guard let (config, tempID) = authTestConfig() else { return }
 
         do {
@@ -483,15 +491,28 @@ Verify the server before trusting the new key.
     }
 
     private func importKey(from url: URL) {
-        do {
-            let data = try Data(contentsOf: url)
-            draft.keyData = data
-            keyImportError = nil
-            testPassed = false
-            authTestStatus = nil
-            authTestSucceeded = false
-        } catch {
-            keyImportError = "Failed to read key: \(error.localizedDescription)"
+        Task {
+            do {
+                let data = try await Task.detached {
+                    let accessGranted = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessGranted { url.stopAccessingSecurityScopedResource() }
+                    }
+                    return try Data(contentsOf: url)
+                }.value
+                try validatePrivateKeyData(data)
+                await MainActor.run {
+                    draft.keyData = data
+                    keyImportError = nil
+                    testPassed = false
+                    authTestStatus = nil
+                    authTestSucceeded = false
+                }
+            } catch {
+                await MainActor.run {
+                    keyImportError = "Invalid private key: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -501,9 +522,16 @@ Verify the server before trusting the new key.
             completeOnboarding(with: AppViewModel.demoServerConfig)
             return
         }
+        if draft.authChoice == .sshKey && draft.keyData == nil {
+            authTestStatus = "Select a private key before continuing."
+            authTestSucceeded = false
+            testPassed = false
+            viewModel.triggerHaptic(.warning)
+            return
+        }
         let serverID = UUID()
-        let credID = UUID().uuidString
-        let sudoCredID = UUID().uuidString
+        let credID = KeychainID.auth(for: serverID)
+        let sudoCredID = KeychainID.sudo(for: serverID)
 
         do {
             switch draft.authChoice {
@@ -626,12 +654,12 @@ private struct WelcomeStep: View {
 
     @ViewBuilder
     private func heroIcon(size: CGFloat) -> some View {
-        Image("NodexIcon")
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .shadow(color: Color.black.opacity(0.2), radius: 14, x: 0, y: 10)
+        AppIconView(
+            size: size,
+            cornerRadius: 24,
+            shadowRadius: 14,
+            shadowOffset: CGSize(width: 0, height: 10)
+        )
     }
 }
 
@@ -746,12 +774,12 @@ private struct SubscriptionStep: View {
 
     @ViewBuilder
     private func heroIcon(size: CGFloat) -> some View {
-        Image("NodexIcon")
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
-            .shadow(color: Color.black.opacity(0.2), radius: 14, x: 0, y: 10)
+        AppIconView(
+            size: size,
+            cornerRadius: size * 0.22,
+            shadowRadius: 14,
+            shadowOffset: CGSize(width: 0, height: 10)
+        )
     }
 
     private var canContinueWithoutPurchase: Bool {

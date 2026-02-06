@@ -12,7 +12,10 @@ struct SettingsView: View {
     @State private var editingServer: HostConfig?
     @State private var subscriptionErrorMessage = ""
     @State private var showSubscriptionError = false
-    @AppStorage("com.nodex.theme") private var themeSelection: Int = 2
+    @State private var showDemoModeAlert = false
+    @State private var showResetConfirmation = false
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
 
     init(viewModel: AppViewModel) {
         _settings = State(initialValue: SettingsState(viewModel: viewModel))
@@ -36,6 +39,7 @@ struct SettingsView: View {
             appearanceSection
             legalSection
             subscriptionSection
+            resetSection
         }
         .navigationTitle("")
         .navigationDestination(
@@ -69,6 +73,22 @@ struct SettingsView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(subscriptionErrorMessage)
+        }
+        .alert("Demo Mode", isPresented: $showDemoModeAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Adding servers is disabled in demo mode.")
+        }
+        .confirmationDialog("Reset App?", isPresented: $showResetConfirmation) {
+            Button("Reset App", role: .destructive) {
+                settings.resetAppData()
+                hasCompletedOnboarding = false
+                showingOnboarding = false
+                editingServer = nil
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This will remove all servers, credentials, history, and preferences. The app will start fresh.")
         }
         .task {
             await subscriptionManager.loadProduct()
@@ -117,7 +137,17 @@ extension SettingsView {
                     CardDivider()
                 }
 
-                CardRow(title: "Add Server", action: { showingOnboarding = true })
+                if settings.isDemoMode {
+                    CardRow(
+                        title: "Add Server",
+                        subtitle: "Disabled in demo mode",
+                        leadingIcon: "lock.fill",
+                        leadingIconColor: DS.textSecondary,
+                        action: { showDemoModeAlert = true }
+                    )
+                } else {
+                    CardRow(title: "Add Server", action: { showingOnboarding = true })
+                }
             }
         }
     }
@@ -147,6 +177,21 @@ extension SettingsView {
                         )
                         .labelsHidden()
                     }
+                )
+            }
+        }
+    }
+
+    fileprivate var resetSection: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            DSSectionHeader(title: "Reset")
+            Card {
+                CardRow(
+                    title: "Reset App",
+                    subtitle: "Wipes all data and starts fresh.",
+                    leadingIcon: "trash.fill",
+                    leadingIconColor: DS.destructive,
+                    action: { showResetConfirmation = true }
                 )
             }
         }
@@ -464,12 +509,17 @@ struct ServerDetailView: View {
     @State private var selectedPowerAction: ServerPowerAction?
     @State private var sudoPassword = ""
     @State private var savedSudoPassword: String = ""  // For persisting to Keychain
+    @State private var shouldClearSavedSudoPassword = false
     @State private var powerActionResult: String?
     @State private var isPowerActionInProgress = false
     @State private var portText: String = ""
     @State private var showDeleteConfirmation = false
     @State private var hasSavedPassword: Bool
     @State private var hasSavedSudoPassword: Bool
+
+    private var isDemoServer: Bool {
+        settings.isDemoMode && workingServer.id == settings.demoServerID
+    }
 
     init(server: HostConfig, settings: SettingsState) {
         self.settings = settings
@@ -653,6 +703,19 @@ struct ServerDetailView: View {
                     .foregroundStyle(DS.textSecondary)
                     .padding(.horizontal, DS.rowHorizontalPadding)
                     .padding(.vertical, 10)
+                    if hasSavedSudoPassword {
+                        CardDivider()
+                        CardRow(
+                            title: "Clear saved password",
+                            leadingIcon: "trash",
+                            leadingIconColor: DS.destructive,
+                            action: {
+                                shouldClearSavedSudoPassword = true
+                                savedSudoPassword = ""
+                                hasSavedSudoPassword = false
+                            }
+                        )
+                    }
                 }
             }
 
@@ -726,11 +789,18 @@ struct ServerDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 DSSectionHeader(title: "Danger Zone")
                 Card {
-                    CardRow(
-                        title: "Delete Server",
-                        subtitle: "This removes the server from your list and disconnects it.",
-                        action: { showDeleteConfirmation = true }
-                    )
+                    if isDemoServer {
+                        CardRow(
+                            title: "Delete Server",
+                            subtitle: "Disabled in demo mode."
+                        )
+                    } else {
+                        CardRow(
+                            title: "Delete Server",
+                            subtitle: "This removes the server from your list and disconnects it.",
+                            action: { showDeleteConfirmation = true }
+                        )
+                    }
                 }
             }
         }
@@ -778,10 +848,22 @@ struct ServerDetailView: View {
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
-                do {
-                    keyData = try Data(contentsOf: url)
-                } catch {
-                    debugPrint("Key import failed: \(error.localizedDescription)")
+                Task {
+                    do {
+                        let data = try await Task.detached {
+                            let accessGranted = url.startAccessingSecurityScopedResource()
+                            defer {
+                                if accessGranted { url.stopAccessingSecurityScopedResource() }
+                            }
+                            return try Data(contentsOf: url)
+                        }.value
+                        try validatePrivateKeyData(data)
+                        await MainActor.run {
+                            keyData = data
+                        }
+                    } catch {
+                        debugPrint("Key import failed: \(error.localizedDescription)")
+                    }
                 }
             case .failure(let error):
                 debugPrint("Key import failed: \(error.localizedDescription)")
@@ -820,35 +902,87 @@ struct ServerDetailView: View {
 
     private func persist() {
         var updated = workingServer
-        let credID = workingServer.id.uuidString
+        let stableAuthID = KeychainID.auth(for: workingServer.id)
+        let previousAuthID: String? = {
+            switch workingServer.authMethod {
+            case .password(let id), .keyData(let id):
+                return id
+            case .keyFile, .none:
+                return nil
+            }
+        }()
+
+        func migrateKeychainIDIfNeeded(from oldID: String, to newID: String) -> String {
+            guard oldID != newID else { return oldID }
+            guard let data = KeychainHelper.read(id: oldID) else { return oldID }
+            do {
+                try KeychainHelper.save(id: newID, data: data)
+                KeychainHelper.delete(id: oldID)
+                return newID
+            } catch {
+                return oldID
+            }
+        }
 
         switch authChoice {
         case .password:
             if !password.isEmpty {
-                try? KeychainHelper.save(id: credID, data: Data(password.utf8))
-                updated.authMethod = .password(keychainID: credID)
+                try? KeychainHelper.save(id: stableAuthID, data: Data(password.utf8))
+                updated.authMethod = .password(keychainID: stableAuthID)
                 hasSavedPassword = true
+                if let previousAuthID, previousAuthID != stableAuthID {
+                    KeychainHelper.delete(id: previousAuthID)
+                }
+            } else if case .password(let existingID) = workingServer.authMethod {
+                let migrated = migrateKeychainIDIfNeeded(from: existingID, to: stableAuthID)
+                if migrated != existingID {
+                    updated.authMethod = .password(keychainID: migrated)
+                }
             }
         case .sshKey:
             if let keyData {
-                try? KeychainHelper.save(id: credID, data: keyData)
-                updated.authMethod = .keyData(keychainID: credID)
+                try? KeychainHelper.save(id: stableAuthID, data: keyData)
+                updated.authMethod = .keyData(keychainID: stableAuthID)
+                if let previousAuthID, previousAuthID != stableAuthID {
+                    KeychainHelper.delete(id: previousAuthID)
+                }
             } else {
+                if let previousAuthID {
+                    KeychainHelper.delete(id: previousAuthID)
+                }
                 updated.authMethod = .none
             }
             hasSavedPassword = false
         case .none:
-            KeychainHelper.delete(id: credID)
+            if let previousAuthID {
+                KeychainHelper.delete(id: previousAuthID)
+            }
             updated.authMethod = .none
             hasSavedPassword = false
         }
 
         // Save sudo password if provided
-        let sudoCredID = "sudo-\(workingServer.id.uuidString)"
+        let stableSudoID = KeychainID.sudo(for: workingServer.id)
         if !savedSudoPassword.isEmpty {
-            try? KeychainHelper.save(id: sudoCredID, data: Data(savedSudoPassword.utf8))
-            updated.sudoKeychainID = sudoCredID
+            try? KeychainHelper.save(id: stableSudoID, data: Data(savedSudoPassword.utf8))
+            if let existingID = workingServer.sudoKeychainID, existingID != stableSudoID {
+                KeychainHelper.delete(id: existingID)
+            }
+            updated.sudoKeychainID = stableSudoID
             hasSavedSudoPassword = true
+            shouldClearSavedSudoPassword = false
+        } else if shouldClearSavedSudoPassword {
+            if let existingID = workingServer.sudoKeychainID {
+                KeychainHelper.delete(id: existingID)
+            }
+            updated.sudoKeychainID = nil
+            hasSavedSudoPassword = false
+            shouldClearSavedSudoPassword = false
+        } else if let existingID = workingServer.sudoKeychainID, existingID != stableSudoID {
+            let migrated = migrateKeychainIDIfNeeded(from: existingID, to: stableSudoID)
+            if migrated != existingID {
+                updated.sudoKeychainID = migrated
+            }
         }
 
         settings.updateServer(updated)

@@ -84,6 +84,24 @@ enum KeychainHelper {
         #endif
     }
 
+    static func deleteAll() {
+        let scopedQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        SecItemDelete(scopedQuery as CFDictionary)
+
+        #if targetEnvironment(simulator)
+            let defaults = UserDefaults.standard
+            for key in defaults.dictionaryRepresentation().keys {
+                if key.hasPrefix(simulatorFallbackPrefix) {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        #endif
+    }
+
     enum KeychainError: Error {
         case saveFailed(OSStatus)
         case updateFailed(OSStatus)
@@ -119,6 +137,16 @@ extension KeychainHelper.KeychainError: LocalizedError {
         case .updateFailed(let status):
             return "Keychain update failed: \(KeychainHelper.errorMessage(for: status))"
         }
+    }
+}
+
+enum KeychainID {
+    static func auth(for serverID: UUID) -> String {
+        "auth-\(serverID.uuidString)"
+    }
+
+    static func sudo(for serverID: UUID) -> String {
+        "sudo-\(serverID.uuidString)"
     }
 }
 

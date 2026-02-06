@@ -126,11 +126,15 @@ actor MonitoringService {
     }
 
     func fetchFastPollRaw(host: HostConfig) async throws -> String {
-        try await sshClient.execute(on: host, command: .fastPoll, timeout: 30, channel: .fast)
+        try await sshClient.execute(on: host, command: .fastPollCore, timeout: 30, channel: .fast)
     }
 
     func fetchFastPollRawDirect(host: HostConfig) async throws -> String {
         try await sshClient.executeDirect(on: host, command: .fastPoll, timeout: 20)
+    }
+
+    func fetchStaticPollRaw(host: HostConfig) async throws -> String {
+        try await sshClient.execute(on: host, command: .staticPoll, timeout: 25, channel: .fast)
     }
 
     func fetchFastPollDirect(
@@ -153,9 +157,11 @@ actor MonitoringService {
         host: HostConfig,
         previousCPUSummary: CPUSummary?,
         previousNetDevRaw: String?,
-        interval: TimeInterval
+        interval: TimeInterval,
+        staticRaw: String? = nil
     ) -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
         let sections = Parsers.splitSections(raw: raw)
+        let staticSections = staticRaw.map { Parsers.splitSections(raw: $0) }
 
         let cpuSummary = Parsers.parseCPU(
             from: sections["CPU_STAT"] ?? "",
@@ -165,16 +171,20 @@ actor MonitoringService {
         )
 
         let memoryInfo = Parsers.parseMemory(from: sections["MEMINFO"] ?? "")
-        let mounts = Parsers.parseMounts(dfRaw: sections["DF"] ?? "")
+        let mounts = Parsers.parseMounts(dfRaw: staticSections?["DF"] ?? sections["DF"] ?? "")
         let diskstatsRaw = sections["DISKSTATS"] ?? ""
         let netDevRaw = sections["NET_DEV"] ?? ""
-        let netSpeedRaw = sections["NET_SPEED"]
-        let thermalTemp = Parsers.parseRawThermalTemp(raw: sections["THERMAL"] ?? "")
+        let netSpeedRaw = staticSections?["NET_SPEED"] ?? sections["NET_SPEED"]
+        let thermalTemp = Parsers.parseRawThermalTemp(
+            raw: staticSections?["THERMAL"] ?? sections["THERMAL"] ?? ""
+        )
 
-        let defaultRoute = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
+        let defaultRoute = Parsers.parseDefaultRoute(
+            from: staticSections?["IP_ROUTE"] ?? sections["IP_ROUTE"] ?? ""
+        )
         let interfaces = Parsers.parseInterfaces(
             netDevRaw: netDevRaw,
-            ipAddrRaw: sections["IP_ADDR"] ?? "",
+            ipAddrRaw: staticSections?["IP_ADDR"] ?? sections["IP_ADDR"] ?? "",
             netSpeedRaw: netSpeedRaw,
             previousNetDevRaw: previousNetDevRaw,
             intervalSeconds: max(0.1, interval),

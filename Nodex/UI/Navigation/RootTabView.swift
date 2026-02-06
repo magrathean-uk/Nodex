@@ -8,7 +8,6 @@ import SwiftUI
 struct RootTabView: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
-    @StateObject private var subscriptionManager = SubscriptionManager.shared
     @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
     @Environment(\.scenePhase) private var scenePhase
     @State private var showInitialSync = false
@@ -83,7 +82,6 @@ struct RootTabView: View {
                 .transition(.opacity)
             }
         }
-        .environmentObject(subscriptionManager)
         .preferredColorScheme(colorSchemeOverride)
         .sensoryFeedback(viewModel.hapticEvent.sensoryFeedback, trigger: viewModel.hapticTrigger)
         .sheet(
@@ -207,12 +205,12 @@ private struct InitialSyncOverlay: View {
         ZStack {
             AppBackground()
             VStack(spacing: 20) {
-                Image("NodexIcon")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 88, height: 88)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .shadow(color: Color.black.opacity(0.2), radius: 10, x: 0, y: 6)
+                AppIconView(
+                    size: 88,
+                    cornerRadius: 20,
+                    shadowRadius: 10,
+                    shadowOffset: CGSize(width: 0, height: 6)
+                )
 
                 VStack(spacing: 12) {
                     FancyProgressBar(style: .determinate(progress))

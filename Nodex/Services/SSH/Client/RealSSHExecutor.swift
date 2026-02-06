@@ -7,6 +7,9 @@ import NIOPosix
 
 actor SSHClient {
     static let shared = SSHClient()
+    private static let didRegisterRSAAlgorithms: Void = {
+        RSAKeySupport.registerAlgorithms()
+    }()
 
     enum CommandChannel {
         case fast
@@ -15,7 +18,12 @@ actor SSHClient {
         case actions
     }
 
-    private init() {}
+    private init() {
+        _ = Self.didRegisterRSAAlgorithms
+    }
+    private let sharedEventLoopGroup = MultiThreadedEventLoopGroup(
+        numberOfThreads: max(1, System.coreCount)
+    )
 
     private struct ServerID: Hashable {
         let host: String
@@ -36,19 +44,18 @@ actor SSHClient {
         var connectionTask: Task<Channel, Error>?
         let authTracker: AuthAttemptTracker?
 
-        init(hostConfig: HostConfig, authTracker: AuthAttemptTracker?) {
+        init(
+            hostConfig: HostConfig,
+            authTracker: AuthAttemptTracker?,
+            group: MultiThreadedEventLoopGroup
+        ) {
             self.hostConfig = hostConfig
-            self.group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+            self.group = group
             self.authTracker = authTracker
         }
 
         func close() async {
             channel?.close(promise: nil)
-            await withCheckedContinuation { continuation in
-                group.shutdownGracefully { _ in
-                    continuation.resume()
-                }
-            }
         }
     }
 
@@ -281,13 +288,16 @@ actor SSHClient {
             throw SSHError.commandFailed("sudo is not available on this host.")
         }
 
-        _ = try await executeWithStatus(
+        let result = try await executeWithStatus(
             on: server,
             rawCommand: "sudo -S -p '' -v",
             timeout: 10,
             channel: channel,
             input: trimmed
         )
+        guard result.exitCode == 0 else {
+            throw SSHError.commandFailed("sudo -v failed: \(result.output)")
+        }
         // ... (rest of function)
     }
 
@@ -317,7 +327,8 @@ actor SSHClient {
             let tracker = Self.makeAuthTracker(for: server)
             connection = ActiveConnection(
                 hostConfig: server,
-                authTracker: tracker
+                authTracker: tracker,
+                group: sharedEventLoopGroup
             )
             connections[id] = connection
             if let tracker {
@@ -745,10 +756,7 @@ actor SSHClient {
         username: String,
         tracker: AuthAttemptTracker?
     ) throws -> NIOSSHClientUserAuthenticationDelegate {
-        guard let pem = String(data: data, encoding: .utf8) else {
-            throw SSHError.connectionFailed("SSH key must be UTF-8 PEM data.")
-        }
-        let privateKey = try parsePrivateKey(from: pem)
+        let privateKey = try parsePrivateKey(from: data)
         let privateOffer = NIOSSHUserAuthenticationOffer.Offer.PrivateKey(privateKey: privateKey)
         let offer = NIOSSHUserAuthenticationOffer(
             username: username,
@@ -761,6 +769,29 @@ actor SSHClient {
 
 // MARK: - Private Helpers
 
+func validatePrivateKeyData(_ data: Data) throws {
+    _ = try parsePrivateKey(from: data)
+}
+
+private func parsePrivateKey(from data: Data) throws -> NIOSSHPrivateKey {
+    do {
+        return try OpenSSHPrivateKeyParser.parse(data, passphrase: nil)
+    } catch OpenSSHKeyParserError.invalidFormat {
+        // Fall back to traditional PEM parsing below.
+    } catch OpenSSHKeyParserError.encryptedKeyUnsupported {
+        throw SSHError.connectionFailed(
+            "Encrypted private keys are not supported. Import an unencrypted key."
+        )
+    } catch {
+        throw SSHError.connectionFailed(error.localizedDescription)
+    }
+
+    guard let pem = String(data: data, encoding: .utf8) else {
+        throw SSHError.connectionFailed("SSH key must be UTF-8 text data.")
+    }
+    return try parsePrivateKey(from: pem)
+}
+
 private func parsePrivateKey(from pem: String) throws -> NIOSSHPrivateKey {
     if let key = try? P256.Signing.PrivateKey(pemRepresentation: pem) {
         return NIOSSHPrivateKey(p256Key: key)
@@ -772,7 +803,7 @@ private func parsePrivateKey(from pem: String) throws -> NIOSSHPrivateKey {
         return NIOSSHPrivateKey(p521Key: key)
     }
     throw SSHError.connectionFailed(
-        "Unsupported private key format. Use an unencrypted ECDSA (P-256/P-384/P-521) key in PEM format."
+        "Unsupported private key format. Supported: OpenSSH Ed25519/RSA/ECDSA and unencrypted ECDSA PEM."
     )
 }
 

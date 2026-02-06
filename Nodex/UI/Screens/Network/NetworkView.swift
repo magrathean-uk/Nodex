@@ -285,18 +285,14 @@ private struct NetworkInterfaceRow: View {
                         .foregroundStyle(DS.textSecondary)
                 }
                 
-                if interface.displaySpeed != "Unknown" {
-                    Text("•")
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                    Text(interface.displaySpeed)
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
+                HStack(spacing: 6) {
+                    Text(interface.name == "lo" ? "Loopback" : "Adapter")
+                    if interface.displaySpeed != "Unknown" {
+                        Text("• \(interface.displaySpeed)")
+                    }
                 }
-                
-                Text(interface.name == "lo" ? "Loopback" : "Adapter")
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
+                .font(DS.rowSubtitleFont)
+                .foregroundStyle(DS.textSecondary)
             }
             
             Spacer()

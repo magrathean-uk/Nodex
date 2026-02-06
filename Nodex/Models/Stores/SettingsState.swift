@@ -29,6 +29,14 @@ final class SettingsState {
         get { viewModel.autoConnect }
         set { viewModel.autoConnect = newValue }
     }
+
+    var isDemoMode: Bool {
+        viewModel.isDemoMode
+    }
+
+    var demoServerID: UUID {
+        AppViewModel.demoServerConfig.id
+    }
     
     // MARK: - Actions
     
@@ -66,5 +74,9 @@ final class SettingsState {
 
     func getSudoPassword() async -> String? {
         await viewModel.getSudoPassword()
+    }
+
+    func resetAppData() {
+        viewModel.resetAppData()
     }
 }

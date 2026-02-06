@@ -2,7 +2,9 @@ import Foundation
 
 /// Commands used on Debian hosts for monitoring.
 enum SSHCommand {
-  case fastPoll  // core metrics every poll
+  case fastPoll  // full metrics (direct/onboarding)
+  case fastPollCore  // core metrics every poll
+  case staticPoll  // slow-changing metrics
   case slowPoll  // processes, services, public IP
   case services  // standalone services refresh
   case recentJournal(minutesBack: Int)  // recent log events
@@ -30,6 +32,25 @@ enum SSHCommand {
         printf '\\n[DF]\\n';          df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';     cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n';   grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
+        """
+    case .fastPollCore:
+      return """
+        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+        printf '[UPTIME]\\n';        cat /proc/uptime;
+        printf '\\n[LOAD]\\n';        cat /proc/loadavg;
+        printf '\\n[MEMINFO]\\n';     cat /proc/meminfo;
+        printf '\\n[CPU_STAT]\\n';    cat /proc/stat;
+        printf '\\n[NET_DEV]\\n';     cat /proc/net/dev;
+        printf '\\n[DISKSTATS]\\n';   cat /proc/diskstats;
+        """
+    case .staticPoll:
+      return """
+        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+        printf '[IP_ADDR]\\n';     ip -o addr show;
+        printf '\\n[IP_ROUTE]\\n';  ip route show default;
+        printf '\\n[DF]\\n';        df -B1 -PT 2>/dev/null;
+        printf '\\n[THERMAL]\\n';   cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null || true;
+        printf '\\n[NET_SPEED]\\n'; grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
         """
     case .slowPoll:
       return """

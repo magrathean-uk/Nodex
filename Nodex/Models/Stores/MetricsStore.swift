@@ -52,12 +52,13 @@ struct MetricRecord: Codable, Identifiable {
 final class MetricsStore {
     static let shared = MetricsStore()
     
-    var records: [MetricRecord] = []
+    private var recordsByServer: [UUID: [MetricRecord]] = [:]
     
     private let storageKey = "com.nodex.metrics.history"
-    private let maxRecords = 2880 // ~24 hours at 30 second intervals or ~7 days at 5 min intervals
+    private let maxRecordsPerServer = 2880 // ~24 hours at 30 second intervals or ~7 days at 5 min intervals
     private var saveTask: Task<Void, Never>?
     private var modelContext: ModelContext?
+    private var latestRecord: MetricRecord?
     
     private init() {
         loadRecords()
@@ -66,13 +67,14 @@ final class MetricsStore {
     // MARK: - Add Records
     
     func addRecord(_ record: MetricRecord) {
-        records.append(record)
-        
-        // Trim old records
-        if records.count > maxRecords {
-            let excess = records.count - maxRecords
-            records.removeFirst(excess)
+        var bucket = recordsByServer[record.serverId] ?? []
+        bucket.append(record)
+        if bucket.count > maxRecordsPerServer {
+            let excess = bucket.count - maxRecordsPerServer
+            bucket.removeFirst(excess)
         }
+        recordsByServer[record.serverId] = bucket
+        latestRecord = record
         
         // Debounce save
         saveTask?.cancel()
@@ -108,7 +110,8 @@ final class MetricsStore {
     // MARK: - Query Records
     
     func records(for serverId: UUID, since date: Date) -> [MetricRecord] {
-        records.filter { $0.serverId == serverId && $0.timestamp >= date }
+        guard let bucket = recordsByServer[serverId] else { return [] }
+        return bucket.filter { $0.timestamp >= date }
     }
     
     func records(for serverId: UUID, lastHours hours: Int) -> [MetricRecord] {
@@ -181,13 +184,31 @@ final class MetricsStore {
     // MARK: - Cleanup
     
     func clearRecords(for serverId: UUID) {
-        records.removeAll { $0.serverId == serverId }
+        recordsByServer.removeValue(forKey: serverId)
         saveRecords()
     }
     
     func clearAllRecords() {
-        records.removeAll()
+        recordsByServer.removeAll()
         saveRecords()
+    }
+
+    func resetAll() {
+        saveTask?.cancel()
+        recordsByServer.removeAll()
+        latestRecord = nil
+
+        if let context = modelContext {
+            let descriptor = FetchDescriptor<MetricRecordData>()
+            if let existing = try? context.fetch(descriptor) {
+                for record in existing {
+                    context.delete(record)
+                }
+                try? context.save()
+            }
+        } else {
+            UserDefaults.standard.removeObject(forKey: storageKey)
+        }
     }
     
     // MARK: - Persistence
@@ -200,14 +221,15 @@ final class MetricsStore {
     private func saveRecords() {
         guard let context = modelContext else {
             // Fallback to UserDefaults
-            if let encoded = try? JSONEncoder().encode(records) {
+            let flattened = recordsByServer.values.flatMap { $0 }.sorted { $0.timestamp < $1.timestamp }
+            if let encoded = try? JSONEncoder().encode(flattened) {
                 UserDefaults.standard.set(encoded, forKey: storageKey)
             }
             return
         }
         
         // Insert only the latest record to SwiftData
-        guard let latest = records.last else { return }
+        guard let latest = latestRecord else { return }
         let record = MetricRecordData(from: latest)
         context.insert(record)
         
@@ -230,17 +252,43 @@ final class MetricsStore {
             // Fallback to UserDefaults
             if let data = UserDefaults.standard.data(forKey: storageKey),
                let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) {
-                records = decoded
+                var grouped: [UUID: [MetricRecord]] = [:]
+                for record in decoded {
+                    grouped[record.serverId, default: []].append(record)
+                }
+                for (serverId, list) in grouped {
+                    let sorted = list.sorted { $0.timestamp < $1.timestamp }
+                    if sorted.count > maxRecordsPerServer {
+                        grouped[serverId] = Array(sorted.suffix(maxRecordsPerServer))
+                    } else {
+                        grouped[serverId] = sorted
+                    }
+                }
+                recordsByServer = grouped
             }
             return
         }
         
-        let descriptor = FetchDescriptor<MetricRecordData>(
-            sortBy: [SortDescriptor(\.timestamp)]
+        var descriptor = FetchDescriptor<MetricRecordData>(
+            sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
         )
+        descriptor.fetchLimit = maxRecordsPerServer * 4
         
         if let data = try? context.fetch(descriptor) {
-            records = data.map { $0.toMetricRecord() }
+            var grouped: [UUID: [MetricRecord]] = [:]
+            for entry in data {
+                let record = entry.toMetricRecord()
+                grouped[record.serverId, default: []].append(record)
+            }
+            for (serverId, list) in grouped {
+                let sorted = list.sorted { $0.timestamp < $1.timestamp }
+                if sorted.count > maxRecordsPerServer {
+                    grouped[serverId] = Array(sorted.suffix(maxRecordsPerServer))
+                } else {
+                    grouped[serverId] = sorted
+                }
+            }
+            recordsByServer = grouped
         }
     }
 }
