@@ -20,6 +20,7 @@ final class AppViewModel {
     private let monitoringService: MonitoringService
     private let networkMonitor = NetworkMonitorService()
     private let alertEngine = AlertEngine()
+    private let metricsStore = MetricsStore.shared
     private var modelContext: ModelContext?
 
     // MARK: - State
@@ -76,6 +77,7 @@ final class AppViewModel {
 
     // MARK: - Internal State
     private var pollTask: Task<Void, Never>?
+    private var inFlightPollOnceTask: Task<Void, Error>?
     private var heartbeatTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var servicesPollTask: Task<Void, Never>?
@@ -91,9 +93,11 @@ final class AppViewModel {
     private let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
     private let userDefaultsServersKey = "com.nodex.servers"
     private let userDefaultsAutoConnectKey = "com.nodex.autoconnect"
+    private let userDefaultsFavoriteServersKey = "com.nodex.favoriteServers"
 
     private var isManuallyDisconnected = false
     private var distroDetectionAttempted = false
+    var favoriteServerIDs: Set<UUID> = []
 
     // Polling State Helpers
     private var previousCPUSummary: CPUSummary?
@@ -134,6 +138,7 @@ final class AppViewModel {
         self.monitoringService = MonitoringService(sshClient: self.sshClient)
         self.overview = AppViewModel.makeEmptyOverview()
         loadAutoConnect()
+        loadFavoriteServers()
     }
 
     func triggerHaptic(_ event: HapticEvent) {
@@ -326,9 +331,7 @@ final class AppViewModel {
             guard let self else { return }
             let ip = try? await self.monitoringService.fetchPublicIPDirect(host: config)
             await MainActor.run {
-                if let ip {
-                    self.publicIP = ip
-                }
+                self.publicIP = ip
                 self.lastPublicIPUpdated = Date()
             }
         }
@@ -337,6 +340,8 @@ final class AppViewModel {
     private func cancelAllTasks() {
         pollTask?.cancel()
         pollTask = nil
+        inFlightPollOnceTask?.cancel()
+        inFlightPollOnceTask = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
         reconnectTask?.cancel()
@@ -369,7 +374,7 @@ final class AppViewModel {
                 await pollDemoOnce()
             } else {
                 do {
-                    try await pollOnce()
+                    try await performPollOnce()
                     consecutiveFailures = 0
                     if connectionState != .connected {
                         connectionState = .connected
@@ -394,83 +399,130 @@ final class AppViewModel {
         }
     }
 
+    private func performPollOnce() async throws {
+        if let task = inFlightPollOnceTask {
+            try await task.value
+            return
+        }
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            try await self.pollOnce()
+        }
+        inFlightPollOnceTask = task
+        defer { inFlightPollOnceTask = nil }
+        try await task.value
+    }
+
     private func pollOnce() async throws {
         let fastStart = Date()
         let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
         let interval = elapsed > 0 ? elapsed : configuredPollInterval
         self.lastPollInterval = interval  // Set the property here
 
-        enum PollResult {
-            case fastRaw(String)
-            case staticRaw(String?)
-            case publicIP(String?)
-        }
-
-        var fastRaw: String?
-        var staticRaw: String?
-        var publicIP: String?
-        let shouldRunStatic = shouldRunSlowPoll(now: fastStart)
-
-        try await withThrowingTaskGroup(of: PollResult.self) { group in
-            group.addTask {
-                let raw = try await self.monitoringService.fetchFastPollRaw(host: self.hostConfig)
-                return .fastRaw(raw)
-            }
-
-            if shouldRunStatic {
-                group.addTask {
-                    let raw = try? await self.monitoringService.fetchStaticPollRaw(host: self.hostConfig)
-                    return .staticRaw(raw)
-                }
-            }
-
-            if self.hostConfig.publicIPEnabled && shouldRunStatic {
-                group.addTask {
-                    let ip = try? await self.monitoringService.fetchPublicIP(host: self.hostConfig)
-                    return .publicIP(ip)
-                }
-            }
-
-            while let result = try await group.next() {
-                switch result {
-                case .fastRaw(let raw):
-                    fastRaw = raw
-                case .staticRaw(let raw):
-                    staticRaw = raw
-                case .publicIP(let ip):
-                    publicIP = ip
-                }
-            }
-        }
-
-        if let fastRaw {
-            let res = await Task.detached(priority: .medium) {
-                return await self.monitoringService.parseFastPoll(
-                    raw: fastRaw,
-                    host: self.hostConfig,
-                    previousCPUSummary: self.previousCPUSummary,
-                    previousNetDevRaw: self.previousNetDevRaw,
-                    interval: self.lastPollInterval,
-                    staticRaw: staticRaw
-                )
-            }.value
-            await applyFastPollResult(
-                snapshot: res.0,
-                cpuSummary: res.1,
-                tempReading: res.2,
-                diskstatsRaw: res.4,
-                netDevRaw: res.5,
-                fastStart: fastStart
+        // Always pull core metrics first so the Overview can paint ASAP.
+        let fastRaw = try await monitoringService.fetchFastPollRaw(host: hostConfig)
+        let res = await Task.detached(priority: .medium) {
+            return await self.monitoringService.parseFastPoll(
+                raw: fastRaw,
+                host: self.hostConfig,
+                previousCPUSummary: self.previousCPUSummary,
+                previousNetDevRaw: self.previousNetDevRaw,
+                interval: self.lastPollInterval
             )
+        }.value
+        await applyFastPollResult(
+            snapshot: res.0,
+            cpuSummary: res.1,
+            tempReading: res.2,
+            diskstatsRaw: res.4,
+            netDevRaw: res.5,
+            fastStart: fastStart
+        )
+
+        // Slow-changing metrics (mounts, addresses, interface speeds, thermal).
+        if shouldRunSlowPoll(now: fastStart) {
+            if let staticRaw = try? await monitoringService.fetchStaticPollRaw(host: hostConfig) {
+                applyStaticPollEnrichment(raw: staticRaw)
+                lastSlowPollDate = fastStart
+            }
+
+            // De-prioritize public IP: it can block on a third-party call.
+            if hostConfig.publicIPEnabled {
+                publicIP = try? await monitoringService.fetchPublicIP(host: hostConfig)
+                lastPublicIPUpdated = Date()
+            }
+        }
+    }
+
+    private func applyStaticPollEnrichment(raw: String) {
+        let sections = Parsers.splitSections(raw: raw)
+
+        let mounts = Parsers.parseMounts(dfRaw: sections["DF"] ?? "")
+        if !mounts.isEmpty {
+            let rootVolume = mounts.first(where: { $0.mountPoint == "/" })
+            let volumes = mounts.map {
+                DiskVolume(
+                    mountPoint: $0.mountPoint,
+                    totalBytes: $0.totalBytes,
+                    usedBytes: $0.usedBytes,
+                    fsType: $0.fsType
+                )
+            }
+
+            var updated = overview
+            if let rootVolume {
+                updated.rootUsedBytes = rootVolume.usedBytes
+                updated.rootTotalBytes = rootVolume.totalBytes
+            }
+            updated.volumes = volumes
+            overview = updated
         }
 
-        if let ip = publicIP {
-            self.publicIP = ip
-            self.lastPublicIPUpdated = Date()
+        let addrMap = Parsers.parseIpAddrMap(sections["IP_ADDR"] ?? "")
+        let speedMap = sections["NET_SPEED"].map { Parsers.parseNetworkSpeeds(from: $0) } ?? [:]
+        let defaultRouteIface = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
+
+        if !addrMap.isEmpty || !speedMap.isEmpty || defaultRouteIface != nil {
+            network = network.map { iface in
+                let addrs = addrMap[iface.name]
+                let mergedIpv4 = addrs?.0 ?? iface.ipv4
+                let mergedIpv6 = addrs?.1 ?? iface.ipv6
+                let mergedSpeed = speedMap[iface.name] ?? iface.speed
+                let mergedDefaultRoute =
+                    defaultRouteIface.map { $0 == iface.name } ?? iface.isDefaultRoute
+                return NetworkInterfaceSample(
+                    id: iface.id,
+                    name: iface.name,
+                    ipv4: mergedIpv4,
+                    ipv6: mergedIpv6,
+                    rxBytesPerSec: iface.rxBytesPerSec,
+                    txBytesPerSec: iface.txBytesPerSec,
+                    rxTotalBytes: iface.rxTotalBytes,
+                    txTotalBytes: iface.txTotalBytes,
+                    isUp: iface.isUp,
+                    isDefaultRoute: mergedDefaultRoute,
+                    speed: mergedSpeed,
+                    rxHistory: iface.rxHistory,
+                    txHistory: iface.txHistory
+                )
+            }
         }
 
-        if shouldRunStatic {
-            self.lastSlowPollDate = fastStart
+        if let thermalRaw = sections["THERMAL"],
+            let temp = Parsers.parseRawThermalTemp(raw: thermalRaw)
+        {
+            temperatures.cpu = TemperatureReading(
+                id: "cpu-thermal",
+                sensorName: "CPU",
+                label: "CPU",
+                currentCelsius: temp,
+                highCelsius: 85.0,
+                criticalCelsius: 100.0
+            )
+            var updated = overview
+            updated.cpuTemperature = temperatures.cpu
+            overview = updated
         }
     }
 
@@ -532,7 +584,7 @@ final class AppViewModel {
         overview = overviewFromSnapshot(
             fullSnapshot, processesCount: processes.count, cpuTemp: temperatures.cpu?.currentCelsius
         )
-        checkMetricThresholds(snapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage)
+        persistMetricSnapshot(fullSnapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage)
         updateWidgetData()
         lastUpdated = fastStart
     }
@@ -729,6 +781,49 @@ final class AppViewModel {
 
     // MARK: - Ad-hoc Refresh
 
+    enum RefreshScope {
+        case overview
+        case network
+        case services
+        case alerts
+        case all
+    }
+
+    func refreshNow(scope: RefreshScope) async {
+        guard connectionState == .connected else { return }
+        switch scope {
+        case .overview:
+            await refreshMetricsNow()
+            await refreshTopProcesses()
+        case .network:
+            await refreshMetricsNow()
+        case .services:
+            await refreshServices()
+        case .alerts:
+            await refreshAlertsNow()
+            await refreshServices()
+        case .all:
+            await refreshMetricsNow()
+            await refreshTopProcesses()
+            await refreshServices()
+            await refreshAlertsNow()
+        }
+    }
+
+    func refreshMetricsNow() async {
+        guard connectionState == .connected else { return }
+        do {
+            try await performPollOnce()
+            if hostConfig.publicIPEnabled, publicIP == nil {
+                publicIP = try? await monitoringService.fetchPublicIP(host: hostConfig)
+                lastPublicIPUpdated = Date()
+            }
+        } catch {
+            if Task.isCancelled { return }
+            handlePollError(error)
+        }
+    }
+
     func refreshTemperatures() async {
 
         guard connectionState == .connected else { return }
@@ -811,9 +906,12 @@ final class AppViewModel {
         previousNetDevRaw = prefetch.netDevRaw
         previousDiskstatsRaw = prefetch.diskstatsRaw
         lastFastPollDate = prefetch.timestamp
-        if let ip = prefetch.publicIP {
-            publicIP = ip
-            lastSlowPollDate = prefetch.timestamp
+        if hostConfig.publicIPEnabled {
+            publicIP = prefetch.publicIP
+            lastPublicIPUpdated = prefetch.timestamp
+            if prefetch.publicIP != nil {
+                lastSlowPollDate = prefetch.timestamp
+            }
         }
         if let caps = prefetch.capabilities {
             capabilities = caps
@@ -912,12 +1010,14 @@ final class AppViewModel {
         }
         UserDefaults.standard.removeObject(forKey: userDefaultsServersKey)
         UserDefaults.standard.removeObject(forKey: userDefaultsAutoConnectKey)
+        UserDefaults.standard.removeObject(forKey: userDefaultsFavoriteServersKey)
         UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
         UserDefaults.standard.removeObject(forKey: BuildGate.devUnlockKey)
         UserDefaults.standard.removeObject(forKey: "isDemoMode")
         UserDefaults.standard.synchronize()
 
         autoConnect = true
+        favoriteServerIDs = []
         saveServers()
     }
 
@@ -1430,6 +1530,17 @@ final class AppViewModel {
         }
     }
 
+    func switchServerAndReconnect(_ id: UUID) async {
+        guard selectedServerID != id else {
+            if connectionState != .connected {
+                await connect()
+            }
+            return
+        }
+        selectServer(id)
+        await connect()
+    }
+
     func updateServer(_ server: HostConfig) {
         if let idx = servers.firstIndex(where: { $0.id == server.id }) {
             let previous = servers[idx]
@@ -1466,6 +1577,8 @@ final class AppViewModel {
         }
         servers.removeAll { $0.id == id }
         alertHistoryByServerID.removeValue(forKey: id)
+        favoriteServerIDs.remove(id)
+        saveFavoriteServers()
         if selectedServerID == nil {
             selectedServerID = servers.first?.id
         }
@@ -1517,6 +1630,12 @@ final class AppViewModel {
         }
 
         normalizeKeychainIDsIfNeeded()
+        let validIDs = Set(servers.map(\.id))
+        let prunedFavorites = favoriteServerIDs.intersection(validIDs)
+        if prunedFavorites != favoriteServerIDs {
+            favoriteServerIDs = prunedFavorites
+            saveFavoriteServers()
+        }
     }
 
     /// Called from the app entry point to inject the SwiftData context
@@ -1587,6 +1706,46 @@ final class AppViewModel {
         UserDefaults.standard.set(autoConnect, forKey: userDefaultsAutoConnectKey)
     }
 
+    func isFavoriteServer(_ id: UUID) -> Bool {
+        favoriteServerIDs.contains(id)
+    }
+
+    func toggleFavoriteServer(_ id: UUID) {
+        if favoriteServerIDs.contains(id) {
+            favoriteServerIDs.remove(id)
+        } else {
+            favoriteServerIDs.insert(id)
+        }
+        saveFavoriteServers()
+    }
+
+    var serversSortedForSwitcher: [HostConfig] {
+        servers.sorted { lhs, rhs in
+            let leftFavorite = favoriteServerIDs.contains(lhs.id)
+            let rightFavorite = favoriteServerIDs.contains(rhs.id)
+            if leftFavorite != rightFavorite {
+                return leftFavorite && !rightFavorite
+            }
+            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+    }
+
+    private func saveFavoriteServers() {
+        if let data = try? JSONEncoder().encode(Array(favoriteServerIDs)) {
+            UserDefaults.standard.set(data, forKey: userDefaultsFavoriteServersKey)
+        }
+    }
+
+    private func loadFavoriteServers() {
+        guard let data = UserDefaults.standard.data(forKey: userDefaultsFavoriteServersKey),
+            let decoded = try? JSONDecoder().decode([UUID].self, from: data)
+        else {
+            favoriteServerIDs = []
+            return
+        }
+        favoriteServerIDs = Set(decoded)
+    }
+
     private func loadAutoConnect() {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: userDefaultsAutoConnectKey) == nil {
@@ -1631,21 +1790,33 @@ final class AppViewModel {
             avg < 0.2 ? .excellent : (avg < 0.5 ? .good : (avg < 1.0 ? .fair : .poor))
     }
 
-    private func checkMetricThresholds(snapshot: SystemSnapshot, cpuUsage: Double) {
+    private func persistMetricSnapshot(fullSnapshot: SystemSnapshot, cpuUsage: Double) {
+        guard !isDemoMode else { return }
+
         let memPercent =
-            snapshot.memory.totalBytes > 0
-            ? (Double(snapshot.memory.usedBytes) / Double(snapshot.memory.totalBytes)) * 100 : 0
-        let rootVolume = snapshot.mounts.first(where: { $0.mountPoint == "/" })
+            fullSnapshot.memory.totalBytes > 0
+            ? (Double(fullSnapshot.memory.usedBytes) / Double(fullSnapshot.memory.totalBytes)) * 100
+            : 0
+        let rootVolume = fullSnapshot.mounts.first(where: { $0.mountPoint == "/" })
         let diskPercent =
             rootVolume.map {
                 $0.totalBytes > 0 ? (Double($0.usedBytes) / Double($0.totalBytes)) * 100 : 0
             } ?? 0
+        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { partial, iface in
+            partial + iface.rxTotalBytes
+        }
+        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { partial, iface in
+            partial + iface.txTotalBytes
+        }
 
-        NotificationManager.shared.processMetrics(
+        metricsStore.addRecord(
+            serverId: hostConfig.id,
             cpu: cpuUsage,
             memory: memPercent,
             disk: diskPercent,
-            serverName: hostConfig.displayName
+            temperature: temperatures.cpu?.currentCelsius,
+            networkRx: totalRx,
+            networkTx: totalTx
         )
     }
 

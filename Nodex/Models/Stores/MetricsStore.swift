@@ -113,6 +113,14 @@ final class MetricsStore {
         guard let bucket = recordsByServer[serverId] else { return [] }
         return bucket.filter { $0.timestamp >= date }
     }
+
+    func latestRecord(for serverId: UUID) -> MetricRecord? {
+        recordsByServer[serverId]?.last
+    }
+
+    func latestRecords(for serverIDs: [UUID]) -> [MetricRecord] {
+        serverIDs.compactMap { recordsByServer[$0]?.last }
+    }
     
     func records(for serverId: UUID, lastHours hours: Int) -> [MetricRecord] {
         let since = Calendar.current.date(byAdding: .hour, value: -hours, to: Date()) ?? Date()

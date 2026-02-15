@@ -13,6 +13,7 @@ struct RootTabView: View {
     @State private var showInitialSync = false
     @State private var initialSyncStart = Date.distantPast
     @State private var selectedTab: RootTab = .overview
+    @State private var isToolbarRefreshing = false
 
     private enum RootTab: Hashable {
         case overview
@@ -32,31 +33,31 @@ struct RootTabView: View {
                     )
                 } else {
                     TabView(selection: $selectedTab) {
-                        NavigationStack {
+                        tabRoot(for: .overview) {
                             OverviewView()
                         }
                         .tabItem { Label("Overview", systemImage: "house.fill") }
                         .tag(RootTab.overview)
                         
-                        NavigationStack {
+                        tabRoot(for: .network) {
                             NetworkView()
                         }
                         .tabItem { Label("Network", systemImage: "wave.3.right") }
                         .tag(RootTab.network)
                         
-                        NavigationStack {
+                        tabRoot(for: .services) {
                             ServicesView()
                         }
                         .tabItem { Label("Services", systemImage: "gearshape.2") }
                         .tag(RootTab.services)
                         
-                        NavigationStack {
+                        tabRoot(for: .alerts) {
                             AlertsView()
                         }
                         .tabItem { Label("Alerts", systemImage: "bell.badge") }
                         .tag(RootTab.alerts)
                         
-                        NavigationStack {
+                        tabRoot(for: .settings) {
                             SettingsView(viewModel: viewModel)
                         }
                         .tabItem { Label("Settings", systemImage: "gearshape") }
@@ -167,11 +168,9 @@ Verify the server before trusting the new key.
     private func handleOnboardingComplete(_ server: HostConfig, shouldConnect: Bool) {
         viewModel.addServer(server)
         if shouldConnect || viewModel.autoConnect {
-            if shouldConnect {
-                initialSyncStart = Date()
-                showInitialSync = true
-            }
-            Task { await viewModel.connect(assumeConnected: shouldConnect, preservePrefetch: shouldConnect) }
+            initialSyncStart = Date()
+            showInitialSync = true
+            Task { await viewModel.connect(assumeConnected: shouldConnect, preservePrefetch: true) }
         }
     }
     
@@ -185,6 +184,112 @@ Verify the server before trusting the new key.
             return nil // System
         }
     }
+
+    private func tabRoot<Content: View>(for tab: RootTab, @ViewBuilder content: () -> Content)
+        -> some View
+    {
+        NavigationStack {
+            content()
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        refreshToolbarButton(for: tab)
+                        serverSwitcherMenu
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func refreshToolbarButton(for tab: RootTab) -> some View {
+        Button {
+            guard !isToolbarRefreshing else { return }
+            isToolbarRefreshing = true
+            Task {
+                if viewModel.connectionState == .connected {
+                    await viewModel.refreshNow(scope: refreshScope(for: tab))
+                } else {
+                    await viewModel.connect()
+                }
+                isToolbarRefreshing = false
+            }
+        } label: {
+            if isToolbarRefreshing {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Image(systemName: "arrow.clockwise")
+            }
+        }
+        .disabled(isToolbarRefreshing)
+        .accessibilityLabel("Refresh")
+    }
+
+    @ViewBuilder
+    private var serverSwitcherMenu: some View {
+        Menu {
+            if !favoriteServers.isEmpty {
+                Section("Favorites") {
+                    ForEach(favoriteServers) { server in
+                        serverSwitchButton(server)
+                    }
+                }
+            }
+
+            Section("All Servers") {
+                ForEach(viewModel.serversSortedForSwitcher) { server in
+                    serverSwitchButton(server)
+                }
+            }
+
+            if let selectedID = viewModel.selectedServerID {
+                Button {
+                    viewModel.toggleFavoriteServer(selectedID)
+                } label: {
+                    Label(
+                        viewModel.isFavoriteServer(selectedID)
+                            ? "Remove Current from Favorites" : "Favorite Current Server",
+                        systemImage: viewModel.isFavoriteServer(selectedID) ? "star.slash" : "star"
+                    )
+                }
+            }
+        } label: {
+            Image(systemName: "server.rack")
+        }
+        .accessibilityLabel("Switch Server")
+    }
+
+    private func serverSwitchButton(_ server: HostConfig) -> some View {
+        Button {
+            Task { await viewModel.switchServerAndReconnect(server.id) }
+        } label: {
+            if server.id == viewModel.selectedServerID {
+                Label(server.displayName, systemImage: "checkmark.circle.fill")
+            } else if viewModel.isFavoriteServer(server.id) {
+                Label(server.displayName, systemImage: "star.fill")
+            } else {
+                Label(server.displayName, systemImage: "server.rack")
+            }
+        }
+    }
+
+    private var favoriteServers: [HostConfig] {
+        viewModel.serversSortedForSwitcher.filter { viewModel.isFavoriteServer($0.id) }
+    }
+
+    private func refreshScope(for tab: RootTab) -> AppViewModel.RefreshScope {
+        switch tab {
+        case .overview:
+            return .overview
+        case .network:
+            return .network
+        case .services:
+            return .services
+        case .alerts:
+            return .alerts
+        case .settings:
+            return .all
+        }
+    }
 }
 
 private struct InitialSyncOverlay: View {
@@ -192,6 +297,7 @@ private struct InitialSyncOverlay: View {
     let startDate: Date
     let onRetry: () -> Void
     let onComplete: () -> Void
+    private let minimumVisibleDuration: TimeInterval = 5
 
     @State private var progress: Double = 0.12
     @State private var status = "Connecting to server"
@@ -316,6 +422,11 @@ private struct InitialSyncOverlay: View {
         status = "Ready"
         setProgress(1.0)
         Task {
+            let elapsed = Date().timeIntervalSince(startDate)
+            let remaining = max(0, minimumVisibleDuration - elapsed)
+            if remaining > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+            }
             try? await Task.sleep(nanoseconds: 450_000_000)
             onComplete()
         }

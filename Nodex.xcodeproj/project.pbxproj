@@ -46,7 +46,6 @@
 		50C001022F0F000000000001 /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = 50C001012F0F000000000001 /* Crypto */; };
 		5EBEDD67A37942FEEE06B1B8 /* Nodex/Core/DesignSystem/DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4CFE3654E543B89D3E588D /* Nodex/Core/DesignSystem/DesignSystem.swift */; };
 		70B000062F30000000000001 /* Nodex/Models/Stores/MetricsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000052F30000000000001 /* Nodex/Models/Stores/MetricsStore.swift */; };
-		70B000082F30000000000001 /* Nodex/Services/Notifications/NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000072F30000000000001 /* Nodex/Services/Notifications/NotificationManager.swift */; };
 		70B0000A2F30000000000001 /* Nodex/UI/Common/ChartsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B000092F30000000000001 /* Nodex/UI/Common/ChartsView.swift */; };
 		70B0000C2F30000000000001 /* Nodex/App/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 70B0000B2F30000000000001 /* Nodex/App/Assets.xcassets */; };
 		97021E25D67A4380944AF495 /* nodex.icon in Resources */ = {isa = PBXBuildFile; fileRef = 17BAF42A278B4DBD93301678 /* nodex.icon */; };
@@ -103,7 +102,6 @@
 		50A900012F50000000000001 /* Nodex/Services/SSH/PTY/PTYCommandRunner.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/PTY/PTYCommandRunner.swift; sourceTree = SOURCE_ROOT; };
 		50A900022F50000000000001 /* Nodex/Services/SSH/PTY/PTYShellSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/PTY/PTYShellSession.swift; sourceTree = SOURCE_ROOT; };
 		70B000052F30000000000001 /* Nodex/Models/Stores/MetricsStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/MetricsStore.swift; sourceTree = SOURCE_ROOT; };
-		70B000072F30000000000001 /* Nodex/Services/Notifications/NotificationManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Notifications/NotificationManager.swift; sourceTree = SOURCE_ROOT; };
 		70B000092F30000000000001 /* Nodex/UI/Common/ChartsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/ChartsView.swift; sourceTree = SOURCE_ROOT; };
 		70B0000B2F30000000000001 /* Nodex/App/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Nodex/App/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		17BAF42A278B4DBD93301678 /* nodex.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = nodex.icon; sourceTree = SOURCE_ROOT; };
@@ -131,14 +129,6 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		0024F94516B04D0AB9B47BEE /* Notifications */ = {
-			isa = PBXGroup;
-			children = (
-				70B000072F30000000000001 /* Nodex/Services/Notifications/NotificationManager.swift */,
-			);
-			path = Notifications;
-			sourceTree = "<group>";
-		};
 		02B82AEAC9F44F6A908D0BA1 /* Models */ = {
 			isa = PBXGroup;
 			children = (
@@ -176,7 +166,6 @@
 			children = (
 				5066181B2F0E6F5B00DFEB4C /* SSH */,
 				BDE04357C1F94ABEB4CED616 /* Subscription */,
-				0024F94516B04D0AB9B47BEE /* Notifications */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -568,7 +557,6 @@
 				70C000022F70000000000001 /* Nodex/Models/Stores/HostKeyTrustStore.swift in Sources */,
 				70C000042F70000000000001 /* Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift in Sources */,
 				70B000062F30000000000001 /* Nodex/Models/Stores/MetricsStore.swift in Sources */,
-				70B000082F30000000000001 /* Nodex/Services/Notifications/NotificationManager.swift in Sources */,
 				70B0000A2F30000000000001 /* Nodex/UI/Common/ChartsView.swift in Sources */,
 				FC784FADF51E4369A7C08AA2 /* Nodex/UI/Screens/Paywall/PaywallView.swift in Sources */,
 				D0A000112F60000000000001 /* Nodex/Models/Data/PersistentModels.swift in Sources */,
@@ -638,7 +626,7 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG NO_PAYWALL $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
 			name = Debug;

@@ -13,6 +13,8 @@ struct PaywallView: View {
         @State private var devTapCount = 0
     #endif
     private var product: Product? { subscriptionManager.product }
+    private let termsURL = URL(string: "https://magrathean.uk/apps/nodex/terms")
+    private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")
 
     var body: some View {
         VStack(spacing: 24) {
@@ -171,10 +173,14 @@ struct PaywallView: View {
 
             // Legal Links
             HStack(spacing: 16) {
-                Link("Terms of Service", destination: URL(string: "https://magrathean.uk/apps/nodex/terms")!)
+                if let termsURL {
+                    Link("Terms of Service", destination: termsURL)
+                }
                 Text("•")
                     .foregroundStyle(.secondary)
-                Link("Privacy Policy", destination: URL(string: "https://magrathean.uk/apps/nodex/privacy")!)
+                if let privacyURL {
+                    Link("Privacy Policy", destination: privacyURL)
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)

@@ -27,7 +27,19 @@ enum DataContainer {
         do {
             return try ModelContainer(for: schema, configurations: [config])
         } catch {
-            fatalError("Failed to create ModelContainer: \(error)")
+            #if DEBUG
+            print("[DataContainer] Persistent store unavailable, falling back to in-memory store: \(error)")
+            #endif
+            let fallback = ModelConfiguration(
+                "Nodex-Fallback",
+                schema: schema,
+                isStoredInMemoryOnly: true,
+                cloudKitDatabase: .none
+            )
+            if let container = try? ModelContainer(for: schema, configurations: [fallback]) {
+                return container
+            }
+            preconditionFailure("Failed to initialize fallback ModelContainer")
         }
     }()
 }

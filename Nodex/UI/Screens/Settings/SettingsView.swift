@@ -36,12 +36,16 @@ struct SettingsView: View {
             serverSection
             connectionSection
             pollingSection
+            insightsSection
             appearanceSection
             legalSection
             subscriptionSection
             resetSection
         }
-        .navigationTitle("")
+        .navigationTitle("Settings")
+#if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+#endif
         .navigationDestination(
             isPresented: Binding(
                 get: { editingServer != nil },
@@ -62,7 +66,7 @@ struct SettingsView: View {
                 if shouldConnect || settings.autoConnect {
                     Task {
                         await settings.connect(
-                            assumeConnected: shouldConnect, preservePrefetch: shouldConnect)
+                            assumeConnected: shouldConnect, preservePrefetch: true)
                     }
                 }
                 showingOnboarding = false
@@ -99,10 +103,11 @@ struct SettingsView: View {
 
 extension SettingsView {
     fileprivate var serverSection: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+        let listedServers = settings.serversSortedForSwitcher
+        return VStack(alignment: .leading, spacing: DS.cardSpacing) {
             DSSectionHeader(title: "Servers")
             Card {
-                if settings.servers.isEmpty {
+                if listedServers.isEmpty {
                     Text("No servers configured yet.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
@@ -110,7 +115,7 @@ extension SettingsView {
                         .padding(.vertical, 12)
                 } else {
                     VStack(spacing: 0) {
-                        ForEach(Array(settings.servers.enumerated()), id: \.element.id) {
+                        ForEach(Array(listedServers.enumerated()), id: \.element.id) {
                             index, server in
                             CardRow(
                                 title: server.displayName,
@@ -119,6 +124,11 @@ extension SettingsView {
                                     editingServer = server
                                 },
                                 accessory: {
+                                    if settings.isFavoriteServer(server.id) {
+                                        Image(systemName: "star.fill")
+                                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                            .foregroundStyle(DS.warning)
+                                    }
                                     statusPill(for: server)
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: DS.trailingIconSize, weight: .semibold))
@@ -126,7 +136,7 @@ extension SettingsView {
                                 }
                             )
 
-                            if index != settings.servers.count - 1 {
+                            if index != listedServers.count - 1 {
                                 CardDivider()
                             }
                         }
@@ -259,6 +269,29 @@ extension SettingsView {
                         .padding(.horizontal, DS.rowHorizontalPadding)
                         .padding(.vertical, 12)
                 }
+            }
+        }
+    }
+
+    fileprivate var insightsSection: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            DSSectionHeader(title: "Insights")
+            Card {
+                NavigationLink {
+                    HistoryView()
+                } label: {
+                    CardRow(
+                        title: "Metrics History",
+                        subtitle: "Review CPU, memory, and disk trends",
+                        leadingIcon: "chart.xyaxis.line",
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -730,6 +763,15 @@ struct ServerDetailView: View {
                     )
                     CardDivider()
                     CardRow(title: "Status", value: statusText)
+                    CardDivider()
+                    CardRow(
+                        title: "Favorite",
+                        accessory: {
+                            Toggle("", isOn: favoriteBinding)
+                                .labelsHidden()
+                                .tint(DS.accent)
+                        }
+                    )
                     if workingServer.id != settings.selectedServerID {
                         CardDivider()
                         CardRow(
@@ -883,6 +925,20 @@ struct ServerDetailView: View {
                     Task { await settings.connect() }
                 } else {
                     settings.disconnect()
+                }
+            }
+        )
+    }
+
+    private var favoriteBinding: Binding<Bool> {
+        Binding<Bool>(
+            get: {
+                settings.isFavoriteServer(workingServer.id)
+            },
+            set: { newValue in
+                let isFavorite = settings.isFavoriteServer(workingServer.id)
+                if isFavorite != newValue {
+                    settings.toggleFavoriteServer(workingServer.id)
                 }
             }
         )

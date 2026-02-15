@@ -576,6 +576,7 @@ Verify the server before trusting the new key.
             distro: draft.distro
         )
         pendingHostConfig = hostConfig
+        startPrefetch(for: hostConfig)
 
         if BuildGate.isDevUnlocked || viewModel.isDemoMode || subscriptionManager.isSubscribed {
             completeOnboarding(with: hostConfig)

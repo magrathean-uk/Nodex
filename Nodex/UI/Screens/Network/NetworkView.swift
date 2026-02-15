@@ -22,7 +22,11 @@ struct NetworkView: View {
         .coordinateSpace(name: "networkScroll")
         .onScrollOffset(in: "networkScroll", perform: onScroll)
         .hapticRefreshable {
-            await viewModel.connect()
+            if viewModel.connectionState == .connected {
+                await viewModel.refreshMetricsNow()
+            } else {
+                await viewModel.connect()
+            }
         }
     }
 }
@@ -109,11 +113,22 @@ private extension NetworkView {
             CardRow(
                 title: "Public IP",
                 subtitle: viewModel.hostConfig.publicIPEnabled ? nil : "Disabled in Settings",
-                value: viewModel.hostConfig.publicIPEnabled ? (viewModel.publicIP ?? "Fetching…") : "Disabled",
+                value: publicIPValue,
                 leadingIcon: "globe",
                 isMonospaced: true
             )
         }
+    }
+
+    var publicIPValue: String {
+        guard viewModel.hostConfig.publicIPEnabled else { return "Disabled" }
+        if let ip = viewModel.publicIP, !ip.isEmpty {
+            return ip
+        }
+        if viewModel.lastPublicIPUpdated == nil {
+            return "Fetching…"
+        }
+        return "Unavailable"
     }
 
     var interfacesSection: some View {
@@ -122,7 +137,13 @@ private extension NetworkView {
                 DSSectionHeader(title: "Interfaces")
                 Spacer()
                 Button {
-                    Task { await viewModel.connect() }
+                    Task {
+                        if viewModel.connectionState == .connected {
+                            await viewModel.refreshMetricsNow()
+                        } else {
+                            await viewModel.connect()
+                        }
+                    }
                 } label: {
                      Image(systemName: "arrow.clockwise")
                         .font(.system(size: 16, weight: .semibold))

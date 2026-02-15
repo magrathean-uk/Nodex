@@ -55,13 +55,30 @@ enum SSHCommand {
     case .slowPoll:
       return """
         printf '\\n[PUBLIC_IP]\\n';
-        if command -v curl >/dev/null 2>&1; then
-          curl -4 -m 3 -s https://ifconfig.me || echo '';
-        elif command -v wget >/dev/null 2>&1; then
-          wget -4 -qO- --timeout=3 https://ifconfig.me || echo '';
-        else
-          echo '';
+        ip='';
+        fetch_ip() {
+          if [ -n "$ip" ]; then return; fi
+          if command -v curl >/dev/null 2>&1; then
+            candidate=$(curl -4 -fsS --connect-timeout 2 --max-time 4 "$1" 2>/dev/null | tr -d '\\r' | head -n 1);
+          elif command -v wget >/dev/null 2>&1; then
+            candidate=$(wget -4 -qO- --timeout=4 "$1" 2>/dev/null | tr -d '\\r' | head -n 1);
+          else
+            candidate='';
+          fi
+          if printf '%s' "$candidate" | grep -Eq '([0-9]{1,3}\\.){3}[0-9]{1,3}'; then
+            ip="$candidate";
+          fi
+        }
+        fetch_ip https://ifconfig.me/ip;
+        fetch_ip https://api.ipify.org;
+        fetch_ip https://ipv4.icanhazip.com;
+        if [ -z "$ip" ] && command -v dig >/dev/null 2>&1; then
+          candidate=$(dig +short -4 myip.opendns.com @resolver1.opendns.com 2>/dev/null | tr -d '\\r' | head -n 1);
+          if printf '%s' "$candidate" | grep -Eq '([0-9]{1,3}\\.){3}[0-9]{1,3}'; then
+            ip="$candidate";
+          fi
         fi
+        printf '%s\\n' "$ip";
         """
     case .services:
       return """

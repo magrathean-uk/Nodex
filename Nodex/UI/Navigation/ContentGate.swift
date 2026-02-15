@@ -23,7 +23,9 @@ struct ContentGate: View {
 
                             // If not subscribed (release build), show paywall
                             await subscriptionManager.refreshStatus()
-                            if !subscriptionManager.isSubscribed && !viewModel.isDemoMode {
+                            if !subscriptionManager.isSubscribed && !viewModel.isDemoMode
+                                && !BuildGate.isDevUnlocked
+                            {
                                 showPaywall = true
                             }
                         }
@@ -37,7 +39,7 @@ struct ContentGate: View {
                     }
                     .interactiveDismissDisabled()
                 }
-            } else if subscriptionManager.isSubscribed || viewModel.isDemoMode {
+            } else if subscriptionManager.isSubscribed || viewModel.isDemoMode || BuildGate.isDevUnlocked {
                 // Active subscription or DEBUG bypass -> Main App
                 RootTabView()
             } else {

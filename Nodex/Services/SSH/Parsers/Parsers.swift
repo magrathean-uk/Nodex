@@ -374,10 +374,12 @@ internal enum Parsers {
     }
 
     static func parsePublicIP(_ raw: String) -> PublicIPInfo {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let ipv4Pattern =
-            #"^(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)$"#
-        let ip = trimmed.range(of: ipv4Pattern, options: .regularExpression) != nil ? trimmed : nil
+            #"(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)"#
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ip = trimmed.range(of: ipv4Pattern, options: .regularExpression).map {
+            String(trimmed[$0])
+        }
         return PublicIPInfo(ipv4: ip)
     }
 

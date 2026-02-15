@@ -34,6 +34,14 @@ final class SettingsState {
         viewModel.isDemoMode
     }
 
+    var favoriteServerIDs: Set<UUID> {
+        viewModel.favoriteServerIDs
+    }
+
+    var serversSortedForSwitcher: [HostConfig] {
+        viewModel.serversSortedForSwitcher
+    }
+
     var demoServerID: UUID {
         AppViewModel.demoServerConfig.id
     }
@@ -58,6 +66,14 @@ final class SettingsState {
 
     func selectServer(_ id: UUID) {
         viewModel.selectServer(id)
+    }
+
+    func isFavoriteServer(_ id: UUID) -> Bool {
+        viewModel.isFavoriteServer(id)
+    }
+
+    func toggleFavoriteServer(_ id: UUID) {
+        viewModel.toggleFavoriteServer(id)
     }
 
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
