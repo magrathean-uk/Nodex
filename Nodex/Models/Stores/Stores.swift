@@ -1,6 +1,7 @@
 import Foundation
+import os
 
-struct AlertEngine {
+struct AlertEngine: Sendable {
     func aggregateAlerts(
         events: [LogEvent],
         services: [ServiceInfo],
@@ -297,8 +298,8 @@ actor MonitoringService {
     func fetchServiceJournal(host: HostConfig, serviceName: String, lines: Int, useRoot: Bool)
         async throws -> [String]
     {
-        let escapedUnit = serviceName.replacingOccurrences(of: "'", with: "'\"'\"'")
-        let baseCommand = "journalctl -xeu '\(escapedUnit)' --no-pager --lines=\(max(1, lines))"
+        let sanitizedUnit = Self.sanitizeUnit(serviceName)
+        let baseCommand = "journalctl -xeu '\(sanitizedUnit)' --no-pager --lines=\(max(1, lines))"
         let raw: String
         if useRoot {
             raw = try await sshClient.executeWithSudo(
@@ -317,9 +318,9 @@ actor MonitoringService {
     func fetchServiceLogs(host: HostConfig, service: String, lines: Int, useRoot: Bool) async throws
         -> [LogEvent]
     {
-        let escapedUnit = service.replacingOccurrences(of: "'", with: "'\"'\"'")
+        let sanitizedUnit = Self.sanitizeUnit(service)
         let baseCommand =
-            "journalctl -u '\(escapedUnit)' --output=json --no-pager --lines=\(max(1, lines))"
+            "journalctl -u '\(sanitizedUnit)' --output=json --no-pager --lines=\(max(1, lines))"
         let raw: String
         if useRoot {
             raw = try await sshClient.executeWithSudo(
@@ -329,6 +330,12 @@ actor MonitoringService {
                 on: host, rawCommand: baseCommand, timeout: 30, channel: .logs)
         }
         return try Parsers.parseJournalEvents(from: raw)
+    }
+
+    /// Sanitizes a systemd unit name to prevent shell injection.
+    private static func sanitizeUnit(_ name: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:"))
+        return String(name.unicodeScalars.filter { allowed.contains($0) })
     }
 
 }
@@ -402,7 +409,7 @@ actor NetworkMonitorService {
                 }
             } catch {
                 if Task.isCancelled { break }
-                print("Network stream error: \(error)")
+                Logger.network.error("Network stream error: \(error)")
             }
 
             if Task.isCancelled { break }

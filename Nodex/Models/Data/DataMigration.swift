@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftData
+import os
 
 @MainActor
 enum DataMigration {
@@ -38,11 +39,11 @@ enum DataMigration {
                 try context.save()
                 migratedServers = true
                 #if DEBUG
-                print("[DataMigration] Migrated \(servers.count) servers from UserDefaults")
+                Logger.data.info("Migrated \(servers.count) servers from UserDefaults")
                 #endif
             } catch {
                 #if DEBUG
-                print("[DataMigration] Failed to migrate servers: \(error)")
+                Logger.data.error("Failed to migrate servers: \(error)")
                 #endif
             }
         }
@@ -59,11 +60,11 @@ enum DataMigration {
                 try context.save()
                 migratedMetrics = true
                 #if DEBUG
-                print("[DataMigration] Migrated \(metrics.count) metric records from UserDefaults")
+                Logger.data.info("Migrated \(metrics.count) metric records from UserDefaults")
                 #endif
             } catch {
                 #if DEBUG
-                print("[DataMigration] Failed to migrate metrics: \(error)")
+                Logger.data.error("Failed to migrate metrics: \(error)")
                 #endif
             }
         }
@@ -81,7 +82,7 @@ enum DataMigration {
             UserDefaults.standard.set(true, forKey: migrationKey)
             #if DEBUG
             if foundLegacyServers || foundLegacyMetrics {
-                print("[DataMigration] Migration complete, legacy data cleaned up")
+                Logger.data.info("Migration complete, legacy data cleaned up")
             }
             #endif
         }

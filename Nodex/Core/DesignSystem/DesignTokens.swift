@@ -16,17 +16,17 @@ struct DS {
     static let warning = Color(red: 0.96, green: 0.71, blue: 0.28)
     static let destructive = Color(red: 0.96, green: 0.34, blue: 0.34)
 
-    // Typography
-    static let titleFont = Font.system(size: 22, weight: .semibold)
-    static let sectionFont = Font.system(size: 15, weight: .semibold)
-    static let rowTitleFont = Font.system(size: 16, weight: .regular)
-    static let rowSubtitleFont = Font.system(size: 13, weight: .regular)
-    static let metricValueFont = Font.system(size: 16, weight: .semibold).monospacedDigit()
-    static let metricLabelFont = Font.system(size: 12, weight: .regular)
-    static let chipFont = Font.system(size: 12, weight: .semibold)
-    static let heroMetricFont = Font.system(size: 28, weight: .semibold).monospacedDigit()
-    static let codeFont = Font.system(size: 12, weight: .regular, design: .monospaced)
-    static let codeEmphasisFont = Font.system(size: 13, weight: .semibold, design: .monospaced)
+    // Typography — uses semantic TextStyles for Dynamic Type support
+    static let titleFont = Font.title2.weight(.semibold)
+    static let sectionFont = Font.subheadline.weight(.semibold)
+    static let rowTitleFont = Font.body
+    static let rowSubtitleFont = Font.footnote
+    static let metricValueFont = Font.body.weight(.semibold).monospacedDigit()
+    static let metricLabelFont = Font.caption
+    static let chipFont = Font.caption.weight(.semibold)
+    static let heroMetricFont = Font.title.weight(.semibold).monospacedDigit()
+    static let codeFont = Font.footnote.monospaced()
+    static let codeEmphasisFont = Font.footnote.weight(.semibold).monospaced()
 
     // Spacing
     static let screenPadding: CGFloat = 16

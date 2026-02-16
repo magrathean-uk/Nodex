@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftData
+import os
 
 @MainActor
 enum DataContainer {
@@ -28,7 +29,7 @@ enum DataContainer {
             return try ModelContainer(for: schema, configurations: [config])
         } catch {
             #if DEBUG
-            print("[DataContainer] Persistent store unavailable, falling back to in-memory store: \(error)")
+            Logger.data.error("Persistent store unavailable, falling back to in-memory store: \(error)")
             #endif
             let fallback = ModelConfiguration(
                 "Nodex-Fallback",

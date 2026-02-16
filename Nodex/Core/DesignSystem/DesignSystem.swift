@@ -51,6 +51,7 @@ extension Color {
 }
 
 // MARK: - Spacing
+@available(*, deprecated, message: "Use DS namespace spacing values instead")
 enum Spacing {
     static let xs: CGFloat = 6
     static let s: CGFloat = 10
@@ -66,6 +67,7 @@ enum Spacing {
 }
 
 // MARK: - Radii
+@available(*, deprecated, message: "Use DS namespace radius values instead")
 enum Radii {
     static let s: CGFloat = 16
     static let m: CGFloat = 20
@@ -79,17 +81,17 @@ enum Radii {
 // MARK: - Glass (Teslatlas-style)
 struct GlassModifier: ViewModifier {
     @Environment(\.colorScheme) var colorScheme
-    var padding: CGFloat = 14 // Spacing.m
+    var padding: CGFloat = 14 // DS.cardPadding
     
     func body(content: Content) -> some View {
         content
             .padding(padding)
             .background(
-                RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
                     .fill(cardBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
                     .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 10, x: 0, y: 6)
@@ -104,7 +106,7 @@ struct GlassModifier: ViewModifier {
 struct LiquidGlassModifier: ViewModifier {
     @Environment(\.colorScheme) var colorScheme
     var padding: CGFloat = 14
-    var cornerRadius: CGFloat = Radii.card
+    var cornerRadius: CGFloat = DS.cardRadius
     
     func body(content: Content) -> some View {
         content
@@ -150,7 +152,7 @@ extension View {
     }
     
     /// iOS 26 enhanced liquid glass effect with gradient borders
-    func liquidGlass(padding: CGFloat = 14, cornerRadius: CGFloat = Radii.card) -> some View {
+    func liquidGlass(padding: CGFloat = 14, cornerRadius: CGFloat = DS.cardRadius) -> some View {
         modifier(LiquidGlassModifier(padding: padding, cornerRadius: cornerRadius))
     }
 
@@ -180,14 +182,15 @@ extension View {
 
 struct PulseModifier: ViewModifier {
     let isActive: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPulsing = false
     
     func body(content: Content) -> some View {
         content
-            .scaleEffect(isPulsing && isActive ? 1.15 : 1.0)
-            .opacity(isPulsing && isActive ? 0.7 : 1.0)
+            .scaleEffect(isPulsing && isActive && !reduceMotion ? 1.15 : 1.0)
+            .opacity(isPulsing && isActive && !reduceMotion ? 0.7 : 1.0)
             .animation(
-                isActive ? Animation.easeInOut(duration: 1.2).repeatForever(autoreverses: true) : .default,
+                isActive && !reduceMotion ? Animation.easeInOut(duration: 1.2).repeatForever(autoreverses: true) : .default,
                 value: isPulsing
             )
             .onAppear { isPulsing = true }
@@ -195,6 +198,7 @@ struct PulseModifier: ViewModifier {
 }
 
 struct BounceOnTapModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isTapped = false
     
     func body(content: Content) -> some View {
@@ -202,8 +206,10 @@ struct BounceOnTapModifier: ViewModifier {
             .scaleEffect(isTapped ? 0.9 : 1.0)
             .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isTapped)
             .onTapGesture {
+                guard !reduceMotion else { return }
                 isTapped = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
                     isTapped = false
                 }
             }
@@ -213,7 +219,7 @@ struct BounceOnTapModifier: ViewModifier {
 // MARK: - Glass Pill (Teslatlas-style pills/badges)
 struct GlassPillModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
-    var padding: CGFloat = Spacing.s
+    var padding: CGFloat = DS.cardPadding
 
     func body(content: Content) -> some View {
         content
@@ -231,7 +237,7 @@ struct GlassPillModifier: ViewModifier {
 }
 
 extension View {
-    func glassPill(padding: CGFloat = Spacing.s) -> some View {
+    func glassPill(padding: CGFloat = DS.cardPadding) -> some View {
         modifier(GlassPillModifier(padding: padding))
     }
 }
@@ -323,6 +329,7 @@ extension View {
 }
 
 // MARK: - Surface Colors
+@available(*, deprecated, message: "Use DS namespace instead (e.g., DS.backgroundStart, DS.cardFill, DS.textPrimary)")
 enum SurfaceColor {
     static let background = Color("AppBackgroundStart")
     static let surface = Color("Surface")
@@ -334,6 +341,7 @@ enum SurfaceColor {
 }
 
 // MARK: - Typography
+@available(*, deprecated, message: "Use DS namespace instead (e.g., DS.sectionTitleFont, DS.rowTitleFont)")
 enum AppTypography {
     static let largeTitle = Font.system(.title2, design: .default).weight(.bold)
     static let title = Font.system(.title3, design: .default).weight(.bold)
@@ -361,6 +369,7 @@ enum AppTypography {
 }
 
 // Aliases for compatibility
+@available(*, deprecated, message: "Use DS namespace instead")
 typealias AppFont = AppTypography
 
 // MARK: - Buttons
@@ -425,7 +434,8 @@ struct StaggeredRevealModifier<Trigger: Hashable>: ViewModifier {
             isVisible = false
         }
         let delay = baseDelay * Double(index)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             withAnimation(animation) {
                 isVisible = true
             }
@@ -466,12 +476,12 @@ struct SurfaceCard<Content: View>: View {
 
     var body: some View {
         content
-            .padding(Spacing.l)
-            .background(SurfaceColor.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Radii.s, style: .continuous))
+            .padding(DS.screenPadding)
+            .background(DS.cardFill)
+            .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Radii.s, style: .continuous)
-                    .stroke(SurfaceColor.separator, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                    .stroke(DS.divider, lineWidth: 0.5)
             )
             .shadow(color: Color.black.opacity(0.1), radius: 8, x: 0, y: 4)
     }
@@ -496,22 +506,22 @@ struct ServerRowCard<Content: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: Spacing.m) {
+        HStack(spacing: DS.cardPadding) {
             Image(systemName: icon)
                 .font(.title2)
-                .foregroundStyle(SurfaceColor.accent)
+                .foregroundStyle(DS.accent)
                 .frame(width: 44, height: 44)
-                .background(SurfaceColor.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Radii.s, style: .continuous))
+                .background(DS.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
 
-            VStack(alignment: .leading, spacing: Spacing.xs) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(title)
-                    .font(AppTypography.headline)
-                    .foregroundStyle(SurfaceColor.textPrimary)
+                    .font(DS.rowTitleFont)
+                    .foregroundStyle(DS.textPrimary)
 
                 if let subtitle = subtitle {
                     Text(subtitle)
-                        .font(AppTypography.caption)
-                        .foregroundStyle(SurfaceColor.textSecondary)
+                        .font(DS.metricLabelFont)
+                        .foregroundStyle(DS.textSecondary)
                 }
             }
 
@@ -521,10 +531,10 @@ struct ServerRowCard<Content: View>: View {
             
             Image(systemName: "chevron.right")
                 .font(.caption2.bold())
-                .foregroundStyle(SurfaceColor.textSecondary)
-                .padding(.leading, Spacing.xs)
+                .foregroundStyle(DS.textSecondary)
+                .padding(.leading, 6)
         }
-        .padding(.vertical, Spacing.s)
+        .padding(.vertical, 10)
     }
 }
 
@@ -551,23 +561,23 @@ struct PrimaryActionCard<Content: View>: View {
 
     var body: some View {
         Button(action: { action?() }) {
-            VStack(alignment: .leading, spacing: Spacing.m) {
+            VStack(alignment: .leading, spacing: DS.cardPadding) {
                 HStack {
                     Image(systemName: icon)
                         .font(.title)
-                        .foregroundStyle(SurfaceColor.accent)
+                        .foregroundStyle(DS.accent)
                     Spacer()
                 }
 
-                VStack(alignment: .leading, spacing: Spacing.xs) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text(title)
-                        .font(AppTypography.headline)
-                        .foregroundStyle(SurfaceColor.textPrimary)
+                        .font(DS.rowTitleFont)
+                        .foregroundStyle(DS.textPrimary)
 
                     if let subtitle = subtitle {
                         Text(subtitle)
-                            .font(AppTypography.body)
-                            .foregroundStyle(SurfaceColor.textSecondary)
+                            .font(DS.rowTitleFont)
+                            .foregroundStyle(DS.textSecondary)
                     }
                 }
 
@@ -576,12 +586,12 @@ struct PrimaryActionCard<Content: View>: View {
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Spacing.l)
-            .background(SurfaceColor.surface2)
-            .clipShape(RoundedRectangle(cornerRadius: Radii.m, style: .continuous))
+            .padding(DS.screenPadding)
+            .background(DS.cardFillElevated)
+            .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Radii.m, style: .continuous)
-                    .stroke(SurfaceColor.separator, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                    .stroke(DS.divider, lineWidth: 0.5)
             )
         }
         .buttonStyle(.plain)
@@ -593,18 +603,18 @@ struct SectionHeader: View {
     var subtitle: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(AppTypography.heading)
-                .foregroundStyle(SurfaceColor.textPrimary)
+                .font(DS.sectionFont)
+                .foregroundStyle(DS.textPrimary)
 
             if let subtitle = subtitle {
                 Text(subtitle)
-                    .font(AppTypography.caption)
-                    .foregroundStyle(SurfaceColor.textSecondary)
+                    .font(DS.metricLabelFont)
+                    .foregroundStyle(DS.textSecondary)
             }
         }
-        .padding(.vertical, Spacing.s)
+        .padding(.vertical, 10)
     }
 }
 
@@ -655,12 +665,12 @@ struct CompactToolbarStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(AppTypography.caption.weight(.medium))
-            .foregroundStyle(SurfaceColor.accent.opacity(isEnabled ? 1 : 0.6))
-            .padding(.horizontal, Spacing.s)
-            .padding(.vertical, Spacing.xs)
+            .font(DS.metricLabelFont.weight(.medium))
+            .foregroundStyle(DS.accent.opacity(isEnabled ? 1 : 0.6))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .background(
-                SurfaceColor.surface.opacity(configuration.isPressed ? 0.8 : 0.6)
+                DS.cardFill.opacity(configuration.isPressed ? 0.8 : 0.6)
             )
             .clipShape(Capsule())
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
@@ -709,7 +719,7 @@ struct MetricTile: View {
             }
 
             Text(title)
-                .font(AppTypography.caption)
+                .font(DS.metricLabelFont)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -727,7 +737,7 @@ struct MetricTile: View {
 
             if let subtitle = subtitle {
                 subtitleText(subtitle)
-                    .font(AppTypography.caption2)
+                    .font(DS.metricLabelFont)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
@@ -735,7 +745,7 @@ struct MetricTile: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .glassCard(padding: Spacing.s) // Reduced padding from m to s
+        .glassCard(padding: 10) // Reduced padding from m to s
         .frame(maxWidth: .infinity)
         // Aspect ratio removed to allow parent control (25% shorter requirement)
     }

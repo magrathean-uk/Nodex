@@ -1,10 +1,11 @@
 import StoreKit
 import SwiftUI
 
-/// Subscription paywall screen for Nodex
+/// Subscription paywall screen
 struct PaywallView: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     let onSubscribed: () -> Void
 
@@ -17,96 +18,82 @@ struct PaywallView: View {
     private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
+        VStack(spacing: 0) {
+            Spacer(minLength: 24)
 
-            // Header
-            VStack(spacing: 12) {
+            // Hero
+            VStack(spacing: 14) {
                 AppIconView(
-                    size: 80,
-                    cornerRadius: 18,
-                    shadowRadius: 12,
+                    size: 72,
+                    cornerRadius: 16,
+                    shadowRadius: 14,
                     shadowOffset: CGSize(width: 0, height: 6)
                 )
-                .onTapGesture {
-                    handleDevTap()
-                }
+                .onTapGesture { handleDevTap() }
 
-                Text("Nodex Premium")
-                    .font(.title)
-                    .fontWeight(.bold)
-                    .onTapGesture {
-                        handleDevTap()
-                    }
+                VStack(spacing: 4) {
+                    Text("Nodex Premium")
+                        .font(.system(.title2, design: .rounded, weight: .bold))
+                        .onTapGesture { handleDevTap() }
 
-                Text("Get unlimited access to all features")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                if let product {
-                    Text("\(product.displayPrice)/year")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                } else {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .scaleEffect(0.8)
-                        Text("Loading subscription…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text("Unlock every feature")
+                        .font(.subheadline)
+                        .foregroundStyle(DS.textSecondary)
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 20)
 
-            // Features included
-            VStack(alignment: .leading, spacing: 12) {
-                PaywallFeature(text: "Unlimited server monitoring")
-                PaywallFeature(text: "Real-time metrics streaming")
-                PaywallFeature(text: "Systemd service management")
-                PaywallFeature(text: "Historical data retention")
-                PaywallFeature(text: "Custom alert configuration")
-                PaywallFeature(text: "All future updates")
+            // Features
+            VStack(spacing: 0) {
+                PaywallFeatureRow(icon: "chart.line.uptrend.xyaxis", text: "Unlimited server monitoring")
+                payDivider
+                PaywallFeatureRow(icon: "waveform.path.ecg", text: "Real-time metrics streaming")
+                payDivider
+                PaywallFeatureRow(icon: "gearshape.2.fill", text: "Systemd service management")
+                payDivider
+                PaywallFeatureRow(icon: "clock.arrow.circlepath", text: "Historical data & export")
+                payDivider
+                PaywallFeatureRow(icon: "bell.badge.fill", text: "Alert configuration")
+                payDivider
+                PaywallFeatureRow(icon: "arrow.down.circle.fill", text: "All future updates")
             }
-            .padding(.horizontal, 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .liquidGlass(padding: 0)
+            .padding(.horizontal, 24)
 
-            Spacer()
+            Spacer(minLength: 20)
 
-            // Pricing Card
+            // Pricing
             if let product {
-                VStack(spacing: 8) {
-                    // Trial badge
+                VStack(spacing: 10) {
                     if let offer = product.subscription?.introductoryOffer {
-                        Text(trialBadgeText(for: offer))
-                            .font(.caption)
-                            .fontWeight(.bold)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
-                            .background(Color.green)
-                            .clipShape(Capsule())
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(DS.success)
+                                .font(.caption)
+                            Text(trialBadgeText(for: offer))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.success)
+                        }
                     }
 
                     Text(priceLine(for: product))
-                        .font(.title2)
-                        .fontWeight(.semibold)
+                        .font(.system(.title3, design: .rounded, weight: .semibold))
 
                     if product.subscription?.introductoryOffer != nil {
                         Text("Cancel anytime during trial")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(DS.textTertiary)
                     }
                 }
-                .padding()
                 .frame(maxWidth: .infinity)
-                .background(Color.gray.opacity(0.1))
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .liquidGlass(padding: 18)
                 .padding(.horizontal, 24)
             }
 
-            // Subscribe Button
+            Spacer(minLength: 16)
+
+            // Subscribe button
             Button {
                 Task {
                     do {
@@ -139,23 +126,16 @@ struct PaywallView: View {
                         }
                     }
                 }
-                .font(.headline)
+                .font(.headline.weight(.semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .padding()
-                .background(
-                    LinearGradient(
-                        colors: [DS.accent, DS.success],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .frame(minHeight: 50)
+                .background(DS.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .disabled(subscriptionManager.isLoading || product == nil)
             .padding(.horizontal, 24)
 
-            // Restore Button
+            // Restore
             Button("Restore Purchases") {
                 Task {
                     do {
@@ -168,25 +148,29 @@ struct PaywallView: View {
                     }
                 }
             }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(DS.textSecondary)
+            .padding(.top, 12)
 
-            // Legal Links
-            HStack(spacing: 16) {
+            // Legal
+            HStack(spacing: 12) {
                 if let termsURL {
-                    Link("Terms of Service", destination: termsURL)
+                    Link("Terms", destination: termsURL)
                 }
-                Text("•")
-                    .foregroundStyle(.secondary)
+                Text("·")
+                    .foregroundStyle(DS.textTertiary)
                 if let privacyURL {
-                    Link("Privacy Policy", destination: privacyURL)
+                    Link("Privacy", destination: privacyURL)
                 }
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(DS.textTertiary)
+            .padding(.top, 10)
             .padding(.bottom, 16)
         }
-        .background(DS.backgroundEnd)
+        .background {
+            AppBackground()
+        }
         .alert(
             "Error",
             isPresented: Binding(
@@ -204,23 +188,28 @@ struct PaywallView: View {
         }
     }
 
+    private var payDivider: some View {
+        Rectangle()
+            .fill(DS.divider)
+            .frame(height: 0.5)
+            .padding(.leading, 52)
+    }
+
     private var hasTrial: Bool {
         product?.subscription?.introductoryOffer != nil
     }
 
     private func trialBadgeText(for offer: Product.SubscriptionOffer) -> String {
         let period = offer.period
-        let label: String
         switch period.unit {
         case .week:
-            label = "\(period.value * 7)-day free trial"
+            return "\(period.value * 7) days free"
         case .day:
-            label = "\(period.value)-day free trial"
+            return "\(period.value) days free"
         default:
             let unit = period.unit.displayName(count: period.value)
-            label = "\(period.value) \(unit) free trial"
+            return "\(period.value) \(unit) free"
         }
-        return label.uppercased()
     }
 
     private func priceLine(for product: Product) -> String {
@@ -245,13 +234,9 @@ struct PaywallView: View {
         #if DEV_UNLOCK
             devTapCount += 1
             if devTapCount >= 5 {
-                // Secret unlock
                 UserDefaults.standard.set(true, forKey: BuildGate.devUnlockKey)
-
-                // Refresh subscription status to pick up the change
                 Task {
                     await subscriptionManager.refreshStatus()
-                    // Force a check and callback
                     if subscriptionManager.isSubscribed {
                         onSubscribed()
                         dismiss()
@@ -264,15 +249,22 @@ struct PaywallView: View {
 
 // MARK: - Paywall Feature Row
 
-private struct PaywallFeature: View {
+private struct PaywallFeatureRow: View {
+    let icon: String
     let text: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.body)
+                .foregroundStyle(DS.accent)
+                .frame(width: 24, alignment: .center)
             Text(text)
                 .font(.subheadline)
+                .foregroundStyle(DS.textPrimary)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 }

@@ -1,6 +1,7 @@
 import StoreKit
 import SwiftUI
 import UniformTypeIdentifiers
+import os
 
 // MARK: - Onboarding Flow
 
@@ -553,7 +554,7 @@ Verify the server before trusting the new key.
                 try KeychainHelper.save(id: sudoCredID, data: sudoData)
             }
         } catch {
-            debugPrint("Failed to save credentials: \(error)")
+            Logger.ui.error("Failed to save credentials: \(error)")
         }
 
         let auth: AuthMethod =
@@ -610,76 +611,127 @@ private struct WelcomeStep: View {
             subtitle: nil,
             ignoreKeyboard: true,
             content: {
-                VStack(spacing: 20) {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 16)
 
-                    ViewThatFits(in: .vertical) {
-                        heroIcon(size: 108)
-                        heroIcon(size: 92)
-                        heroIcon(size: 80)
-                    }
-                    .staggeredReveal(index: 0, trigger: animationTrigger)
-                    .onTapGesture(count: 5) {
-                        onDemoMode?()
+                    // Hero section
+                    VStack(spacing: 16) {
+                        ViewThatFits(in: .vertical) {
+                            heroIcon(size: 96)
+                            heroIcon(size: 80)
+                            heroIcon(size: 68)
+                        }
+                        .staggeredReveal(index: 0, trigger: animationTrigger)
+
+                        VStack(spacing: 6) {
+                            Text("Nodex")
+                                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+
+                            Text("Server monitoring\nin your pocket.")
+                                .font(.title3)
+                                .foregroundStyle(DS.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .lineSpacing(2)
+                        }
+                        .staggeredReveal(index: 1, trigger: animationTrigger)
                     }
 
-                    VStack(spacing: 8) {
-                        Text("Nodex")
-                            .font(.largeTitle.weight(.bold))
-                        Text("Linux monitoring in your pocket.")
-                            .font(.subheadline)
-                            .foregroundStyle(DS.textSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .staggeredReveal(index: 1, trigger: animationTrigger)
+                    Spacer(minLength: 24)
 
-                    VStack(alignment: .leading, spacing: 14) {
-                        FeatureRow(
-                            icon: "bolt.horizontal.fill", text: "Real-time metrics over SSH.")
-                        FeatureRow(icon: "gearshape.2.fill", text: "Manage systemd services.")
-                        FeatureRow(
+                    // Feature list
+                    VStack(spacing: 0) {
+                        WelcomeFeatureRow(
+                            icon: "chart.line.uptrend.xyaxis",
+                            title: "Live Metrics",
+                            subtitle: "CPU, memory, disk & network in real time"
+                        )
+                        featureDivider
+                        WelcomeFeatureRow(
+                            icon: "gearshape.2.fill",
+                            title: "Service Control",
+                            subtitle: "Start, stop & restart systemd services"
+                        )
+                        featureDivider
+                        WelcomeFeatureRow(
                             icon: "lock.shield.fill",
-                            text: "No telemetry. We do not collect any data.")
-                        FeatureRow(
-                            icon: "iphone", text: "Everything stays on your phone and server.")
+                            title: "Private & Secure",
+                            subtitle: "No telemetry — data stays on your device"
+                        )
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassCard(padding: 16)
+                    .liquidGlass(padding: 0)
                     .staggeredReveal(index: 2, trigger: animationTrigger)
+
+                    Spacer(minLength: 16)
                 }
+                .padding(.horizontal, DS.screenPadding)
             },
             bottomBar: {
-                OnboardingBottomBar(primaryTitle: "Get Started", onPrimary: onContinue)
+                VStack(spacing: 10) {
+                    OnboardingBottomBar(primaryTitle: "Get Started", onPrimary: onContinue)
+
+                    Button {
+                        onDemoMode?()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.circle.fill")
+                                .font(.body)
+                            Text("Try Demo")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .foregroundStyle(DS.accent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                    }
+                    .staggeredReveal(index: 3, trigger: animationTrigger)
+                }
             }
         )
+    }
+
+    private var featureDivider: some View {
+        Rectangle()
+            .fill(DS.divider)
+            .frame(height: 0.5)
+            .padding(.leading, 56)
     }
 
     @ViewBuilder
     private func heroIcon(size: CGFloat) -> some View {
         AppIconView(
             size: size,
-            cornerRadius: 24,
-            shadowRadius: 14,
-            shadowOffset: CGSize(width: 0, height: 10)
+            cornerRadius: size * 0.22,
+            shadowRadius: 16,
+            shadowOffset: CGSize(width: 0, height: 8)
         )
     }
 }
 
-private struct FeatureRow: View {
+private struct WelcomeFeatureRow: View {
     let icon: String
-    let text: String
+    let title: String
+    let subtitle: String
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.title2)
+                .font(.title3)
                 .foregroundStyle(DS.accent)
-                .frame(width: 32)
+                .frame(width: 28, alignment: .center)
 
-            Text(text)
-                .font(.body)
-                .foregroundStyle(DS.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DS.textPrimary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(DS.textSecondary)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
     }
 }
 
@@ -697,60 +749,93 @@ private struct SubscriptionStep: View {
 
     var body: some View {
         OnboardingContainer(
-            title: "Free Trial",
-            subtitle: "Unlock full monitoring and alerts.",
+            title: "",
+            subtitle: nil,
             ignoreKeyboard: true,
             content: {
-                VStack(spacing: 16) {
-                    ViewThatFits(in: .vertical) {
-                        heroIcon(size: 88)
-                        heroIcon(size: 76)
-                        heroIcon(size: 64)
-                    }
-                    .staggeredReveal(index: 0, trigger: animationTrigger)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 16)
 
+                    // Header
+                    VStack(spacing: 12) {
+                        ViewThatFits(in: .vertical) {
+                            heroIcon(size: 80)
+                            heroIcon(size: 68)
+                            heroIcon(size: 56)
+                        }
+                        .staggeredReveal(index: 0, trigger: animationTrigger)
+
+                        VStack(spacing: 6) {
+                            Text("Start Your Free Trial")
+                                .font(.system(.title2, design: .rounded, weight: .bold))
+
+                            Text("Full access to every feature.")
+                                .font(.subheadline)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                        .staggeredReveal(index: 1, trigger: animationTrigger)
+                    }
+
+                    Spacer(minLength: 24)
+
+                    // Pricing card
                     if let product {
-                        VStack(spacing: 8) {
-                            Text(trialText(for: product))
-                                .font(.title2.bold())
-                                .multilineTextAlignment(.center)
+                        VStack(spacing: 14) {
+                            // Trial badge
+                            if let offer = product.subscription?.introductoryOffer {
+                                Text(trialText(for: product))
+                                    .font(.system(.title3, design: .rounded, weight: .bold))
+
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(DS.success)
+                                        .font(.caption)
+                                    Text(trialBadgeText(for: offer))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(DS.success)
+                                }
+                            }
+
                             Text(priceText(for: product))
                                 .font(.subheadline)
                                 .foregroundStyle(DS.textSecondary)
-                                .multilineTextAlignment(.center)
-                            Text("Cancel anytime in Settings")
+
+                            Text("Cancel anytime · No commitment")
                                 .font(.caption)
                                 .foregroundStyle(DS.textTertiary)
-                                .multilineTextAlignment(.center)
                         }
-                        .glassCard(padding: 16)
-                        .staggeredReveal(index: 1, trigger: animationTrigger)
+                        .frame(maxWidth: .infinity)
+                        .liquidGlass(padding: 20)
+                        .staggeredReveal(index: 2, trigger: animationTrigger)
                     } else {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .scaleEffect(0.9)
-                            Text("Loading subscription…")
+                            Text("Loading…")
                                 .font(.subheadline)
                                 .foregroundStyle(DS.textSecondary)
                         }
                         .frame(maxWidth: .infinity)
-                        .glassCard(padding: 16)
-                        .staggeredReveal(index: 1, trigger: animationTrigger)
+                        .liquidGlass(padding: 20)
+                        .staggeredReveal(index: 2, trigger: animationTrigger)
                     }
 
                     if showError {
                         OnboardingInlineNotice(text: errorMessage, kind: .error, isVerbatim: true)
+                            .padding(.top, 12)
                     }
 
+                    Spacer(minLength: 16)
+
                     Button("Restore purchase") { restorePurchase() }
-                        .font(DS.rowSubtitleFont.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(DS.accent)
-                        .padding(.top, 4)
                         .frame(maxWidth: .infinity)
-                        .staggeredReveal(index: 2, trigger: animationTrigger)
+                        .staggeredReveal(index: 3, trigger: animationTrigger)
+
+                    Spacer(minLength: 8)
                 }
-                .padding(.top, 8)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, DS.screenPadding)
             },
             bottomBar: {
                 OnboardingBottomBar(
@@ -817,6 +902,19 @@ private struct SubscriptionStep: View {
         default:
             let unit = period.unit.displayName(count: period.value)
             return "Free for \(period.value) \(unit)"
+        }
+    }
+
+    private func trialBadgeText(for offer: Product.SubscriptionOffer) -> String {
+        let period = offer.period
+        switch period.unit {
+        case .week:
+            return "\(period.value * 7) days free"
+        case .day:
+            return "\(period.value) days free"
+        default:
+            let unit = period.unit.displayName(count: period.value)
+            return "\(period.value) \(unit) free"
         }
     }
 
@@ -1199,10 +1297,10 @@ struct OnboardingHeader: View {
     let progress: (current: Int, total: Int)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if !title.isEmpty {
                 Text(title)
-                    .font(.largeTitle.weight(.bold))
+                    .font(.system(.title, design: .rounded, weight: .bold))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1219,7 +1317,7 @@ struct OnboardingHeader: View {
                     .staggeredReveal(index: 1, trigger: title)
             }
         }
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
     }
 }
 
@@ -1232,16 +1330,12 @@ struct OnboardingPinnedCTA<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Rectangle()
-                .fill(DS.divider)
-                .frame(height: 0.5)
-            VStack {
-                content
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, DS.screenPadding)
-            .padding(.vertical, 6)
+            content
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, DS.screenPadding)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
         .background(DS.backgroundEnd)
     }
 }
@@ -1256,41 +1350,33 @@ struct OnboardingBottomBar: View {
     @Environment(AppViewModel.self) private var viewModel
 
     var body: some View {
-        GeometryReader { proxy in
-            let maxWidth = proxy.size.width > 0 ? proxy.size.width * 0.92 : 320
-            HStack {
-                Button(action: onPrimary) {
-                    ZStack {
-                        if isLoading {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                    .progressViewStyle(.circular)
-                                    .tint(.white)
-                                    .scaleEffect(0.9)
-                                Text(loadingTitle ?? primaryTitle)
-                            }
-                            .transition(.opacity.combined(with: .scale))
-                        } else {
-                            Text(primaryTitle)
-                                .transition(.opacity.combined(with: .scale))
-                        }
+        Button(action: onPrimary) {
+            ZStack {
+                if isLoading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .tint(.white)
+                            .scaleEffect(0.9)
+                        Text(loadingTitle ?? primaryTitle)
                     }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
+                    .transition(.opacity.combined(with: .scale))
+                } else {
+                    Text(primaryTitle)
+                        .transition(.opacity.combined(with: .scale))
                 }
-                .buttonStyle(OnboardingPrimaryButtonStyle())
-                .disabled(primaryDisabled)
-                .simultaneousGesture(
-                    TapGesture().onEnded {
-                        guard !primaryDisabled else { return }
-                        viewModel.triggerHaptic(.light)
-                    }
-                )
-                .frame(maxWidth: maxWidth)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
-        .frame(height: 48)
+        .buttonStyle(OnboardingPrimaryButtonStyle())
+        .disabled(primaryDisabled)
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                guard !primaryDisabled else { return }
+                viewModel.triggerHaptic(.light)
+            }
+        )
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: isLoading)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: primaryTitle)
     }
@@ -1303,22 +1389,22 @@ struct OnboardingPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline.weight(.semibold))
-            .frame(minHeight: 44)
+            .frame(minHeight: 50)
             .frame(maxWidth: .infinity)
             .foregroundStyle(Color.white)
             .background(backgroundColor(isPressed: configuration.isPressed))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .opacity(isEnabled ? 1 : 0.6)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
             .animation(
                 reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
     }
 
-    private func backgroundColor(isPressed: Bool) -> Color {
-        let base = DS.accent
+    private func backgroundColor(isPressed: Bool) -> some ShapeStyle {
         if !isEnabled {
-            return base.opacity(0.45)
+            return AnyShapeStyle(DS.accent.opacity(0.4))
         }
-        return base.opacity(isPressed ? 0.85 : 1.0)
+        return AnyShapeStyle(DS.accent.opacity(isPressed ? 0.85 : 1.0))
     }
 }
 
@@ -1330,27 +1416,22 @@ struct OnboardingSecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline.weight(.semibold))
-            .frame(minHeight: 44)
+            .frame(minHeight: 50)
             .frame(maxWidth: .infinity)
             .foregroundStyle(DS.textPrimary)
-            .background(backgroundColor(isPressed: configuration.isPressed))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: 0.5)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .opacity(isEnabled ? 1 : 0.6)
+            .opacity(isEnabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
             .animation(
                 reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
     }
 
     private var borderColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.08)
-    }
-
-    private func backgroundColor(isPressed: Bool) -> Color {
-        let base = colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.04)
-        return isPressed ? base.opacity(0.7) : base
+        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.08)
     }
 }
 
@@ -1366,11 +1447,10 @@ struct OnboardingFieldGroup<Content: View>: View {
     }
 
     var body: some View {
-        let groupSpacing: CGFloat = compact ? 3 : 10
-        let innerSpacing: CGFloat = compact ? 5 : 12
-        let padding: CGFloat = compact ? 6 : 14
+        let innerSpacing: CGFloat = compact ? 6 : 12
+        let padding: CGFloat = compact ? 10 : 14
 
-        return VStack(alignment: .leading, spacing: groupSpacing) {
+        return VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(DS.textSecondary)
@@ -1379,7 +1459,7 @@ struct OnboardingFieldGroup<Content: View>: View {
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(padding: padding)
+            .liquidGlass(padding: padding)
         }
     }
 }

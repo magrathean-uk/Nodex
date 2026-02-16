@@ -150,7 +150,7 @@ enum KeychainID {
     }
 }
 
-enum AuthMethod: Codable, Equatable {
+enum AuthMethod: Codable, Equatable, Sendable {
     case password(keychainID: String)
     case keyFile(String)  // path to key file
     case keyData(keychainID: String)  // raw key data stored in keychain
@@ -191,7 +191,7 @@ enum AuthMethod: Codable, Equatable {
     }
 }
 
-enum DistroFamily: String, Codable, CaseIterable, Identifiable {
+enum DistroFamily: String, Codable, CaseIterable, Identifiable, Sendable {
     case debian
     case fedora
     case rhel
@@ -256,14 +256,14 @@ enum DistroFamily: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum DistroGroup: String {
+enum DistroGroup: String, Sendable {
     case debian = "Debian-based"
     case redhat = "Red Hat-based"
     case suse = "SUSE-based"
     case arch = "Arch-based"
 }
 
-enum PackageManager: String {
+enum PackageManager: String, Sendable {
     case apt = "apt"
     case dnf = "dnf"
     case zypper = "zypper"
@@ -283,7 +283,7 @@ enum PackageManager: String {
     }
 }
 
-struct HostConfig: Identifiable, Codable, Equatable {
+struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     var id: UUID
     var displayName: String
     var hostname: String
@@ -298,7 +298,7 @@ struct HostConfig: Identifiable, Codable, Equatable {
     var capabilities: ServerCapabilities?
 }
 
-struct ServerCapabilities: Codable, Hashable {
+struct ServerCapabilities: Codable, Hashable, Sendable {
     var kernel: String?
     var hasLsblk: Bool = false
     var hasLsblkJSON: Bool = false
@@ -313,7 +313,7 @@ struct ServerCapabilities: Codable, Hashable {
 
 // MARK: - Temperature Models
 
-struct TemperatureReading: Identifiable, Equatable {
+struct TemperatureReading: Identifiable, Equatable, Sendable {
     let id: String
     let sensorName: String
     let label: String
@@ -335,7 +335,7 @@ struct TemperatureReading: Identifiable, Equatable {
     }
 }
 
-enum TemperatureStatus {
+enum TemperatureStatus: Sendable {
     case normal
     case warning
     case critical
@@ -349,7 +349,7 @@ enum TemperatureStatus {
     }
 }
 
-struct SystemTemperatures: Equatable {
+struct SystemTemperatures: Equatable, Sendable {
     var cpu: TemperatureReading?
     var gpu: TemperatureReading?
     var all: [TemperatureReading] = []
@@ -359,7 +359,7 @@ struct SystemTemperatures: Equatable {
     }
 }
 
-struct OverviewMetrics: Equatable {
+struct OverviewMetrics: Equatable, Sendable {
     var timestamp: Date
 
     // CPU
@@ -394,18 +394,18 @@ struct OverviewMetrics: Equatable {
     var uptimeSeconds: Int64
 }
 
-struct CpuCoreLoad: Identifiable, Equatable {
+struct CpuCoreLoad: Identifiable, Equatable, Sendable {
     var id: Int
     var usagePercent: Double
 }
 
-enum AlertSeverity: String, Codable {
+enum AlertSeverity: String, Codable, Sendable {
     case info
     case warning
     case critical
 }
 
-enum AlertCategory: String, Codable {
+enum AlertCategory: String, Codable, Sendable {
     case cpu
     case memory
     case disk
@@ -416,7 +416,7 @@ enum AlertCategory: String, Codable {
     case other
 }
 
-struct LogEvent: Identifiable, Equatable {
+struct LogEvent: Identifiable, Equatable, Sendable {
     var id: UUID
     var timestamp: Date
     var category: AlertCategory
@@ -432,7 +432,7 @@ extension LogEvent {
     }
 }
 
-struct AlertItem: Identifiable, Equatable {
+struct AlertItem: Identifiable, Equatable, Sendable {
     var id: UUID
     var title: String
     var serviceName: String?
@@ -467,14 +467,14 @@ struct AlertItem: Identifiable, Equatable {
     }
 }
 
-enum ConnectionState: Equatable {
+enum ConnectionState: Equatable, Sendable {
     case disconnected
     case connecting
     case connected
     case error(message: String)
 }
 
-struct DiskVolume: Identifiable, Equatable {
+struct DiskVolume: Identifiable, Equatable, Sendable {
     var id: String { mountPoint }
     var mountPoint: String
     var totalBytes: Int64
@@ -489,7 +489,7 @@ struct DiskVolume: Identifiable, Equatable {
 
 // MARK: - Minimal monitoring models
 
-struct CPUCoreSample: Identifiable, Equatable {
+struct CPUCoreSample: Identifiable, Equatable, Sendable {
     let id: Int
     let user: Double
     let system: Double
@@ -498,7 +498,7 @@ struct CPUCoreSample: Identifiable, Equatable {
     let totalUsage: Double
 }
 
-struct CPUSummary: Equatable {
+struct CPUSummary: Equatable, Sendable {
     let totalUsage: Double
     let perCore: [CPUCoreSample]
     let load1: Double
@@ -508,7 +508,7 @@ struct CPUSummary: Equatable {
     var rawTotals: [String: CPUTickSnapshot] = [:]
 }
 
-struct CPUTickSnapshot: Equatable {
+struct CPUTickSnapshot: Equatable, Sendable {
     let user: Double
     let nice: Double
     let system: Double
@@ -527,7 +527,7 @@ struct CPUTickSnapshot: Equatable {
     }
 }
 
-struct MemoryInfo: Equatable {
+struct MemoryInfo: Equatable, Sendable {
     let totalBytes: Int64
     let usedBytes: Int64
     let freeBytes: Int64
@@ -538,7 +538,7 @@ struct MemoryInfo: Equatable {
     let swapUsedBytes: Int64
 }
 
-struct DiskMount: Identifiable, Equatable {
+struct DiskMount: Identifiable, Equatable, Sendable {
     let id: String
     let device: String
     let mountPoint: String
@@ -547,7 +547,7 @@ struct DiskMount: Identifiable, Equatable {
     let usedBytes: Int64
 }
 
-struct DiskDeviceStats: Identifiable, Equatable {
+struct DiskDeviceStats: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let readBytesPerSec: Double
@@ -557,7 +557,7 @@ struct DiskDeviceStats: Identifiable, Equatable {
     let utilPercent: Double
 }
 
-struct NetworkInterfaceSample: Identifiable, Equatable {
+struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let ipv4: String?
@@ -590,14 +590,14 @@ struct NetworkInterfaceSample: Identifiable, Equatable {
 typealias NetworkInterface = NetworkInterfaceSample
 typealias ServiceUnit = ServiceInfo
 
-enum ServiceState: Equatable {
+enum ServiceState: Equatable, Sendable {
     case running
     case failed
     case stopped
     case other(String)
 }
 
-struct ServiceInfo: Identifiable, Equatable {
+struct ServiceInfo: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let description: String
@@ -607,7 +607,7 @@ struct ServiceInfo: Identifiable, Equatable {
     let state: ServiceState
 }
 
-struct ProcessInfo: Identifiable, Equatable {
+struct ProcessInfo: Identifiable, Equatable, Sendable {
     let id: Int
     let pid: Int
     let ppid: Int
@@ -617,11 +617,11 @@ struct ProcessInfo: Identifiable, Equatable {
     let command: String
 }
 
-struct PublicIPInfo: Equatable {
+struct PublicIPInfo: Equatable, Sendable {
     let ipv4: String?
 }
 
-struct SystemSnapshot: Equatable {
+struct SystemSnapshot: Equatable, Sendable {
     let cpu: CPUSummary
     let memory: MemoryInfo
     let mounts: [DiskMount]
@@ -631,7 +631,7 @@ struct SystemSnapshot: Equatable {
 
 // MARK: - SSH Logging & Connection Quality
 
-struct SSHLogEntry: Identifiable, Equatable {
+struct SSHLogEntry: Identifiable, Equatable, Sendable {
     let id = UUID()
     let timestamp: Date
     let direction: Direction
@@ -647,7 +647,7 @@ struct SSHLogEntry: Identifiable, Equatable {
     }
 }
 
-enum ConnectionQuality: String, Equatable {
+enum ConnectionQuality: String, Equatable, Sendable {
     case excellent = "Excellent"
     case good = "Good"
     case fair = "Fair"
@@ -667,12 +667,12 @@ enum ConnectionQuality: String, Equatable {
 
 // MARK: - Action Types
 
-enum QuickActionResult {
+enum QuickActionResult: Sendable {
     case success(String)
     case failure(String)
 }
 
-enum ServiceAction: String, CaseIterable, Equatable {
+enum ServiceAction: String, CaseIterable, Equatable, Sendable {
     case start = "start"
     case stop = "stop"
     case restart = "restart"
@@ -705,16 +705,29 @@ enum ServiceAction: String, CaseIterable, Equatable {
     }
 
     func command(for serviceName: String) -> String {
+        let sanitized = Self.sanitize(serviceName)
+        guard !sanitized.isEmpty else { return "echo 'invalid service name'" }
         switch self {
         case .status:
-            return "systemctl is-active \(serviceName)"
+            return "systemctl is-active \(sanitized)"
         default:
-            return "systemctl \(rawValue) \(serviceName)"
+            return "systemctl \(rawValue) \(sanitized)"
         }
+    }
+
+    /// Validates and sanitizes a service name to prevent command injection.
+    /// Only allows alphanumerics, hyphens, underscores, dots, colons, and @ signs.
+    private static func sanitize(_ name: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:"))
+        let sanitized = name.unicodeScalars.filter { allowed.contains($0) }
+        let result = String(String.UnicodeScalarView(sanitized))
+        // Reject empty results or names that were significantly altered
+        guard !result.isEmpty, result.count == name.count else { return "" }
+        return result
     }
 }
 
-enum ProcessSignal: String, Equatable {
+enum ProcessSignal: String, Equatable, Sendable {
     case term = "SIGTERM"
     case kill = "SIGKILL"
     case hup = "SIGHUP"
@@ -730,7 +743,7 @@ enum ProcessSignal: String, Equatable {
     }
 }
 
-enum ServerPowerAction: String, CaseIterable, Equatable {
+enum ServerPowerAction: String, CaseIterable, Equatable, Sendable {
     case reboot = "reboot"
     case shutdown = "shutdown"
     case poweroff = "poweroff"

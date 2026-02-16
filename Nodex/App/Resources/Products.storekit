@@ -4,9 +4,9 @@
   "name" : "Products",
   "products" : [
     {
-      "displayPrice" : "£9.99",
-      "familyShareable" : false,
-      "internalID" : "9876543210",
+      "displayPrice" : "9.99",
+      "familyShareable" : true,
+      "internalID" : "01",
       "introductoryOffer" : {
         "internalID" : "NODEXTRIAL7",
         "paymentMode" : "free",
@@ -16,27 +16,62 @@
         {
           "description" : "Unlimited access to all Nodex features for one year. Start with a 7-day free trial.",
           "displayName" : "Nodex Yearly",
+          "locale" : "en_US"
+        },
+        {
+          "description" : "Unlimited access to all Nodex features for one year. Start with a 7-day free trial.",
+          "displayName" : "Nodex Yearly",
           "locale" : "en_GB"
+        },
+        {
+          "description" : "Accès illimité à toutes les fonctionnalités de Nodex pendant un an. Commencez par un essai gratuit de 7 jours.",
+          "displayName" : "Nodex Annuel",
+          "locale" : "fr_FR"
+        },
+        {
+          "description" : "Unbegrenzter Zugang zu allen Nodex-Funktionen für ein Jahr. Beginnen Sie mit einer 7-tägigen kostenlosen Testversion.",
+          "displayName" : "Nodex Jährlich",
+          "locale" : "de_DE"
+        },
+        {
+          "description" : "Acceso ilimitado a todas las funciones de Nodex durante un año. Comience con una prueba gratuita de 7 días.",
+          "displayName" : "Nodex Anual",
+          "locale" : "es_ES"
+        },
+        {
+          "description" : "Nodexのすべての機能に1年間無制限にアクセスできます。7日間の無料トライアルから始めましょう。",
+          "displayName" : "Nodex年間プラン",
+          "locale" : "ja_JP"
+        },
+        {
+          "description" : "无限访问Nodex的所有功能一年。从7天免费试用开始。",
+          "displayName" : "Nodex年度订阅",
+          "locale" : "zh_CN"
         }
       ],
       "productID" : "com.nodex.yearly",
       "recurringSubscriptionPeriod" : "P1Y",
-      "referenceName" : "Nodex Yearly Subscription",
-      "subscriptionGroupID" : "C3D4E5F6-G7H8-I9J0-K1L2-M3N4O5P6Q7R8",
+      "referenceName" : "Nodex Yearly",
+      "subscriptionGroupID" : "21936862",
       "type" : "RecurringSubscription"
     }
   ],
   "subscriptionGroups" : [
     {
-      "id" : "C3D4E5F6-G7H8-I9J0-K1L2-M3N4O5P6Q7R8",
+      "id" : "21936862",
       "localizations" : [
         {
           "description" : "Nodex subscription options",
-          "displayName" : "Nodex Subscription",
+          "displayName" : "Nodex Yearly",
+          "locale" : "en_US"
+        },
+        {
+          "description" : "Nodex subscription options",
+          "displayName" : "Nodex Yearly",
           "locale" : "en_GB"
         }
       ],
-      "name" : "nodex.subscription",
+      "name" : "Nodex Yearly",
       "subscriptions" : [
         "com.nodex.yearly"
       ]

@@ -70,7 +70,7 @@ final class AppViewModel {
         let timestamp: Date
     }
 
-    private struct AlertsAggregationResult {
+    private struct AlertsAggregationResult: Sendable {
         let history: [String: AlertItem]
         let alerts: [AlertItem]
     }
@@ -1156,8 +1156,7 @@ final class AppViewModel {
             let retentionSeconds = alertRetentionSeconds
             let alertEngine = alertEngine
 
-            let result = await withCheckedContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async {
+            let result = await Task.detached(priority: .userInitiated) {
                     var history = historySnapshot
                     let incomingAlerts = alertEngine.aggregateAlerts(
                         events: events,
@@ -1212,11 +1211,8 @@ final class AppViewModel {
                     }
 
                     let sortedAlerts = history.values.sorted { $0.lastSeen > $1.lastSeen }
-                    continuation.resume(
-                        returning: AlertsAggregationResult(history: history, alerts: sortedAlerts)
-                    )
-                }
-            }
+                    return AlertsAggregationResult(history: history, alerts: sortedAlerts)
+            }.value
 
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
@@ -1918,7 +1914,7 @@ final class AppViewModel {
 
     private static func makeEmptyOverview() -> OverviewMetrics {
         OverviewMetrics(
-            timestamp: Date(),
+            timestamp: .distantPast,
             cpuUsagePercent: 0,
             cpuCores: [],
             cpuTemperature: nil,

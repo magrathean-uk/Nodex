@@ -1,6 +1,7 @@
 import Foundation
+import os
 
-struct SectionedSSHOutput {
+struct SectionedSSHOutput: Sendable {
     let sections: [String: String]
 
     subscript(_ key: String) -> String? {
@@ -608,7 +609,7 @@ internal enum Parsers {
             }
         }
         #if DEBUG
-            debugPrint("Parsed capabilities: \(caps)")
+            Logger.ssh.debug("Parsed capabilities: \(String(describing: caps))")
         #endif
         return caps
     }

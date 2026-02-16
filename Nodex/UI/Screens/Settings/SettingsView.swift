@@ -2,6 +2,7 @@ import Foundation
 import StoreKit
 import SwiftUI
 import UniformTypeIdentifiers
+import os
 
 // UI fixes: consistent section spacing and swipe-to-delete clipping.
 struct SettingsView: View {
@@ -904,11 +905,11 @@ struct ServerDetailView: View {
                             keyData = data
                         }
                     } catch {
-                        debugPrint("Key import failed: \(error.localizedDescription)")
+                        Logger.ui.error("Key import failed: \(error.localizedDescription)")
                     }
                 }
             case .failure(let error):
-                debugPrint("Key import failed: \(error.localizedDescription)")
+                Logger.ui.error("Key import failed: \(error.localizedDescription)")
             }
         }
     }

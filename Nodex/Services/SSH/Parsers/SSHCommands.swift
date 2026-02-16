@@ -93,9 +93,9 @@ enum SSHCommand {
         journalctl --since='-\(minutesBack) minutes' --output=json --no-pager --lines=400
         """
     case .serviceJournal(let unit, let lines):
-      let escaped = unit.replacingOccurrences(of: "'", with: "'\"'\"'")
+      let sanitized = Self.sanitizeUnit(unit)
       return """
-        journalctl -xeu '\(escaped)' --no-pager --lines=\(max(1, lines))
+        journalctl -xeu '\(sanitized)' --no-pager --lines=\(max(1, lines))
         """
     case .capabilities:
       return """
@@ -134,5 +134,12 @@ enum SSHCommand {
     case .keepAlive:
       return "echo ok"
     }
+  }
+
+  /// Sanitizes a systemd unit name to prevent shell injection.
+  /// Only allows alphanumerics, hyphens, underscores, dots, colons, and @ signs.
+  private static func sanitizeUnit(_ name: String) -> String {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:"))
+    return String(name.unicodeScalars.filter { allowed.contains($0) })
   }
 }
