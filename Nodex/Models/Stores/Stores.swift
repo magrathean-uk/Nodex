@@ -235,7 +235,7 @@ actor MonitoringService {
     }
 
     func fetchPublicIPDirect(host: HostConfig) async throws -> String? {
-        let raw = try await sshClient.executeDirect(on: host, command: .slowPoll, timeout: 12)
+        let raw = try await sshClient.executeDirect(on: host, command: .slowPoll, timeout: 20)
         let sections = Parsers.splitSections(raw: raw)
         let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
         return ipInfo.ipv4

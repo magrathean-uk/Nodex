@@ -127,7 +127,7 @@ final class AppViewModel {
         sudoKeychainID: nil,
         pollIntervalSeconds: 2,
         alertLookbackMinutes: 60,
-        publicIPEnabled: false,
+        publicIPEnabled: true,
         distro: .debian
     )
 
@@ -1089,6 +1089,12 @@ final class AppViewModel {
             fastStart: fastStart
         )
         
+        // Demo public IP
+        if publicIP == nil {
+            publicIP = "203.0.113.42"
+            lastPublicIPUpdated = Date()
+        }
+        
         // Mock Services if empty
         if services.isEmpty {
             await MainActor.run {
@@ -1096,9 +1102,47 @@ final class AppViewModel {
                     ServiceInfo(id: "ssh", name: "ssh", description: "OpenBSD Secure Shell server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
                     ServiceInfo(id: "docker", name: "docker", description: "Docker Application Container Engine", loadState: "loaded", activeState: "active", subState: "running", state: .running),
                     ServiceInfo(id: "nginx", name: "nginx", description: "A high performance web server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "fail2ban", name: "fail2ban", description: "Fail2Ban Service", loadState: "loaded", activeState: "active", subState: "running", state: .running)
+                    ServiceInfo(id: "fail2ban", name: "fail2ban", description: "Fail2Ban Service", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "postgresql", name: "postgresql", description: "PostgreSQL RDBMS", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "cron", name: "cron", description: "Regular background program processing daemon", loadState: "loaded", activeState: "active", subState: "running", state: .running)
                 ]
             }
+        }
+        
+        // Mock Alerts if empty
+        if alerts.isEmpty {
+            alerts = [
+                AlertItem(
+                    id: UUID(),
+                    title: "High memory usage",
+                    serviceName: nil,
+                    severity: .warning,
+                    category: .memory,
+                    timestamp: Date().addingTimeInterval(-300),
+                    message: "Memory usage exceeded 80% threshold",
+                    rawLog: "",
+                    currentServiceState: .running,
+                    firstSeen: Date().addingTimeInterval(-300),
+                    lastSeen: Date().addingTimeInterval(-60),
+                    occurrenceCount: 3,
+                    relatedLogs: []
+                ),
+                AlertItem(
+                    id: UUID(),
+                    title: "SSH login attempt blocked",
+                    serviceName: "fail2ban",
+                    severity: .info,
+                    category: .service,
+                    timestamp: Date().addingTimeInterval(-1800),
+                    message: "Banned IP 192.168.1.100 after 5 failed attempts",
+                    rawLog: "",
+                    currentServiceState: .running,
+                    firstSeen: Date().addingTimeInterval(-1800),
+                    lastSeen: Date().addingTimeInterval(-1800),
+                    occurrenceCount: 1,
+                    relatedLogs: []
+                )
+            ]
         }
     }
 

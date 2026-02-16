@@ -1,233 +1,256 @@
 import StoreKit
 import SwiftUI
 
-/// Subscription paywall screen
+/// Subscription paywall screen — matches Teslamate design pattern
 struct PaywallView: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
 
     let onSubscribed: () -> Void
+    var onDemoMode: (() -> Void)? = nil
 
     @State private var errorMessage: String?
+    @State private var showingError = false
     #if DEV_UNLOCK
         @State private var devTapCount = 0
     #endif
+
     private var product: Product? { subscriptionManager.product }
-    private let termsURL = URL(string: "https://magrathean.uk/apps/nodex/terms")
-    private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")
+    private var hasFreeTrial: Bool {
+        product?.subscription?.introductoryOffer?.paymentMode == .freeTrial
+    }
+    private var recurringPriceText: String? {
+        guard let product else { return nil }
+        guard let period = product.subscription?.subscriptionPeriod else {
+            return product.displayPrice
+        }
+        return "\(product.displayPrice) / \(periodDescription(period))"
+    }
+    private var freeTrialText: String? {
+        guard hasFreeTrial,
+              let offerPeriod = product?.subscription?.introductoryOffer?.period
+        else { return nil }
+        return "\(periodDescription(offerPeriod)) free trial"
+    }
+
+    private let termsURL = URL(string: "https://magrathean.uk/apps/nodex/terms")!
+    private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")!
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 24)
+        VStack(spacing: 24) {
+            Spacer()
 
-            // Hero
-            VStack(spacing: 14) {
+            // Header
+            VStack(spacing: 12) {
                 AppIconView(
-                    size: 72,
-                    cornerRadius: 16,
-                    shadowRadius: 14,
+                    size: 80,
+                    cornerRadius: 18,
+                    shadowRadius: 12,
                     shadowOffset: CGSize(width: 0, height: 6)
                 )
                 .onTapGesture { handleDevTap() }
 
-                VStack(spacing: 4) {
-                    Text("Nodex Premium")
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                        .onTapGesture { handleDevTap() }
+                Text("Nodex Premium")
+                    .font(.title)
+                    .fontWeight(.bold)
+                    .onTapGesture { handleDevTap() }
 
-                    Text("Unlock every feature")
-                        .font(.subheadline)
-                        .foregroundStyle(DS.textSecondary)
+                Text("Get unlimited access to all features")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                if let recurringPriceText {
+                    Text(recurringPriceText)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                } else if let loadError = subscriptionManager.loadError {
+                    VStack(spacing: 8) {
+                        Text("Unable to load subscription")
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                        Text(loadError)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Tap to retry") {
+                            Task { await subscriptionManager.loadProduct() }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .scaleEffect(0.8)
+                        Text("Loading...")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
-            Spacer(minLength: 20)
+            Spacer()
 
             // Features
-            VStack(spacing: 0) {
-                PaywallFeatureRow(icon: "chart.line.uptrend.xyaxis", text: "Unlimited server monitoring")
-                payDivider
-                PaywallFeatureRow(icon: "waveform.path.ecg", text: "Real-time metrics streaming")
-                payDivider
-                PaywallFeatureRow(icon: "gearshape.2.fill", text: "Systemd service management")
-                payDivider
-                PaywallFeatureRow(icon: "clock.arrow.circlepath", text: "Historical data & export")
-                payDivider
-                PaywallFeatureRow(icon: "bell.badge.fill", text: "Alert configuration")
-                payDivider
-                PaywallFeatureRow(icon: "arrow.down.circle.fill", text: "All future updates")
+            VStack(alignment: .leading, spacing: 12) {
+                PaywallFeature(text: "Unlimited server monitoring")
+                PaywallFeature(text: "Real-time metrics & streaming")
+                PaywallFeature(text: "Service management & controls")
+                PaywallFeature(text: "Alerts & log analysis")
+                PaywallFeature(text: "All future updates")
             }
-            .liquidGlass(padding: 0)
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 32)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 20)
+            Spacer()
 
-            // Pricing
-            if let product {
-                VStack(spacing: 10) {
-                    if let offer = product.subscription?.introductoryOffer {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(DS.success)
-                                .font(.caption)
-                            Text(trialBadgeText(for: offer))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DS.success)
-                        }
-                    }
+            // Free trial info box
+            if let freeTrialText, let recurringPriceText {
+                VStack(spacing: 8) {
+                    Text(freeTrialText.uppercased())
+                        .font(.caption)
+                        .fontWeight(.bold)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(Color.green)
+                        .clipShape(Capsule())
 
-                    Text(priceLine(for: product))
-                        .font(.system(.title3, design: .rounded, weight: .semibold))
-
-                    if product.subscription?.introductoryOffer != nil {
-                        Text("Cancel anytime during trial")
-                            .font(.caption)
-                            .foregroundStyle(DS.textTertiary)
-                    }
+                    Text("Then \(recurringPriceText). Cancel anytime in Settings.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
+                .padding()
                 .frame(maxWidth: .infinity)
-                .liquidGlass(padding: 18)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
                 .padding(.horizontal, 24)
             }
 
-            Spacer(minLength: 16)
-
             // Subscribe button
             Button {
-                Task {
-                    do {
-                        try await subscriptionManager.purchase()
-                        if subscriptionManager.isSubscribed {
-                            onSubscribed()
-                        }
-                    } catch {
-                        if let subError = error as? SubscriptionError,
-                            case .userCancelled = subError
-                        {
-                            return
-                        }
-                        errorMessage = error.localizedDescription
-                    }
-                }
+                subscribe()
             } label: {
                 Group {
                     if subscriptionManager.isLoading {
                         ProgressView()
                             .tint(.white)
                     } else {
-                        VStack(spacing: 2) {
-                            Text(hasTrial ? "Start Free Trial" : "Subscribe Now")
-                            if let product {
-                                Text(buttonSubtitle(for: product))
-                                    .font(.caption)
-                                    .opacity(0.85)
-                            }
-                        }
+                        Text(hasFreeTrial ? "Start free trial" : "Subscribe Now")
                     }
                 }
-                .font(.headline.weight(.semibold))
+                .font(.headline)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: 50)
-                .background(DS.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding()
+                .background(
+                    LinearGradient(
+                        colors: [.blue, .purple],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14))
             }
             .disabled(subscriptionManager.isLoading || product == nil)
             .padding(.horizontal, 24)
 
             // Restore
             Button("Restore Purchases") {
-                Task {
-                    do {
-                        try await subscriptionManager.restore()
-                        if subscriptionManager.isSubscribed {
-                            onSubscribed()
-                        }
-                    } catch {
-                        errorMessage = error.localizedDescription
+                restore()
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+
+            // Demo
+            if let onDemoMode {
+                Button {
+                    onDemoMode()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.body)
+                        Text("Try Demo Instead")
+                            .font(.subheadline.weight(.medium))
                     }
+                    .foregroundStyle(.secondary)
                 }
             }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(DS.textSecondary)
-            .padding(.top, 12)
+
+            // Error
+            if showingError, let errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 24)
+            }
 
             // Legal
-            HStack(spacing: 12) {
-                if let termsURL {
-                    Link("Terms", destination: termsURL)
-                }
-                Text("·")
-                    .foregroundStyle(DS.textTertiary)
-                if let privacyURL {
-                    Link("Privacy", destination: privacyURL)
-                }
+            HStack(spacing: 16) {
+                Link("Terms of Service", destination: termsURL)
+                Text("•")
+                    .foregroundStyle(.secondary)
+                Link("Privacy Policy", destination: privacyURL)
             }
             .font(.caption)
-            .foregroundStyle(DS.textTertiary)
-            .padding(.top, 10)
+            .foregroundStyle(.secondary)
             .padding(.bottom, 16)
         }
-        .background {
-            AppBackground()
-        }
-        .alert(
-            "Error",
-            isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "Something went wrong.")
-        }
+        .background(Color(uiColor: .systemBackground))
         .task {
             await subscriptionManager.loadProduct()
             await subscriptionManager.refreshStatus()
         }
     }
 
-    private var payDivider: some View {
-        Rectangle()
-            .fill(DS.divider)
-            .frame(height: 0.5)
-            .padding(.leading, 52)
+    private func subscribe() {
+        Task {
+            do {
+                try await subscriptionManager.purchase()
+                if subscriptionManager.isSubscribed {
+                    onSubscribed()
+                }
+            } catch {
+                if let subscriptionError = error as? SubscriptionError,
+                   case .userCancelled = subscriptionError
+                {
+                    return
+                }
+                errorMessage = error.localizedDescription
+                showingError = true
+            }
+        }
     }
 
-    private var hasTrial: Bool {
-        product?.subscription?.introductoryOffer != nil
+    private func restore() {
+        Task {
+            do {
+                try await subscriptionManager.restore()
+                if subscriptionManager.isSubscribed {
+                    onSubscribed()
+                } else {
+                    errorMessage = "No active subscription found"
+                    showingError = true
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+                showingError = true
+            }
+        }
     }
 
-    private func trialBadgeText(for offer: Product.SubscriptionOffer) -> String {
-        let period = offer.period
+    private func periodDescription(_ period: Product.SubscriptionPeriod) -> String {
         switch period.unit {
-        case .week:
-            return "\(period.value * 7) days free"
         case .day:
-            return "\(period.value) days free"
-        default:
-            let unit = period.unit.displayName(count: period.value)
-            return "\(period.value) \(unit) free"
+            return period.value == 1 ? "day" : "\(period.value) days"
+        case .week:
+            return period.value == 1 ? "week" : "\(period.value) weeks"
+        case .month:
+            return period.value == 1 ? "month" : "\(period.value) months"
+        case .year:
+            return period.value == 1 ? "year" : "\(period.value) years"
+        @unknown default:
+            return "period"
         }
-    }
-
-    private func priceLine(for product: Product) -> String {
-        guard let period = product.subscription?.subscriptionPeriod else {
-            return "\(product.displayPrice)/year"
-        }
-        let unit = period.unit.displayName(count: period.value)
-        if period.unit == .year && period.value == 1 {
-            return "\(product.displayPrice)/year"
-        }
-        return "\(product.displayPrice)/\(unit)"
-    }
-
-    private func buttonSubtitle(for product: Product) -> String {
-        if hasTrial {
-            return "then \(priceLine(for: product))"
-        }
-        return priceLine(for: product)
     }
 
     private func handleDevTap() {
@@ -249,22 +272,15 @@ struct PaywallView: View {
 
 // MARK: - Paywall Feature Row
 
-private struct PaywallFeatureRow: View {
-    let icon: String
+private struct PaywallFeature: View {
     let text: String
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.body)
-                .foregroundStyle(DS.accent)
-                .frame(width: 24, alignment: .center)
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(DS.textPrimary)
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 }

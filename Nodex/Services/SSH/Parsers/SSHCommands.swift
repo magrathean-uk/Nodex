@@ -56,29 +56,26 @@ enum SSHCommand {
       return """
         printf '\\n[PUBLIC_IP]\\n';
         ip='';
-        fetch_ip() {
-          if [ -n "$ip" ]; then return; fi
+        for url in https://api.ipify.org https://ipv4.icanhazip.com https://ifconfig.me/ip https://checkip.amazonaws.com; do
+          [ -n "$ip" ] && break;
           if command -v curl >/dev/null 2>&1; then
-            candidate=$(curl -4 -fsS --connect-timeout 2 --max-time 4 "$1" 2>/dev/null | tr -d '\\r' | head -n 1);
+            candidate=$(curl -4 -fsS --connect-timeout 2 --max-time 3 "$url" 2>/dev/null | tr -d '\\r\\n' | head -c 15);
           elif command -v wget >/dev/null 2>&1; then
-            candidate=$(wget -4 -qO- --timeout=4 "$1" 2>/dev/null | tr -d '\\r' | head -n 1);
+            candidate=$(wget -4 -qO- --timeout=3 "$url" 2>/dev/null | tr -d '\\r\\n' | head -c 15);
           else
             candidate='';
           fi
-          if printf '%s' "$candidate" | grep -Eq '([0-9]{1,3}\\.){3}[0-9]{1,3}'; then
+          if printf '%s' "$candidate" | grep -Eq '^([0-9]{1,3}\\.){3}[0-9]{1,3}$'; then
             ip="$candidate";
           fi
-        }
-        fetch_ip https://ifconfig.me/ip;
-        fetch_ip https://api.ipify.org;
-        fetch_ip https://ipv4.icanhazip.com;
+        done
         if [ -z "$ip" ] && command -v dig >/dev/null 2>&1; then
-          candidate=$(dig +short -4 myip.opendns.com @resolver1.opendns.com 2>/dev/null | tr -d '\\r' | head -n 1);
-          if printf '%s' "$candidate" | grep -Eq '([0-9]{1,3}\\.){3}[0-9]{1,3}'; then
+          candidate=$(dig +short +time=2 +tries=1 -4 myip.opendns.com @resolver1.opendns.com 2>/dev/null | tr -d '\\r\\n' | head -c 15);
+          if printf '%s' "$candidate" | grep -Eq '^([0-9]{1,3}\\.){3}[0-9]{1,3}$'; then
             ip="$candidate";
           fi
         fi
-        printf '%s\\n' "$ip";
+        printf '%s\\n' "${ip:-}";
         """
     case .services:
       return """

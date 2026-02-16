@@ -16,6 +16,7 @@ final class SubscriptionManager: ObservableObject {
     @Published private(set) var status: Status = .unknown
     @Published private(set) var isLoading = false
     @Published private(set) var product: Product?
+    @Published private(set) var loadError: String?
 
     private let productId = "com.nodex.yearly"
 
@@ -23,7 +24,12 @@ final class SubscriptionManager: ObservableObject {
 
     func loadProduct() async {
         if product != nil { return }
-        product = try? await Product.products(for: [productId]).first
+        do {
+            product = try await Product.products(for: [productId]).first
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+        }
     }
 
     func refreshStatus() async {

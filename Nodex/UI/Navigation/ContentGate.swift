@@ -10,18 +10,12 @@ struct ContentGate: View {
     var body: some View {
         Group {
             if !hasCompletedOnboarding || !viewModel.hasAnyServers {
-                // First launch or no servers: show onboarding
-                // Note: OnboardingView already handles its own internal subscription step logic
                 OnboardingFlow(
                     onComplete: { config, success in
                         Task {
-                            // Add the new server
                             viewModel.addServer(config)
-
-                            // Mark onboarding as complete
                             hasCompletedOnboarding = true
 
-                            // If not subscribed (release build), show paywall
                             await subscriptionManager.refreshStatus()
                             if !subscriptionManager.isSubscribed && !viewModel.isDemoMode
                                 && !BuildGate.isDevUnlocked
@@ -33,20 +27,26 @@ struct ContentGate: View {
                     hasExistingServers: viewModel.hasAnyServers
                 )
                 .sheet(isPresented: $showPaywall) {
-                    PaywallView {
-                        // User subscribed successfully
-                        showPaywall = false
-                    }
+                    PaywallView(
+                        onSubscribed: {
+                            showPaywall = false
+                        },
+                        onDemoMode: {
+                            showPaywall = false
+                            viewModel.enableDemoMode()
+                        }
+                    )
                     .interactiveDismissDisabled()
                 }
             } else if subscriptionManager.isSubscribed || viewModel.isDemoMode || BuildGate.isDevUnlocked {
-                // Active subscription or DEBUG bypass -> Main App
                 RootTabView()
             } else {
-                // Lapsed subscription: show paywall
-                PaywallView {
-                    // Subscribed successfully
-                }
+                PaywallView(
+                    onSubscribed: {},
+                    onDemoMode: {
+                        viewModel.enableDemoMode()
+                    }
+                )
             }
         }
         .animation(.easeInOut, value: subscriptionManager.isSubscribed)

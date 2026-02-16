@@ -579,11 +579,7 @@ Verify the server before trusting the new key.
         pendingHostConfig = hostConfig
         startPrefetch(for: hostConfig)
 
-        if BuildGate.isDevUnlocked || viewModel.isDemoMode || subscriptionManager.isSubscribed {
-            completeOnboarding(with: hostConfig)
-        } else {
-            withAnimation(stepAnimation) { step = .subscription }
-        }
+        completeOnboarding(with: hostConfig)
     }
 
     private func completeOnboarding(with hostConfig: HostConfig) {
