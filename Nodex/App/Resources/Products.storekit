@@ -49,7 +49,7 @@
           "locale" : "zh_CN"
         }
       ],
-      "productID" : "com.nodex.yearly",
+      "productID" : "01",
       "recurringSubscriptionPeriod" : "P1Y",
       "referenceName" : "Nodex Yearly",
       "subscriptionGroupID" : "21936862",
@@ -73,7 +73,7 @@
       ],
       "name" : "Nodex Yearly",
       "subscriptions" : [
-        "com.nodex.yearly"
+        "01"
       ]
     }
   ],

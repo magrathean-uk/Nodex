@@ -18,9 +18,16 @@ final class SubscriptionManager: ObservableObject {
     @Published private(set) var product: Product?
     @Published private(set) var loadError: String?
 
-    private let productId = "com.nodex.yearly"
+    private let productId = "01"
+    private var updatesTask: Task<Void, Never>?
 
-    private init() {}
+    private init() {
+        updatesTask = observeTransactionUpdates()
+    }
+
+    deinit {
+        updatesTask?.cancel()
+    }
 
     func loadProduct() async {
         if product != nil { return }
@@ -119,6 +126,20 @@ final class SubscriptionManager: ObservableObject {
             throw SubscriptionError.unverified
         case .verified(let safe):
             return safe
+        }
+    }
+
+    private func observeTransactionUpdates() -> Task<Void, Never> {
+        Task.detached(priority: .background) { [weak self] in
+            for await result in Transaction.updates {
+                guard let self else { return }
+
+                if case .verified(let transaction) = result {
+                    await transaction.finish()
+                }
+
+                await self.refreshStatus()
+            }
         }
     }
 }

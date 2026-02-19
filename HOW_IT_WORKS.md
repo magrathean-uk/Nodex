@@ -73,8 +73,7 @@
 
 ## 10) Subscription And Access Gating
 
-- `SubscriptionManager` loads the product (`com.nodex.yearly`) via StoreKit.
+- `SubscriptionManager` loads the product (`01`) via StoreKit.
 - Entitlement refresh checks verified transactions and maps to `active`, `trial`, or `inactive`.
 - `ContentGate` and onboarding use this status to permit or block access.
 - Build flags can bypass gating for dev/internal builds.
-

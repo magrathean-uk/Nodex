@@ -111,7 +111,7 @@
   - Credentials stored in Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` — appropriate for this threat model. Evidence: `Models.swift:14`.
   - Sudo password can be persisted in Keychain indefinitely with no expiry. ✅ User can now clear it via ServerDetailView.
   - Simulator fallback stores credentials in `UserDefaults` — must never ship in release. Evidence: `Models.swift:108-118`.
-  - Product ID `com.nodex.yearly` is hardcoded — acceptable; not a secret.
+  - Product ID `01` is hardcoded — acceptable; not a secret.
 - **Data handling:**
   - Metric history is retained for up to 7 days in persistent store (`MetricsStore.swift:225`). Trim cutoff is calendar-based.
   - SSH command logs (`sshLogs`) are kept in memory, capped at 500 entries (`AppViewModel.swift`, `maxSSHLogEntries`). These may contain sensitive server output. Ensure they are not included in crash reports or user-facing exports.
