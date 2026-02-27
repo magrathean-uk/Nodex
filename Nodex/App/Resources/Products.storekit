@@ -6,7 +6,7 @@
     {
       "displayPrice" : "9.99",
       "familyShareable" : true,
-      "internalID" : "01",
+      "internalID" : "11",
       "introductoryOffer" : {
         "internalID" : "NODEXTRIAL7",
         "paymentMode" : "free",
@@ -49,7 +49,7 @@
           "locale" : "zh_CN"
         }
       ],
-      "productID" : "01",
+      "productID" : "11",
       "recurringSubscriptionPeriod" : "P1Y",
       "referenceName" : "Nodex Yearly",
       "subscriptionGroupID" : "21936862",
@@ -73,7 +73,7 @@
       ],
       "name" : "Nodex Yearly",
       "subscriptions" : [
-        "01"
+        "11"
       ]
     }
   ],
