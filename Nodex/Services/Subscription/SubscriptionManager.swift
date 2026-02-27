@@ -31,11 +31,19 @@ final class SubscriptionManager: ObservableObject {
 
     func loadProduct() async {
         if product != nil { return }
-        do {
-            product = try await Product.products(for: [productId]).first
-            loadError = nil
-        } catch {
-            loadError = error.localizedDescription
+        let maxAttempts = 3
+        for attempt in 1...maxAttempts {
+            do {
+                product = try await Product.products(for: [productId]).first
+                loadError = nil
+                return
+            } catch {
+                if attempt < maxAttempts {
+                    try? await Task.sleep(for: .seconds(Double(attempt) * 2))
+                } else {
+                    loadError = error.localizedDescription
+                }
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 import StoreKit
 import SwiftUI
 
-/// Subscription paywall screen — matches Teslamate design pattern
+/// Subscription paywall screen
 struct PaywallView: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(\.dismiss) private var dismiss
@@ -16,20 +16,21 @@ struct PaywallView: View {
     #endif
 
     private var product: Product? { subscriptionManager.product }
+
     private var hasFreeTrial: Bool {
         product?.subscription?.introductoryOffer?.paymentMode == .freeTrial
     }
+
     private var recurringPriceText: String? {
         guard let product else { return nil }
-        guard let period = product.subscription?.subscriptionPeriod else {
-            return product.displayPrice
-        }
+        guard let period = product.subscription?.subscriptionPeriod else { return product.displayPrice }
         return "\(product.displayPrice) / \(periodDescription(period))"
     }
+
     private var freeTrialText: String? {
-        guard hasFreeTrial,
-              let offerPeriod = product?.subscription?.introductoryOffer?.period
-        else { return nil }
+        guard hasFreeTrial, let offerPeriod = product?.subscription?.introductoryOffer?.period else {
+            return nil
+        }
         return "\(periodDescription(offerPeriod)) free trial"
     }
 
@@ -50,12 +51,12 @@ struct PaywallView: View {
                 )
                 .onTapGesture { handleDevTap() }
 
-                Text("Nodex Premium")
+                Text("Unlock Nodex")
                     .font(.title)
                     .fontWeight(.bold)
                     .onTapGesture { handleDevTap() }
 
-                Text("Get unlimited access to all features")
+                Text("Monitor your Linux servers, anywhere.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
@@ -64,25 +65,30 @@ struct PaywallView: View {
                         .font(.headline)
                         .foregroundStyle(.primary)
                 } else if let loadError = subscriptionManager.loadError {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 12) {
                         Text("Unable to load subscription")
                             .font(.subheadline)
                             .foregroundStyle(.red)
                         Text(loadError)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Button("Tap to retry") {
+                        Button {
                             Task { await subscriptionManager.loadProduct() }
+                        } label: {
+                            Text("Retry")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 32)
+                                .padding(.vertical, 10)
+                                .background(Color.blue)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
                         }
-                        .font(.caption)
-                        .foregroundStyle(.blue)
                     }
                 } else {
                     HStack(spacing: 8) {
-                        ProgressView()
-                            .scaleEffect(0.8)
-                        Text("Loading...")
-                            .font(.headline)
+                        ProgressView().scaleEffect(0.8)
+                        Text("Loading subscription...")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -96,14 +102,14 @@ struct PaywallView: View {
                 PaywallFeature(text: "Real-time metrics & streaming")
                 PaywallFeature(text: "Service management & controls")
                 PaywallFeature(text: "Alerts & log analysis")
-                PaywallFeature(text: "All future updates")
+                PaywallFeature(text: "All future updates included")
             }
             .padding(.horizontal, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Spacer()
 
-            // Free trial info box
+            // Trial badge + renewal info
             if let freeTrialText, let recurringPriceText {
                 VStack(spacing: 8) {
                     Text(freeTrialText.uppercased())
@@ -126,16 +132,23 @@ struct PaywallView: View {
                 .padding(.horizontal, 24)
             }
 
+            // Terms & Privacy — shown above subscribe button per App Store guidelines
+            HStack(spacing: 16) {
+                Link("Terms of Use (EULA)", destination: termsURL)
+                Text("•").foregroundStyle(.secondary)
+                Link("Privacy Policy", destination: privacyURL)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 24)
+
             // Subscribe button
-            Button {
-                subscribe()
-            } label: {
+            Button { subscribe() } label: {
                 Group {
                     if subscriptionManager.isLoading {
-                        ProgressView()
-                            .tint(.white)
+                        ProgressView().tint(.white)
                     } else {
-                        Text(hasFreeTrial ? "Start free trial" : "Subscribe Now")
+                        Text(hasFreeTrial ? "Start Free Trial" : "Subscribe Now")
                     }
                 }
                 .font(.headline)
@@ -154,29 +167,16 @@ struct PaywallView: View {
             .disabled(subscriptionManager.isLoading || product == nil)
             .padding(.horizontal, 24)
 
-            // Restore
-            Button("Restore Purchases") {
-                restore()
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-
-            // Demo
             if let onDemoMode {
-                Button {
-                    onDemoMode()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.circle.fill")
-                            .font(.body)
-                        Text("Try Demo Instead")
-                            .font(.subheadline.weight(.medium))
-                    }
+                Button("Enter Demo Mode") { onDemoMode() }
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
-                }
             }
 
-            // Error
+            Button("Restore Purchases") { restore() }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
             if showingError, let errorMessage {
                 Text(errorMessage)
                     .font(.caption)
@@ -184,16 +184,7 @@ struct PaywallView: View {
                     .padding(.horizontal, 24)
             }
 
-            // Legal
-            HStack(spacing: 16) {
-                Link("Terms of Service", destination: termsURL)
-                Text("•")
-                    .foregroundStyle(.secondary)
-                Link("Privacy Policy", destination: privacyURL)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.bottom, 16)
+            Spacer().frame(height: 8)
         }
         .background(Color(uiColor: .systemBackground))
         .task {
@@ -202,19 +193,15 @@ struct PaywallView: View {
         }
     }
 
+    // MARK: - Actions
+
     private func subscribe() {
         Task {
             do {
                 try await subscriptionManager.purchase()
-                if subscriptionManager.isSubscribed {
-                    onSubscribed()
-                }
+                if subscriptionManager.isSubscribed { onSubscribed() }
             } catch {
-                if let subscriptionError = error as? SubscriptionError,
-                   case .userCancelled = subscriptionError
-                {
-                    return
-                }
+                if let e = error as? SubscriptionError, case .userCancelled = e { return }
                 errorMessage = error.localizedDescription
                 showingError = true
             }
@@ -238,18 +225,16 @@ struct PaywallView: View {
         }
     }
 
+    // MARK: - Helpers
+
     private func periodDescription(_ period: Product.SubscriptionPeriod) -> String {
+        let value = period.value
         switch period.unit {
-        case .day:
-            return period.value == 1 ? "day" : "\(period.value) days"
-        case .week:
-            return period.value == 1 ? "week" : "\(period.value) weeks"
-        case .month:
-            return period.value == 1 ? "month" : "\(period.value) months"
-        case .year:
-            return period.value == 1 ? "year" : "\(period.value) years"
-        @unknown default:
-            return "period"
+        case .day:   return value == 1 ? "day"   : "\(value) days"
+        case .week:  return value == 1 ? "week"  : "\(value) weeks"
+        case .month: return value == 1 ? "month" : "\(value) months"
+        case .year:  return value == 1 ? "year"  : "\(value) years"
+        @unknown default: return "\(value) periods"
         }
     }
 
@@ -270,7 +255,7 @@ struct PaywallView: View {
     }
 }
 
-// MARK: - Paywall Feature Row
+// MARK: - Feature Row
 
 private struct PaywallFeature: View {
     let text: String
