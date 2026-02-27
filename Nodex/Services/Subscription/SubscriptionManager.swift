@@ -18,7 +18,7 @@ final class SubscriptionManager: ObservableObject {
     @Published private(set) var product: Product?
     @Published private(set) var loadError: String?
 
-    private let productId = "02"
+    private let productId = "01"
     private var updatesTask: Task<Void, Never>?
 
     private init() {
