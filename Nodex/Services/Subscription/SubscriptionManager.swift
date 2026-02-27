@@ -34,15 +34,26 @@ final class SubscriptionManager: ObservableObject {
         let maxAttempts = 3
         for attempt in 1...maxAttempts {
             do {
-                product = try await Product.products(for: [productId]).first
-                loadError = nil
-                return
+                if let loaded = try await Product.products(for: [productId]).first {
+                    product = loaded
+                    loadError = nil
+                    return
+                }
+                // StoreKit returned no products (no throw) — treat as retryable failure
             } catch {
+                // StoreKit threw an error
                 if attempt < maxAttempts {
                     try? await Task.sleep(for: .seconds(Double(attempt) * 2))
-                } else {
-                    loadError = error.localizedDescription
+                    continue
                 }
+                loadError = error.localizedDescription
+                return
+            }
+            // Reached here: empty product list, retry with backoff
+            if attempt < maxAttempts {
+                try? await Task.sleep(for: .seconds(Double(attempt) * 2))
+            } else {
+                loadError = "Subscription product could not be loaded. Please check your connection and try again."
             }
         }
     }
