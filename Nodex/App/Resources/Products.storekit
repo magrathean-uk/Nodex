@@ -52,13 +52,13 @@
       "productID" : "11",
       "recurringSubscriptionPeriod" : "P1Y",
       "referenceName" : "Nodex Yearly",
-      "subscriptionGroupID" : "21936862",
+      "subscriptionGroupID" : "21952908",
       "type" : "RecurringSubscription"
     }
   ],
   "subscriptionGroups" : [
     {
-      "id" : "21936862",
+      "id" : "21952908",
       "localizations" : [
         {
           "description" : "Nodex subscription options",

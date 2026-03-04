@@ -39,3 +39,27 @@ __pycache__/
 # Local config
 test_vms_script.py
 check_caps.py
+# codex-shared-ignore
+.DS_Store
+*.log
+*.tmp
+*.swp
+*.swo
+.env
+.env.*
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+.build/
+DerivedData/
+build/
+dist/
+out/
+target/
+node_modules/
+.gradle/
+Pods/
+.swiftpm/

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// UI fixes: consistent glass cards, row hit areas, and bottom safe-area padding.
+// MARK: - ScreenScaffold
 
 struct ScreenScaffold<Content: View>: View {
     let title: String?
@@ -13,12 +13,7 @@ struct ScreenScaffold<Content: View>: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [DS.backgroundStart, DS.backgroundEnd],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
+            DS.appBackground.ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.sectionSpacing) {
@@ -39,15 +34,20 @@ struct ScreenScaffold<Content: View>: View {
     }
 }
 
+// MARK: - DSSectionHeader
+
 struct DSSectionHeader: View {
     let title: String
 
     var body: some View {
         Text(title)
-            .font(DS.sectionFont)
-            .foregroundStyle(DS.textSecondary)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(DS.textTertiary)
+            .tracking(0.3)
     }
 }
+
+// MARK: - Card
 
 struct Card<Content: View>: View {
     let content: Content
@@ -65,14 +65,16 @@ struct Card<Content: View>: View {
         .background {
             ZStack {
                 shape.fill(.ultraThinMaterial)
-                shape.fill(DS.cardFill.opacity(0.7))
+                shape.fill(DS.surfacePrimary.opacity(0.82))
             }
         }
         .clipShape(shape)
-        .overlay(shape.stroke(DS.cardBorder, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.16), radius: 8, x: 0, y: 4)
+        .overlay(shape.stroke(DS.strokeSubtle, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.07), radius: 12, x: 0, y: 4)
     }
 }
+
+// MARK: - CardDivider
 
 struct CardDivider: View {
     @Environment(\.displayScale) private var displayScale
@@ -84,6 +86,8 @@ struct CardDivider: View {
             .padding(.leading, DS.dividerInset)
     }
 }
+
+// MARK: - StatusCapsule
 
 struct StatusCapsule: View {
     let title: String
@@ -112,10 +116,12 @@ struct StatusCapsule: View {
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
         .padding(.vertical, 10)
-        .background(DS.cardFillElevated)
+        .background(DS.surfaceSecondary)
         .clipShape(Capsule())
     }
 }
+
+// MARK: - CardRow
 
 struct CardRow<Accessory: View>: View {
     let title: String
@@ -198,9 +204,35 @@ struct CardRow<Accessory: View>: View {
 struct CardRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? DS.cardFillElevated.opacity(0.85) : DS.cardFill.opacity(0.7))
+            .background(configuration.isPressed ? DS.surfaceSecondary.opacity(0.85) : DS.surfacePrimary.opacity(0.7))
     }
 }
+
+// MARK: - Chip
+
+struct Chip: View {
+    let text: String
+    let color: Color
+    var icon: String? = nil
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.caption2.bold())
+            }
+            Text(text)
+                .font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(color.opacity(0.15), in: Capsule())
+        .foregroundStyle(color)
+        .overlay(Capsule().strokeBorder(color.opacity(0.3), lineWidth: 0.5))
+    }
+}
+
+// MARK: - DSChip
 
 enum DSChipStyle {
     case statusSuccess
@@ -243,12 +275,53 @@ struct DSChip: View {
                 .font(DS.chipFont)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(tint.opacity(0.18))
         .foregroundStyle(tint)
         .clipShape(Capsule())
     }
 }
+
+// MARK: - AppSegmentedControl
+
+struct AppSegmentedControl<T: Hashable>: View {
+    @Binding var selection: T
+    let options: [T]
+    let label: (T) -> String
+
+    @Namespace private var pillNS
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                        selection = option
+                    }
+                } label: {
+                    Text(label(option))
+                        .font(DS.chipFont)
+                        .foregroundStyle(selection == option ? DS.accentPrimary : DS.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background {
+                            if selection == option {
+                                Capsule()
+                                    .fill(DS.accentSoft)
+                                    .matchedGeometryEffect(id: "pill", in: pillNS)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(DS.surfaceTertiary, in: RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous))
+        .frame(height: 44)
+    }
+}
+
+// MARK: - DSSegmentedControl (legacy)
 
 struct DSSegmentedControl<Option: Hashable>: View {
     @Binding var selection: Option
@@ -256,19 +329,91 @@ struct DSSegmentedControl<Option: Hashable>: View {
     let label: (Option) -> String
 
     var body: some View {
-        Picker("", selection: $selection) {
-            ForEach(options, id: \.self) { option in
-                Text(label(option)).tag(option)
-            }
-        }
-        .pickerStyle(.segmented)
-        .tint(DS.accent)
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, 6)
-        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: DS.segmentedRadius))
-        .padding(.bottom, 8)
+        AppSegmentedControl(selection: $selection, options: options, label: label)
     }
 }
+
+// MARK: - MetricTile
+
+struct MetricTile: View {
+    let title: LocalizedStringKey
+    let value: String
+    let subtitle: String?
+    let icon: String?
+    let accent: Color
+    var subtitleIsVerbatim: Bool = false
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    init(
+        title: LocalizedStringKey,
+        value: String,
+        subtitle: String? = nil,
+        icon: String? = nil,
+        accent: Color = .primary,
+        subtitleIsVerbatim: Bool = false
+    ) {
+        self.title = title
+        self.value = value
+        self.subtitle = subtitle
+        self.icon = icon
+        self.accent = accent
+        self.subtitleIsVerbatim = subtitleIsVerbatim
+    }
+
+    private func subtitleText(_ subtitle: String) -> Text {
+        subtitleIsVerbatim ? Text(verbatim: subtitle) : Text(LocalizedStringKey(subtitle))
+    }
+
+    var body: some View {
+        VStack(alignment: .center, spacing: 4) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.headline)
+                    .foregroundStyle(accent.opacity(0.7))
+                    .padding(.bottom, 2)
+            }
+
+            Text(title)
+                .font(DS.metricLabelFont)
+                .foregroundStyle(DS.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.center)
+
+            Text(value)
+                .font(.title2.weight(.bold).monospacedDigit())
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .multilineTextAlignment(.center)
+                .contentTransition(.numericText(value: Double(value.filter("0123456789.".contains)) ?? 0))
+                .animation(.snappy, value: value)
+
+            if let subtitle {
+                subtitleText(subtitle)
+                    .font(DS.metricLabelFont)
+                    .foregroundStyle(DS.textTertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
+                .fill(DS.surfacePrimary.opacity(0.82))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
+                        .stroke(DS.strokeSubtle, lineWidth: 1)
+                )
+        )
+        .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - FancyProgressBar
 
 struct FancyProgressBar: View {
     enum Style: Equatable {
@@ -355,6 +500,8 @@ struct FancyProgressBar: View {
     }
 }
 
+// MARK: - DSPrimaryButtonStyle
+
 struct DSPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -362,54 +509,50 @@ struct DSPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline.weight(.semibold))
-            .frame(minHeight: 44)
+            .frame(minHeight: 52)
             .frame(maxWidth: .infinity)
             .foregroundStyle(Color.white)
             .background(backgroundColor(isPressed: configuration.isPressed))
-            .clipShape(RoundedRectangle(cornerRadius: DS.tabPillRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .opacity(isEnabled ? 1 : 0.6)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
     }
 
     private func backgroundColor(isPressed: Bool) -> Color {
-        let base = DS.accent
-        if !isEnabled {
-            return base.opacity(0.45)
-        }
+        let base = DS.accentPrimary
+        if !isEnabled { return base.opacity(0.45) }
         return base.opacity(isPressed ? 0.85 : 1.0)
     }
 }
 
+// MARK: - DSSecondaryButtonStyle
+
 struct DSSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline.weight(.semibold))
-            .frame(minHeight: 44)
+            .frame(minHeight: 52)
             .frame(maxWidth: .infinity)
             .foregroundStyle(DS.textPrimary)
             .background(backgroundColor(isPressed: configuration.isPressed))
             .overlay(
-                RoundedRectangle(cornerRadius: DS.tabPillRadius, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(DS.strokeStrong, lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: DS.tabPillRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .opacity(isEnabled ? 1 : 0.6)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isPressed)
     }
 
-    private var borderColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.08)
-    }
-
     private func backgroundColor(isPressed: Bool) -> Color {
-        let base = colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.04)
-        return isPressed ? base.opacity(0.7) : base
+        return DS.surfaceSecondary.opacity(isPressed ? 0.7 : 1.0)
     }
 }
+
+// MARK: - StepperControl
 
 struct StepperControl: View {
     @Binding var value: Int
@@ -444,9 +587,11 @@ struct StepperControl: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10))
+        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: 10))
     }
 }
+
+// MARK: - MetricGridCard
 
 struct MetricGridCard<Content: View>: View {
     let title: String?
@@ -474,7 +619,7 @@ struct MetricGridCard<Content: View>: View {
     }
 }
 
-
+// MARK: - EmptyStateCard
 
 struct EmptyStateCard: View {
     let icon: String
@@ -501,6 +646,8 @@ struct EmptyStateCard: View {
     }
 }
 
+// MARK: - SearchField
+
 struct SearchField: View {
     let placeholder: String
     @Binding var text: String
@@ -517,7 +664,7 @@ struct SearchField: View {
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
         .padding(.vertical, 10)
-        .background(DS.cardFill)
+        .background(DS.surfaceSecondary)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

@@ -15,14 +15,14 @@ struct RootTabView: View {
     @State private var selectedTab: RootTab = .overview
     @State private var isToolbarRefreshing = false
 
-    private enum RootTab: Hashable {
+    private enum RootTab: Hashable, CaseIterable {
         case overview
         case network
         case services
         case alerts
         case settings
     }
-    
+
     var body: some View {
         ZStack {
             Group {
@@ -33,40 +33,24 @@ struct RootTabView: View {
                     )
                 } else {
                     TabView(selection: $selectedTab) {
-                        tabRoot(for: .overview) {
-                            OverviewView()
+                        Tab("Overview", systemImage: "house.fill", value: RootTab.overview) {
+                            tabRoot(for: .overview) { OverviewView() }
                         }
-                        .tabItem { Label("Overview", systemImage: "house.fill") }
-                        .tag(RootTab.overview)
-                        
-                        tabRoot(for: .network) {
-                            NetworkView()
+                        Tab("Network", systemImage: "wave.3.right", value: RootTab.network) {
+                            tabRoot(for: .network) { NetworkView() }
                         }
-                        .tabItem { Label("Network", systemImage: "wave.3.right") }
-                        .tag(RootTab.network)
-                        
-                        tabRoot(for: .services) {
-                            ServicesView()
+                        Tab("Services", systemImage: "gearshape.2.fill", value: RootTab.services) {
+                            tabRoot(for: .services) { ServicesView() }
                         }
-                        .tabItem { Label("Services", systemImage: "gearshape.2") }
-                        .tag(RootTab.services)
-                        
-                        tabRoot(for: .alerts) {
-                            AlertsView()
+                        Tab("Alerts", systemImage: "bell.badge.fill", value: RootTab.alerts) {
+                            tabRoot(for: .alerts) { AlertsView() }
                         }
-                        .tabItem { Label("Alerts", systemImage: "bell.badge") }
-                        .tag(RootTab.alerts)
-                        
-                        tabRoot(for: .settings) {
-                            SettingsView(viewModel: viewModel)
+                        Tab("Settings", systemImage: "gearshape.fill", value: RootTab.settings) {
+                            tabRoot(for: .settings) { SettingsView(viewModel: viewModel) }
                         }
-                        .tabItem { Label("Settings", systemImage: "gearshape") }
-                        .tag(RootTab.settings)
                     }
-#if os(iOS)
-                    .toolbarBackground(.regularMaterial, for: .tabBar)
-                    .toolbarBackgroundVisibility(.visible, for: .tabBar)
-#endif
+                    .tint(DS.accentPrimary)
+                    .tabViewStyle(.sidebarAdaptable)
                 }
             }
             
@@ -155,8 +139,6 @@ Verify the server before trusting the new key.
         }
     }
     
-    // Removed private currentView since we are switching back to TabView
-
     private func updateNetworkStreaming(for tab: RootTab) {
         if tab == .network, viewModel.connectionState == .connected {
             viewModel.startNetworkStreaming()

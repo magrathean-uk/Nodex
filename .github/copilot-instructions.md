@@ -77,7 +77,7 @@ The app is organized into five logical layers:
 
 5. **Persistence**
    - Server configs, known hosts, and metric history → SwiftData
-   - Credentials → Keychain (with simulator fallback in `Keychain.swift`)
+   - Credentials → Keychain via `KeychainHelper` in `Models/Models.swift` (simulator falls back to `UserDefaults`)
    - No secrets in SwiftData
 
 ## Concurrency Model
@@ -103,6 +103,22 @@ SSH command output is structured with section markers: `[CPU_STAT]`, `[MEMINFO]`
 - See `SSHCommands.swift` for all commands and expected output format
 - Always test parsing with real `/proc` files from your target Linux distro
 
+All commands are dispatched through the `SSHCommand` enum (cases: `.fastPoll`, `.fastPollCore`, `.staticPoll`, `.slowPoll`, `.services`, `.recentJournal`, `.capabilities`, etc.). The `var raw: String` property returns the actual shell string.
+
+The PTY runner wraps every command with unique sentinels: `__NODEX_BEGIN__<id>__` and `__NODEX_END__<id>:<exitCode>__`. Never parse or strip these manually — `PTYCommandRunner` handles them internally.
+
+### Design System
+
+All UI uses the `DS` namespace from `Core/DesignSystem/DesignTokens.swift` — never hardcode colors, fonts, or spacing values:
+
+```swift
+// Colors: DS.accent, DS.success, DS.warning, DS.destructive, DS.textPrimary, DS.cardFill, …
+// Fonts:  DS.titleFont, DS.sectionFont, DS.metricValueFont, DS.metricLabelFont, DS.codeFont, …
+// Spacing: DS.screenPadding, DS.cardPadding, DS.sectionSpacing, DS.cardRadius, …
+```
+
+Use the `.glassCard()` view modifier (from `Components.swift`) for all card surfaces instead of manual backgrounds. Use `MetricTile` for stat tiles, `AppSectionHeader` for list section headers.
+
 ### Error Handling
 
 - Use `SSHError` enum for SSH-specific failures
@@ -118,8 +134,8 @@ SSH command output is structured with section markers: `[CPU_STAT]`, `[MEMINFO]`
 
 ### Authentication
 
-- Password and SSH keys are stored in Keychain via `KeychainService`
-- On simulator, there's a fallback in-memory storage for testing
+- Credentials are stored via `KeychainHelper` (in `Models/Models.swift`), not a separate `KeychainService`
+- On simulator, all Keychain calls transparently fall back to `UserDefaults` (prefix `nodex.keychain.simulator.`)
 - Sudo passwords are cached per session; optional persistent save in settings
 
 ### Testing Linux Connectivity
@@ -134,19 +150,20 @@ Before finalizing features:
 
 See `Core/Utils/BuildGate.swift` for feature gates:
 
-- `DEMO_MODE` – bypass subscription, use demo data
-- `DEBUG_BUILD` – enable verbose logging, simulator-only features
-- `INTERNAL_BUILD` – unlock development-only UI
+- `NO_PAYWALL` – bypass subscription entirely (`BuildGate.isDevUnlocked` returns `true`)
+- `DEV_UNLOCK` – unlock via `UserDefaults` key `com.nodex.devUnlock` at runtime
 
-Build flags are set in the scheme's run settings or via `-DDEMO_MODE` in Xcode build settings.
+Build flags are set in the scheme's run settings or via `-DNO_PAYWALL` in Xcode build settings. Demo mode is a runtime toggle (`AppViewModel.isDemoMode`) stored in `UserDefaults`, not a compile flag.
 
 ## SwiftData Schema
 
 Persistent models defined in `Models/Data/PersistentModels.swift`:
-- `HostConfig` – server connection details (encrypted credentials via Keychain ref)
+- `ServerConfigRecord` – server connection details (credentials stored as Keychain IDs, not inline)
 - `KnownHostKeyRecord` – trusted SSH host keys
-- `MetricSample` – historical CPU/memory/network snapshots
-- `AlertRecord` – aggregated alert history
+- `MetricRecordData` – historical CPU/memory/network snapshots
+- `ServerCapabilities` stored **inline** in `ServerConfigRecord` (flat fields, not a separate `@Model`)
+
+The domain-layer structs (`HostConfig`, `MetricRecord`, etc.) are separate from the `@Model` classes. Use the `toHostConfig()` / `convenience init(from:)` converters to move between layers.
 
 **Important:** If you modify the schema, ensure `DataMigration.swift` is updated to handle old versions. Never break backward compatibility without a migration path.
 
@@ -176,7 +193,8 @@ Persistent models defined in `Models/Data/PersistentModels.swift`:
 
 ## Deployment & Distribution
 
-- App uses StoreKit 2 with hardcoded product ID `com.nodex.yearly`
+- App uses StoreKit 2; subscription product ID is `"01"`, group ID `21936862`
+- StoreKit config: `Nodex/App/Resources/Products.storekit` (attached to both schemes' Launch and Test actions)
 - Subscription status checked via `SubscriptionManager.entitlementStatus`
 - Paywall flow routed through `PaywallView` on first launch if unsubscribed
 - Test subscriptions can be simulated in Xcode's StoreKit configuration or via sandbox test account

@@ -35,11 +35,22 @@ struct ServicesView: View {
     }
 
     var body: some View {
-        ScreenScaffold {
-            mainScrollContent
+        ScrollView {
+            LazyVStack(spacing: DS.sectionSpacing) {
+                titleRow
+                connectionBanner
+                searchField
+                filterPicker
+                errorBanner
+                serviceList
+            }
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.top, DS.screenPadding)
+            .padding(.bottom, DS.screenPadding)
         }
-        .navigationTitle("Services")
-        .navigationTitleDisplayMode(.inline)
+        .background(DS.appBackground.ignoresSafeArea())
+        .animation(.default, value: filter)
+        .animation(.default, value: searchText)
         .task {
             if viewModel.services.isEmpty && !isRefreshing {
                 await refresh()
@@ -52,23 +63,46 @@ struct ServicesView: View {
         .hapticRefreshable { await refresh() }
     }
 
-    private var mainScrollContent: some View {
-        VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-            connectionBanner
-            SearchField(placeholder: "Search services", text: $searchText)
-            filterPicker
-            errorBanner
-            serviceList
-        }
-        .animation(.default, value: filter)
-        .animation(.default, value: searchText)
+    // MARK: - Title Row
+
+    private var titleRow: some View {
+        Text("Services")
+            .font(.title2.weight(.bold))
+            .foregroundStyle(DS.textPrimary)
     }
 
+    // MARK: - Search Field
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(DS.textTertiary)
+                .font(.system(size: 16, weight: .medium))
+            TextField("Search services...", text: $searchText)
+                .font(DS.inputFont)
+                .foregroundStyle(DS.textPrimary)
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(DS.textTertiary)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(DS.strokeSubtle, lineWidth: 1))
+    }
+
+    // MARK: - Filter
+
     private var filterPicker: some View {
-        DSSegmentedControl(selection: $filter, options: Filter.allCases) { option in
+        AppSegmentedControl(selection: $filter, options: Filter.allCases) { option in
             option.rawValue.capitalized
         }
     }
+
+    // MARK: - Error Banner
 
     @ViewBuilder
     private var errorBanner: some View {
@@ -93,8 +127,10 @@ struct ServicesView: View {
         }
     }
 
+    // MARK: - Service List
+
     private var serviceList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Group {
             if filteredServices.isEmpty {
                 emptyStateView
             } else {
@@ -107,7 +143,7 @@ struct ServicesView: View {
                                 ServiceRow(service: service)
                             }
                             .buttonStyle(.plain)
-                            
+
                             if service.id != filteredServices.last?.id {
                                 CardDivider()
                             }
@@ -117,7 +153,9 @@ struct ServicesView: View {
             }
         }
     }
-    
+
+    // MARK: - Connection Banner
+
     @ViewBuilder
     private var connectionBanner: some View {
         if case .error(let message) = viewModel.connectionState {
@@ -155,30 +193,69 @@ struct ServicesView: View {
             }
         }
     }
-    
+
+    // MARK: - Empty State
+
     @ViewBuilder
     private var emptyStateView: some View {
         if viewModel.connectionState == .disconnected {
-            EmptyStateCard(
-                icon: "wifi.slash",
-                title: "Not Connected",
-                subtitle: "Connect to a server to view services"
-            )
+            Card {
+                servicesEmptyContent(
+                    icon: "wifi.slash",
+                    title: "Not Connected",
+                    subtitle: "Connect to a server to view services"
+                )
+            }
         } else if viewModel.connectionState == .connecting {
-            EmptyStateCard(
-                icon: "bolt.horizontal",
-                title: "Connecting…",
-                subtitle: "Hang tight while we connect"
-            )
+            Card {
+                servicesEmptyContent(
+                    icon: "bolt.horizontal",
+                    title: "Connecting…",
+                    subtitle: "Hang tight while we connect"
+                )
+            }
         } else {
-            EmptyStateCard(
-                icon: "tray",
-                title: "No services",
-                subtitle: "No services for this filter"
-            )
+            Card {
+                servicesEmptyContent(
+                    icon: "gearshape.2",
+                    title: "No services",
+                    subtitle: emptySubtitle
+                )
+            }
         }
     }
-    
+
+    private var emptySubtitle: String {
+        if !searchText.isEmpty {
+            return "No services match \"\(searchText)\""
+        }
+        switch filter {
+        case .running: return "No running services found"
+        case .failed:  return "No failed services found"
+        case .all:     return "No services available"
+        }
+    }
+
+    private func servicesEmptyContent(icon: String, title: String, subtitle: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 40))
+                .foregroundStyle(DS.textTertiary)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(DS.textSecondary)
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(DS.textTertiary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
+        .padding(.horizontal, DS.cardPadding)
+    }
+
+    // MARK: - Helpers
+
     @MainActor
     private func refresh() async {
         isRefreshing = true
@@ -240,11 +317,18 @@ private struct ServiceRow: View {
 
     private func statusStyle(_ status: ServiceState) -> (String, DSChipStyle) {
         switch status {
-        case .running: return ("Running", .statusSuccess)
-        case .failed: return ("Failed", .statusDanger)
-        case .stopped: return ("Stopped", .statusNeutral)
+        case .running:
+            return ("Running", .tagAccent)
+        case .failed:
+            return ("Failed", .statusDanger)
+        case .stopped:
+            return ("Stopped", .statusNeutral)
         case .other(let state):
-            return (state, .statusNeutral)
+            let lower = state.lowercased()
+            if lower.contains("activat") || lower.contains("deactivat") {
+                return (state.capitalized, .statusWarning)
+            }
+            return (state.capitalized, .statusNeutral)
         }
     }
 }
@@ -294,11 +378,17 @@ private struct ServiceDetailView: View {
                 VStack(spacing: 0) {
                     CardRow(title: "Name", value: service.name)
                     CardDivider()
-                    CardRow(title: "Load", value: service.loadState)
+                    CardRow(title: "Load", accessory: {
+                        DSChip(text: service.loadState, style: stateChipStyle(service.loadState))
+                    })
                     CardDivider()
-                    CardRow(title: "Active", value: service.activeState)
+                    CardRow(title: "Active", accessory: {
+                        DSChip(text: service.activeState, style: stateChipStyle(service.activeState))
+                    })
                     CardDivider()
-                    CardRow(title: "Sub", value: service.subState)
+                    CardRow(title: "Sub", accessory: {
+                        DSChip(text: service.subState, style: stateChipStyle(service.subState))
+                    })
                     CardDivider()
                     CardRow(
                         title: "Description",
@@ -306,6 +396,15 @@ private struct ServiceDetailView: View {
                     )
                 }
             }
+        }
+    }
+
+    private func stateChipStyle(_ state: String) -> DSChipStyle {
+        switch state.lowercased() {
+        case "loaded", "active", "running", "enabled": return .statusSuccess
+        case "failed": return .statusDanger
+        case "activating", "deactivating", "reloading": return .statusWarning
+        default: return .statusNeutral
         }
     }
     
@@ -344,11 +443,8 @@ private struct ServiceDetailView: View {
     }
     
     private var quickActionsGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            ForEach([ServiceAction.start, .stop, .restart], id: \.self) { action in
-                actionButton(for: action)
-            }
-            ForEach([ServiceAction.enable, .disable, .status], id: \.self) { action in
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            ForEach([ServiceAction.start, .stop, .restart, .enable, .disable, .status], id: \.self) { action in
                 actionButton(for: action)
             }
         }
@@ -372,9 +468,13 @@ private struct ServiceDetailView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(action.isDestructive ? DS.destructive.opacity(0.18) : DS.cardFillElevated)
+            .background(action.isDestructive ? DS.destructive.opacity(0.1) : DS.cardFillElevated)
             .foregroundStyle(action.isDestructive ? DS.destructive : DS.textPrimary)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(action.isDestructive ? DS.destructive.opacity(0.3) : Color.clear, lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
         .disabled(isPerformingAction || viewModel.connectionState != .connected)

@@ -1,7 +1,6 @@
 //
 //  OverviewView.swift
 //  Nodex
-//
 
 import SwiftUI
 
@@ -15,32 +14,41 @@ struct OverviewView: View {
     @State private var metricsStore = MetricsStore.shared
 
     var body: some View {
-        ScreenScaffold {
-            headerSection
-            metricsInstructionsSection
-            connectionBanner
-            fleetSnapshotSection
-            metricsGrid
-            trafficAndDiskSection
-            processSection
-            lastUpdatedFooter
-        }
-        .coordinateSpace(name: "overviewScroll")
-        .onScrollOffset(in: "overviewScroll", perform: onScroll)
-        .hapticRefreshable {
-            if viewModel.connectionState == .connected {
-                await viewModel.refreshMetricsNow()
-                await refreshProcessesIfPossible()
-                if !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
-                    capabilitiesRefreshInProgress = true
-                    await viewModel.refreshCapabilities()
-                    capabilitiesRefreshInProgress = false
+        ZStack {
+            DS.appBackground.ignoresSafeArea()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                    serverIdentityHeader
+                    connectionBanner
+                    metricsInstructionsSection
+                    fleetSnapshotSection
+                    metricsGrid
+                    storageSection
+                    processSection
+                    alertsSummarySection
+                    lastUpdatedFooter
                 }
-            } else {
-                await viewModel.connect()
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.top, DS.screenPadding)
+                .padding(.bottom, DS.bottomContentInset + DS.screenPadding)
+            }
+            .coordinateSpace(name: "overviewScroll")
+            .onScrollOffset(in: "overviewScroll", perform: onScroll)
+            .hapticRefreshable {
+                if viewModel.connectionState == .connected {
+                    await viewModel.refreshMetricsNow()
+                    await refreshProcessesIfPossible()
+                    if !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
+                        capabilitiesRefreshInProgress = true
+                        await viewModel.refreshCapabilities()
+                        capabilitiesRefreshInProgress = false
+                    }
+                } else {
+                    await viewModel.connect()
+                }
             }
         }
-        .navigationTitle(viewModel.hostConfig.displayName)
+        .navigationTitle("")
         .navigationTitleDisplayMode(.inline)
         .task { await refreshProcessesIfPossible() }
         .onChange(of: viewModel.connectionState) { old, newState in
@@ -70,169 +78,56 @@ struct OverviewView: View {
     }
 }
 
+// MARK: - Header
+
 extension OverviewView {
-    fileprivate var headerSection: some View {
-        HStack(spacing: 8) {
-            DSChip(
-                text: viewModel.hostConfig.distro.displayName, style: .tagAccent,
-                icon: "desktopcomputer")
-            DSChip(text: connectionLabel, style: connectionChipStyle, icon: connectionIcon)
-        }
-        .padding(.vertical, 4)  // Reduced vertical padding
-    }
+    fileprivate var serverIdentityHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(viewModel.hostConfig.displayName)
+                .font(.title2.weight(.bold))
+                .foregroundStyle(DS.textPrimary)
 
-    fileprivate var metricsInstructionsSection: some View {
-        if viewModel.connectionState != .connected {
-            let subtitle: String
-            switch viewModel.connectionState {
-            case .connecting:
-                subtitle = "Checking once connected"
-            case .error(let message):
-                subtitle = message
-            default:
-                subtitle = "Connect to detect installed utilities"
+            HStack(spacing: 8) {
+                Chip(
+                    text: viewModel.hostConfig.distro.displayName,
+                    color: DS.accentPrimary,
+                    icon: "desktopcomputer"
+                )
+
+                liveStatusChip
+
+
             }
-            return AnyView(
-                Card {
-                    CardRow(
-                        title: "Enhanced tools",
-                        subtitle: subtitle,
-                        leadingIcon: "bolt.horizontal",
-                        leadingIconColor: DS.accent
-                    )
-                }
-            )
-        }
-
-        let missing = missingPackages()
-        if viewModel.capabilitiesReady && missing.isEmpty {
-            return AnyView(
-                Card {
-                    VStack(alignment: .leading, spacing: 10) {
-                        CardRow(
-                            title: "Enhanced tools installed",
-                            subtitle: "Detected on this server",
-                            leadingIcon: "checkmark.circle.fill",
-                            leadingIconColor: DS.success,
-                            action: { showInstructions.toggle() },
-                            accessory: {
-                                Image(systemName: showInstructions ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                    .foregroundStyle(DS.textSecondary)
-                            }
-                        )
-                        if showInstructions {
-                            CardDivider()
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(
-                                    "These are standard system utilities already present on your server. Nodex doesn't install anything; it only reads their output to show extra metrics."
-                                )
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(DS.textSecondary)
-                                Text("Examples: sysstat, lm-sensors, ethtool.")
-                                    .font(DS.rowSubtitleFont)
-                                    .foregroundStyle(DS.textSecondary)
-                            }
-                            .padding(.horizontal, DS.cardPadding)
-                            .padding(.bottom, DS.cardPadding)
-                        }
-                    }
-                }
-            )
-        }
-
-        return AnyView(
-            Card {
-                VStack(alignment: .leading, spacing: 10) {
-                    CardRow(
-                        title: "Unlock More Metrics",
-                        subtitle: "Install standard tools to see temperature & health",
-                        action: { showInstructions.toggle() },
-                        accessory: {
-                            Image(systemName: showInstructions ? "chevron.up" : "chevron.down")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textSecondary)
-                        }
-                    )
-                    if showInstructions {
-                        CardDivider()
-                        ToolsChecklistView(capabilities: viewModel.capabilities)
-                        CardDivider()
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Run on your server to install missing:")
-                                .font(DS.rowSubtitleFont.weight(.semibold))
-                                .foregroundStyle(DS.textSecondary)
-                            HStack {
-                                Text(installCommand(for: missing))
-                                    .font(DS.codeFont)
-                                    .lineLimit(1)
-                                    .foregroundStyle(DS.textSecondary)
-                                    .textSelection(.enabled)
-                                Spacer()
-                                ShareLink(item: installCommand(for: missing)) {
-                                    Image(systemName: "square.and.arrow.up")
-                                        .font(.system(size: 12, weight: .semibold))
-                                }
-                                .simultaneousGesture(
-                                    TapGesture().onEnded {
-                                        viewModel.triggerHaptic(.selection)
-                                    })
-                            }
-                            .padding(10)
-                            .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10))
-
-                            Button {
-                                capabilitiesRefreshInProgress = true
-                                Task {
-                                    await viewModel.refreshCapabilities()
-                                    capabilitiesRefreshInProgress = false
-                                }
-                            } label: {
-                                if capabilitiesRefreshInProgress {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Label("Refresh detection", systemImage: "arrow.clockwise")
-                                        .font(DS.rowSubtitleFont.weight(.semibold))
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                        .padding(.horizontal, DS.cardPadding)
-                        .padding(.bottom, DS.cardPadding)
-                    }
-                }
-            }
-            .padding(.vertical, 4)  // Tighten vertical space around banner
-            .padding(.horizontal, DS.cardPadding)  // Ensure banner aligns
-        )
-    }
-
-    fileprivate func installCommand(for packages: [String]) -> String {
-        let pkgs =
-            packages.isEmpty
-            ? "sysstat lm-sensors ethtool" : packages.joined(separator: " ")
-        switch viewModel.hostConfig.distro.packageManager {
-        case .apt: return "sudo apt update && sudo apt install -y \(pkgs)"
-        case .dnf: return "sudo dnf install -y \(pkgs)"
-        case .pacman: return "sudo pacman -S --noconfirm \(pkgs)"
-        case .zypper: return "sudo zypper install -y \(pkgs)"
         }
     }
 
     @ViewBuilder
-    fileprivate var connectionQualityChip: some View {
-        let quality = viewModel.connectionQuality
-        let style: DSChipStyle =
-            switch quality {
-            case .excellent, .good: .statusSuccess
-            case .fair: .statusWarning
-            case .poor: .statusNeutral
-            case .unknown: .statusNeutral
+    fileprivate var liveStatusChip: some View {
+        switch viewModel.connectionState {
+        case .connected:
+            HStack(spacing: 5) {
+                LiveIndicator()
+                Text("Live")
+                    .font(.caption.weight(.semibold))
             }
-        DSChip(text: quality.rawValue, style: style, icon: "antenna.radiowaves.left.and.right")
-    }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(DS.accentPrimary.opacity(0.15), in: Capsule())
+            .foregroundStyle(DS.accentPrimary)
+            .overlay(Capsule().strokeBorder(DS.accentPrimary.opacity(0.3), lineWidth: 0.5))
 
+        case .connecting:
+            Chip(text: "Connecting", color: DS.warning, icon: "bolt.horizontal")
+
+        default:
+            Chip(text: "Offline", color: DS.textSecondary)
+        }
+    }
+}
+
+// MARK: - Connection Banner
+
+extension OverviewView {
     @ViewBuilder
     fileprivate var connectionBanner: some View {
         switch viewModel.connectionState {
@@ -290,45 +185,173 @@ extension OverviewView {
             )
         }
     }
+}
 
-    fileprivate var metricsGrid: some View {
-        let columns = Array(
-            repeating: GridItem(.flexible(), spacing: DS.cardSpacing),
-            count: horizontalSizeClass == .regular ? 4 : 2
-        )
-        let aspectRatio: CGFloat = horizontalSizeClass == .regular ? 2.3 : 2.0
+// MARK: - Metrics Instructions / Unlock More Metrics
 
-        return LazyVGrid(columns: columns, spacing: DS.cardSpacing) {
-            NavigationLink {
-                CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
-            } label: {
-                metricTileCPU
-                    .aspectRatio(aspectRatio, contentMode: .fit)
+extension OverviewView {
+    fileprivate var metricsInstructionsSection: some View {
+        if viewModel.connectionState != .connected {
+            let subtitle: String
+            switch viewModel.connectionState {
+            case .connecting:
+                subtitle = "Checking once connected"
+            case .error(let message):
+                subtitle = message
+            default:
+                subtitle = "Connect to detect installed utilities"
             }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                MemoryDetailView(snapshot: viewModel.overview)
-            } label: {
-                metricTileMemory
-                    .aspectRatio(aspectRatio, contentMode: .fit)
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                DiskDetailView(snapshot: viewModel.overview)
-            } label: {
-                metricTileDisk
-                    .aspectRatio(aspectRatio, contentMode: .fit)
-            }
-            .buttonStyle(.plain)
-
-            metricTileSwap
-                .aspectRatio(aspectRatio, contentMode: .fit)
+            return AnyView(
+                Card {
+                    CardRow(
+                        title: "Enhanced tools",
+                        subtitle: subtitle,
+                        leadingIcon: "bolt.horizontal",
+                        leadingIconColor: DS.accent
+                    )
+                }
+            )
         }
-        .padding(.horizontal, DS.cardPadding)
+
+        let missing = missingPackages()
+        if viewModel.capabilitiesReady && missing.isEmpty {
+            return AnyView(
+                Card {
+                    VStack(alignment: .leading, spacing: 0) {
+                        CardRow(
+                            title: "Enhanced tools installed",
+                            subtitle: "Detected on this server",
+                            leadingIcon: "checkmark.circle.fill",
+                            leadingIconColor: DS.success,
+                            action: { showInstructions.toggle() },
+                            accessory: {
+                                Image(systemName: showInstructions ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.textSecondary)
+                            }
+                        )
+                        if showInstructions {
+                            CardDivider()
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(
+                                    "These are standard system utilities already present on your server. Nodex doesn't install anything; it only reads their output to show extra metrics."
+                                )
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(DS.textSecondary)
+                                Text("Examples: sysstat, lm-sensors, ethtool.")
+                                    .font(DS.rowSubtitleFont)
+                                    .foregroundStyle(DS.textSecondary)
+                            }
+                            .padding(.horizontal, DS.cardPadding)
+                            .padding(.bottom, DS.cardPadding)
+                        }
+                    }
+                }
+            )
+        }
+
+        // "Unlock More Metrics" callout — always shown when tools are missing
+        return AnyView(
+            Card {
+                VStack(alignment: .leading, spacing: 0) {
+                    Button(action: { showInstructions.toggle() }) {
+                        HStack(spacing: 14) {
+                            Image(systemName: "lock.open.fill")
+                                .font(.system(size: DS.leadingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.accentPrimary)
+                                .frame(width: 28)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("More Metrics Available")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DS.textPrimary)
+                                Text("Upgrade to unlock thermal, NUMA, and advanced disk stats")
+                                    .font(.caption)
+                                    .foregroundStyle(DS.textSecondary)
+                                    .lineLimit(2)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            Image(systemName: showInstructions ? "chevron.up" : "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                        .padding(.horizontal, DS.cardPadding)
+                        .padding(.vertical, DS.rowVerticalPadding + 2)
+                        .frame(maxWidth: .infinity, minHeight: DS.rowMinHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(CardRowButtonStyle())
+
+                    if showInstructions {
+                        CardDivider()
+                        ToolsChecklistView(capabilities: viewModel.capabilities)
+                        CardDivider()
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Run on your server to install missing:")
+                                .font(DS.rowSubtitleFont.weight(.semibold))
+                                .foregroundStyle(DS.textSecondary)
+                            HStack {
+                                Text(installCommand(for: missing))
+                                    .font(DS.codeFont)
+                                    .lineLimit(1)
+                                    .foregroundStyle(DS.textSecondary)
+                                    .textSelection(.enabled)
+                                Spacer()
+                                ShareLink(item: installCommand(for: missing)) {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .simultaneousGesture(
+                                    TapGesture().onEnded {
+                                        viewModel.triggerHaptic(.selection)
+                                    })
+                            }
+                            .padding(10)
+                            .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10))
+
+                            Button {
+                                capabilitiesRefreshInProgress = true
+                                Task {
+                                    await viewModel.refreshCapabilities()
+                                    capabilitiesRefreshInProgress = false
+                                }
+                            } label: {
+                                if capabilitiesRefreshInProgress {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Label("Refresh detection", systemImage: "arrow.clockwise")
+                                        .font(DS.rowSubtitleFont.weight(.semibold))
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, DS.cardPadding)
+                        .padding(.bottom, DS.cardPadding)
+                    }
+                }
+            }
+        )
     }
 
+    fileprivate func installCommand(for packages: [String]) -> String {
+        let pkgs =
+            packages.isEmpty
+            ? "sysstat lm-sensors ethtool" : packages.joined(separator: " ")
+        switch viewModel.hostConfig.distro.packageManager {
+        case .apt: return "sudo apt update && sudo apt install -y \(pkgs)"
+        case .dnf: return "sudo dnf install -y \(pkgs)"
+        case .pacman: return "sudo pacman -S --noconfirm \(pkgs)"
+        case .zypper: return "sudo zypper install -y \(pkgs)"
+        }
+    }
+}
+
+// MARK: - Fleet Snapshot
+
+extension OverviewView {
     @ViewBuilder
     fileprivate var fleetSnapshotSection: some View {
         if viewModel.servers.count > 1 {
@@ -353,7 +376,7 @@ extension OverviewView {
                             leadingIconColor: DS.textSecondary
                         )
                     } else {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 0) {
                             CardRow(
                                 title: "Servers reporting",
                                 subtitle: "\(reportingCount) of \(totalServers)",
@@ -378,6 +401,8 @@ extension OverviewView {
                                     tint: tint(for: average(records.map(\.diskUsage)))
                                 )
                             }
+                            .padding(.horizontal, DS.cardPadding)
+                            .padding(.vertical, 12)
                             if let hottest = records.max(by: { $0.cpuUsage < $1.cpuUsage }) {
                                 CardDivider()
                                 CardRow(
@@ -394,21 +419,53 @@ extension OverviewView {
                     }
                 }
             }
-            .padding(.horizontal, DS.cardPadding)
+        }
+    }
+}
+
+// MARK: - Metrics Grid
+
+extension OverviewView {
+    fileprivate var metricsGrid: some View {
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: DS.cardSpacing),
+            count: horizontalSizeClass == .regular ? 4 : 2
+        )
+
+        return LazyVGrid(columns: columns, spacing: DS.cardSpacing) {
+            NavigationLink {
+                CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
+            } label: {
+                metricTileCPU
+                    .frame(height: 110)
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                MemoryDetailView(snapshot: viewModel.overview)
+            } label: {
+                metricTileMemory
+                    .frame(height: 110)
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                DiskDetailView(snapshot: viewModel.overview)
+            } label: {
+                metricTileDisk
+                    .frame(height: 110)
+            }
+            .buttonStyle(.plain)
+
+            metricTileSwap
+                .frame(height: 110)
         }
     }
 
     fileprivate var metricTileCPU: some View {
         let cpu = viewModel.overview
-        let tint = cpuTint(cpu.cpuUsagePercent)
-
         let value = String(format: "%.0f%%", cpu.cpuUsagePercent)
-        return MetricTile(title: "CPU", value: value, accent: tint)
-    }
-
-    private func temperatureText(_ reading: TemperatureReading?) -> String? {
-        guard let temp = reading?.currentCelsius else { return nil }
-        return String(format: "%.0f°C", temp)
+        return MetricTile(title: "CPU", value: value, accent: DS.accentPrimary)
     }
 
     fileprivate var metricTileMemory: some View {
@@ -419,7 +476,7 @@ extension OverviewView {
         return MetricTile(
             title: "Memory",
             value: "\(String(format: "%.0f", percent))%",
-            accent: tint(for: percent)
+            accent: DS.textPrimary
         )
     }
 
@@ -428,11 +485,10 @@ extension OverviewView {
         let used = overview.rootUsedBytes
         let total = overview.rootTotalBytes
         let percent = percentage(used: used, total: total)
-
         return MetricTile(
             title: "Disk",
             value: "\(String(format: "%.0f", percent))%",
-            accent: tint(for: percent)
+            accent: DS.textPrimary
         )
     }
 
@@ -441,104 +497,126 @@ extension OverviewView {
         let total = viewModel.overview.swapTotalBytes
         let percent = percentage(used: used, total: total)
         let hasSwap = total > 0
-
         return MetricTile(
             title: "Swap",
             value: hasSwap ? "\(String(format: "%.0f", percent))%" : "None",
-            accent: hasSwap ? tint(for: percent) : DS.textSecondary
+            accent: hasSwap ? DS.textPrimary : DS.textSecondary
         )
     }
+}
 
-    fileprivate var trafficAndDiskSection: some View {
+// MARK: - Storage Section
+
+extension OverviewView {
+    fileprivate var storageSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Storage Volumes")
-            Card {
-                VStack(alignment: .leading, spacing: 12) {
-                    DiskChart(
-                        used: viewModel.overview.rootUsedBytes,
-                        total: viewModel.overview.rootTotalBytes,
-                        title: "Root volume"
-                    )
-
-                    if !viewModel.overview.volumes.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(viewModel.overview.volumes) { volume in
-                                if volume.mountPoint != "/" {
-                                    DiskChart(
-                                        used: volume.usedBytes,
-                                        total: volume.totalBytes,
-                                        title: volume.mountPoint
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(DS.cardPadding)
-            }
-        }
-        .padding(.horizontal, DS.cardPadding)  // Align with grid
-        .padding(.top, 16)  // Proper spacing from metricsGrid
-    }
-
-    fileprivate var processSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Top Processes")
+            DSSectionHeader(title: "Storage")
             Card {
                 VStack(spacing: 0) {
-                    HStack {
-                        Spacer()
-                        Menu {
-                            Button {
-                                processSort = .cpu
-                            } label: {
-                                Label("Sort by CPU", systemImage: "cpu")
-                            }
-                            Button {
-                                processSort = .memory
-                            } label: {
-                                Label("Sort by Memory", systemImage: "memorychip")
-                            }
-                            Button {
-                                Task { await refreshProcessesIfPossible() }
-                            } label: {
-                                Label("Refresh", systemImage: "arrow.clockwise")
-                            }
-                        } label: {
-                            Image(systemName: "line.3.horizontal.decrease.circle")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(DS.textSecondary)
+                    let allVolumes = allStorageVolumes
+                    ForEach(Array(allVolumes.enumerated()), id: \.element.id) { index, volume in
+                        VolumeProgressRow(volume: volume)
+                        if index < allVolumes.count - 1 {
+                            CardDivider()
                         }
-                        .padding(.trailing, DS.rowHorizontalPadding)
-                        .padding(.top, 8)
                     }
+                }
+            }
+        }
+    }
 
+    private var allStorageVolumes: [DiskVolume] {
+        viewModel.overview.volumes
+    }
+}
+
+// MARK: - Process Section
+
+extension OverviewView {
+    fileprivate var processSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                DSSectionHeader(title: "Processes")
+                Spacer()
+                Menu {
+                    Button {
+                        processSort = .cpu
+                    } label: {
+                        Label("Sort by CPU", systemImage: "cpu")
+                    }
+                    Button {
+                        processSort = .memory
+                    } label: {
+                        Label("Sort by Memory", systemImage: "memorychip")
+                    }
+                    Button {
+                        Task { await refreshProcessesIfPossible() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DS.textSecondary)
+                }
+            }
+            Card {
+                VStack(spacing: 0) {
                     if viewModel.processes.isEmpty {
-                        HStack(spacing: 8) {
-                            Image(systemName: "lock.shield")
-                                .foregroundStyle(.orange)
-                            Text("Process list requires Sudo or permissions")
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(DS.textSecondary)
-                        }
-                        .padding(.horizontal, DS.rowHorizontalPadding)
-                        .padding(.vertical, 12)
+                        CardRow(
+                            title: "Process list requires Sudo or permissions",
+                            leadingIcon: "lock.shield",
+                            leadingIconColor: DS.warning
+                        )
                     } else {
-                        VStack(spacing: 0) {
-                            ForEach(sortedProcesses.prefix(10)) { process in
-                                ProcessRow(process: process)
-                                if process.pid != sortedProcesses.prefix(10).last?.pid {
-                                    CardDivider()
-                                }
+                        ForEach(Array(sortedProcesses.prefix(10).enumerated()), id: \.element.pid) { index, process in
+                            ProcessRow(process: process)
+                            if index < min(sortedProcesses.count, 10) - 1 {
+                                CardDivider()
                             }
                         }
                     }
                 }
             }
         }
-        .padding(.horizontal, DS.cardPadding)  // Align with rest
     }
+}
 
+// MARK: - Alerts Summary
+
+extension OverviewView {
+    @ViewBuilder
+    fileprivate var alertsSummarySection: some View {
+        let alertCount = viewModel.alerts.count
+        if alertCount > 0 {
+            Card {
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: DS.leadingIconSize, weight: .semibold))
+                        .foregroundStyle(DS.warning)
+
+                    Text("\(alertCount) active \(alertCount == 1 ? "alert" : "alerts")")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.textPrimary)
+
+                    Spacer()
+
+                    Text("View alerts")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.accentPrimary)
+                }
+                .padding(.horizontal, DS.cardPadding)
+                .padding(.vertical, DS.rowVerticalPadding + 2)
+                .frame(minHeight: DS.rowMinHeight)
+                .contentShape(Rectangle())
+            }
+        }
+    }
+}
+
+// MARK: - Footer
+
+extension OverviewView {
     fileprivate var lastUpdatedFooter: some View {
         HStack(spacing: 6) {
             Image(systemName: "clock")
@@ -550,39 +628,16 @@ extension OverviewView {
         .foregroundStyle(DS.textSecondary)
     }
 
-    private var connectionLabel: String {
-        switch viewModel.connectionState {
-        case .connected: return "Live"
-        case .connecting: return "Connecting"
-        case .disconnected: return "Offline"
-        case .error: return "Error"
-        }
-    }
-
-    private var connectionChipStyle: DSChipStyle {
-        switch viewModel.connectionState {
-        case .connected: return .statusSuccess
-        case .connecting: return .statusWarning
-        case .disconnected: return .statusNeutral
-        case .error: return .statusNeutral
-        }
-    }
-
-    private var connectionIcon: String {
-        switch viewModel.connectionState {
-        case .connected: return "bolt.fill"
-        case .connecting: return "bolt.horizontal"
-        case .disconnected: return "bolt.slash"
-        case .error: return "exclamationmark.triangle"
-        }
-    }
-
     fileprivate var lastUpdatedText: String {
         guard let date = viewModel.lastUpdated else { return "--" }
         return date.formatted(
             .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
     }
+}
 
+// MARK: - Helpers
+
+extension OverviewView {
     fileprivate func percentage(used: Int64, total: Int64) -> Double {
         guard total > 0 else { return 0 }
         return (Double(used) / Double(total)) * 100
@@ -624,7 +679,6 @@ extension OverviewView {
         var packages: [String] = []
         if !caps.hasSysstat { packages.append("sysstat") }
         if !caps.hasSensors { packages.append("lm-sensors") }
-
         if !caps.hasNvme { packages.append("nvme-cli") }
         if !caps.hasEthtool { packages.append("ethtool") }
         return packages
@@ -636,6 +690,60 @@ extension OverviewView {
     }
 }
 
+// MARK: - Volume Progress Row
+
+private struct VolumeProgressRow: View {
+    let volume: DiskVolume
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(volume.mountPoint)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(DS.textPrimary)
+                    Text(volume.fsType ?? "unknown")
+                        .font(.caption)
+                        .foregroundStyle(DS.textSecondary)
+                }
+                Spacer()
+                Text("\(ByteFormatter.bytes(volume.usedBytes)) / \(ByteFormatter.bytes(volume.totalBytes))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DS.textSecondary)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(DS.surfaceTertiary)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(progressColor)
+                        .frame(
+                            width: max(0, min(geo.size.width * usageFraction, geo.size.width))
+                        )
+                }
+            }
+            .frame(height: 4)
+        }
+        .padding(.horizontal, DS.cardPadding)
+        .padding(.vertical, DS.rowVerticalPadding + 2)
+    }
+
+    private var usageFraction: CGFloat {
+        guard volume.totalBytes > 0 else { return 0 }
+        return CGFloat(volume.usedBytes) / CGFloat(volume.totalBytes)
+    }
+
+    private var progressColor: Color {
+        let pct = volume.usagePercent
+        if pct > 95 { return DS.destructive }
+        if pct > 85 { return DS.warning }
+        return DS.accentPrimary
+    }
+}
+
+// MARK: - Process Row
+
 private struct ProcessRow: View {
     let process: ProcessInfo
 
@@ -643,7 +751,8 @@ private struct ProcessRow: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(process.command)
-                    .font(DS.rowTitleFont.weight(.semibold))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(DS.textPrimary)
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
@@ -651,26 +760,29 @@ private struct ProcessRow: View {
                     Text("·")
                     Text(process.user)
                 }
-                .font(DS.rowSubtitleFont)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(DS.textSecondary)
             }
 
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(String(format: "%.1f%% CPU", process.cpuPercent))
-                    .font(DS.metricValueFont)
-                    .foregroundStyle(process.cpuPercent > 50 ? DS.warning : DS.textPrimary)
+                Text(String(format: "%.1f%%", process.cpuPercent))
+                    .font(.body.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(DS.accentPrimary)
 
                 Text(String(format: "%.1f%% MEM", process.memPercent))
-                    .font(DS.rowSubtitleFont.monospacedDigit())
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(DS.textSecondary)
             }
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
+        .padding(.horizontal, DS.cardPadding)
         .padding(.vertical, DS.rowVerticalPadding)
+        .frame(minHeight: 60)
     }
 }
+
+// MARK: - Preserved Supporting Types
 
 struct DiskChart: View {
     let used: Int64
@@ -750,7 +862,6 @@ private struct ToolsChecklistView: View {
             toolRow(name: "sysstat", isInstalled: capabilities?.hasSysstat == true)
             CardDivider()
             toolRow(name: "lm-sensors", isInstalled: capabilities?.hasSensors == true)
-
             CardDivider()
             toolRow(name: "ethtool", isInstalled: capabilities?.hasEthtool == true)
         }

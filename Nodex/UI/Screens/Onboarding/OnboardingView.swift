@@ -974,56 +974,119 @@ private struct ConnectionDetailsStep: View {
 
     var body: some View {
         OnboardingContainer(
-            title: "Connection",
-            subtitle: nil,
+            title: "New Server",
+            subtitle: "Configure your Linux server connection",
             contentPadding: EdgeInsets(
                 top: 0,
                 leading: DS.screenPadding,
-                bottom: 8,
+                bottom: 16,
                 trailing: DS.screenPadding
             ),
             ignoreKeyboard: true,
             content: {
-                VStack(spacing: 8) {
-                    OnboardingFieldGroup(title: "Identity", compact: true) {
-                        OnboardingLabeledField(label: "Name", compact: true) {
-                            TextField("Server name", text: $draft.serverName)
-                                .focused($focusedField, equals: .name)
-                                .onAppear {
-                                    if draft.serverName.isEmpty && !draft.host.isEmpty {
-                                        draft.serverName = draft.host
-                                    }
+                VStack(spacing: DS.sectionSpacing) {
+                    // MARK: Identity card
+                    VStack(alignment: .leading, spacing: 8) {
+                        DSSectionHeader(title: "Identity")
+                        Card {
+                            VStack(spacing: 0) {
+                                InputField(
+                                    label: "Server Name",
+                                    isFocused: focusedField == .name
+                                ) {
+                                    TextField("My Server", text: $draft.serverName)
+                                        .focused($focusedField, equals: .name)
+                                        .textContentType(.none)
+                                        .autocorrectionDisabled()
+                                        .onAppear {
+                                            if draft.serverName.isEmpty && !draft.host.isEmpty {
+                                                draft.serverName = draft.host
+                                            }
+                                        }
                                 }
+                                .padding(DS.cardPadding)
+                            }
                         }
                     }
                     .staggeredReveal(index: 0, trigger: animationTrigger)
 
-                    OnboardingFieldGroup(title: "Address", compact: true) {
-                        OnboardingLabeledField(label: "Host", compact: true) {
-                            TextField("Host", text: $draft.host)
-                                .focused($focusedField, equals: .host)
+                    // MARK: Address card
+                    VStack(alignment: .leading, spacing: 8) {
+                        DSSectionHeader(title: "Address")
+                        Card {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Host")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(DS.textSecondary)
+                                    TextField("192.168.1.100", text: $draft.host)
+                                        .focused($focusedField, equals: .host)
 #if os(iOS)
-                                .textInputAutocapitalization(.never)
+                                        .textInputAutocapitalization(.never)
 #endif
-                                .autocorrectionDisabled()
-                                .textContentType(.none)
-                                .onChange(of: draft.host) {
-                                    testPassed = false
-                                    authTestStatus = nil
-                                    authTestSucceeded = false
+                                        .autocorrectionDisabled()
+                                        .textContentType(.none)
+                                        .font(DS.inputFont)
+                                        .foregroundStyle(DS.textPrimary)
+                                        .frame(height: 52)
+                                        .padding(.horizontal, 14)
+                                        .background(
+                                            DS.surfaceSecondary,
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .stroke(
+                                                    focusedField == .host
+                                                        ? DS.accentPrimary.opacity(0.6)
+                                                        : DS.strokeSubtle,
+                                                    lineWidth: 1
+                                                )
+                                        )
+                                        .onChange(of: draft.host) {
+                                            testPassed = false
+                                            authTestStatus = nil
+                                            authTestSucceeded = false
+                                        }
                                 }
-                        }
+                                .frame(maxWidth: .infinity)
 
-                        OnboardingLabeledField(label: "Port", compact: true) {
-                            TextField("22", text: $portText)
-                                .focused($focusedField, equals: .port)
-                                .textContentType(.none)
-                                .onChange(of: portText) { _, newValue in
-                                    draft.port = Int(newValue.filter(\.isNumber)) ?? 22
-                                    testPassed = false
-                                    authTestStatus = nil
-                                    authTestSucceeded = false
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Port")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(DS.textSecondary)
+                                    TextField("22", text: $portText)
+                                        .focused($focusedField, equals: .port)
+                                        .keyboardType(.numberPad)
+                                        .monospacedDigit()
+                                        .textContentType(.none)
+                                        .font(DS.inputFont)
+                                        .foregroundStyle(DS.textPrimary)
+                                        .frame(height: 52)
+                                        .padding(.horizontal, 14)
+                                        .background(
+                                            DS.surfaceSecondary,
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .stroke(
+                                                    focusedField == .port
+                                                        ? DS.accentPrimary.opacity(0.6)
+                                                        : DS.strokeSubtle,
+                                                    lineWidth: 1
+                                                )
+                                        )
+                                        .onChange(of: portText) { _, newValue in
+                                            draft.port = Int(newValue.filter(\.isNumber)) ?? 22
+                                            testPassed = false
+                                            authTestStatus = nil
+                                            authTestSucceeded = false
+                                        }
                                 }
+                                .frame(width: 80)
+                            }
+                            .padding(DS.cardPadding)
                         }
                     }
                     .staggeredReveal(index: 1, trigger: animationTrigger)
@@ -1054,6 +1117,11 @@ private struct ConnectionAuthStep: View {
     let onTest: () -> Void
     let onComplete: () -> Void
 
+    enum AuthField: Hashable {
+        case username, password, sudo
+    }
+    @FocusState private var focusedField: AuthField?
+
     var body: some View {
         OnboardingContainer(
             title: "Authentication",
@@ -1061,79 +1129,100 @@ private struct ConnectionAuthStep: View {
             contentPadding: EdgeInsets(
                 top: 0,
                 leading: DS.screenPadding,
-                bottom: 8,
+                bottom: 16,
                 trailing: DS.screenPadding
             ),
             ignoreKeyboard: true,
             content: {
-                VStack(spacing: 8) {
-                    OnboardingFieldGroup(title: "Credentials", compact: true) {
-                        OnboardingLabeledField(label: "Username", compact: true) {
-                            Group {
+                VStack(spacing: DS.sectionSpacing) {
+                    // MARK: Authentication card
+                    VStack(alignment: .leading, spacing: 8) {
+                        DSSectionHeader(title: "Credentials")
+                        Card {
+                            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                                // Username
+                                InputField(
+                                    label: "Username",
+                                    isFocused: focusedField == .username
+                                ) {
 #if os(iOS)
-                            NoAutofillTextField(
-                                text: $draft.username,
-                                placeholder: "Username",
-                                keyboardType: .asciiCapable
-                            )
+                                    NoAutofillTextField(
+                                        text: $draft.username,
+                                        placeholder: "root",
+                                        keyboardType: .asciiCapable
+                                    )
 #else
-                            NoAutofillTextField(
-                                text: $draft.username,
-                                placeholder: "Username"
-                            )
+                                    NoAutofillTextField(
+                                        text: $draft.username,
+                                        placeholder: "root"
+                                    )
 #endif
-                            }
-                            .onChange(of: draft.username) { old, new in
-                                testPassed = false
-                                authTestStatus = nil
-                                authTestSucceeded = false
-                            }
-                        }
+                                }
+                                .onChange(of: draft.username) { _, _ in
+                                    testPassed = false
+                                    authTestStatus = nil
+                                    authTestSucceeded = false
+                                }
 
-                        DSSegmentedControl(
-                            selection: $draft.authChoice, options: ServerDraft.AuthChoice.allCases
-                        ) { choice in
-                            switch choice {
-                            case .password: return "Password"
-                            case .sshKey: return "Key"
-                            case .none: return "Later"
-                            }
-                        }
-                        .onChange(of: draft.authChoice) {
-                            testPassed = false
-                            authTestStatus = nil
-                            authTestSucceeded = false
-                        }
+                                // Auth method picker
+                                AppSegmentedControl(
+                                    selection: $draft.authChoice,
+                                    options: ServerDraft.AuthChoice.allCases
+                                ) { choice in
+                                    switch choice {
+                                    case .password: return "Password"
+                                    case .sshKey: return "SSH Key"
+                                    case .none: return "Later"
+                                    }
+                                }
+                                .onChange(of: draft.authChoice) {
+                                    testPassed = false
+                                    authTestStatus = nil
+                                    authTestSucceeded = false
+                                }
 
-                        authFields
+                                // Conditional auth fields
+                                authFields
+                            }
+                            .padding(DS.cardPadding)
+                        }
                     }
                     .staggeredReveal(index: 0, trigger: animationTrigger)
 
-                    // Sudo password section (optional)
-                    OnboardingFieldGroup(title: "Advanced (Optional)", compact: true) {
-                        OnboardingLabeledField(label: "Sudo Password", compact: true) {
-                            NoAutofillSecureField(
-                                text: $draft.sudoPassword, placeholder: "Leave empty to skip"
-                            )
-                            .frame(height: 44)
-                        }
+                    // MARK: Advanced (Optional) card
+                    VStack(alignment: .leading, spacing: 8) {
+                        DSSectionHeader(title: "Advanced (Optional)")
+                        Card {
+                            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                                InputField(
+                                    label: "Sudo Password",
+                                    isFocused: focusedField == .sudo
+                                ) {
+                                    NoAutofillSecureField(
+                                        text: $draft.sudoPassword,
+                                        placeholder: "Leave empty to skip"
+                                    )
+                                }
 
-                        Text(
-                            "Provide your sudo password to enable journal access, service management, and other privileged commands."
-                        )
-                        .font(.caption)
-                        .foregroundStyle(DS.textSecondary)
-                        .padding(.top, 2)
+                                Text(
+                                    "Provide your sudo password to enable journal access, service management, and other privileged commands."
+                                )
+                                .font(.caption)
+                                .foregroundStyle(DS.textSecondary)
+                            }
+                            .padding(DS.cardPadding)
+                        }
                     }
                     .staggeredReveal(index: 1, trigger: animationTrigger)
 
+                    // Status notice
                     if let status = authTestStatus {
                         OnboardingInlineNotice(
                             text: cleanStatusText(status),
                             kind: authTestSucceeded ? .success : .error,
                             isVerbatim: true
                         )
-                        .staggeredReveal(index: 1, trigger: animationTrigger)
+                        .staggeredReveal(index: 2, trigger: animationTrigger)
                     }
                 }
             },
@@ -1160,30 +1249,56 @@ private struct ConnectionAuthStep: View {
     private var authFields: some View {
         switch draft.authChoice {
         case .password:
-            OnboardingLabeledField(label: "Password", compact: true) {
+            InputField(
+                label: "Password",
+                isFocused: focusedField == .password
+            ) {
                 NoAutofillSecureField(text: $draft.password, placeholder: "Password")
-                    .frame(height: 44)
-                    .onChange(of: draft.password) {
-                        testPassed = false
-                        authTestStatus = nil
-                        authTestSucceeded = false
-                    }
+            }
+            .onChange(of: draft.password) {
+                testPassed = false
+                authTestStatus = nil
+                authTestSucceeded = false
             }
         case .sshKey:
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 if let data = draft.keyData {
-                    Label("Key loaded (\(data.count) bytes)", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(DS.success)
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(DS.accentPrimary)
+                            .font(.body)
+                        Text("Key imported (\(data.count) bytes)")
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textPrimary)
+                        Spacer()
+                        Button("Remove") {
+                            draft.keyData = nil
+                            testPassed = false
+                            authTestStatus = nil
+                            authTestSucceeded = false
+                        }
                         .font(.subheadline)
+                        .foregroundStyle(DS.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 52)
+                    .background(DS.surfaceSecondary,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(DS.strokeSubtle, lineWidth: 1)
+                    )
                 }
 
                 Button {
                     isDocumentPickerPresented = true
                 } label: {
-                    Label("Import Private Key", systemImage: "key.fill")
-                        .font(.subheadline.weight(.semibold))
+                    Label(
+                        draft.keyData == nil ? "Import Private Key" : "Replace Key",
+                        systemImage: "key.fill"
+                    )
                 }
-                .buttonStyle(OnboardingSecondaryButtonStyle())
+                .buttonStyle(DSSecondaryButtonStyle())
 
                 if let error = keyImportError {
                     OnboardingInlineNotice(text: error, kind: .error, isVerbatim: true)
@@ -1560,6 +1675,39 @@ struct OnboardingInlineNotice: View {
         case .error: return DS.destructive
         case .success: return DS.success
         case .info: return DS.accent
+        }
+    }
+}
+
+// MARK: - InputField
+
+private struct InputField<F: View>: View {
+    let label: String
+    var isFocused: Bool = false
+    @ViewBuilder let field: () -> F
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DS.textSecondary)
+
+            field()
+                .font(DS.inputFont)
+                .foregroundStyle(DS.textPrimary)
+                .frame(height: 52)
+                .padding(.horizontal, 14)
+                .background(
+                    DS.surfaceSecondary,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(
+                            isFocused ? DS.accentPrimary.opacity(0.6) : DS.strokeSubtle,
+                            lineWidth: 1
+                        )
+                )
         }
     }
 }

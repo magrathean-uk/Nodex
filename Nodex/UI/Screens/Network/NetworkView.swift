@@ -11,14 +11,23 @@ struct NetworkView: View {
     @State private var showAdvanced = false
 
     var body: some View {
-        ScreenScaffold {
-            statusBanner
-            streamingIndicator
-            publicIPHeader
-            interfacesSection
+        ScrollView {
+            LazyVStack(spacing: DS.sectionSpacing) {
+                // Page title row
+                Text("Network")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(DS.textPrimary)
+
+                statusBanner
+                streamingCard
+                publicIPCard
+                interfacesSection
+            }
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.top, DS.screenPadding)
+            .padding(.bottom, DS.sectionSpacing)
         }
-        .navigationTitle("Network")
-        .navigationTitleDisplayMode(.inline)
+        .background(DS.appBackground.ignoresSafeArea())
         .coordinateSpace(name: "networkScroll")
         .onScrollOffset(in: "networkScroll", perform: onScroll)
         .hapticRefreshable {
@@ -32,19 +41,21 @@ struct NetworkView: View {
 }
 
 private extension NetworkView {
+    // MARK: - Connection status banner
+
     var statusBanner: some View {
         Group {
             switch viewModel.connectionState {
             case .disconnected:
-                banner(
+                connectionBanner(
                     title: "Not connected",
                     subtitle: "Select a server and tap Connect in Settings",
-                    color: .secondary,
+                    color: DS.textSecondary,
                     icon: "wifi.slash",
                     showRetry: true
                 )
             case .connecting:
-                banner(
+                connectionBanner(
                     title: "Connecting…",
                     subtitle: "Negotiating SSH session",
                     color: DS.warning,
@@ -52,7 +63,7 @@ private extension NetworkView {
                     showProgress: true
                 )
             case .error(let message):
-                banner(
+                connectionBanner(
                     title: "Connection error",
                     subtitle: message,
                     color: DS.destructive,
@@ -61,29 +72,12 @@ private extension NetworkView {
                     showProgress: viewModel.isReconnecting
                 )
             case .connected:
-                banner(
-                    title: "Live",
-                    subtitle: viewModel.isReconnecting ? "Reconnecting..." : "Streaming interface stats",
-                    color: viewModel.isReconnecting ? DS.warning : DS.success,
-                    icon: viewModel.isReconnecting ? "arrow.triangle.2.circlepath" : "dot.radiowaves.left.and.right",
-                    showProgress: viewModel.isReconnecting
-                )
+                EmptyView()
             }
         }
     }
 
-    var streamingIndicator: some View {
-        let status = streamingStatus
-        return HStack(spacing: 6) {
-            Image(systemName: status.icon)
-            Text(status.text)
-        }
-        .font(.footnote)
-        .foregroundStyle(status.color)
-        .padding(.horizontal, DS.screenPadding)
-    }
-
-    func banner(title: String, subtitle: String, color: Color, icon: String, showRetry: Bool = false, showProgress: Bool = false) -> some View {
+    func connectionBanner(title: String, subtitle: String, color: Color, icon: String, showRetry: Bool = false, showProgress: Bool = false) -> some View {
         Card {
             VStack(spacing: 0) {
                 CardRow(
@@ -108,48 +102,96 @@ private extension NetworkView {
         }
     }
 
-    var publicIPHeader: some View {
+    // MARK: - Live streaming card
+
+    var streamingCard: some View {
         Card {
-            CardRow(
-                title: "Public IP",
-                subtitle: viewModel.hostConfig.publicIPEnabled ? nil : "Disabled in Settings",
-                value: publicIPValue,
-                leadingIcon: "globe",
-                isMonospaced: true
-            )
+            HStack(spacing: 12) {
+                if viewModel.isNetworkStreaming {
+                    LiveIndicator()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Streaming")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.accentPrimary)
+                        Text("Live network data")
+                            .font(.caption)
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                    Spacer()
+                    Button("Stop") {
+                        Task { await viewModel.stopNetworkStreaming() }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(DS.textSecondary)
+                } else {
+                    Image(systemName: "play.circle")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(DS.textSecondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Start streaming")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.textSecondary)
+                        Text("Tap to stream live interface data")
+                            .font(.caption)
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                    Spacer()
+                    Button("Start") {
+                        viewModel.startNetworkStreaming()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DS.accentPrimary)
+                }
+            }
+            .padding(.horizontal, DS.cardPadding)
+            .padding(.vertical, 14)
+        }
+    }
+
+    // MARK: - Public IP card
+
+    var publicIPCard: some View {
+        Card {
+            HStack(spacing: 14) {
+                Image(systemName: "network")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(DS.accentPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(DS.accentSoft, in: RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Public IP")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.textPrimary)
+                    Text(publicIPValue)
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .foregroundStyle(publicIPIsResolved ? DS.accentPrimary : DS.textTertiary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, DS.cardPadding)
+            .padding(.vertical, 14)
         }
     }
 
     var publicIPValue: String {
         guard viewModel.hostConfig.publicIPEnabled else { return "Disabled" }
-        if let ip = viewModel.publicIP, !ip.isEmpty {
-            return ip
-        }
-        if viewModel.lastPublicIPUpdated == nil {
-            return "Fetching…"
-        }
+        if let ip = viewModel.publicIP, !ip.isEmpty { return ip }
+        if viewModel.lastPublicIPUpdated == nil { return "Fetching…" }
         return "Unavailable"
     }
 
+    var publicIPIsResolved: Bool {
+        guard viewModel.hostConfig.publicIPEnabled,
+              let ip = viewModel.publicIP, !ip.isEmpty else { return false }
+        return true
+    }
+
+    // MARK: - Interfaces section
+
     var interfacesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                DSSectionHeader(title: "Interfaces")
-                Spacer()
-                Button {
-                    Task {
-                        if viewModel.connectionState == .connected {
-                            await viewModel.refreshMetricsNow()
-                        } else {
-                            await viewModel.connect()
-                        }
-                    }
-                } label: {
-                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DS.textSecondary)
-                }
-            }
+            DSSectionHeader(title: "Interfaces")
 
             if viewModel.network.isEmpty {
                 EmptyStateCard(
@@ -177,27 +219,13 @@ private extension NetworkView {
             }
         }
     }
-    
+
     var displayInterfaces: [NetworkInterface] {
         viewModel.network.sorted { $0.isDefaultRoute && !$1.isDefaultRoute }
     }
-
-    var streamingStatus: (text: String, icon: String, color: Color) {
-        switch viewModel.connectionState {
-        case .connected:
-            if viewModel.isNetworkStreaming {
-                return ("Streaming active", "dot.radiowaves.left.and.right", DS.success)
-            }
-            return ("Streaming paused (off-tab)", "pause.circle", DS.textSecondary)
-        case .connecting:
-            return ("Streaming paused (connecting)", "pause.circle", DS.textSecondary)
-        case .error(_):
-            return ("Streaming paused (disconnected)", "pause.circle", DS.textSecondary)
-        case .disconnected:
-            return ("Streaming paused (disconnected)", "pause.circle", DS.textSecondary)
-        }
-    }
 }
+
+// MARK: - Interface Detail
 
 private struct InterfaceDetail: View {
     let interface: NetworkInterface
@@ -278,66 +306,72 @@ private struct InterfaceDetail: View {
     }
 }
 
+// MARK: - Interface Row
+
 private struct NetworkInterfaceRow: View {
     let interface: NetworkInterface
+
+    private var roleChip: some View {
+        Group {
+            if interface.name == "lo" {
+                Chip(text: "Loopback", color: DS.textTertiary)
+            } else if interface.isDefaultRoute {
+                Chip(text: "Default", color: DS.accentPrimary)
+            } else if interface.isUp {
+                Chip(text: "Active", color: DS.textSecondary)
+            }
+        }
+    }
+
+    private var interfaceType: String {
+        if interface.name == "lo" { return "Loopback" }
+        if interface.displaySpeed != "Unknown" { return "Adapter • \(interface.displaySpeed)" }
+        return "Adapter"
+    }
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(interface.name)
-                        .font(DS.rowTitleFont.weight(.semibold))
-
-                    if interface.isDefaultRoute {
-                        DSChip(text: "Default", style: .tagAccent)
-                    }
-                    if !interface.isUp {
-                        DSChip(text: "Down", style: .statusNeutral)
-                    }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(DS.textPrimary)
+                    roleChip
                 }
 
-                if let ipv4 = interface.ipv4Address {
-                    Text(ipv4)
-                        .font(DS.codeFont)
-                        .foregroundStyle(DS.textSecondary)
-                } else {
-                    Text("No IPv4")
-                        .font(DS.codeFont)
-                        .foregroundStyle(DS.textSecondary)
-                }
-                
-                HStack(spacing: 6) {
-                    Text(interface.name == "lo" ? "Loopback" : "Adapter")
-                    if interface.displaySpeed != "Unknown" {
-                        Text("• \(interface.displaySpeed)")
-                    }
-                }
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
+                Text(interface.ipv4Address ?? "No IPv4")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DS.textSecondary)
+
+                Text(interfaceType)
+                    .font(.caption)
+                    .foregroundStyle(DS.textTertiary)
             }
-            
+
             Spacer()
-            
-            VStack(alignment: .trailing, spacing: 2) {
+
+            VStack(alignment: .trailing, spacing: 4) {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(ByteFormatter.bitRate(interface.txRate)) // Changed from txBytesPerSec to txRate
+                        .font(.system(size: 9, weight: .bold))
+                    Text(ByteFormatter.bitRate(interface.txRate))
+                        .monospacedDigit()
                 }
-                .font(DS.metricValueFont)
-                .foregroundStyle(interface.txRate > 1024 ? DS.accent : DS.textSecondary) // Changed from txBytesPerSec to txRate
-                
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DS.textSecondary)
+
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.down")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(ByteFormatter.bitRate(interface.rxRate)) // Changed from rxBytesPerSec to rxRate
+                        .font(.system(size: 9, weight: .bold))
+                    Text(ByteFormatter.bitRate(interface.rxRate))
+                        .monospacedDigit()
                 }
-                .font(DS.rowSubtitleFont.monospacedDigit())
-                .foregroundStyle(interface.rxRate > 1024 ? DS.textPrimary : DS.textSecondary) // Changed from rxBytesPerSec to rxRate
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DS.accentPrimary)
             }
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
+        .padding(.horizontal, DS.cardPadding)
+        .frame(minHeight: 72)
         .contentShape(Rectangle())
     }
 }

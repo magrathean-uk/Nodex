@@ -220,6 +220,69 @@ struct NoAutofillTextField: View {
     }
 }
 
+// MARK: - Toolbar Capsule
+
+/// Reusable top-right action capsule used on monitor pages.
+struct ToolbarCapsule<Buttons: View>: View {
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(spacing: 0) {
+            buttons
+        }
+        .frame(height: 36)
+        .padding(.horizontal, 12)
+        .background(
+            Capsule()
+                .fill(DS.surfacePrimary)
+                .overlay(Capsule().strokeBorder(DS.strokeSubtle, lineWidth: 1))
+        )
+    }
+}
+
+/// A single icon button for use inside `ToolbarCapsule`.
+struct ToolbarCapsuleItem: View {
+    let icon: String
+    let action: () -> Void
+    var isActive: Bool = false
+
+    @State private var isPressed = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(isActive ? DS.accentPrimary : DS.textSecondary)
+                .frame(width: 32, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isPressed ? 0.95 : 1.0)
+        ._onButtonGesture(pressing: { pressing in
+            withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) {
+                isPressed = pressing
+            }
+        }, perform: {})
+    }
+}
+
+/// Small animated blue pulsing dot — use alongside live-updating content.
+struct LiveIndicator: View {
+    @State private var pulsing = false
+
+    var body: some View {
+        Circle()
+            .fill(DS.accentPrimary)
+            .frame(width: 8, height: 8)
+            .opacity(pulsing ? 1.0 : 0.4)
+            .animation(
+                .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                value: pulsing
+            )
+            .onAppear { pulsing = true }
+    }
+}
+
 struct PasswordPromptSheet: View {
     let title: String
     let message: String

@@ -78,34 +78,29 @@ enum Radii {
     static let control: CGFloat = 12
 }
 
-// MARK: - Glass (Teslatlas-style)
+// MARK: - Glass Card Modifier
 struct GlassModifier: ViewModifier {
-    @Environment(\.colorScheme) var colorScheme
-    var padding: CGFloat = 14 // DS.cardPadding
-    
+    var padding: CGFloat = DS.cardPadding
+
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
         content
             .padding(padding)
-            .background(
-                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
-                    .fill(cardBackground)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 10, x: 0, y: 6)
-    }
-    
-    private var cardBackground: Color {
-        colorScheme == .dark ? Color.cardBackgroundDark : Color.cardBackgroundLight
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(DS.surfacePrimary.opacity(0.82))
+                }
+            }
+            .overlay(shape.stroke(DS.strokeSubtle, lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.07), radius: 12, x: 0, y: 4)
     }
 }
 
 // iOS 26 Liquid Glass Modifier - Enhanced translucency
 struct LiquidGlassModifier: ViewModifier {
     @Environment(\.colorScheme) var colorScheme
-    var padding: CGFloat = 14
+    var padding: CGFloat = DS.cardPadding
     var cornerRadius: CGFloat = DS.cardRadius
     
     func body(content: Content) -> some View {
@@ -147,7 +142,7 @@ struct LiquidGlassModifier: ViewModifier {
 }
 
 extension View {
-    func glassCard(padding: CGFloat = 14) -> some View {
+    func glassCard(padding: CGFloat = DS.cardPadding) -> some View {
         modifier(GlassModifier(padding: padding))
     }
     
@@ -242,7 +237,12 @@ extension View {
     }
 }
 
-// MARK: - Background Gradient (Teslatlas-style)
+// MARK: - Background
+// AppBackground is defined in UIHelpers.swift and uses DS.backgroundStart / DS.backgroundEnd,
+// which now both resolve to DS.appBackground (flat adaptive colour).
+
+// Legacy BackgroundGradient kept for callers that still reference it;
+// now renders the flat app background instead of a gradient.
 struct BackgroundGradient: View {
     enum Style {
         case `default`
@@ -259,59 +259,7 @@ struct BackgroundGradient: View {
     }
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: gradientColors,
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-
-            if animated {
-                LinearGradient(
-                    colors: overlayColors,
-                    startPoint: .bottomTrailing,
-                    endPoint: .topLeading
-                )
-                .blendMode(.softLight)
-                .opacity(0.6)
-                .ignoresSafeArea()
-            }
-        }
-    }
-
-    private var gradientColors: [Color] {
-        switch style {
-        case .default:
-            #if os(iOS)
-            return [Color(.systemBackground), Color(.secondarySystemBackground)]
-            #else
-            return [Color.white, Color.gray.opacity(0.1)]
-            #endif
-        case .connected:
-            #if os(iOS)
-            return [Color(.systemBackground), Color.chargingGreen.opacity(0.15)]
-            #else
-            return [Color.white, Color.chargingGreen.opacity(0.15)]
-            #endif
-        case .alert:
-            #if os(iOS)
-            return [Color(.systemBackground), Color.semanticRed.opacity(0.15)]
-            #else
-            return [Color.white, Color.semanticRed.opacity(0.15)]
-            #endif
-        }
-    }
-
-    private var overlayColors: [Color] {
-        switch style {
-        case .default:
-            return [Color.white.opacity(0.12), Color.black.opacity(0.06)]
-        case .connected:
-            return [Color.chargingGreen.opacity(0.22), Color.white.opacity(0.05)]
-        case .alert:
-            return [Color.semanticRed.opacity(0.22), Color.white.opacity(0.05)]
-        }
+        DS.appBackground.ignoresSafeArea()
     }
 }
 
@@ -381,8 +329,8 @@ struct PrimaryButtonStyle: ButtonStyle {
             .font(.headline)
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background(DS.accent.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: DS.tabPillRadius, style: .continuous))
+            .frame(height: 52)
+            .background(DS.accentPrimary.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .opacity(configuration.isPressed ? 0.8 : 1)
             .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
     }
@@ -396,8 +344,8 @@ struct SecondaryButtonStyle: ButtonStyle {
             .font(.subheadline.weight(.medium))
             .foregroundStyle(DS.accent)
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .background(DS.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.tabPillRadius, style: .continuous))
+            .frame(height: 52)
+            .background(DS.accentSoft.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .opacity(configuration.isPressed ? 0.8 : 1)
             .opacity(isEnabled ? 1 : 0.6)
             .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
@@ -618,48 +566,6 @@ struct SectionHeader: View {
     }
 }
 
-struct AppSegmentedControl<T: Hashable>: View {
-    @Binding var selection: T
-    let options: [T]
-    let label: (T) -> String
-    
-    var body: some View {
-        Picker("", selection: $selection) {
-            ForEach(options, id: \.self) { option in
-                Text(label(option)).tag(option)
-            }
-        }
-        .pickerStyle(.segmented)
-        .padding(4)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-struct Chip: View {
-    let text: String
-    let color: Color
-    var icon: String? = nil
-    
-    var body: some View {
-        HStack(spacing: 4) {
-            if let icon = icon {
-                Image(systemName: icon)
-                    .font(.caption2.bold())
-            }
-            Text(text)
-                .font(.caption.bold())
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(color.opacity(0.15), in: Capsule())
-        .foregroundStyle(color)
-        .overlay(
-            Capsule()
-                .strokeBorder(color.opacity(0.3), lineWidth: 0.5)
-        )
-    }
-}
-
 struct CompactToolbarStyle: ButtonStyle {
     @Environment(\.isEnabled) var isEnabled
 
@@ -678,75 +584,4 @@ struct CompactToolbarStyle: ButtonStyle {
     }
 }
 
-// MARK: - Metric Components (Teslatlas-style)
-
-struct MetricTile: View {
-    let title: LocalizedStringKey
-    let value: String
-    let subtitle: String?
-    let icon: String?
-    let accent: Color // Added for Nodex compatibility
-    var subtitleIsVerbatim: Bool = false
-    
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    
-    init(title: LocalizedStringKey, value: String, subtitle: String? = nil, icon: String? = nil, accent: Color = .primary, subtitleIsVerbatim: Bool = false) {
-        self.title = title
-        self.value = value
-        self.subtitle = subtitle
-        self.icon = icon
-        self.accent = accent
-        self.subtitleIsVerbatim = subtitleIsVerbatim
-    }
-
-    private var aspectRatio: CGFloat {
-        horizontalSizeClass == .regular ? 1.8 : 1.7
-    }
-
-    private func subtitleText(_ subtitle: String) -> Text {
-        subtitleIsVerbatim ? Text(verbatim: subtitle) : Text(LocalizedStringKey(subtitle))
-    }
-    
-    var body: some View {
-        // Compact layout for Nodex Overview
-        // Reduced padding and slightly smaller fonts to fit 4 tiles comfortably
-        VStack(alignment: .center, spacing: 4) {
-            if let icon = icon {
-                Image(systemName: icon)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 2)
-            }
-
-            Text(title)
-                .font(DS.metricLabelFont)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(value)
-                .font(.system(.title3, design: .rounded, weight: .bold)) // Reduced from title2
-                .foregroundStyle(accent)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .multilineTextAlignment(.center)
-                .contentTransition(.numericText(value: Double(value.filter("0123456789.".contains)) ?? 0))
-                .animation(.snappy, value: value)
-
-            if let subtitle = subtitle {
-                subtitleText(subtitle)
-                    .font(DS.metricLabelFont)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .glassCard(padding: 10) // Reduced padding from m to s
-        .frame(maxWidth: .infinity)
-        // Aspect ratio removed to allow parent control (25% shorter requirement)
-    }
-}
+// MARK: - Metric Components moved to Components.swift

@@ -6,7 +6,7 @@ struct AlertsView: View {
     @State private var selectedAlert: AlertItem?
     @State private var selectedService: ServiceInfo?
     @State private var searchText = ""
-    @State private var serviceFilter: ServiceStateFilter = .all
+    @State private var alertFilter: AlertFilter = .all
     @State private var showRootPrompt = false
     @State private var sudoPassword = ""
     @State private var showRootError = false
@@ -14,17 +14,39 @@ struct AlertsView: View {
     @State private var isEnablingRoot = false
 
     var body: some View {
-        ScreenScaffold {
-            header
-            if viewModel.connectionState != .connected {
-                connectionBanner
+        ScrollView {
+            LazyVStack(spacing: DS.sectionSpacing) {
+                // 1. Title row
+                titleRow
+
+                // Connection banner (when not connected)
+                if viewModel.connectionState != .connected {
+                    connectionBanner
+                }
+
+                // 2. Alerts filter
+                AppSegmentedControl(selection: $alertFilter, options: AlertFilter.allCases) { $0.label }
+
+                // 3. Alerts card (or empty state)
+                alertsSection
+
+                // 4. Journal section header
+                DSSectionHeader(title: "Journal")
+
+                // 5. Journal access banner
+                journalAccessCard
+
+                // 6. Journal search
+                journalSearchField
+
+                // 7. Journal entries
+                serviceJournalSection
             }
-            rootAccessCard
-            SearchField(placeholder: "Search alerts, services, commands", text: $searchText)
-            filters
-            alertsSection
-            serviceJournalSection
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.top, DS.screenPadding)
+            .padding(.bottom, DS.screenPadding)
         }
+        .background(DS.appBackground.ignoresSafeArea())
         .navigationTitle("Alerts")
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -82,57 +104,35 @@ struct AlertsView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Failed services and critical system warnings")
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
-        }
+    // MARK: - Title Row
+
+    private var titleRow: some View {
+        Text("Alerts")
+            .font(.title2.weight(.bold))
+            .foregroundStyle(DS.textPrimary)
     }
 
-    private var rootAccessCard: some View {
-        Card {
-            CardRow(
-                title: "Journal access",
-                subtitle: rootAccessSubtitle,
-                leadingIcon: effectiveRootAccess ? "lock.shield.fill" : "lock.fill",
-                leadingIconColor: effectiveRootAccess ? DS.accent : DS.textSecondary,
-                accessory: {
-                    if isEnablingRoot {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Toggle("", isOn: rootToggleBinding)
-                            .labelsHidden()
-                            .tint(DS.accent)
-                            .disabled(isRootUser || isEnablingRoot)
-                    }
-                }
-            )
-        }
-    }
+    // MARK: - Connection Banner
 
     @ViewBuilder
     private var connectionBanner: some View {
-        Group {
-            if case .error(let message) = viewModel.connectionState {
-                banner(
-                    title: "Connection Error",
-                    subtitle: message,
-                    color: DS.destructive,
-                    icon: "exclamationmark.triangle.fill",
-                    action: viewModel.isReconnecting
-                        ? nil : { Task { await viewModel.retryConnection() } }
-                )
-            } else if viewModel.connectionState == .disconnected {
-                banner(
-                    title: "Not connected",
-                    subtitle: "Connect to view alerts",
-                    color: .secondary,
-                    icon: "wifi.slash",
-                    action: { Task { await viewModel.connect() } }
-                )
-            }
+        if case .error(let message) = viewModel.connectionState {
+            banner(
+                title: "Connection Error",
+                subtitle: message,
+                color: DS.destructive,
+                icon: "exclamationmark.triangle.fill",
+                action: viewModel.isReconnecting
+                    ? nil : { Task { await viewModel.retryConnection() } }
+            )
+        } else if viewModel.connectionState == .disconnected {
+            banner(
+                title: "Not connected",
+                subtitle: "Connect to view alerts",
+                color: .secondary,
+                icon: "wifi.slash",
+                action: { Task { await viewModel.connect() } }
+            )
         }
     }
 
@@ -157,23 +157,26 @@ struct AlertsView: View {
         }
     }
 
-    private var filters: some View {
-        DSSegmentedControl(selection: $serviceFilter, options: ServiceStateFilter.allCases) {
-            filter in
-            filter.rawValue
-        }
-    }
+    // MARK: - Alerts Section
 
     private var alertsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(
-                title: "Alerts \(alertCounts.active) active • \(alertCounts.resolved) resolved")
+        Group {
             if filteredAlerts.isEmpty {
-                EmptyStateCard(
-                    icon: "checkmark.seal.fill",
-                    title: emptyAlertsTitle,
-                    subtitle: emptyAlertsSubtitle
-                )
+                Card {
+                    VStack(spacing: 12) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 40))
+                            .foregroundStyle(DS.accentPrimary)
+                        Text("No Active Alerts")
+                            .font(.headline)
+                            .foregroundStyle(DS.textPrimary)
+                        Text(emptyAlertsSubtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                    .padding(DS.cardPadding)
+                    .frame(maxWidth: .infinity)
+                }
             } else {
                 Card {
                     VStack(spacing: 0) {
@@ -189,15 +192,60 @@ struct AlertsView: View {
         }
     }
 
-    private var serviceJournalSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Service Journal")
-            serviceJournalContent
+    // MARK: - Journal Access Card
+
+    private var journalAccessCard: some View {
+        Card {
+            CardRow(
+                title: "Journal Access",
+                subtitle: rootAccessSubtitle,
+                leadingIcon: "doc.text.fill",
+                leadingIconColor: DS.accentPrimary,
+                accessory: {
+                    if isEnablingRoot {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Toggle("", isOn: rootToggleBinding)
+                            .labelsHidden()
+                            .tint(DS.accent)
+                            .disabled(isRootUser || isEnablingRoot)
+                    }
+                }
+            )
         }
     }
 
+    // MARK: - Journal Search
+
+    private var journalSearchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(DS.textTertiary)
+                .font(.system(size: 16, weight: .medium))
+            TextField("Search services...", text: $searchText)
+                .font(DS.inputFont)
+                .foregroundStyle(DS.textPrimary)
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(DS.textTertiary)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(DS.strokeSubtle, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Service Journal Section
+
     @ViewBuilder
-    private var serviceJournalContent: some View {
+    private var serviceJournalSection: some View {
         if viewModel.connectionState == .disconnected {
             EmptyStateCard(
                 icon: "wifi.slash",
@@ -239,18 +287,15 @@ struct AlertsView: View {
         }
     }
 
-    private var alertCounts: (active: Int, resolved: Int, all: Int) {
-        let active = viewModel.alerts.filter { !$0.isResolved }.count
-        let resolved = viewModel.alerts.filter { $0.isResolved }.count
-        return (active, resolved, viewModel.alerts.count)
-    }
-
-    private var emptyAlertsTitle: String {
-        return "No active alerts"
-    }
+    // MARK: - Computed Properties
 
     private var emptyAlertsSubtitle: String {
-        return "Everything looks healthy right now."
+        switch alertFilter {
+        case .all: return "Your system is running normally"
+        case .critical: return "No critical alerts detected"
+        case .warning: return "No warnings at this time"
+        case .resolved: return "No resolved alerts found"
+        }
     }
 
     private var isRootUser: Bool {
@@ -284,9 +329,7 @@ struct AlertsView: View {
                         attemptEnableRootAccess()
                     }
                 } else {
-                    if isRootUser {
-                        return
-                    }
+                    if isRootUser { return }
                     viewModel.disableJournalRoot()
                     Task { await viewModel.refreshAlertsNow() }
                 }
@@ -318,50 +361,42 @@ struct AlertsView: View {
 
     private var filteredAlerts: [AlertItem] {
         viewModel.alerts.filter { alert in
-            let matchesSearch =
-                searchText.isEmpty || alert.title.localizedCaseInsensitiveContains(searchText)
-                || (alert.serviceName?.localizedCaseInsensitiveContains(searchText) ?? false)
-                || alert.message.localizedCaseInsensitiveContains(searchText)
-
-            return matchesSearch && !alert.isResolved
+            switch alertFilter {
+            case .all:
+                return true
+            case .critical:
+                return alert.severity == .critical
+            case .warning:
+                return alert.severity == .warning
+            case .resolved:
+                return alert.isResolved
+            }
         }
         .sorted { $0.lastSeen > $1.lastSeen }
     }
 
     private var filteredServiceUnits: [ServiceInfo] {
         let sorted = viewModel.services.sorted { $0.name < $1.name }
-
-        let stateFiltered: [ServiceInfo]
-        switch serviceFilter {
-        case .all:
-            stateFiltered = sorted
-        case .running:
-            stateFiltered = sorted.filter { $0.state == .running }
-        case .exited:
-            stateFiltered = sorted.filter {
-                if $0.state == .failed { return true }
-                if case .other(let s) = $0.state, s.lowercased().contains("exited") { return true }
-                return false
-            }
-        case .stopped:
-            stateFiltered = sorted.filter { $0.state == .stopped }
-        }
-
-        guard !searchText.isEmpty else { return stateFiltered }
-        return stateFiltered.filter {
+        guard !searchText.isEmpty else { return sorted }
+        return sorted.filter {
             $0.name.localizedCaseInsensitiveContains(searchText)
                 || $0.description.localizedCaseInsensitiveContains(searchText)
         }
     }
-
 }
 
-private enum ServiceStateFilter: String, CaseIterable {
+// MARK: - AlertFilter
+
+private enum AlertFilter: String, CaseIterable {
     case all = "All"
-    case running = "Running"
-    case exited = "Exited"
-    case stopped = "Stopped"
+    case critical = "Critical"
+    case warning = "Warning"
+    case resolved = "Resolved"
+
+    var label: String { rawValue }
 }
+
+// MARK: - AlertCard
 
 private struct AlertCard: View {
     let alert: AlertItem
@@ -378,6 +413,7 @@ private struct AlertCard: View {
                 DSChip(text: alert.statusLabel, style: statusChipStyle)
             }
         )
+        .frame(minHeight: DS.rowMinHeight)
     }
 
     private var subtitle: String {
@@ -387,14 +423,20 @@ private struct AlertCard: View {
     }
 
     private var iconName: String {
+        if alert.isResolved {
+            return "checkmark.circle.fill"
+        }
         switch alert.severity {
-        case .critical: return "exclamationmark.triangle.fill"
-        case .warning: return "exclamationmark.circle.fill"
+        case .critical: return "xmark.octagon.fill"
+        case .warning: return "exclamationmark.triangle.fill"
         case .info: return "info.circle.fill"
         }
     }
 
     private var iconColor: Color {
+        if alert.isResolved {
+            return DS.success
+        }
         switch alert.severity {
         case .critical: return DS.destructive
         case .warning: return DS.warning
@@ -411,6 +453,8 @@ private struct AlertCard: View {
         }
     }
 }
+
+// MARK: - AlertDetailView
 
 private struct AlertDetailView: View {
     let alert: AlertItem
@@ -587,6 +631,8 @@ extension AlertItem {
     }
 }
 
+// MARK: - ServiceJournalRow
+
 private struct ServiceJournalRow: View {
     let service: ServiceInfo
     let onSelect: () -> Void
@@ -605,6 +651,7 @@ private struct ServiceJournalRow: View {
                 }
             }
         )
+        .frame(minHeight: DS.rowMinHeight)
     }
 
     private var statusLabel: String {
@@ -626,6 +673,8 @@ private struct ServiceJournalRow: View {
     }
 }
 
+// MARK: - JournalLineRow
+
 private struct JournalLineRow: View {
     let line: String
 
@@ -639,6 +688,8 @@ private struct JournalLineRow: View {
             .contentShape(Rectangle())
     }
 }
+
+// MARK: - ServiceJournalView
 
 private struct ServiceJournalView: View {
     let service: ServiceInfo

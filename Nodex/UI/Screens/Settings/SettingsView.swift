@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var showSubscriptionError = false
     @State private var showDemoModeAlert = false
     @State private var showResetConfirmation = false
+    @State private var showPaywall = false
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
 
@@ -84,8 +85,8 @@ struct SettingsView: View {
         } message: {
             Text("Adding servers is disabled in demo mode.")
         }
-        .confirmationDialog("Reset App?", isPresented: $showResetConfirmation) {
-            Button("Reset App", role: .destructive) {
+        .alert("Reset App?", isPresented: $showResetConfirmation) {
+            Button("Reset", role: .destructive) {
                 settings.resetAppData()
                 hasCompletedOnboarding = false
                 showingOnboarding = false
@@ -106,7 +107,7 @@ extension SettingsView {
     fileprivate var serverSection: some View {
         let listedServers = settings.serversSortedForSwitcher
         return VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            DSSectionHeader(title: "Servers")
+            settingsSectionHeader("Servers")
             Card {
                 if listedServers.isEmpty {
                     Text("No servers configured yet.")
@@ -163,6 +164,17 @@ extension SettingsView {
         }
     }
 
+    private func settingsSectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(DS.textTertiary)
+            .tracking(0.5)
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func statusPill(for server: HostConfig) -> some View {
         let isActive = server.id == settings.selectedServerID
         let isConnected = isActive && settings.connectionState == .connected
@@ -174,7 +186,7 @@ extension SettingsView {
 
     fileprivate var connectionSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            DSSectionHeader(title: "Connection")
+            settingsSectionHeader("Connection")
             Card {
                 CardRow(
                     title: "Auto-connect",
@@ -187,6 +199,7 @@ extension SettingsView {
                             )
                         )
                         .labelsHidden()
+                        .tint(DS.accentPrimary)
                     }
                 )
             }
@@ -195,7 +208,7 @@ extension SettingsView {
 
     fileprivate var resetSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            DSSectionHeader(title: "Reset")
+            settingsSectionHeader("Reset")
             Card {
                 CardRow(
                     title: "Reset App",
@@ -210,7 +223,7 @@ extension SettingsView {
 
     fileprivate var pollingSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            DSSectionHeader(title: "Polling & Alerts")
+            settingsSectionHeader("Polling & Alerts")
             Card {
                 if let active = activeServerBinding {
                     CardRow(
@@ -256,6 +269,7 @@ extension SettingsView {
                         accessory: {
                             Toggle("", isOn: active.publicIPEnabled)
                                 .labelsHidden()
+                                .tint(DS.accentPrimary)
                         }
                     )
                     Text("Intervals below 5s may increase load on your device and server.")
@@ -276,7 +290,7 @@ extension SettingsView {
 
     fileprivate var insightsSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            DSSectionHeader(title: "Insights")
+            settingsSectionHeader("Insights")
             Card {
                 NavigationLink {
                     HistoryView()
@@ -299,7 +313,7 @@ extension SettingsView {
 
     fileprivate var appearanceSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            DSSectionHeader(title: "Appearance")
+            settingsSectionHeader("Appearance")
             Card {
                 Menu {
                     Picker("Theme", selection: $themeSelection) {
@@ -327,7 +341,7 @@ extension SettingsView {
 
     fileprivate var legalSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            DSSectionHeader(title: "Legal & Support")
+            settingsSectionHeader("Legal & Support")
             Card {
                 CardRow(
                     title: "Privacy Policy",
@@ -376,7 +390,7 @@ extension SettingsView {
 
     fileprivate var subscriptionSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            DSSectionHeader(title: "Subscription")
+            settingsSectionHeader("Subscription")
             Card {
                 switch subscriptionManager.status {
                 case .active(let renewalDate):
@@ -402,22 +416,12 @@ extension SettingsView {
                 case .inactive:
                     CardRow(title: "Status", value: "Inactive")
                     CardDivider()
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(subscriptionTrialText)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                        Text(subscriptionPriceText)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                    }
-                    .padding(.horizontal, DS.rowHorizontalPadding)
-                    .padding(.vertical, 10)
-                    CardDivider()
-                    CardRow(title: "Start free trial", action: startSubscription)
-                        .disabled(subscriptionManager.isLoading)
+                    CardRow(title: "Subscribe to Nodex", action: { showPaywall = true })
 
                 case .unknown:
                     CardRow(title: "Status", value: "Unknown")
+                    CardDivider()
+                    CardRow(title: "Subscribe to Nodex", action: { showPaywall = true })
                 }
 
                 CardDivider()
@@ -432,6 +436,10 @@ extension SettingsView {
                 CardRow(title: "Restore Purchases", action: restoreSubscription)
 
             }
+        }
+        .sheet(isPresented: $showPaywall) {
+            PaywallView(onSubscribed: { showPaywall = false })
+                .environmentObject(subscriptionManager)
         }
     }
 
@@ -481,38 +489,6 @@ extension SettingsView {
             get: { themeSelection },
             set: { themeSelection = $0 }
         )
-    }
-
-    private var subscriptionTrialText: String {
-        if let offer = subscriptionManager.product?.subscription?.introductoryOffer {
-            let unit = offer.period.unit.displayName(count: offer.period.value)
-            return "Free for \(offer.period.value) \(unit)"
-        }
-        return "Free for 7 days"
-    }
-
-    private var subscriptionPriceText: String {
-        guard let product = subscriptionManager.product,
-            let period = product.subscription?.subscriptionPeriod
-        else {
-            return "Then £10/year"
-        }
-        let unit = period.unit.displayName(count: period.value)
-        return "Then \(product.displayPrice) per \(unit)"
-    }
-
-    private func startSubscription() {
-        Task {
-            do {
-                try await subscriptionManager.purchase()
-            } catch {
-                if case SubscriptionError.userCancelled = error {
-                    return
-                }
-                subscriptionErrorMessage = error.localizedDescription
-                showSubscriptionError = true
-            }
-        }
     }
 
     private func restoreSubscription() {
@@ -586,10 +562,21 @@ struct ServerDetailView: View {
         _hasSavedSudoPassword = State(initialValue: initialHasSavedSudoPassword)
     }
 
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(DS.textTertiary)
+            .tracking(0.5)
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         ScreenScaffold {
-            VStack(alignment: .leading, spacing: 8) {
-                DSSectionHeader(title: "Host")
+            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                sectionHeader("Host")
                 Card {
                     CardRow(
                         title: "Display name",
@@ -652,8 +639,8 @@ struct ServerDetailView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                DSSectionHeader(title: "Authentication")
+            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                sectionHeader("Authentication")
                 Card {
                     CardRow(title: "Username")
                         .overlay(alignment: .trailing) {
@@ -686,6 +673,8 @@ struct ServerDetailView: View {
                             }
                         }
                     )
+                    .padding(.horizontal, DS.rowHorizontalPadding)
+                    .padding(.vertical, 10)
                     CardDivider()
                     switch authChoice {
                     case .password:
@@ -699,15 +688,21 @@ struct ServerDetailView: View {
                                 .padding(.trailing, DS.rowHorizontalPadding)
                             }
                     case .sshKey:
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(keyData != nil ? "Key loaded" : "No key selected")
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(DS.textSecondary)
-                                .padding(.horizontal, DS.rowHorizontalPadding)
-                                .padding(.top, 8)
-                            CardRow(title: "Import Private Key", action: { showingPicker = true })
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Image(systemName: keyData != nil ? "checkmark.circle.fill" : "key.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(keyData != nil ? DS.success : DS.textTertiary)
+                                Text(keyData != nil ? "Key loaded" : "No key selected")
+                                    .font(DS.rowSubtitleFont)
+                                    .foregroundStyle(keyData != nil ? DS.textPrimary : DS.textSecondary)
+                            }
+                            .padding(.horizontal, DS.rowHorizontalPadding)
+                            .padding(.top, 12)
+                            CardDivider()
+                            CardRow(title: "Import Private Key", leadingIcon: "square.and.arrow.down", action: { showingPicker = true })
                         }
-                        .padding(.bottom, 8)
+                        .padding(.bottom, 4)
                     case .none:
                         Text("Credentials can be added later in settings.")
                             .font(DS.rowSubtitleFont)
@@ -718,8 +713,8 @@ struct ServerDetailView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                DSSectionHeader(title: "Sudo Password")
+            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                sectionHeader("Sudo Password")
                 Card {
                     CardRow(title: "Password")
                         .overlay(alignment: .trailing) {
@@ -753,13 +748,19 @@ struct ServerDetailView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                DSSectionHeader(title: "Connection")
+            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                sectionHeader("Connection")
                 Card {
                     CardRow(
                         title: "Connected",
                         accessory: {
+                            let isConnected = connectionBinding.wrappedValue
+                            Chip(
+                                text: isConnected ? "Connected" : "Offline",
+                                color: isConnected ? DS.accentPrimary : DS.textSecondary
+                            )
                             Toggle("", isOn: connectionBinding).labelsHidden()
+                                .tint(DS.accentPrimary)
                         }
                     )
                     CardDivider()
@@ -770,7 +771,7 @@ struct ServerDetailView: View {
                         accessory: {
                             Toggle("", isOn: favoriteBinding)
                                 .labelsHidden()
-                                .tint(DS.accent)
+                                .tint(DS.accentPrimary)
                         }
                     )
                     if workingServer.id != settings.selectedServerID {
@@ -787,8 +788,8 @@ struct ServerDetailView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                DSSectionHeader(title: "Power Actions")
+            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                sectionHeader("Power Actions")
                 Card {
                     if settings.selectedServerID == workingServer.id
                         && settings.connectionState == .connected
@@ -797,6 +798,8 @@ struct ServerDetailView: View {
                             ForEach(ServerPowerAction.allCases, id: \.self) { action in
                                 CardRow(
                                     title: action.displayName,
+                                    leadingIcon: action.icon,
+                                    leadingIconColor: powerActionIconColor(action),
                                     action: {
                                         handlePowerActionTap(action)
                                     }
@@ -829,8 +832,7 @@ struct ServerDetailView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                DSSectionHeader(title: "Danger Zone")
+            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
                 Card {
                     if isDemoServer {
                         CardRow(
@@ -840,22 +842,29 @@ struct ServerDetailView: View {
                     } else {
                         CardRow(
                             title: "Delete Server",
-                            subtitle: "This removes the server from your list and disconnects it.",
+                            subtitle: "This removes the server and all its saved credentials.",
+                            leadingIcon: "trash.fill",
+                            leadingIconColor: DS.destructive,
                             action: { showDeleteConfirmation = true }
                         )
+                        .foregroundStyle(DS.destructive)
                     }
                 }
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                        .stroke(DS.destructive.opacity(0.3), lineWidth: 1)
+                )
             }
         }
         .navigationTitle(workingServer.displayName)
-        .confirmationDialog("Delete Server?", isPresented: $showDeleteConfirmation) {
-            Button("Delete \(workingServer.displayName)", role: .destructive) {
+        .alert("Delete \(workingServer.displayName)?", isPresented: $showDeleteConfirmation) {
+            Button("Delete", role: .destructive) {
                 settings.deleteServer(workingServer.id)
                 dismiss()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This removes the server from your list and disconnects it.")
+            Text("This will remove the server and all its saved credentials. This cannot be undone.")
         }
         .onDisappear {
             persist()
@@ -1090,6 +1099,14 @@ struct ServerDetailView: View {
                     selectedPowerAction = nil
                 }
             }
+        }
+    }
+
+    private func powerActionIconColor(_ action: ServerPowerAction) -> Color {
+        switch action {
+        case .reboot: return DS.warning.opacity(0.8)
+        case .shutdown: return DS.destructive.opacity(0.7)
+        case .poweroff: return DS.destructive
         }
     }
 
