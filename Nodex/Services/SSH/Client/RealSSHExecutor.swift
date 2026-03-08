@@ -667,22 +667,13 @@ actor SSHClient {
         if let reason = authTracker?.failureReason {
             return .authenticationFailed(authFailureMessage(for: authTracker, reason: reason))
         }
-        if let connectionError = error as? NIOConnectionError {
-            let host = connectionError.host
-            let port = connectionError.port
-            return .connectionFailed("Unable to reach \(host):\(port). Check the host and port.")
+        let diag = SSHDiagnostic.from(error)
+        let detail = diag.detail.isEmpty ? diag.summary : diag.detail
+        let message = "\(diag.title): \(detail) — \(diag.suggestion)"
+        if diag.title.lowercased().contains("auth") {
+            return .authenticationFailed(message)
         }
-        if let channelError = error as? ChannelError {
-            switch channelError {
-            case .connectTimeout:
-                return .connectionFailed("Connection timed out. Check the host and port.")
-            case .ioOnClosedChannel, .alreadyClosed, .inputClosed, .outputClosed, .eof:
-                return .connectionFailed("Connection dropped unexpectedly.")
-            default:
-                return .connectionFailed(error.localizedDescription)
-            }
-        }
-        return .connectionFailed(error.localizedDescription)
+        return .connectionFailed(message)
     }
 
     private static func makeAuthTracker(for server: HostConfig) -> AuthAttemptTracker? {
@@ -756,14 +747,27 @@ actor SSHClient {
         username: String,
         tracker: AuthAttemptTracker?
     ) throws -> NIOSSHClientUserAuthenticationDelegate {
-        let privateKey = try parsePrivateKey(from: data)
-        let privateOffer = NIOSSHUserAuthenticationOffer.Offer.PrivateKey(privateKey: privateKey)
-        let offer = NIOSSHUserAuthenticationOffer(
-            username: username,
-            serviceName: "ssh-connection",
-            offer: .privateKey(privateOffer)
-        )
-        return SSHAuthDelegate(offer: offer, tracker: tracker)
+        let keys: [NIOSSHPrivateKey]
+        do {
+            keys = try OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: nil)
+        } catch OpenSSHKeyParserError.encryptedKeyUnsupported {
+            throw SSHError.connectionFailed(
+                "Encrypted private keys are not supported. Import an unencrypted key.")
+        } catch {
+            throw SSHError.connectionFailed(
+                "Could not parse SSH key: \(error.localizedDescription)")
+        }
+        guard !keys.isEmpty else {
+            throw SSHError.connectionFailed("No valid SSH key found in the imported file.")
+        }
+        let offers = keys.map { key in
+            NIOSSHUserAuthenticationOffer(
+                username: username,
+                serviceName: "ssh-connection",
+                offer: .privateKey(.init(privateKey: key))
+            )
+        }
+        return SSHMultiOfferAuthDelegate(offers: offers, tracker: tracker)
     }
 }
 
@@ -972,6 +976,38 @@ private final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate {
         case .none:
             return true
         }
+    }
+}
+
+private final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate,
+    @unchecked Sendable
+{
+    private var remainingOffers: [NIOSSHUserAuthenticationOffer]
+    private var hasOffered = false
+    private let tracker: AuthAttemptTracker?
+
+    init(offers: [NIOSSHUserAuthenticationOffer], tracker: AuthAttemptTracker?) {
+        self.remainingOffers = offers
+        self.tracker = tracker
+    }
+
+    func nextAuthenticationType(
+        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+    ) {
+        guard availableMethods.contains(.publicKey) else {
+            tracker?.markFailure(.unsupportedMethod)
+            nextChallengePromise.succeed(nil)
+            return
+        }
+        guard !remainingOffers.isEmpty else {
+            tracker?.markFailure(.badCredentials)
+            nextChallengePromise.succeed(nil)
+            return
+        }
+        hasOffered = true
+        let offer = remainingOffers.removeFirst()
+        nextChallengePromise.succeed(offer)
     }
 }
 

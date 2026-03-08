@@ -624,11 +624,11 @@ final class AppViewModel {
                 let lower = message.lowercased()
                 if lower.contains("__nodex") || lower.contains("printf")
                     || lower.contains("export path") || message.contains("\n")
-                    || message.count > 140
                 {
                     return "SSH connection failed. Tap to reconnect."
                 }
-                return sshError.localizedDescription
+                // Use diagnostic summary+suggestion for rich error messages produced by SSHDiagnostic
+                return SSHDiagnostic.from(sshError).userMessage
             case .timeout:
                 return "SSH command timed out. Tap to reconnect."
             case .parseError:
@@ -643,7 +643,7 @@ final class AppViewModel {
         }
         let description = error.localizedDescription
         if description.contains("\n") || description.count > 140 {
-            return "Connection error. Tap to reconnect."
+            return SSHDiagnostic.from(error).userMessage
         }
         return description
     }

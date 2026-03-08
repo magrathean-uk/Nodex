@@ -27,6 +27,7 @@
 		50A000232F00000000000001 /* Nodex/UI/Common/AlertsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000092F00000000000001 /* Nodex/UI/Common/AlertsView.swift */; };
 		50A000242F00000000000001 /* Nodex/UI/Screens/Settings/SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000A2F00000000000001 /* Nodex/UI/Screens/Settings/SettingsView.swift */; };
 		50A000252F00000000000001 /* Nodex/Services/SSH/Client/SSHAbstractions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000B2F00000000000001 /* Nodex/Services/SSH/Client/SSHAbstractions.swift */; };
+		50D000022F00000000000001 /* Nodex/Services/SSH/Client/SSHDiagnostic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50D000012F00000000000001 /* Nodex/Services/SSH/Client/SSHDiagnostic.swift */; };
 		50A000262F00000000000001 /* Nodex/Services/SSH/Parsers/SSHCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000C2F00000000000001 /* Nodex/Services/SSH/Parsers/SSHCommands.swift */; };
 		50A000272F00000000000001 /* Nodex/Services/SSH/Parsers/Parsers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000D2F00000000000001 /* Nodex/Services/SSH/Parsers/Parsers.swift */; };
 		50A000282F00000000000001 /* Nodex/Services/SSH/Client/RealSSHExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A0000E2F00000000000001 /* Nodex/Services/SSH/Client/RealSSHExecutor.swift */; };
@@ -89,6 +90,7 @@
 		50A000092F00000000000001 /* Nodex/UI/Common/AlertsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/AlertsView.swift; sourceTree = SOURCE_ROOT; };
 		50A0000A2F00000000000001 /* Nodex/UI/Screens/Settings/SettingsView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsView.swift; sourceTree = SOURCE_ROOT; };
 		50A0000B2F00000000000001 /* Nodex/Services/SSH/Client/SSHAbstractions.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHAbstractions.swift; sourceTree = SOURCE_ROOT; };
+		50D000012F00000000000001 /* Nodex/Services/SSH/Client/SSHDiagnostic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHDiagnostic.swift; sourceTree = SOURCE_ROOT; };
 		50A0000C2F00000000000001 /* Nodex/Services/SSH/Parsers/SSHCommands.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Parsers/SSHCommands.swift; sourceTree = SOURCE_ROOT; };
 		50A0000D2F00000000000001 /* Nodex/Services/SSH/Parsers/Parsers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Parsers/Parsers.swift; sourceTree = SOURCE_ROOT; };
 		50A0000E2F00000000000001 /* Nodex/Services/SSH/Client/RealSSHExecutor.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/RealSSHExecutor.swift; sourceTree = SOURCE_ROOT; };
@@ -412,6 +414,7 @@
 			isa = PBXGroup;
 			children = (
 				50A0000B2F00000000000001 /* Nodex/Services/SSH/Client/SSHAbstractions.swift */,
+				50D000012F00000000000001 /* Nodex/Services/SSH/Client/SSHDiagnostic.swift */,
 				50A0000E2F00000000000001 /* Nodex/Services/SSH/Client/RealSSHExecutor.swift */,
 				506618192F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift */,
 				5066181A2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHShellSession.swift */,
@@ -558,6 +561,7 @@
 				50A500122F40000000000001 /* Nodex/Services/Subscription/SubscriptionManager.swift in Sources */,
 				50A500142F40000000000001 /* Nodex/Services/Subscription/StoreKitHelpers.swift in Sources */,
 				50A000252F00000000000001 /* Nodex/Services/SSH/Client/SSHAbstractions.swift in Sources */,
+				50D000022F00000000000001 /* Nodex/Services/SSH/Client/SSHDiagnostic.swift in Sources */,
 				50A000262F00000000000001 /* Nodex/Services/SSH/Parsers/SSHCommands.swift in Sources */,
 				50A000272F00000000000001 /* Nodex/Services/SSH/Parsers/Parsers.swift in Sources */,
 				50A000282F00000000000001 /* Nodex/Services/SSH/Client/RealSSHExecutor.swift in Sources */,
@@ -749,7 +753,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -819,7 +823,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -893,7 +897,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
