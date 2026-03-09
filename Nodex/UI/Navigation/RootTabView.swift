@@ -121,6 +121,12 @@ Verify the server before trusting the new key.
         .onChange(of: selectedTab) { old, newValue in
             updateNetworkStreaming(for: newValue)
         }
+        .onChange(of: viewModel.shouldNavigateToSettings) { _, shouldNav in
+            if shouldNav {
+                selectedTab = .settings
+                viewModel.shouldNavigateToSettings = false
+            }
+        }
         .onChange(of: viewModel.connectionState) { old, _ in
             updateNetworkStreaming(for: selectedTab)
         }

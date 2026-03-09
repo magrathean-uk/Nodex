@@ -166,6 +166,13 @@ final class AppViewModel {
         }
     }
 
+    /// True if sudo commands can be attempted (either passwordless or password is saved).
+    var hasSudoAccess: Bool {
+        hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil
+    }
+
+    var shouldNavigateToSettings: Bool = false
+
     // MARK: - Connection Management
 
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
@@ -1330,6 +1337,7 @@ final class AppViewModel {
     /// Get cached sudo password for the current session, or load from Keychain if saved
     func getSudoPassword() async -> String? {
         if isDemoMode { return "demo" }
+        if hostConfig.passwordlessSudo { return "" }
         // First check session cache
         if let cached = await sshClient.getCachedSudoPassword(for: hostConfig) {
             return cached
@@ -1419,11 +1427,11 @@ final class AppViewModel {
         }
         do {
             let command = action.command(for: serviceName)
-            let shouldUseSudo = action.requiresSudo && (sudoPassword?.isEmpty == false)
+            let shouldUseSudo = action.requiresSudo && (hostConfig.passwordlessSudo || sudoPassword?.isEmpty == false)
             let res: String
-            if shouldUseSudo, let sudoPassword {
+            if shouldUseSudo {
                 try await sshClient.primeSudoTicket(
-                    on: hostConfig, password: sudoPassword, channel: .actions)
+                    on: hostConfig, password: sudoPassword ?? "", channel: .actions)
                 res = try await sshClient.executeWithSudo(
                     on: hostConfig, rawCommand: command, timeout: 30, channel: .actions)
             } else {
@@ -1454,9 +1462,10 @@ final class AppViewModel {
         }
         do {
             let base = "kill \(signal.flag) \(pid)"
-            if let sudoPassword, !sudoPassword.isEmpty {
+            let hasSudo = hostConfig.passwordlessSudo || (sudoPassword != nil && !sudoPassword!.isEmpty)
+            if hasSudo {
                 try await sshClient.primeSudoTicket(
-                    on: hostConfig, password: sudoPassword, channel: .actions)
+                    on: hostConfig, password: sudoPassword ?? "", channel: .actions)
                 _ = try await sshClient.executeWithSudo(
                     on: hostConfig, rawCommand: base, timeout: 15, channel: .actions)
             } else {

@@ -38,6 +38,7 @@ struct ServicesView: View {
         ScrollView {
             LazyVStack(spacing: DS.sectionSpacing) {
                 titleRow
+                sudoSuggestionBanner
                 connectionBanner
                 searchField
                 filterPicker
@@ -61,6 +62,20 @@ struct ServicesView: View {
         .onAppear { viewModel.startServicesPolling() }
         .onDisappear { viewModel.stopServicesPolling() }
         .hapticRefreshable { await refresh() }
+    }
+
+    // MARK: - Sudo Suggestion Banner
+
+    @ViewBuilder
+    private var sudoSuggestionBanner: some View {
+        if viewModel.connectionState == .connected
+            && !viewModel.hasSudoAccess
+            && viewModel.hostConfig.username.lowercased() != "root"
+        {
+            SudoSuggestionBanner {
+                viewModel.shouldNavigateToSettings = true
+            }
+        }
     }
 
     // MARK: - Title Row
@@ -536,7 +551,7 @@ private struct ServiceDetailView: View {
 
         if action.requiresSudo {
             Task {
-                if let saved = await viewModel.getSudoPassword(), !saved.isEmpty {
+                if let saved = await viewModel.getSudoPassword() {
                     performAction(action, sudoPassword: saved, allowPromptOnFailure: true)
                 } else {
                     await MainActor.run {

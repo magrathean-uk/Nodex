@@ -526,6 +526,7 @@ struct ServerDetailView: View {
     @State private var showDeleteConfirmation = false
     @State private var hasSavedPassword: Bool
     @State private var hasSavedSudoPassword: Bool
+    @State private var passwordlessSudo: Bool
 
     private enum Field: Hashable { case port }
     @FocusState private var focusedField: Field?
@@ -563,6 +564,7 @@ struct ServerDetailView: View {
 
         _hasSavedPassword = State(initialValue: initialHasSavedPassword)
         _hasSavedSudoPassword = State(initialValue: initialHasSavedSudoPassword)
+        _passwordlessSudo = State(initialValue: server.passwordlessSudo)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -721,23 +723,43 @@ struct ServerDetailView: View {
             VStack(alignment: .leading, spacing: DS.sectionSpacing) {
                 sectionHeader("Sudo Password")
                 Card {
-                    CardRow(title: "Password")
-                        .overlay(alignment: .trailing) {
-                            NoAutofillSecureField(
-                                text: $savedSudoPassword,
-                                placeholder: hasSavedSudoPassword ? "Saved" : "Optional"
-                            )
-                            .multilineTextAlignment(.trailing)
+                    CardRow(title: "Passwordless sudo") {
+                        // trailing toggle
+                    }
+                    .overlay(alignment: .trailing) {
+                        Toggle("", isOn: $passwordlessSudo)
+                            .labelsHidden()
                             .padding(.trailing, DS.rowHorizontalPadding)
-                        }
+                            .onChange(of: passwordlessSudo) { _, enabled in
+                                if enabled {
+                                    savedSudoPassword = ""
+                                    shouldClearSavedSudoPassword = true
+                                    hasSavedSudoPassword = false
+                                }
+                            }
+                    }
+                    if !passwordlessSudo {
+                        CardDivider()
+                        CardRow(title: "Password")
+                            .overlay(alignment: .trailing) {
+                                NoAutofillSecureField(
+                                    text: $savedSudoPassword,
+                                    placeholder: hasSavedSudoPassword ? "Saved" : "Optional"
+                                )
+                                .multilineTextAlignment(.trailing)
+                                .padding(.trailing, DS.rowHorizontalPadding)
+                            }
+                    }
                     Text(
-                        "Used for elevated commands like journal access and power actions. Saved securely in Keychain."
+                        passwordlessSudo
+                            ? "Using passwordless sudo — no password required for elevated commands."
+                            : "Used for elevated commands like journal access and power actions. Saved securely in Keychain."
                     )
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
                     .padding(.horizontal, DS.rowHorizontalPadding)
                     .padding(.vertical, 10)
-                    if hasSavedSudoPassword {
+                    if hasSavedSudoPassword && !passwordlessSudo {
                         CardDivider()
                         CardRow(
                             title: "Clear saved password",
@@ -1068,13 +1090,21 @@ struct ServerDetailView: View {
             }
         }
 
+        updated.passwordlessSudo = passwordlessSudo
+        if passwordlessSudo {
+            if let existingID = workingServer.sudoKeychainID {
+                KeychainHelper.delete(id: existingID)
+            }
+            updated.sudoKeychainID = nil
+        }
+
         settings.updateServer(updated)
     }
 
     private func handlePowerActionTap(_ action: ServerPowerAction) {
         selectedPowerAction = action
         Task {
-            if let saved = await settings.getSudoPassword(), !saved.isEmpty {
+            if let saved = await settings.getSudoPassword() {
                 performPowerAction(action, sudoPassword: saved, allowPromptOnFailure: true)
             } else {
                 await MainActor.run {

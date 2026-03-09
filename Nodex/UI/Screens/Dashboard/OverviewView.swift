@@ -19,6 +19,7 @@ struct OverviewView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
                     serverIdentityHeader
+                    sudoSuggestionBanner
                     connectionBanner
                     metricsInstructionsSection
                     fleetSnapshotSection
@@ -81,6 +82,18 @@ struct OverviewView: View {
 // MARK: - Header
 
 extension OverviewView {
+    @ViewBuilder
+    fileprivate var sudoSuggestionBanner: some View {
+        if viewModel.connectionState == .connected
+            && !viewModel.hasSudoAccess
+            && viewModel.hostConfig.username.lowercased() != "root"
+        {
+            SudoSuggestionBanner {
+                viewModel.shouldNavigateToSettings = true
+            }
+        }
+    }
+
     fileprivate var serverIdentityHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(viewModel.hostConfig.displayName)

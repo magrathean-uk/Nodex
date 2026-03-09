@@ -18,6 +18,7 @@ struct NetworkView: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(DS.textPrimary)
 
+                sudoSuggestionBanner
                 statusBanner
                 streamingCard
                 publicIPCard
@@ -41,6 +42,20 @@ struct NetworkView: View {
 }
 
 private extension NetworkView {
+    // MARK: - Sudo Suggestion Banner
+
+    @ViewBuilder
+    var sudoSuggestionBanner: some View {
+        if viewModel.connectionState == .connected
+            && !viewModel.hasSudoAccess
+            && viewModel.hostConfig.username.lowercased() != "root"
+        {
+            SudoSuggestionBanner {
+                viewModel.shouldNavigateToSettings = true
+            }
+        }
+    }
+
     // MARK: - Connection status banner
 
     var statusBanner: some View {

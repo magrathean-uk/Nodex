@@ -340,7 +340,7 @@ struct AlertsView: View {
     private func attemptEnableRootAccess() {
         isEnablingRoot = true
         Task {
-            if let saved = await viewModel.getSudoPassword(), !saved.isEmpty {
+            if let saved = await viewModel.getSudoPassword() {
                 let success = await viewModel.enableJournalRoot(password: saved)
                 await viewModel.refreshAlertsNow()
                 await MainActor.run {
