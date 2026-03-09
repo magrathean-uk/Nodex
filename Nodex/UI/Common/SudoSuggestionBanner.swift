@@ -4,32 +4,30 @@
 
 import SwiftUI
 
-/// Shown at the top of metric tabs when sudo is not configured.
-/// Informs the user that enabling sudo unlocks full stats.
+/// A compact inline suggestion shown when sudo access is not configured.
+/// Deliberately low-visual-weight — it's a hint, not a warning.
 struct SudoSuggestionBanner: View {
     let onGoToSettings: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Image(systemName: "lock.shield")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(DS.warning)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Enable sudo for full stats")
-                    .font(DS.sectionFont)
-                    .foregroundStyle(DS.textPrimary)
-                Text("Journal logs, service control, and power actions require elevated access.")
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
-            }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(DS.textSecondary)
+
+            Text("Enable sudo for full stats")
+                .font(.subheadline)
+                .foregroundStyle(DS.textSecondary)
+
             Spacer()
-            Button(action: onGoToSettings) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DS.textTertiary)
-            }
+
+            Button("Settings", action: onGoToSettings)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(DS.accentPrimary)
+                .buttonStyle(.plain)
         }
-        .padding(DS.cardPadding)
+        .padding(.horizontal, DS.cardPadding)
+        .padding(.vertical, 10)
         .background(DS.cardFill, in: RoundedRectangle(cornerRadius: DS.cardRadius))
     }
 }

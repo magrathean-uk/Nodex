@@ -779,15 +779,6 @@ struct ServerDetailView: View {
                                 .padding(.trailing, DS.rowHorizontalPadding)
                             }
                     }
-                    Text(
-                        passwordlessSudo
-                            ? "Using passwordless sudo — no password required for elevated commands."
-                            : "Used for elevated commands like journal access and power actions. Saved securely in Keychain."
-                    )
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
-                    .padding(.horizontal, DS.rowHorizontalPadding)
-                    .padding(.vertical, 10)
                     if hasSavedSudoPassword && !passwordlessSudo {
                         CardDivider()
                         CardRow(
@@ -810,11 +801,6 @@ struct ServerDetailView: View {
                     CardRow(
                         title: "Connected",
                         accessory: {
-                            let isConnected = connectionBinding.wrappedValue
-                            Chip(
-                                text: isConnected ? "Connected" : "Offline",
-                                color: isConnected ? DS.accentPrimary : DS.textSecondary
-                            )
                             Toggle("", isOn: connectionBinding).labelsHidden()
                                 .tint(DS.accentPrimary)
                         }

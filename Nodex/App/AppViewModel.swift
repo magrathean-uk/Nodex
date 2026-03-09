@@ -610,9 +610,17 @@ final class AppViewModel {
             interfaces: computed.0
         )
 
-        overview = overviewFromSnapshot(
+        var newOverview = overviewFromSnapshot(
             fullSnapshot, processesCount: processes.count, cpuTemp: temperatures.cpu?.currentCelsius
         )
+        // fastPollCore omits [DF], so mounts come only from the static poll every ~60s.
+        // Preserve the last known volumes so the storage section never flickers empty.
+        if fullSnapshot.mounts.isEmpty {
+            newOverview.volumes = overview.volumes
+            newOverview.rootUsedBytes = overview.rootUsedBytes
+            newOverview.rootTotalBytes = overview.rootTotalBytes
+        }
+        overview = newOverview
         persistMetricSnapshot(fullSnapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage)
         updateWidgetData()
         lastUpdated = fastStart

@@ -8,7 +8,6 @@ struct OverviewView: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     var onScroll: (CGFloat) -> Void = { _ in }
-    @State private var processSort: ProcessSort = .cpu
     @State private var capabilitiesRefreshInProgress = false
     @State private var showInstructions = false
     @State private var metricsStore = MetricsStore.shared
@@ -25,7 +24,6 @@ struct OverviewView: View {
                     fleetSnapshotSection
                     metricsGrid
                     storageSection
-                    processSection
                     alertsSummarySection
                     lastUpdatedFooter
                 }
@@ -38,7 +36,6 @@ struct OverviewView: View {
             .hapticRefreshable {
                 if viewModel.connectionState == .connected {
                     await viewModel.refreshMetricsNow()
-                    await refreshProcessesIfPossible()
                     if !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
                         capabilitiesRefreshInProgress = true
                         await viewModel.refreshCapabilities()
@@ -51,9 +48,8 @@ struct OverviewView: View {
         }
         .navigationTitle("")
         .navigationTitleDisplayMode(.inline)
-        .task { await refreshProcessesIfPossible() }
-        .onChange(of: viewModel.connectionState) { old, newState in
-            Task { await refreshProcessesIfPossible() }
+        .task { await refreshCapabilitiesIfNeeded() }
+        .onChange(of: viewModel.connectionState) { _, newState in
             if newState == .connected && !viewModel.capabilitiesReady
                 && !capabilitiesRefreshInProgress
             {
@@ -65,16 +61,7 @@ struct OverviewView: View {
             }
         }
         .onAppear {
-            if viewModel.connectionState == .connected,
-                !viewModel.capabilitiesReady,
-                !capabilitiesRefreshInProgress
-            {
-                capabilitiesRefreshInProgress = true
-                Task {
-                    await viewModel.refreshCapabilities()
-                    capabilitiesRefreshInProgress = false
-                }
-            }
+            Task { await refreshCapabilitiesIfNeeded() }
         }
     }
 }
@@ -227,40 +214,9 @@ extension OverviewView {
         }
 
         let missing = missingPackages()
+        // When all tools are installed (or not yet detected), hide the banner entirely.
         if viewModel.capabilitiesReady && missing.isEmpty {
-            return AnyView(
-                Card {
-                    VStack(alignment: .leading, spacing: 0) {
-                        CardRow(
-                            title: "Enhanced tools installed",
-                            subtitle: "Detected on this server",
-                            leadingIcon: "checkmark.circle.fill",
-                            leadingIconColor: DS.success,
-                            action: { showInstructions.toggle() },
-                            accessory: {
-                                Image(systemName: showInstructions ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                    .foregroundStyle(DS.textSecondary)
-                            }
-                        )
-                        if showInstructions {
-                            CardDivider()
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(
-                                    "These are standard system utilities already present on your server. Nodex doesn't install anything; it only reads their output to show extra metrics."
-                                )
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(DS.textSecondary)
-                                Text("Examples: sysstat, lm-sensors, ethtool.")
-                                    .font(DS.rowSubtitleFont)
-                                    .foregroundStyle(DS.textSecondary)
-                            }
-                            .padding(.horizontal, DS.cardPadding)
-                            .padding(.bottom, DS.cardPadding)
-                        }
-                    }
-                }
-            )
+            return AnyView(EmptyView())
         }
 
         // "Unlock More Metrics" callout — always shown when tools are missing
@@ -545,56 +501,6 @@ extension OverviewView {
 
 // MARK: - Process Section
 
-extension OverviewView {
-    fileprivate var processSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                DSSectionHeader(title: "Processes")
-                Spacer()
-                Menu {
-                    Button {
-                        processSort = .cpu
-                    } label: {
-                        Label("Sort by CPU", systemImage: "cpu")
-                    }
-                    Button {
-                        processSort = .memory
-                    } label: {
-                        Label("Sort by Memory", systemImage: "memorychip")
-                    }
-                    Button {
-                        Task { await refreshProcessesIfPossible() }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DS.textSecondary)
-                }
-            }
-            Card {
-                VStack(spacing: 0) {
-                    if viewModel.processes.isEmpty {
-                        CardRow(
-                            title: "Process list requires Sudo or permissions",
-                            leadingIcon: "lock.shield",
-                            leadingIconColor: DS.warning
-                        )
-                    } else {
-                        ForEach(Array(sortedProcesses.prefix(10).enumerated()), id: \.element.pid) { index, process in
-                            ProcessRow(process: process)
-                            if index < min(sortedProcesses.count, 10) - 1 {
-                                CardDivider()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // MARK: - Alerts Summary
 
 extension OverviewView {
@@ -672,18 +578,13 @@ extension OverviewView {
         }
     }
 
-    fileprivate var sortedProcesses: [ProcessInfo] {
-        switch processSort {
-        case .cpu:
-            return viewModel.processes.sorted { $0.cpuPercent > $1.cpuPercent }
-        case .memory:
-            return viewModel.processes.sorted { $0.memPercent > $1.memPercent }
-        }
-    }
-
-    fileprivate func refreshProcessesIfPossible() async {
-        guard viewModel.connectionState == .connected else { return }
-        await viewModel.refreshTopProcesses()
+    fileprivate func refreshCapabilitiesIfNeeded() async {
+        guard viewModel.connectionState == .connected,
+              !viewModel.capabilitiesReady,
+              !capabilitiesRefreshInProgress else { return }
+        capabilitiesRefreshInProgress = true
+        await viewModel.refreshCapabilities()
+        capabilitiesRefreshInProgress = false
     }
 
     fileprivate func missingPackages() -> [String] {
