@@ -58,6 +58,8 @@
 		A1B200052F80000000000002 /* Nodex/Core/Utils/Logging.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B200042F80000000000002 /* Nodex/Core/Utils/Logging.swift */; };
 		E0A000022FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A000012FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift */; };
 		E0B000022FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0B000012FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift */; };
+		F0D000022FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D000012FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift */; };
+		F0D000042FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D000032FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift */; };
 		D0A000112F60000000000001 /* Nodex/Models/Data/PersistentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000012F60000000000001 /* Nodex/Models/Data/PersistentModels.swift */; };
 		D0A000122F60000000000001 /* Nodex/Models/Data/DataContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000022F60000000000001 /* Nodex/Models/Data/DataContainer.swift */; };
 		D0A000132F60000000000001 /* Nodex/Models/Data/DataMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000032F60000000000001 /* Nodex/Models/Data/DataMigration.swift */; };
@@ -122,6 +124,8 @@
 		A1B200042F80000000000002 /* Nodex/Core/Utils/Logging.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/Utils/Logging.swift; sourceTree = SOURCE_ROOT; };
 		E0A000012FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/SSHKeyStore.swift; sourceTree = SOURCE_ROOT; };
 		E0B000012FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift; sourceTree = SOURCE_ROOT; };
+		F0D000012FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Docker/DockerView.swift; sourceTree = SOURCE_ROOT; };
+		F0D000032FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/AlertsExpandableSection.swift; sourceTree = SOURCE_ROOT; };
 		D0A000012F60000000000001 /* Nodex/Models/Data/PersistentModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/PersistentModels.swift; sourceTree = SOURCE_ROOT; };
 		D0A000022F60000000000001 /* Nodex/Models/Data/DataContainer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataContainer.swift; sourceTree = SOURCE_ROOT; };
 		D0A000032F60000000000001 /* Nodex/Models/Data/DataMigration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataMigration.swift; sourceTree = SOURCE_ROOT; };
@@ -212,6 +216,7 @@
 				DD52C004800D451F939FEB4A /* Onboarding */,
 				E98D2614C7294BD18624E567 /* Paywall */,
 				A1B200032F80000000000001 /* History */,
+				F0D000052FB0000000000001 /* Docker */,
 			);
 			path = Screens;
 			sourceTree = "<group>";
@@ -334,8 +339,17 @@
 				50A000092F00000000000001 /* Nodex/UI/Common/AlertsView.swift */,
 				70B000092F30000000000001 /* Nodex/UI/Common/ChartsView.swift */,
 				70B0000E2F30000000000001 /* Nodex/UI/Common/SudoSuggestionBanner.swift */,
+				F0D000032FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift */,
 			);
 			path = Common;
+			sourceTree = "<group>";
+		};
+		F0D000052FB0000000000001 /* Docker */ = {
+			isa = PBXGroup;
+			children = (
+				F0D000012FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift */,
+			);
+			path = Docker;
 			sourceTree = "<group>";
 		};
 		7FD99CE9A5F84AA4926281F6 /* Core */ = {
@@ -597,6 +611,8 @@
 				A1B200052F80000000000002 /* Nodex/Core/Utils/Logging.swift in Sources */,
 				E0A000022FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift in Sources */,
 				E0B000022FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift in Sources */,
+				F0D000022FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift in Sources */,
+				F0D000042FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -733,7 +749,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -768,7 +784,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0.9;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -807,7 +823,7 @@
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -838,7 +854,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0.9;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -877,7 +893,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -912,7 +928,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0.9;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

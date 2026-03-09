@@ -75,4 +75,13 @@ struct DS {
     // MARK: - Icon sizing
     static let leadingIconSize: CGFloat     = 17
     static let trailingIconSize: CGFloat    = 13
+
+    // MARK: - Glass
+    static var glassBackground: some ShapeStyle { .ultraThinMaterial }
+    static let glassFill    = Color(white: 1, opacity: 0.06)
+    static let glassStroke  = Color(white: 1, opacity: 0.12)
+
+    // MARK: - Spring Animations
+    static let springSnappy      = Animation.spring(response: 0.35, dampingFraction: 0.82)
+    static let springResponsive  = Animation.spring(response: 0.45, dampingFraction: 0.88)
 }

@@ -280,6 +280,37 @@ actor MonitoringService {
         return Parsers.parseCapabilities(from: raw)
     }
 
+    func fetchDockerContainers(host: HostConfig) async throws -> [DockerContainer] {
+        let prefix = host.capabilities?.dockerNeedsSudo == true ? "sudo " : ""
+        let raw: String
+        if prefix.isEmpty {
+            raw = try await sshClient.execute(on: host, command: .dockerList, timeout: 15, channel: .ops)
+        } else {
+            let sudoCmd = SSHCommand.dockerAction(action: "ps -a --format '{{json .}}'", containerID: "")
+            raw = try await sshClient.execute(on: host, command: sudoCmd, timeout: 15, channel: .ops)
+        }
+        return await Task.detached(priority: .userInitiated) {
+            Parsers.parseDockerContainers(raw: raw)
+        }.value
+    }
+
+    func fetchDockerStats(host: HostConfig) async throws -> [DockerContainerStats] {
+        let raw = try await sshClient.execute(on: host, command: .dockerStats, timeout: 15, channel: .ops)
+        return await Task.detached(priority: .userInitiated) {
+            Parsers.parseDockerStats(raw: raw)
+        }.value
+    }
+
+    func performDockerAction(host: HostConfig, action: String, containerID: String) async throws -> String {
+        let cmd = SSHCommand.dockerAction(action: action, containerID: containerID)
+        return try await sshClient.execute(on: host, command: cmd, timeout: 20, channel: .ops)
+    }
+
+    func fetchDockerLogs(host: HostConfig, containerID: String, lines: Int = 100) async throws -> String {
+        let cmd = SSHCommand.dockerLogs(containerID: containerID, lines: lines)
+        return try await sshClient.execute(on: host, command: cmd, timeout: 15, channel: .ops)
+    }
+
     func fetchRecentLogs(host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool) async throws
         -> [LogEvent]
     {

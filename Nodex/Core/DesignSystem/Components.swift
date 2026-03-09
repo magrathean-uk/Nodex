@@ -63,14 +63,13 @@ struct Card<Content: View>: View {
             content
         }
         .background {
-            ZStack {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(DS.surfacePrimary.opacity(0.82))
-            }
+            shape.fill(.ultraThinMaterial)
+            shape.fill(DS.glassFill)
+            shape.strokeBorder(DS.glassStroke, lineWidth: 0.5)
         }
         .clipShape(shape)
-        .overlay(shape.stroke(DS.strokeSubtle, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.07), radius: 12, x: 0, y: 4)
+        .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
+        .shadow(color: .black.opacity(0.04), radius: 2, x: 0, y: 1)
     }
 }
 
@@ -401,14 +400,14 @@ struct MetricTile: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .padding(10)
-        .background(
+        .background {
             RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
-                .fill(DS.surfacePrimary.opacity(0.82))
-                .overlay(
-                    RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
-                        .stroke(DS.strokeSubtle, lineWidth: 1)
-                )
-        )
+                .fill(.ultraThinMaterial)
+            RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
+                .fill(accent.opacity(0.08))
+            RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
+                .strokeBorder(accent.opacity(0.2), lineWidth: 0.5)
+        }
         .frame(maxWidth: .infinity)
     }
 }

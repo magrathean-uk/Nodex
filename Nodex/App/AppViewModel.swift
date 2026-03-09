@@ -55,7 +55,13 @@ final class AppViewModel {
 
     /// Set by RootTabView when the Alerts tab becomes active/inactive.
     /// Controls journal fetch depth: 400 lines when visible, 50 in background.
-    var alertsTabActive: Bool = false
+    var alertsExpanded: Bool = false
+
+    var dockerContainers: [DockerContainer] = []
+    var dockerStats: [String: DockerContainerStats] = [:]
+    var dockerTabActive: Bool = false
+    var isRefreshingDocker: Bool = false
+    var dockerError: String? = nil
 
     private(set) var journalUseRoot: Bool = false
     var isNetworkStreaming: Bool = false
@@ -86,6 +92,7 @@ final class AppViewModel {
     private var reconnectTask: Task<Void, Never>?
     private var servicesPollTask: Task<Void, Never>?
     private var alertsPollTask: Task<Void, Never>?
+    private var dockerPollTask: Task<Void, Never>?
     private var seedTask: Task<Void, Never>?
     private var networkStreamTask: Task<Void, Never>?
     private var networkStreamToken = UUID()
@@ -175,6 +182,11 @@ final class AppViewModel {
         // Use self.journalUseRoot (the live @Observable property) not hostConfig.journalUseRoot
         // so the banner dismisses immediately when enableJournalRoot() is called.
         hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || journalUseRoot
+    }
+
+    var hasDockerAccess: Bool {
+        guard let caps = hostConfig.capabilities else { return false }
+        return caps.hasDocker
     }
 
     var shouldNavigateToSettings: Bool = false
@@ -367,7 +379,8 @@ final class AppViewModel {
         servicesPollTask = nil
         alertsPollTask?.cancel()
         alertsPollTask = nil
-        seedTask?.cancel()
+        dockerPollTask?.cancel()
+        dockerPollTask = nil
         seedTask = nil
         if networkStreamTask != nil {
             Task { await self.stopNetworkStreaming() }
@@ -823,6 +836,7 @@ final class AppViewModel {
         case network
         case services
         case alerts
+        case docker
         case all
     }
 
@@ -839,6 +853,8 @@ final class AppViewModel {
         case .alerts:
             await refreshAlertsNow()
             await refreshServices()
+        case .docker:
+            await refreshDockerNow()
         case .all:
             await refreshMetricsNow()
             await refreshTopProcesses()
@@ -1224,13 +1240,81 @@ final class AppViewModel {
         alertsPollTask = nil
     }
 
+    func startDockerPolling() {
+        guard dockerPollTask == nil else { return }
+        dockerPollTask = Task { [weak self] in
+            // Small initial stagger to avoid hammering .ops at t=0
+            try? await Task.sleep(for: .seconds(15))
+            while !Task.isCancelled {
+                guard let self, !Task.isCancelled else { return }
+                await self.refreshDockerNow()
+                let interval = max(10.0, self.configuredPollInterval * 2)
+                try? await Task.sleep(for: .seconds(interval))
+            }
+        }
+    }
+
+    func stopDockerPolling() {
+        dockerPollTask?.cancel()
+        dockerPollTask = nil
+    }
+
+    func refreshDockerNow() async {
+        guard connectionState == .connected, !isDemoMode else { return }
+        let host = hostConfig
+        guard host.capabilities?.hasDocker == true else { return }
+        isRefreshingDocker = true
+        defer { isRefreshingDocker = false }
+        do {
+            let containers = try await monitoringService.fetchDockerContainers(host: host)
+            self.dockerContainers = containers
+            self.dockerError = nil
+            // Only fetch stats when tab is active (avoids extra load)
+            if dockerTabActive {
+                let stats = try await monitoringService.fetchDockerStats(host: host)
+                var statsMap: [String: DockerContainerStats] = [:]
+                for stat in stats {
+                    statsMap[stat.id] = stat
+                    // Also index by short ID
+                    statsMap[String(stat.id.prefix(12))] = stat
+                }
+                self.dockerStats = statsMap
+            }
+        } catch {
+            self.dockerError = error.localizedDescription
+        }
+    }
+
+    func performDockerAction(_ action: String, containerID: String) async {
+        guard connectionState == .connected else { return }
+        let host = hostConfig
+        do {
+            _ = try await monitoringService.performDockerAction(host: host, action: action, containerID: containerID)
+            // Optimistic refresh after a short delay to let the daemon settle
+            try? await Task.sleep(for: .milliseconds(800))
+            await refreshDockerNow()
+        } catch {
+            // Error is non-fatal; container list will reflect truth on next poll
+        }
+    }
+
+    func fetchDockerLogs(containerID: String, lines: Int = 200) async -> String {
+        guard connectionState == .connected else { return "" }
+        let host = hostConfig
+        do {
+            return try await monitoringService.fetchDockerLogs(host: host, containerID: containerID, lines: lines)
+        } catch {
+            return "Failed to fetch logs: \(error.localizedDescription)"
+        }
+    }
+
     func refreshAlertsNow() async {
         if isDemoMode { return }
         guard connectionState == .connected else { return }
         do {
             let now = Date()
             // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
-            let lineCount = alertsTabActive ? 400 : 50
+            let lineCount = alertsExpanded ? 400 : 50
             let events = try await monitoringService.fetchRecentLogs(
                 host: hostConfig,
                 minutesBack: hostConfig.alertLookbackMinutes,
@@ -1955,6 +2039,9 @@ final class AppViewModel {
         lastServicesUpdated = nil
         lastPublicIPUpdated = nil
         cpuHistory = []
+        dockerContainers = []
+        dockerStats = [:]
+        dockerError = nil
     }
 
     func stopNetworkStreaming() async {

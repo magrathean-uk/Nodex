@@ -315,6 +315,77 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     var hasNvme: Bool = false
     var hasEthtool: Bool = false
     var hasDocker: Bool = false
+    var dockerNeedsSudo: Bool = false
+}
+
+// MARK: - Docker Models
+
+enum DockerContainerStatus: String, Sendable, Equatable {
+    case running
+    case exited
+    case paused
+    case restarting
+    case created
+    case dead
+    case removing
+    case unknown
+
+    var isRunning: Bool { self == .running }
+
+    var displayName: String {
+        switch self {
+        case .running: return "Running"
+        case .exited: return "Exited"
+        case .paused: return "Paused"
+        case .restarting: return "Restarting"
+        case .created: return "Created"
+        case .dead: return "Dead"
+        case .removing: return "Removing"
+        case .unknown: return "Unknown"
+        }
+    }
+}
+
+struct DockerContainer: Identifiable, Sendable, Equatable {
+    let id: String
+    let shortID: String
+    let name: String
+    let image: String
+    let imageID: String
+    let status: DockerContainerStatus
+    let statusString: String   // raw "Up 3 days", "Exited (0) 2 hours ago"
+    let ports: [String]
+    let composeProject: String?
+    let composeService: String?
+    let createdAt: String
+    let command: String
+
+    var isRunning: Bool { status.isRunning }
+}
+
+struct DockerContainerStats: Identifiable, Sendable {
+    let id: String
+    let name: String
+    let cpuPercent: Double
+    let memUsageBytes: Int64
+    let memLimitBytes: Int64
+    let memPercent: Double
+    let netRxBytes: Int64
+    let netTxBytes: Int64
+    let blockReadBytes: Int64
+    let blockWriteBytes: Int64
+    let pids: Int
+
+    var memPercent0to100: Double { min(memPercent, 100) }
+}
+
+struct DockerImage: Identifiable, Sendable {
+    let id: String
+    let repository: String
+    let tag: String
+    let digest: String
+    let createdSince: String
+    let size: String
 }
 
 // MARK: - Temperature Models

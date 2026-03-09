@@ -19,7 +19,7 @@ struct RootTabView: View {
         case overview
         case network
         case services
-        case alerts
+        case docker
         case settings
     }
 
@@ -42,8 +42,8 @@ struct RootTabView: View {
                         Tab("Services", systemImage: "gearshape.2.fill", value: RootTab.services) {
                             tabRoot(for: .services) { ServicesView() }
                         }
-                        Tab("Alerts", systemImage: "bell.badge.fill", value: RootTab.alerts) {
-                            tabRoot(for: .alerts) { AlertsView() }
+                        Tab("Docker", systemImage: "shippingbox.fill", value: RootTab.docker) {
+                            tabRoot(for: .docker) { DockerView() }
                         }
                         Tab("Settings", systemImage: "gearshape.fill", value: RootTab.settings) {
                             tabRoot(for: .settings) { SettingsView(viewModel: viewModel) }
@@ -117,11 +117,11 @@ Verify the server before trusting the new key.
                 await viewModel.connect()
             }
             updateNetworkStreaming(for: selectedTab)
-            viewModel.alertsTabActive = (selectedTab == .alerts)
+            viewModel.dockerTabActive = (selectedTab == .docker)
         }
         .onChange(of: selectedTab) { old, newValue in
             updateNetworkStreaming(for: newValue)
-            viewModel.alertsTabActive = (newValue == .alerts)
+            viewModel.dockerTabActive = (newValue == .docker)
         }
         .onChange(of: viewModel.shouldNavigateToSettings) { _, shouldNav in
             if shouldNav {
@@ -274,8 +274,8 @@ Verify the server before trusting the new key.
             return .network
         case .services:
             return .services
-        case .alerts:
-            return .alerts
+        case .docker:
+            return .docker
         case .settings:
             return .all
         }

@@ -24,7 +24,7 @@ struct OverviewView: View {
                     fleetSnapshotSection
                     metricsGrid
                     storageSection
-                    alertsSummarySection
+                    AlertsExpandableSection()
                     lastUpdatedFooter
                 }
                 .padding(.horizontal, DS.screenPadding)
@@ -183,6 +183,12 @@ extension OverviewView {
                     }
                 }
             )
+        }
+        .overlay {
+            if color == DS.destructive {
+                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                    .strokeBorder(DS.destructive.opacity(0.3), lineWidth: 1)
+            }
         }
     }
 }
@@ -409,6 +415,7 @@ extension OverviewView {
                     .frame(height: 110)
             }
             .buttonStyle(.plain)
+            .staggeredReveal(index: 0, trigger: viewModel.connectionState == .connected)
 
             NavigationLink {
                 MemoryDetailView(snapshot: viewModel.overview)
@@ -417,6 +424,7 @@ extension OverviewView {
                     .frame(height: 110)
             }
             .buttonStyle(.plain)
+            .staggeredReveal(index: 1, trigger: viewModel.connectionState == .connected)
 
             NavigationLink {
                 DiskDetailView(snapshot: viewModel.overview)
@@ -425,9 +433,11 @@ extension OverviewView {
                     .frame(height: 110)
             }
             .buttonStyle(.plain)
+            .staggeredReveal(index: 2, trigger: viewModel.connectionState == .connected)
 
             metricTileSwap
                 .frame(height: 110)
+                .staggeredReveal(index: 3, trigger: viewModel.connectionState == .connected)
         }
     }
 
@@ -491,6 +501,7 @@ extension OverviewView {
                     }
                 }
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.97)))
         }
     }
 
@@ -500,38 +511,6 @@ extension OverviewView {
 }
 
 // MARK: - Process Section
-
-// MARK: - Alerts Summary
-
-extension OverviewView {
-    @ViewBuilder
-    fileprivate var alertsSummarySection: some View {
-        let alertCount = viewModel.alerts.count
-        if alertCount > 0 {
-            Card {
-                HStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                        .foregroundStyle(DS.warning)
-
-                    Text("\(alertCount) active \(alertCount == 1 ? "alert" : "alerts")")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(DS.textPrimary)
-
-                    Spacer()
-
-                    Text("View alerts")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DS.accentPrimary)
-                }
-                .padding(.horizontal, DS.cardPadding)
-                .padding(.vertical, DS.rowVerticalPadding + 2)
-                .frame(minHeight: DS.rowMinHeight)
-                .contentShape(Rectangle())
-            }
-        }
-    }
-}
 
 // MARK: - Footer
 

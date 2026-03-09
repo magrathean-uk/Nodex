@@ -13,6 +13,11 @@ enum SSHCommand {
   case temperature  // temperature readings from lm-sensors
   case detectDistro  // Detect OS distribution
   case keepAlive
+  case dockerList
+  case dockerStats
+  case dockerImages
+  case dockerAction(action: String, containerID: String)
+  case dockerLogs(containerID: String, lines: Int)
 
   var raw: String {
     switch self {
@@ -106,6 +111,7 @@ enum SSHCommand {
         command -v sensors >/dev/null 2>&1 && echo HAS_SENSORS || true
         command -v nvme >/dev/null 2>&1 && echo HAS_NVME || true
         command -v ethtool >/dev/null 2>&1 && echo HAS_ETHTOOL || true
+        docker info >/dev/null 2>&1 && echo HAS_DOCKER || true
         true
         """
     case .temperature:
@@ -130,6 +136,16 @@ enum SSHCommand {
         """
     case .keepAlive:
       return "echo ok"
+    case .dockerList:
+      return "docker ps -a --format '{{json .}}' 2>/dev/null"
+    case .dockerStats:
+      return "docker stats --no-stream --format '{{json .}}' 2>/dev/null"
+    case .dockerImages:
+      return "docker images --format '{{json .}}' 2>/dev/null"
+    case .dockerAction(let action, let containerID):
+      return "docker \(action) \(containerID) 2>&1"
+    case .dockerLogs(let containerID, let lines):
+      return "docker logs --tail \(lines) --timestamps \(containerID) 2>&1"
     }
   }
 

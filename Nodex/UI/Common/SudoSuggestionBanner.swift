@@ -29,5 +29,9 @@ struct SudoSuggestionBanner: View {
         .padding(.horizontal, DS.cardPadding)
         .padding(.vertical, 10)
         .background(DS.cardFill, in: RoundedRectangle(cornerRadius: DS.cardRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.cardRadius)
+                .strokeBorder(DS.glassStroke, lineWidth: 0.5)
+        )
     }
 }
