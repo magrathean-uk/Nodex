@@ -19,6 +19,8 @@ struct OnboardingFlow: View {
     @State private var authTestRunning = false
     @State private var testPassed = false
     @State private var authTestSucceeded = false
+    @State private var sshDiagLog: String?
+    @State private var authTask: Task<Void, Never>?
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
     @State private var pendingHostConfig: HostConfig?
@@ -185,7 +187,12 @@ Verify the server before trusting the new key.
                 testPassed: $testPassed,
                 isDocumentPickerPresented: $isDocumentPickerPresented,
                 keyImportError: $keyImportError,
-                onTest: { Task { await testAuthentication() } },
+                sshDiagLog: $sshDiagLog,
+                authTask: $authTask,
+                onTest: {
+                    authTask?.cancel()
+                    authTask = Task { await testAuthentication() }
+                },
                 onComplete: {
                     finishAndConnect()
                 }
@@ -306,10 +313,12 @@ Verify the server before trusting the new key.
 
             testPassed = true
             authTestSucceeded = true
+            sshDiagLog = nil
             startPrefetch(for: config)
             viewModel.triggerHaptic(.success)
         } catch {
             authTestStatus = "Failed: \(authErrorMessage(from: error))"
+            sshDiagLog = SSHDiagnosticLog.shared.dump()
             authTestSucceeded = false
             viewModel.triggerHaptic(.error)
         }
@@ -1101,6 +1110,14 @@ private struct ConnectionDetailsStep: View {
                 )
             }
         )
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    focusedField = nil
+                }
+            }
+        }
     }
 }
 
@@ -1113,6 +1130,8 @@ private struct ConnectionAuthStep: View {
     @Binding var testPassed: Bool
     @Binding var isDocumentPickerPresented: Bool
     @Binding var keyImportError: String?
+    @Binding var sshDiagLog: String?
+    @Binding var authTask: Task<Void, Never>?
 
     let onTest: () -> Void
     let onComplete: () -> Void
@@ -1224,22 +1243,51 @@ private struct ConnectionAuthStep: View {
                         )
                         .staggeredReveal(index: 2, trigger: animationTrigger)
                     }
+
+                    // SSH diagnostic log (shown after failure so user can report it)
+                    if let log = sshDiagLog, !log.isEmpty {
+                        ScrollView {
+                            Text(log)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(DS.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(DS.cardPadding)
+                        }
+                        .frame(maxHeight: 220)
+                        .background(DS.cardFill)
+                        .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius))
+                        .staggeredReveal(index: 3, trigger: animationTrigger)
+                    }
                 }
             },
             bottomBar: {
-                OnboardingBottomBar(
-                    primaryTitle: testPassed ? "Finish & Connect" : "Test Connection",
-                    primaryDisabled: authTestRunning || draft.host.isEmpty
-                        || draft.username.isEmpty,
-                    isLoading: authTestRunning,
-                    onPrimary: {
-                        if testPassed {
-                            onComplete()
-                        } else {
-                            onTest()
+                VStack(spacing: 8) {
+                    if authTestRunning {
+                        Button("Cancel & Show Log") {
+                            authTask?.cancel()
+                            authTask = nil
+                            authTestRunning = false
+                            authTestStatus = "Cancelled."
+                            let log = SSHDiagnosticLog.shared.dump()
+                            sshDiagLog = log.isEmpty ? "(no log captured — connection may not have started)" : log
                         }
+                        .foregroundStyle(DS.textSecondary)
+                        .font(DS.metricLabelFont)
                     }
-                )
+                    OnboardingBottomBar(
+                        primaryTitle: testPassed ? "Finish & Connect" : "Test Connection",
+                        primaryDisabled: authTestRunning || draft.host.isEmpty
+                            || draft.username.isEmpty,
+                        isLoading: authTestRunning,
+                        onPrimary: {
+                            if testPassed {
+                                onComplete()
+                            } else {
+                                onTest()
+                            }
+                        }
+                    )
+                }
             }
         )
         .animation(.default, value: testPassed)

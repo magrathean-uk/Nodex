@@ -527,6 +527,9 @@ struct ServerDetailView: View {
     @State private var hasSavedPassword: Bool
     @State private var hasSavedSudoPassword: Bool
 
+    private enum Field: Hashable { case port }
+    @FocusState private var focusedField: Field?
+
     private var isDemoServer: Bool {
         settings.isDemoMode && workingServer.id == settings.demoServerID
     }
@@ -606,6 +609,8 @@ struct ServerDetailView: View {
                     CardRow(title: "Port")
                         .overlay(alignment: .trailing) {
                             TextField("", text: $portText)
+                                .focused($focusedField, equals: .port)
+                                .keyboardType(.numberPad)
                                 .textContentType(.none)
                                 .textFieldStyle(.plain)
                                 .foregroundStyle(DS.textSecondary)
@@ -857,6 +862,14 @@ struct ServerDetailView: View {
             }
         }
         .navigationTitle(workingServer.displayName)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    focusedField = nil
+                }
+            }
+        }
         .alert("Delete \(workingServer.displayName)?", isPresented: $showDeleteConfirmation) {
             Button("Delete", role: .destructive) {
                 settings.deleteServer(workingServer.id)
@@ -1012,6 +1025,10 @@ struct ServerDetailView: View {
                 if let previousAuthID, previousAuthID != stableAuthID {
                     KeychainHelper.delete(id: previousAuthID)
                 }
+            } else if case .keyData = workingServer.authMethod {
+                // Key data was loaded from keychain at init but not re-imported;
+                // preserve the existing key auth instead of wiping it.
+                break
             } else {
                 if let previousAuthID {
                     KeychainHelper.delete(id: previousAuthID)

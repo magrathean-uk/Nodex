@@ -38,18 +38,28 @@ struct ContentGate: View {
                     )
                     .interactiveDismissDisabled()
                 }
-            } else if subscriptionManager.isSubscribed || viewModel.isDemoMode || BuildGate.isDevUnlocked {
-                RootTabView()
             } else {
-                PaywallView(
-                    onSubscribed: {},
-                    onDemoMode: {
-                        viewModel.enableDemoMode()
+                RootTabView()
+                    .fullScreenCover(isPresented: $showPaywall) {
+                        PaywallView(
+                            onSubscribed: { showPaywall = false },
+                            onDemoMode: {
+                                showPaywall = false
+                                viewModel.enableDemoMode()
+                            }
+                        )
+                        .interactiveDismissDisabled()
                     }
-                )
             }
         }
         .animation(.easeInOut, value: subscriptionManager.isSubscribed)
         .animation(.easeInOut, value: hasCompletedOnboarding)
+        .onChange(of: subscriptionManager.status) { _, newStatus in
+            if case .inactive = newStatus, !viewModel.isDemoMode, !BuildGate.isDevUnlocked {
+                showPaywall = true
+            } else if subscriptionManager.isSubscribed || viewModel.isDemoMode || BuildGate.isDevUnlocked {
+                showPaywall = false
+            }
+        }
     }
 }

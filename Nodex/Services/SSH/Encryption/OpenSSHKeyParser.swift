@@ -281,6 +281,13 @@ public struct OpenSSHPrivateKeyParser {
     private static func parseKeyMaterial(from text: String, passphrase: String?) throws
         -> ParsedKeyMaterial
     {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Handle traditional PEM formats (PKCS#1 and PKCS#8) before the OpenSSH path.
+        if trimmed.contains("BEGIN RSA PRIVATE KEY") || trimmed.contains("BEGIN PRIVATE KEY") {
+            return try parseRSAPEMKeyMaterial(from: trimmed)
+        }
+
         var privateKeyBuffer = try parsePrivateKeyBuffer(from: text, passphrase: passphrase)
         guard let keyType = privateKeyBuffer.readSSHStringAsString() else {
             throw OpenSSHKeyParserError.invalidKeyType
@@ -484,6 +491,125 @@ public struct OpenSSHPrivateKeyParser {
             bytes = padding + bytes
         }
         return Data(bytes.prefix(size))
+    }
+
+    // MARK: - Traditional PEM RSA key parsing (PKCS#1 and PKCS#8)
+
+    private static func parseRSAPEMKeyMaterial(from text: String) throws -> ParsedKeyMaterial {
+        // Reject encrypted traditional PEM keys early.
+        if text.contains("Proc-Type") && text.contains("ENCRYPTED") {
+            throw OpenSSHKeyParserError.encryptedKeyUnsupported
+        }
+
+        let b64 = text.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("-----") }
+            .joined()
+        guard let der = Data(base64Encoded: b64) else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
+
+        let pkcs1DER: Data
+        if text.contains("BEGIN PRIVATE KEY") && !text.contains("BEGIN RSA PRIVATE KEY") {
+            // PKCS#8 wraps the PKCS#1 blob in an OCTET STRING.
+            guard let inner = extractPKCS8RSAInner(der) else {
+                throw OpenSSHKeyParserError.invalidKeyData
+            }
+            pkcs1DER = inner
+        } else {
+            pkcs1DER = der
+        }
+
+        return .rsa(try parsePKCS1RSA(pkcs1DER))
+    }
+
+    /// Parses a PKCS#1 RSA DER blob into `RSAKeyMaterial`.
+    private static func parsePKCS1RSA(_ der: Data) throws -> RSAKeyMaterial {
+        var idx = 0
+
+        guard derReadTag(&idx, der) == 0x30 else { throw OpenSSHKeyParserError.invalidKeyData }
+        _ = derReadLength(&idx, der)
+
+        // version must be 0
+        let version = try derReadInteger(&idx, der)
+        guard version.count == 1, version[version.startIndex] == 0 else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
+
+        let n = try derReadInteger(&idx, der)
+        let e = try derReadInteger(&idx, der)
+        let d = try derReadInteger(&idx, der)
+        let p = try derReadInteger(&idx, der)
+        let q = try derReadInteger(&idx, der)
+        _ = try derReadInteger(&idx, der)  // exponent1 (d mod p-1) — unused
+        _ = try derReadInteger(&idx, der)  // exponent2 (d mod q-1) — unused
+        let coeff = try derReadInteger(&idx, der)
+
+        return RSAKeyMaterial(
+            modulus: n,
+            publicExponent: e,
+            privateExponent: d,
+            prime1: p,
+            prime2: q,
+            coefficient: coeff
+        )
+    }
+
+    /// Extracts the inner PKCS#1 DER blob from a PKCS#8 SEQUENCE.
+    /// PKCS#8 structure: SEQUENCE { INTEGER version, SEQUENCE AlgorithmId, OCTET STRING key }
+    private static func extractPKCS8RSAInner(_ der: Data) -> Data? {
+        var idx = 0
+        guard derReadTag(&idx, der) == 0x30 else { return nil }
+        _ = derReadLength(&idx, der)
+        // Skip version INTEGER (value 0)
+        guard derReadTag(&idx, der) == 0x02 else { return nil }
+        let versionLen = derReadLength(&idx, der)
+        idx += versionLen
+        // Skip AlgorithmIdentifier SEQUENCE
+        guard derReadTag(&idx, der) == 0x30 else { return nil }
+        let algLen = derReadLength(&idx, der)
+        idx += algLen
+        // OCTET STRING containing the PKCS#1 blob
+        guard derReadTag(&idx, der) == 0x04 else { return nil }
+        let octetLen = derReadLength(&idx, der)
+        guard idx + octetLen <= der.count else { return nil }
+        return Data(der[idx..<idx + octetLen])
+    }
+
+    @discardableResult
+    private static func derReadTag(_ idx: inout Int, _ data: Data) -> UInt8? {
+        guard idx < data.count else { return nil }
+        defer { idx += 1 }
+        return data[data.index(data.startIndex, offsetBy: idx)]
+    }
+
+    private static func derReadLength(_ idx: inout Int, _ data: Data) -> Int {
+        guard idx < data.count else { return 0 }
+        let first = Int(data[data.index(data.startIndex, offsetBy: idx)])
+        idx += 1
+        if first < 0x80 { return first }
+        let numBytes = first & 0x7F
+        var length = 0
+        for _ in 0..<numBytes {
+            guard idx < data.count else { return 0 }
+            length = (length << 8) | Int(data[data.index(data.startIndex, offsetBy: idx)])
+            idx += 1
+        }
+        return length
+    }
+
+    private static func derReadInteger(_ idx: inout Int, _ data: Data) throws -> Data {
+        guard idx < data.count,
+            data[data.index(data.startIndex, offsetBy: idx)] == 0x02
+        else { throw OpenSSHKeyParserError.invalidKeyData }
+        idx += 1
+        let length = derReadLength(&idx, data)
+        guard length > 0, idx + length <= data.count else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
+        let bytes = Data(data[data.index(data.startIndex, offsetBy: idx)..<data.index(data.startIndex, offsetBy: idx + length)])
+        idx += length
+        return bytes
     }
 }
 
