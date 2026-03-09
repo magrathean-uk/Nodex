@@ -292,6 +292,7 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     var authMethod: AuthMethod = .none
     var sudoKeychainID: String?  // Optional sudo password stored in keychain
     var passwordlessSudo: Bool = false
+    var journalUseRoot: Bool = false
     var pollIntervalSeconds: Int
     var alertLookbackMinutes: Int
     var publicIPEnabled: Bool = true

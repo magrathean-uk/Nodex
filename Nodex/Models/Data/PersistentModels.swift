@@ -29,6 +29,7 @@ final class ServerConfigRecord {
     var distroRaw: String
     var sudoKeychainID: String?  // Optional sudo password reference
     var passwordlessSudo: Bool = false
+    var journalUseRoot: Bool = false
 
     var createdAt: Date
     var lastConnectedAt: Date?
@@ -125,6 +126,7 @@ final class ServerConfigRecord {
 
         self.sudoKeychainID = config.sudoKeychainID
         self.passwordlessSudo = config.passwordlessSudo
+        self.journalUseRoot = config.journalUseRoot
     }
 
     func toHostConfig() -> HostConfig {
@@ -166,6 +168,7 @@ final class ServerConfigRecord {
             authMethod: authMethod,
             sudoKeychainID: sudoKeychainID,
             passwordlessSudo: passwordlessSudo,
+            journalUseRoot: journalUseRoot,
             pollIntervalSeconds: pollIntervalSeconds,
             alertLookbackMinutes: alertLookbackMinutes,
             publicIPEnabled: publicIPEnabled,

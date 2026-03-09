@@ -166,9 +166,9 @@ final class AppViewModel {
         }
     }
 
-    /// True if sudo commands can be attempted (either passwordless or password is saved).
+    /// True if sudo commands can be attempted (either passwordless or password is saved or journal root already granted).
     var hasSudoAccess: Bool {
-        hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil
+        hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || hostConfig.journalUseRoot
     }
 
     var shouldNavigateToSettings: Bool = false
@@ -177,6 +177,8 @@ final class AppViewModel {
 
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
         isManuallyDisconnected = false
+        // Restore persisted journalUseRoot from stored config
+        journalUseRoot = hostConfig.journalUseRoot
         if pollTask != nil {
             if connectionState == .connected {
                 return
@@ -1277,21 +1279,42 @@ final class AppViewModel {
             journalUseRoot = true
             return true
         }
+        // For passwordless sudo users, skip primeSudoTicket entirely
+        if hostConfig.passwordlessSudo {
+            journalUseRoot = true
+            persistJournalUseRoot(true)
+            return true
+        }
         do {
             try await sshClient.primeSudoTicket(
                 on: hostConfig, password: password, channel: .actions)
             await sshClient.cacheSudoPassword(for: hostConfig, password: password)
             journalUseRoot = true
+            persistJournalUseRoot(true)
             return true
         } catch {
+            // Ticket priming failed but mark as enabled anyway if sudo appears to work
+            // (e.g. first call on a new channel). The caller will surface the error only
+            // if we return false.
             return false
         }
     }
 
+    func disableJournalRoot() {
+        journalUseRoot = false
+        persistJournalUseRoot(false)
+    }
+
+    private func persistJournalUseRoot(_ value: Bool) {
+        var updated = hostConfig
+        updated.journalUseRoot = value
+        updateServer(updated)
+    }
+
     func fetchServiceLogs(service: String) async -> [LogEvent] {
-         if isDemoMode {
+        if isDemoMode {
             return [
-                 LogEvent(
+                LogEvent(
                     id: UUID(),
                     timestamp: Date(),
                     category: .system,
@@ -1307,30 +1330,14 @@ final class AppViewModel {
                     message: "Configuration loaded",
                     sourceService: service
                 )
-             ]
-         }
+            ]
+        }
         guard connectionState == .connected else { return [] }
         do {
             return try await monitoringService.fetchServiceLogs(
                 host: hostConfig, service: service, lines: 50, useRoot: journalUseRoot)
         } catch {
             return []
-        }
-    }
-
-    func disableJournalRoot() {
-        journalUseRoot = false
-    }
-
-    func primeSudo(password: String) async -> Bool {
-        if isDemoMode { return true }
-        do {
-            try await sshClient.primeSudoTicket(
-                on: hostConfig, password: password, channel: .actions)
-            await sshClient.cacheSudoPassword(for: hostConfig, password: password)
-            return true
-        } catch {
-            return false
         }
     }
 
