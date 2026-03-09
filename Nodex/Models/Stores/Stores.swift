@@ -280,11 +280,11 @@ actor MonitoringService {
         return Parsers.parseCapabilities(from: raw)
     }
 
-    func fetchRecentLogs(host: HostConfig, minutesBack: Int, useRoot: Bool) async throws
+    func fetchRecentLogs(host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool) async throws
         -> [LogEvent]
     {
         let baseCommand =
-            "journalctl --since='-\(minutesBack) minutes' --output=json --no-pager --lines=400"
+            "journalctl --since='-\(minutesBack) minutes' --output=json --no-pager --lines=\(max(1, lines))"
         let raw: String
         if useRoot {
             raw = try await sshClient.executeWithSudo(

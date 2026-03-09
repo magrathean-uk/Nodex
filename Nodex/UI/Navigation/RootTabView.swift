@@ -117,9 +117,11 @@ Verify the server before trusting the new key.
                 await viewModel.connect()
             }
             updateNetworkStreaming(for: selectedTab)
+            viewModel.alertsTabActive = (selectedTab == .alerts)
         }
         .onChange(of: selectedTab) { old, newValue in
             updateNetworkStreaming(for: newValue)
+            viewModel.alertsTabActive = (newValue == .alerts)
         }
         .onChange(of: viewModel.shouldNavigateToSettings) { _, shouldNav in
             if shouldNav {

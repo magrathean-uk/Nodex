@@ -47,7 +47,6 @@ actor SSHClient {
         case fast
         case ops
         case logs
-        case actions
     }
 
     private init() {
@@ -433,6 +432,13 @@ actor SSHClient {
         return runner
     }
 
+    /// Open the .fast and .ops channels in parallel so the first poll has no cold-start delay.
+    func prewarmChannels(for server: HostConfig) async {
+        async let _ = try? runner(for: server, channel: .fast)
+        async let _ = try? runner(for: server, channel: .ops)
+        _ = await ((), ())
+    }
+
     private func resetRunner(for server: HostConfig, channel: CommandChannel) async {
         let id = ServerID(server)
         guard var runners = shellRunners[id],
@@ -464,6 +470,9 @@ actor SSHClient {
 
         let bootstrap = ClientBootstrap(group: group)
             .connectTimeout(.seconds(30))
+            // TCP-level keepalive: tells the OS to probe and detect dead connections.
+            // The app's 60s heartbeat prevents NAT timeouts; SO_KEEPALIVE ensures OS-level detection.
+            .channelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .channelInitializer { channel in
                 let authDelegate: NIOSSHClientUserAuthenticationDelegate
                 do {

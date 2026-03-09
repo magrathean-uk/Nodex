@@ -53,6 +53,10 @@ final class AppViewModel {
     var reconnectAttempt: Int = 0
     var temperatures: SystemTemperatures = SystemTemperatures()
 
+    /// Set by RootTabView when the Alerts tab becomes active/inactive.
+    /// Controls journal fetch depth: 400 lines when visible, 50 in background.
+    var alertsTabActive: Bool = false
+
     private(set) var journalUseRoot: Bool = false
     var isNetworkStreaming: Bool = false
     var hapticTrigger: Int = 0
@@ -168,7 +172,9 @@ final class AppViewModel {
 
     /// True if sudo commands can be attempted (either passwordless or password is saved or journal root already granted).
     var hasSudoAccess: Bool {
-        hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || hostConfig.journalUseRoot
+        // Use self.journalUseRoot (the live @Observable property) not hostConfig.journalUseRoot
+        // so the banner dismisses immediately when enableJournalRoot() is called.
+        hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || journalUseRoot
     }
 
     var shouldNavigateToSettings: Bool = false
@@ -215,6 +221,8 @@ final class AppViewModel {
             seedPublicIPIfNeeded()
             pollTask = Task { await self.pollLoop() }
             startHeartbeat()
+            // Pre-warm fast+ops channels in parallel so first poll has no cold-start delay.
+            Task { await self.sshClient.prewarmChannels(for: self.hostConfig) }
         case .failure(let error):
             connectionState = .error(message: displayErrorMessage(error))
         }
@@ -373,7 +381,12 @@ final class AppViewModel {
     private let minimumPollInterval: TimeInterval = 2.0
 
     private var configuredPollInterval: TimeInterval {
-        max(minimumPollInterval, TimeInterval(hostConfig.pollIntervalSeconds))
+        let base = max(minimumPollInterval, TimeInterval(hostConfig.pollIntervalSeconds))
+        // Back off when the connection is struggling: poor latency means the server is busy or
+        // the link is congested — polling harder would make it worse.
+        guard let latency = lastPingLatency, latency > 0.4 else { return base }
+        let factor: TimeInterval = latency > 1.0 ? 2.0 : 1.5
+        return min(base * factor, 8.0)
     }
 
     private func pollLoop() async {
@@ -1169,6 +1182,8 @@ final class AppViewModel {
     func startServicesPolling() {
         guard servicesPollTask == nil else { return }
         servicesPollTask = Task {
+            // Stagger 10s so services don't fire at same time as first metrics poll.
+            try? await Task.sleep(nanoseconds: 10 * 1_000_000_000)
             while !Task.isCancelled && !isManuallyDisconnected {
                 await refreshServices()
                 try? await Task.sleep(
@@ -1185,6 +1200,8 @@ final class AppViewModel {
     func startAlertsPolling() {
         guard alertsPollTask == nil else { return }
         alertsPollTask = Task {
+            // Stagger 25s so alerts don't fire at same time as services (10s) or metrics.
+            try? await Task.sleep(nanoseconds: 25 * 1_000_000_000)
             while !Task.isCancelled && !isManuallyDisconnected {
                 await refreshAlertsNow()
                 try? await Task.sleep(
@@ -1204,9 +1221,12 @@ final class AppViewModel {
         guard connectionState == .connected else { return }
         do {
             let now = Date()
+            // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
+            let lineCount = alertsTabActive ? 400 : 50
             let events = try await monitoringService.fetchRecentLogs(
                 host: hostConfig,
                 minutesBack: hostConfig.alertLookbackMinutes,
+                lines: lineCount,
                 useRoot: journalUseRoot
             )
             let serverID = hostConfig.id
@@ -1294,7 +1314,7 @@ final class AppViewModel {
         }
         do {
             try await sshClient.primeSudoTicket(
-                on: hostConfig, password: password, channel: .actions)
+                on: hostConfig, password: password, channel: .ops)
             await sshClient.cacheSudoPassword(for: hostConfig, password: password)
             journalUseRoot = true
             persistJournalUseRoot(true)
@@ -1445,12 +1465,12 @@ final class AppViewModel {
             let res: String
             if shouldUseSudo {
                 try await sshClient.primeSudoTicket(
-                    on: hostConfig, password: sudoPassword ?? "", channel: .actions)
+                    on: hostConfig, password: sudoPassword ?? "", channel: .ops)
                 res = try await sshClient.executeWithSudo(
-                    on: hostConfig, rawCommand: command, timeout: 30, channel: .actions)
+                    on: hostConfig, rawCommand: command, timeout: 30, channel: .ops)
             } else {
                 res = try await sshClient.execute(
-                    on: hostConfig, rawCommand: command, timeout: 30, channel: .actions)
+                    on: hostConfig, rawCommand: command, timeout: 30, channel: .ops)
             }
             if action.refreshesServices {
                 Task { await refreshServices() }
@@ -1479,12 +1499,12 @@ final class AppViewModel {
             let hasSudo = hostConfig.passwordlessSudo || (sudoPassword != nil && !sudoPassword!.isEmpty)
             if hasSudo {
                 try await sshClient.primeSudoTicket(
-                    on: hostConfig, password: sudoPassword ?? "", channel: .actions)
+                    on: hostConfig, password: sudoPassword ?? "", channel: .ops)
                 _ = try await sshClient.executeWithSudo(
-                    on: hostConfig, rawCommand: base, timeout: 15, channel: .actions)
+                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
             } else {
                 _ = try await sshClient.execute(
-                    on: hostConfig, rawCommand: base, timeout: 15, channel: .actions)
+                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
             }
             await refreshTopProcesses()
             triggerHaptic(.success)
@@ -1505,9 +1525,9 @@ final class AppViewModel {
         }
         do {
             try await sshClient.primeSudoTicket(
-                on: hostConfig, password: sudoPassword, channel: .actions)
+                on: hostConfig, password: sudoPassword, channel: .ops)
             _ = try await sshClient.executeWithSudo(
-                on: hostConfig, rawCommand: action.command, timeout: 15, channel: .actions)
+                on: hostConfig, rawCommand: action.command, timeout: 15, channel: .ops)
             triggerHaptic(.success)
             if action == .reboot || action == .shutdown { disconnect() }
             return .success("\(action.displayName) initiated")
@@ -1828,7 +1848,8 @@ final class AppViewModel {
         heartbeatTask?.cancel()
         heartbeatTask = Task {
             while !Task.isCancelled && !isManuallyDisconnected {
-                try? await Task.sleep(nanoseconds: 30 * 1_000_000_000)
+                // TCP keepalive handles OS-level probing; this just measures round-trip latency.
+                try? await Task.sleep(nanoseconds: 60 * 1_000_000_000)
                 if connectionState == .connected {
                     let start = Date()
                     do {
@@ -1837,7 +1858,7 @@ final class AppViewModel {
                         let latency = Date().timeIntervalSince(start)
                         updateConnectionQuality(latency: latency)
                     } catch {
-                        // Heartbeat failed
+                        // Heartbeat failed — connection quality tracking paused
                     }
                 }
             }
