@@ -205,11 +205,21 @@ struct AlertsView: View {
                     if isEnablingRoot {
                         ProgressView()
                             .controlSize(.small)
-                    } else {
-                        Toggle("", isOn: rootToggleBinding)
-                            .labelsHidden()
-                            .tint(DS.accent)
-                            .disabled(isRootUser || isEnablingRoot)
+                    } else if effectiveRootAccess && !isRootUser {
+                        Button("Disable") {
+                            viewModel.disableJournalRoot()
+                            Task { await viewModel.refreshAlertsNow() }
+                        }
+                        .font(DS.rowSubtitleFont.weight(.medium))
+                        .foregroundStyle(DS.textTertiary)
+                        .buttonStyle(.plain)
+                    } else if !isRootUser {
+                        Button("Enable") {
+                            attemptEnableRootAccess()
+                        }
+                        .font(DS.rowSubtitleFont.weight(.semibold))
+                        .foregroundStyle(DS.accent)
+                        .buttonStyle(.plain)
                     }
                 }
             )
@@ -318,24 +328,6 @@ struct AlertsView: View {
             : "Enable to read system journal entries"
     }
 
-    private var rootToggleBinding: Binding<Bool> {
-        Binding(
-            get: { effectiveRootAccess },
-            set: { newValue in
-                if newValue {
-                    if isRootUser {
-                        Task { await viewModel.refreshAlertsNow() }
-                    } else {
-                        attemptEnableRootAccess()
-                    }
-                } else {
-                    if isRootUser { return }
-                    viewModel.disableJournalRoot()
-                    Task { await viewModel.refreshAlertsNow() }
-                }
-            }
-        )
-    }
 
     private func attemptEnableRootAccess() {
         isEnablingRoot = true
