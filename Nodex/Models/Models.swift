@@ -148,6 +148,10 @@ enum KeychainID {
     static func sudo(for serverID: UUID) -> String {
         "sudo-\(serverID.uuidString)"
     }
+
+    static func sshKey(for keyID: UUID) -> String {
+        "sshkey-\(keyID.uuidString)"
+    }
 }
 
 enum AuthMethod: Codable, Equatable, Sendable {

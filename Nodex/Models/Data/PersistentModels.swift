@@ -224,6 +224,33 @@ final class KnownHostKeyRecord {
     }
 }
 
+// MARK: - SSH Key Library
+
+@Model
+final class SSHKeyRecord {
+    @Attribute(.unique) var id: UUID
+    var name: String        // user-facing label, e.g. "MacBook Ed25519"
+    var fingerprint: String // SHA256:xxxx for display
+    var keychainID: String  // Keychain key where raw bytes live
+    var keyType: String     // "rsa" | "ed25519" | "ecdsa"
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        fingerprint: String,
+        keychainID: String,
+        keyType: String
+    ) {
+        self.id = id
+        self.name = name
+        self.fingerprint = fingerprint
+        self.keychainID = keychainID
+        self.keyType = keyType
+        self.createdAt = Date()
+    }
+}
+
 // MARK: - Metric History
 
 @Model

@@ -16,6 +16,7 @@ struct NodexApp: App {
         viewModel.setModelContext(context)
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
+        SSHKeyStore.shared.configure(context: context)
     }
 
     var body: some Scene {

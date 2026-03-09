@@ -56,6 +56,8 @@
 		97021E25D67A4380944AF495 /* nodex.icon in Resources */ = {isa = PBXBuildFile; fileRef = 17BAF42A278B4DBD93301678 /* nodex.icon */; };
 		A1B200012F80000000000001 /* Nodex/UI/Screens/History/HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B200002F80000000000001 /* Nodex/UI/Screens/History/HistoryView.swift */; };
 		A1B200052F80000000000002 /* Nodex/Core/Utils/Logging.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B200042F80000000000002 /* Nodex/Core/Utils/Logging.swift */; };
+		E0A000022FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A000012FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift */; };
+		E0B000022FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0B000012FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift */; };
 		D0A000112F60000000000001 /* Nodex/Models/Data/PersistentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000012F60000000000001 /* Nodex/Models/Data/PersistentModels.swift */; };
 		D0A000122F60000000000001 /* Nodex/Models/Data/DataContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000022F60000000000001 /* Nodex/Models/Data/DataContainer.swift */; };
 		D0A000132F60000000000001 /* Nodex/Models/Data/DataMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000032F60000000000001 /* Nodex/Models/Data/DataMigration.swift */; };
@@ -118,6 +120,8 @@
 		9ECA3755CA4D4B57A307A439 /* Nodex/UI/Navigation/ContentGate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/ContentGate.swift; sourceTree = SOURCE_ROOT; };
 		A1B200002F80000000000001 /* Nodex/UI/Screens/History/HistoryView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/History/HistoryView.swift; sourceTree = SOURCE_ROOT; };
 		A1B200042F80000000000002 /* Nodex/Core/Utils/Logging.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/Utils/Logging.swift; sourceTree = SOURCE_ROOT; };
+		E0A000012FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/SSHKeyStore.swift; sourceTree = SOURCE_ROOT; };
+		E0B000012FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift; sourceTree = SOURCE_ROOT; };
 		D0A000012F60000000000001 /* Nodex/Models/Data/PersistentModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/PersistentModels.swift; sourceTree = SOURCE_ROOT; };
 		D0A000022F60000000000001 /* Nodex/Models/Data/DataContainer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataContainer.swift; sourceTree = SOURCE_ROOT; };
 		D0A000032F60000000000001 /* Nodex/Models/Data/DataMigration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataMigration.swift; sourceTree = SOURCE_ROOT; };
@@ -167,6 +171,7 @@
 				70B000052F30000000000001 /* Nodex/Models/Stores/MetricsStore.swift */,
 				70C000012F70000000000001 /* Nodex/Models/Stores/HostKeyTrustStore.swift */,
 				50A500012F40000000000001 /* Nodex/Models/Stores/SettingsState.swift */,
+				E0A000012FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift */,
 			);
 			path = Stores;
 			sourceTree = "<group>";
@@ -411,6 +416,7 @@
 			children = (
 				50A0000A2F00000000000001 /* Nodex/UI/Screens/Settings/SettingsView.swift */,
 				70C000032F70000000000001 /* Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift */,
+				E0B000012FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -589,6 +595,8 @@
 				D0A000132F60000000000001 /* Nodex/Models/Data/DataMigration.swift in Sources */,
 				A1B200012F80000000000001 /* Nodex/UI/Screens/History/HistoryView.swift in Sources */,
 				A1B200052F80000000000002 /* Nodex/Core/Utils/Logging.swift in Sources */,
+				E0A000022FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift in Sources */,
+				E0B000022FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -725,7 +733,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -760,7 +768,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -799,7 +807,7 @@
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -830,7 +838,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -869,7 +877,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -904,7 +912,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

@@ -39,6 +39,7 @@ struct SettingsView: View {
             connectionSection
             pollingSection
             insightsSection
+            securitySection
             appearanceSection
             legalSection
             subscriptionSection
@@ -288,6 +289,31 @@ extension SettingsView {
         }
     }
 
+    fileprivate var securitySection: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            settingsSectionHeader("Security")
+            Card {
+                NavigationLink {
+                    SSHKeyLibraryView()
+                } label: {
+                    let count = SSHKeyStore.shared.keys.count
+                    CardRow(
+                        title: "SSH Key Library",
+                        value: "\(count) key\(count == 1 ? "" : "s")",
+                        leadingIcon: "key.horizontal",
+                        leadingIconColor: DS.accentPrimary,
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     fileprivate var insightsSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             settingsSectionHeader("Insights")
@@ -515,6 +541,7 @@ struct ServerDetailView: View {
     @State private var password: String = ""
     @State private var keyData: Data?
     @State private var showingPicker = false
+    @State private var showKeyLibraryPicker = false
     @State private var showPowerActionAlert = false
     @State private var selectedPowerAction: ServerPowerAction?
     @State private var sudoPassword = ""
@@ -708,6 +735,8 @@ struct ServerDetailView: View {
                             .padding(.top, 12)
                             CardDivider()
                             CardRow(title: "Import Private Key", leadingIcon: "square.and.arrow.down", action: { showingPicker = true })
+                            CardDivider()
+                            CardRow(title: "Choose from Library", leadingIcon: "key.horizontal", leadingIconColor: DS.accentPrimary, action: { showKeyLibraryPicker = true })
                         }
                         .padding(.bottom, 4)
                     case .none:
@@ -954,6 +983,14 @@ struct ServerDetailView: View {
                 }
             case .failure(let error):
                 Logger.ui.error("Key import failed: \(error.localizedDescription)")
+            }
+        }
+        .sheet(isPresented: $showKeyLibraryPicker) {
+            KeyLibraryPickerSheet { record in
+                if let data = SSHKeyStore.shared.keyData(for: record) {
+                    keyData = data
+                }
+                showKeyLibraryPicker = false
             }
         }
     }

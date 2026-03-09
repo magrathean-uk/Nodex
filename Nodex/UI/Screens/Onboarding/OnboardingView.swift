@@ -1140,6 +1140,7 @@ private struct ConnectionAuthStep: View {
         case username, password, sudo
     }
     @FocusState private var focusedField: AuthField?
+    @State private var showKeyLibraryPicker = false
 
     var body: some View {
         OnboardingContainer(
@@ -1347,6 +1348,24 @@ private struct ConnectionAuthStep: View {
                     )
                 }
                 .buttonStyle(DSSecondaryButtonStyle())
+
+                Button {
+                    showKeyLibraryPicker = true
+                } label: {
+                    Label("Choose from Library", systemImage: "key.horizontal")
+                }
+                .buttonStyle(DSSecondaryButtonStyle())
+                .sheet(isPresented: $showKeyLibraryPicker) {
+                    KeyLibraryPickerSheet { record in
+                        if let data = SSHKeyStore.shared.keyData(for: record) {
+                            draft.keyData = data
+                            testPassed = false
+                            authTestStatus = nil
+                            authTestSucceeded = false
+                        }
+                        showKeyLibraryPicker = false
+                    }
+                }
 
                 if let error = keyImportError {
                     OnboardingInlineNotice(text: error, kind: .error, isVerbatim: true)

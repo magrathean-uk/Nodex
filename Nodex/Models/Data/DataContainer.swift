@@ -15,7 +15,8 @@ enum DataContainer {
         let schema = Schema([
             ServerConfigRecord.self,
             MetricRecordData.self,
-            KnownHostKeyRecord.self
+            KnownHostKeyRecord.self,
+            SSHKeyRecord.self
         ])
         
         let config = ModelConfiguration(
