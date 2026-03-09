@@ -451,23 +451,32 @@ final class AppViewModel {
 
         // Slow-changing metrics (mounts, addresses, interface speeds, thermal).
         if shouldRunSlowPoll(now: fastStart) {
+            lastSlowPollDate = fastStart
+
+            // Parse static poll in background so main thread isn't stalled.
             if let staticRaw = try? await monitoringService.fetchStaticPollRaw(host: hostConfig) {
-                applyStaticPollEnrichment(raw: staticRaw)
-                lastSlowPollDate = fastStart
+                let parsed = await Task.detached(priority: .medium) { [staticRaw] in
+                    Parsers.parseStaticPollSections(raw: staticRaw)
+                }.value
+                applyStaticPollEnrichment(parsed: parsed)
             }
 
-            // De-prioritize public IP: it can block on a third-party call.
+            // Public IP uses a slow external HTTP call — fire-and-forget so it never
+            // blocks the fast-metrics loop. It lands whenever curl finishes.
             if hostConfig.publicIPEnabled {
-                publicIP = try? await monitoringService.fetchPublicIP(host: hostConfig)
-                lastPublicIPUpdated = Date()
+                let capturedConfig = hostConfig
+                Task { [weak self] in
+                    guard let self else { return }
+                    let ip = try? await self.monitoringService.fetchPublicIP(host: capturedConfig)
+                    self.publicIP = ip ?? self.publicIP
+                    self.lastPublicIPUpdated = Date()
+                }
             }
         }
     }
 
-    private func applyStaticPollEnrichment(raw: String) {
-        let sections = Parsers.splitSections(raw: raw)
-
-        let mounts = Parsers.parseMounts(dfRaw: sections["DF"] ?? "")
+    private func applyStaticPollEnrichment(parsed: StaticPollResult) {
+        let mounts = parsed.mounts
         if !mounts.isEmpty {
             let rootVolume = mounts.first(where: { $0.mountPoint == "/" })
             let volumes = mounts.map {
@@ -488,9 +497,9 @@ final class AppViewModel {
             overview = updated
         }
 
-        let addrMap = Parsers.parseIpAddrMap(sections["IP_ADDR"] ?? "")
-        let speedMap = sections["NET_SPEED"].map { Parsers.parseNetworkSpeeds(from: $0) } ?? [:]
-        let defaultRouteIface = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
+        let addrMap = parsed.addrMap
+        let speedMap = parsed.speedMap
+        let defaultRouteIface = parsed.defaultRouteIface
 
         if !addrMap.isEmpty || !speedMap.isEmpty || defaultRouteIface != nil {
             network = network.map { iface in
@@ -518,9 +527,7 @@ final class AppViewModel {
             }
         }
 
-        if let thermalRaw = sections["THERMAL"],
-            let temp = Parsers.parseRawThermalTemp(raw: thermalRaw)
-        {
+        if let temp = parsed.thermalTemp {
             temperatures.cpu = TemperatureReading(
                 id: "cpu-thermal",
                 sensorName: "CPU",
@@ -1826,7 +1833,7 @@ final class AppViewModel {
                     let start = Date()
                     do {
                         _ = try await sshClient.execute(
-                            on: hostConfig, rawCommand: "echo ok", timeout: 10, channel: .fast)
+                            on: hostConfig, rawCommand: "echo ok", timeout: 10, channel: .ops)
                         let latency = Date().timeIntervalSince(start)
                         updateConnectionQuality(latency: latency)
                     } catch {

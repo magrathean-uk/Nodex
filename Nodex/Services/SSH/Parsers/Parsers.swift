@@ -9,6 +9,16 @@ struct SectionedSSHOutput: Sendable {
     }
 }
 
+// MARK: - Static poll pre-parsed result (Sendable — safe to return from detached Task)
+
+struct StaticPollResult: Sendable {
+    let mounts: [DiskMount]
+    let addrMap: [String: (String?, String?)]
+    let speedMap: [String: String]
+    let defaultRouteIface: String?
+    let thermalTemp: Double?
+}
+
 internal enum Parsers {
     // MARK: - Section splitting
     static func splitSections(raw: String) -> SectionedSSHOutput {
@@ -32,6 +42,19 @@ internal enum Parsers {
         }
         flush()
         return SectionedSSHOutput(sections: map)
+    }
+
+    /// Parse the static-poll SSH output into typed values off the main thread.
+    /// The returned `StaticPollResult` is `Sendable` and safe to pass back to `@MainActor`.
+    static func parseStaticPollSections(raw: String) -> StaticPollResult {
+        let sections = splitSections(raw: raw)
+        return StaticPollResult(
+            mounts: parseMounts(dfRaw: sections["DF"] ?? ""),
+            addrMap: parseIpAddrMap(sections["IP_ADDR"] ?? ""),
+            speedMap: (sections["NET_SPEED"]).map { parseNetworkSpeeds(from: $0) } ?? [:],
+            defaultRouteIface: parseDefaultRoute(from: sections["IP_ROUTE"] ?? ""),
+            thermalTemp: parseRawThermalTemp(raw: sections["THERMAL"] ?? "")
+        )
     }
 
     // MARK: - CPU

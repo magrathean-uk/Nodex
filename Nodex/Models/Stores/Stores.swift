@@ -227,8 +227,9 @@ actor MonitoringService {
     }
 
     func fetchPublicIP(host: HostConfig) async throws -> String? {
+        // Use .ops channel so the public IP lookup (can take 3–5 sec) never blocks .fast metrics
         let raw = try await sshClient.execute(
-            on: host, command: .slowPoll, timeout: 20, channel: .fast)
+            on: host, command: .slowPoll, timeout: 12, channel: .ops)
         let sections = Parsers.splitSections(raw: raw)
         let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
         return ipInfo.ipv4
