@@ -13,11 +13,11 @@ enum SSHCommand {
   case temperature  // temperature readings from lm-sensors
   case detectDistro  // Detect OS distribution
   case keepAlive
-  case dockerList
-  case dockerStats
-  case dockerImages
-  case dockerAction(action: String, containerID: String)
-  case dockerLogs(containerID: String, lines: Int)
+  case dockerList(binary: String)
+  case dockerStats(binary: String)
+  case dockerImages(binary: String)
+  case dockerAction(binary: String, action: String, containerID: String)
+  case dockerLogs(binary: String, containerID: String, lines: Int)
 
   var raw: String {
     switch self {
@@ -25,7 +25,7 @@ enum SSHCommand {
       return "cat /etc/os-release"
     case .fastPoll:
       return """
-        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
         printf '[UPTIME]\\n';        cat /proc/uptime;
         printf '\\n[LOAD]\\n';        cat /proc/loadavg;
         printf '\\n[MEMINFO]\\n';     cat /proc/meminfo;
@@ -40,7 +40,7 @@ enum SSHCommand {
         """
     case .fastPollCore:
       return """
-        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
         printf '[UPTIME]\\n';        cat /proc/uptime;
         printf '\\n[LOAD]\\n';        cat /proc/loadavg;
         printf '\\n[MEMINFO]\\n';     cat /proc/meminfo;
@@ -50,7 +50,7 @@ enum SSHCommand {
         """
     case .staticPoll:
       return """
-        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
         printf '[IP_ADDR]\\n';     ip -o addr show;
         printf '\\n[IP_ROUTE]\\n';  ip route show default;
         printf '\\n[DF]\\n';        df -B1 -PT 2>/dev/null;
@@ -101,7 +101,7 @@ enum SSHCommand {
         """
     case .capabilities:
       return """
-        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
         set +e
         uname -r || true
         command -v lsblk >/dev/null 2>&1 && echo HAS_LSBLK || true
@@ -111,7 +111,23 @@ enum SSHCommand {
         command -v sensors >/dev/null 2>&1 && echo HAS_SENSORS || true
         command -v nvme >/dev/null 2>&1 && echo HAS_NVME || true
         command -v ethtool >/dev/null 2>&1 && echo HAS_ETHTOOL || true
-        docker info >/dev/null 2>&1 && echo HAS_DOCKER || true
+        
+        DOCKER_BIN=""
+        if command -v docker >/dev/null 2>&1; then DOCKER_BIN="docker";
+        elif command -v podman >/dev/null 2>&1; then DOCKER_BIN="podman";
+        elif [ -x /snap/bin/docker ]; then DOCKER_BIN="/snap/bin/docker";
+        elif [ -x /usr/bin/docker ]; then DOCKER_BIN="/usr/bin/docker";
+        elif [ -x /usr/local/bin/docker ]; then DOCKER_BIN="/usr/local/bin/docker";
+        fi
+
+        if [ -n "$DOCKER_BIN" ]; then
+          echo HAS_DOCKER
+          "$DOCKER_BIN" --version 2>/dev/null | grep -qi podman && echo IS_PODMAN
+          [ "$DOCKER_BIN" = "podman" ] && echo IS_PODMAN
+          if ! "$DOCKER_BIN" info >/dev/null 2>&1; then
+            echo DOCKER_NEEDS_SUDO
+          fi
+        fi
         true
         """
     case .temperature:
@@ -136,16 +152,16 @@ enum SSHCommand {
         """
     case .keepAlive:
       return "echo ok"
-    case .dockerList:
-      return "docker ps -a --format '{{json .}}' 2>/dev/null"
-    case .dockerStats:
-      return "docker stats --no-stream --format '{{json .}}' 2>/dev/null"
-    case .dockerImages:
-      return "docker images --format '{{json .}}' 2>/dev/null"
-    case .dockerAction(let action, let containerID):
-      return "docker \(action) \(containerID) 2>&1"
-    case .dockerLogs(let containerID, let lines):
-      return "docker logs --tail \(lines) --timestamps \(containerID) 2>&1"
+    case .dockerList(let binary):
+      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) ps -a --format '{{json .}}' 2>/dev/null"
+    case .dockerStats(let binary):
+      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) stats --no-stream --format '{{json .}}' 2>/dev/null"
+    case .dockerImages(let binary):
+      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) images --format '{{json .}}' 2>/dev/null"
+    case .dockerAction(let binary, let action, let containerID):
+      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) \(action) \(containerID) 2>&1"
+    case .dockerLogs(let binary, let containerID, let lines):
+      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) logs --tail \(lines) --timestamps \(containerID) 2>&1"
     }
   }
 

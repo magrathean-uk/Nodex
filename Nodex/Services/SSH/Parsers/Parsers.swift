@@ -625,6 +625,10 @@ internal enum Parsers {
                 caps.hasEthtool = true
             case _ where trimmed.hasPrefix("HAS_DOCKER"):
                 caps.hasDocker = true
+            case _ where trimmed.hasPrefix("DOCKER_NEEDS_SUDO"):
+                caps.dockerNeedsSudo = true
+            case _ where trimmed.hasPrefix("IS_PODMAN"):
+                caps.isPodman = true
             default:
                 if caps.kernel == nil && !trimmed.isEmpty && !trimmed.hasPrefix("HAS_") {
                     caps.kernel = trimmed

@@ -316,6 +316,7 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     var hasEthtool: Bool = false
     var hasDocker: Bool = false
     var dockerNeedsSudo: Bool = false
+    var isPodman: Bool = false
 }
 
 // MARK: - Docker Models

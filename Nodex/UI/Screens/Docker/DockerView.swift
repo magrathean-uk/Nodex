@@ -262,7 +262,6 @@ struct DockerContainerDetailView: View {
                         if let s = stats { statsCard(s) }
                         if !container.ports.isEmpty { portsCard }
                         actionsCard
-                        if showingLogs { logsCard }
                     }
                     .padding(.horizontal, DS.screenPadding)
                     .padding(.vertical, DS.screenPadding)
@@ -274,6 +273,9 @@ struct DockerContainerDetailView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showingLogs) {
+                DockerLogsView(container: container)
             }
         }
     }
@@ -367,10 +369,7 @@ struct DockerContainerDetailView: View {
                         leadingIcon: "doc.text",
                         leadingIconColor: DS.textSecondary,
                         action: {
-                            showingLogs.toggle()
-                            if showingLogs && logs.isEmpty {
-                                Task { await loadLogs() }
-                            }
+                            showingLogs = true
                         }
                     )
                 }
@@ -394,38 +393,6 @@ struct DockerContainerDetailView: View {
         )
     }
 
-    private var logsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Logs")
-            Card {
-                if isLoadingLogs {
-                    HStack {
-                        Spacer()
-                        ProgressView()
-                        Spacer()
-                    }
-                    .padding(DS.cardPadding)
-                } else {
-                    ScrollView(.vertical) {
-                        Text(logs.isEmpty ? "No log output." : logs)
-                            .font(DS.codeFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(DS.cardPadding)
-                    }
-                    .frame(maxHeight: 300)
-                }
-            }
-        }
-    }
-
-    private func loadLogs() async {
-        isLoadingLogs = true
-        logs = await viewModel.fetchDockerLogs(containerID: container.id, lines: 200)
-        isLoadingLogs = false
-    }
-
     private func runAction(_ action: String) async {
         actionInProgress = action
         await viewModel.performDockerAction(action, containerID: container.id)
@@ -441,5 +408,58 @@ struct DockerContainerDetailView: View {
         if mb >= 1 { return String(format: "%.1f MB", mb) }
         if kb >= 1 { return String(format: "%.0f KB", kb) }
         return "\(bytes) B"
+    }
+}
+
+// MARK: - Logs View
+
+struct DockerLogsView: View {
+    @Environment(AppViewModel.self) private var viewModel
+    let container: DockerContainer
+    @State private var logs: String = ""
+    @State private var isLoading = true
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                DS.appBackground.ignoresSafeArea()
+                if isLoading {
+                    ProgressView("Fetching logs...")
+                } else {
+                    ScrollView {
+                        Text(logs.isEmpty ? "No logs available." : logs)
+                            .font(DS.codeFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .navigationTitle("\(container.name) Logs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await loadLogs() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+            .task {
+                await loadLogs()
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func loadLogs() async {
+        isLoading = true
+        logs = await viewModel.fetchDockerLogs(containerID: container.id, lines: 250)
+        isLoading = false
     }
 }
