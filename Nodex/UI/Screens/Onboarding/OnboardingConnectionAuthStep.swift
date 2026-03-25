@@ -1,0 +1,268 @@
+import SwiftUI
+
+// MARK: - Connection Auth Step
+
+struct ConnectionAuthStep: View {
+    let animationTrigger: Int
+    @Binding var draft: ServerDraft
+    @Binding var authTestRunning: Bool
+    @Binding var authTestStatus: String?
+    @Binding var authTestSucceeded: Bool
+    @Binding var testPassed: Bool
+    @Binding var isDocumentPickerPresented: Bool
+    @Binding var keyImportError: String?
+    @Binding var sshDiagLog: String?
+    @Binding var authTask: Task<Void, Never>?
+
+    let onTest: () -> Void
+    let onComplete: () -> Void
+
+    enum AuthField: Hashable {
+        case username, password, sudo
+    }
+    @FocusState private var focusedField: AuthField?
+    @State private var showKeyLibraryPicker = false
+
+    var body: some View {
+        OnboardingContainer(
+            title: "Authentication",
+            subtitle: nil,
+            contentPadding: EdgeInsets(
+                top: 0,
+                leading: DS.screenPadding,
+                bottom: 16,
+                trailing: DS.screenPadding
+            ),
+            ignoreKeyboard: true,
+            content: {
+                VStack(spacing: DS.sectionSpacing) {
+                    // MARK: Authentication card
+                    VStack(alignment: .leading, spacing: 8) {
+                        DSSectionHeader(title: "Credentials")
+                        Card {
+                            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                                // Username
+                                InputField(
+                                    label: "Username",
+                                    isFocused: focusedField == .username
+                                ) {
+#if os(iOS)
+                                    NoAutofillTextField(
+                                        text: $draft.username,
+                                        placeholder: "root",
+                                        keyboardType: .asciiCapable
+                                    )
+#else
+                                    NoAutofillTextField(
+                                        text: $draft.username,
+                                        placeholder: "root"
+                                    )
+#endif
+                                }
+                                .onChange(of: draft.username) { _, _ in
+                                    testPassed = false
+                                    authTestStatus = nil
+                                    authTestSucceeded = false
+                                }
+
+                                // Auth method picker
+                                AppSegmentedControl(
+                                    selection: $draft.authChoice,
+                                    options: ServerDraft.AuthChoice.allCases
+                                ) { choice in
+                                    switch choice {
+                                    case .password: return "Password"
+                                    case .sshKey: return "SSH Key"
+                                    case .none: return "Later"
+                                    }
+                                }
+                                .onChange(of: draft.authChoice) {
+                                    testPassed = false
+                                    authTestStatus = nil
+                                    authTestSucceeded = false
+                                }
+
+                                // Conditional auth fields
+                                authFields
+                            }
+                            .padding(DS.cardPadding)
+                        }
+                    }
+                    .staggeredReveal(index: 0, trigger: animationTrigger)
+
+                    // MARK: Advanced (Optional) card
+                    VStack(alignment: .leading, spacing: 8) {
+                        DSSectionHeader(title: "Advanced (Optional)")
+                        Card {
+                            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                                InputField(
+                                    label: "Sudo Password",
+                                    isFocused: focusedField == .sudo
+                                ) {
+                                    NoAutofillSecureField(
+                                        text: $draft.sudoPassword,
+                                        placeholder: "Leave empty to skip"
+                                    )
+                                }
+
+                                Text(
+                                    "Provide your sudo password to enable journal access, service management, and other privileged commands."
+                                )
+                                .font(.caption)
+                                .foregroundStyle(DS.textSecondary)
+                            }
+                            .padding(DS.cardPadding)
+                        }
+                    }
+                    .staggeredReveal(index: 1, trigger: animationTrigger)
+
+                    // Status notice
+                    if let status = authTestStatus {
+                        OnboardingInlineNotice(
+                            text: cleanStatusText(status),
+                            kind: authTestSucceeded ? .success : .error,
+                            isVerbatim: true
+                        )
+                        .staggeredReveal(index: 2, trigger: animationTrigger)
+                    }
+
+                    // SSH diagnostic log (shown after failure so user can report it)
+                    if let log = sshDiagLog, !log.isEmpty {
+                        ScrollView {
+                            Text(log)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(DS.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(DS.cardPadding)
+                        }
+                        .frame(maxHeight: 220)
+                        .background(DS.cardFill)
+                        .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius))
+                        .staggeredReveal(index: 3, trigger: animationTrigger)
+                    }
+                }
+            },
+            bottomBar: {
+                VStack(spacing: 8) {
+                    if authTestRunning {
+                        Button("Cancel & Show Log") {
+                            authTask?.cancel()
+                            authTask = nil
+                            authTestRunning = false
+                            authTestStatus = "Cancelled."
+                            let log = SSHDiagnosticLog.shared.dump()
+                            sshDiagLog = log.isEmpty ? "(no log captured — connection may not have started)" : log
+                        }
+                        .foregroundStyle(DS.textSecondary)
+                        .font(DS.metricLabelFont)
+                    }
+                    OnboardingBottomBar(
+                        primaryTitle: testPassed ? "Finish & Connect" : "Test Connection",
+                        primaryDisabled: authTestRunning || draft.host.isEmpty
+                            || draft.username.isEmpty,
+                        isLoading: authTestRunning,
+                        onPrimary: {
+                            if testPassed {
+                                onComplete()
+                            } else {
+                                onTest()
+                            }
+                        }
+                    )
+                }
+            }
+        )
+        .animation(.default, value: testPassed)
+    }
+
+    @ViewBuilder
+    private var authFields: some View {
+        switch draft.authChoice {
+        case .password:
+            InputField(
+                label: "Password",
+                isFocused: focusedField == .password
+            ) {
+                NoAutofillSecureField(text: $draft.password, placeholder: "Password")
+            }
+            .onChange(of: draft.password) {
+                testPassed = false
+                authTestStatus = nil
+                authTestSucceeded = false
+            }
+        case .sshKey:
+            VStack(alignment: .leading, spacing: 12) {
+                if let data = draft.keyData {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(DS.accentPrimary)
+                            .font(.body)
+                        Text("Key imported (\(data.count) bytes)")
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textPrimary)
+                        Spacer()
+                        Button("Remove") {
+                            draft.keyData = nil
+                            testPassed = false
+                            authTestStatus = nil
+                            authTestSucceeded = false
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(DS.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 52)
+                    .background(DS.surfaceSecondary,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(DS.strokeSubtle, lineWidth: 1)
+                    )
+                }
+
+                Button {
+                    isDocumentPickerPresented = true
+                } label: {
+                    Label(
+                        draft.keyData == nil ? "Import Private Key" : "Replace Key",
+                        systemImage: "key.fill"
+                    )
+                }
+                .buttonStyle(DSSecondaryButtonStyle())
+
+                Button {
+                    showKeyLibraryPicker = true
+                } label: {
+                    Label("Choose from Library", systemImage: "key.horizontal")
+                }
+                .buttonStyle(DSSecondaryButtonStyle())
+                .sheet(isPresented: $showKeyLibraryPicker) {
+                    KeyLibraryPickerSheet { record in
+                        if let data = SSHKeyStore.shared.keyData(for: record) {
+                            draft.keyData = data
+                            testPassed = false
+                            authTestStatus = nil
+                            authTestSucceeded = false
+                        }
+                        showKeyLibraryPicker = false
+                    }
+                }
+
+                if let error = keyImportError {
+                    OnboardingInlineNotice(text: error, kind: .error, isVerbatim: true)
+                }
+            }
+        case .none:
+            Text("Credentials can be added later in Settings.")
+                .font(.subheadline)
+                .foregroundStyle(DS.textSecondary)
+        }
+    }
+
+    private func cleanStatusText(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "✓", with: "")
+            .replacingOccurrences(of: "✔", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

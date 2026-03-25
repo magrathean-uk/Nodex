@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C0AA00052F60000000000001 /* AppViewModel+Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00012F60000000000001 /* AppViewModel+Connection.swift */; };
+		C0AA00062F60000000000001 /* AppViewModel+Polling.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00022F60000000000001 /* AppViewModel+Polling.swift */; };
+		C0AA00072F60000000000001 /* AppViewModel+Docker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00032F60000000000001 /* AppViewModel+Docker.swift */; };
+		C0AA00082F60000000000001 /* AppViewModel+Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00042F60000000000001 /* AppViewModel+Services.swift */; };
 		4A5393214A7043E18B814D60 /* Nodex/UI/Navigation/ContentGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ECA3755CA4D4B57A307A439 /* Nodex/UI/Navigation/ContentGate.swift */; };
 		5066181E2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618192F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift */; };
 		5066181F2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618142F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift */; };
@@ -68,6 +72,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		C0AA00012F60000000000001 /* AppViewModel+Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Connection.swift"; sourceTree = SOURCE_ROOT; };
+		C0AA00022F60000000000001 /* AppViewModel+Polling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Polling.swift"; sourceTree = SOURCE_ROOT; };
+		C0AA00032F60000000000001 /* AppViewModel+Docker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Docker.swift"; sourceTree = SOURCE_ROOT; };
+		C0AA00042F60000000000001 /* AppViewModel+Services.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Services.swift"; sourceTree = SOURCE_ROOT; };
 		17BAF42A278B4DBD93301678 /* nodex.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = nodex.icon; sourceTree = SOURCE_ROOT; };
 		4C4CFE3654E543B89D3E588D /* Nodex/Core/DesignSystem/DesignSystem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/DesignSystem/DesignSystem.swift; sourceTree = SOURCE_ROOT; };
 		506618092F0E6F5B00DFEB4C /* Nodex/Services/SSH/Agent/AgentProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Agent/AgentProtocol.swift; sourceTree = SOURCE_ROOT; };
@@ -162,6 +170,10 @@
 			children = (
 				50A000012F00000000000001 /* Nodex/App/NodexApp.swift */,
 				50A000032F00000000000001 /* Nodex/App/AppViewModel.swift */,
+				C0AA00012F60000000000001 /* AppViewModel+Connection.swift */,
+				C0AA00022F60000000000001 /* AppViewModel+Polling.swift */,
+				C0AA00032F60000000000001 /* AppViewModel+Docker.swift */,
+				C0AA00042F60000000000001 /* AppViewModel+Services.swift */,
 				70B0000B2F30000000000001 /* Nodex/App/Assets.xcassets */,
 				D429EC8A17E74D699FEF34B5 /* Resources */,
 			);
@@ -565,6 +577,10 @@
 				50A0001B2F00000000000001 /* Nodex/App/NodexApp.swift in Sources */,
 				50A0001C2F00000000000001 /* Nodex/UI/Navigation/RootTabView.swift in Sources */,
 				50A0001D2F00000000000001 /* Nodex/App/AppViewModel.swift in Sources */,
+				C0AA00052F60000000000001 /* AppViewModel+Connection.swift in Sources */,
+				C0AA00062F60000000000001 /* AppViewModel+Polling.swift in Sources */,
+				C0AA00072F60000000000001 /* AppViewModel+Docker.swift in Sources */,
+				C0AA00082F60000000000001 /* AppViewModel+Services.swift in Sources */,
 				50A0001E2F00000000000001 /* Nodex/Models/Models.swift in Sources */,
 				5066181E2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift in Sources */,
 				5066181F2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift in Sources */,
