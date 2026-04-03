@@ -22,6 +22,7 @@ final class AppViewModel {
     let alertEngine = AlertEngine()
     let metricsStore = MetricsStore.shared
     let pollingService = PollingService()
+    let serverStore = ServerPersistenceStore()
     var modelContext: ModelContext?
 
     // MARK: - State
@@ -151,7 +152,7 @@ final class AppViewModel {
         self.monitoringService = MonitoringService(sshClient: self.sshClient)
         self.overview = AppViewModel.makeEmptyOverview()
         loadAutoConnect()
-        loadFavoriteServers()
+        // serverStore.load() will be called when setModelContext is called
     }
 
     func triggerHaptic(_ event: HapticEvent) {

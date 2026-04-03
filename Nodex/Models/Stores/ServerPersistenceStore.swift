@@ -1,0 +1,260 @@
+//
+//  ServerPersistenceStore.swift
+//  Nodex
+//
+//  Owns server CRUD, SwiftData/UserDefaults persistence, keychain migration,
+//  and favorite server management.
+//
+
+import Foundation
+import SwiftData
+import os
+
+private let logger = Logger(subsystem: "dev.nodex", category: "server-store")
+
+@MainActor
+final class ServerPersistenceStore {
+
+    private(set) var servers: [HostConfig] = []
+    private(set) var favoriteServerIDs: Set<UUID> = []
+
+    private var modelContext: ModelContext?
+    private let userDefaultsServersKey = "com.nodex.servers"
+    private let userDefaultsFavoriteServersKey = "com.nodex.favoriteServers"
+
+    // MARK: - Context Setup
+
+    func setModelContext(_ context: ModelContext) {
+        self.modelContext = context
+    }
+
+    // MARK: - Load
+
+    func load() {
+        if let context = modelContext {
+            let descriptor = FetchDescriptor<ServerConfigRecord>(
+                sortBy: [SortDescriptor(\.createdAt)]
+            )
+
+            do {
+                let records = try context.fetch(descriptor)
+                servers = records.map { $0.toHostConfig() }
+            } catch {
+                logger.error("Server load failed: \(error.localizedDescription)")
+            }
+        } else {
+            // Fallback to UserDefaults if context not available
+            if let data = UserDefaults.standard.data(forKey: userDefaultsServersKey),
+                let decoded = try? JSONDecoder().decode([HostConfig].self, from: data)
+            {
+                servers = decoded
+            }
+        }
+
+        normalizeKeychainIDsIfNeeded()
+        loadFavorites()
+        pruneFavorites()
+    }
+
+    // MARK: - Save
+
+    func save() {
+        guard let context = modelContext else {
+            // Fallback to UserDefaults if context not available
+            if let data = try? JSONEncoder().encode(servers) {
+                UserDefaults.standard.set(data, forKey: userDefaultsServersKey)
+            }
+            return
+        }
+
+        // Delete existing records
+        let descriptor = FetchDescriptor<ServerConfigRecord>()
+        do {
+            let existing = try context.fetch(descriptor)
+            for record in existing {
+                context.delete(record)
+            }
+        } catch {
+            logger.error("Server save failed: \(error.localizedDescription)")
+            return
+        }
+
+        // Insert current servers
+        for server in servers {
+            let record = ServerConfigRecord(from: server)
+            context.insert(record)
+        }
+
+        do {
+            try context.save()
+        } catch {
+            logger.error("Server save failed: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - CRUD
+
+    @discardableResult
+    func add(_ server: HostConfig) -> UUID {
+        guard !servers.contains(where: { $0.id == server.id }) else { return server.id }
+        servers.append(server)
+        save()
+        return server.id
+    }
+
+    func update(_ server: HostConfig) {
+        guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return }
+        servers[idx] = server
+        save()
+    }
+
+    func delete(_ id: UUID, metricsStore: MetricsStore) {
+        guard let server = servers.first(where: { $0.id == id }) else { return }
+        
+        // Cleanup Keychain
+        switch server.authMethod {
+        case .password(let kid), .keyData(let kid):
+            KeychainHelper.delete(id: kid)
+            KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: kid))
+        default: break
+        }
+        if let sudoID = server.sudoKeychainID {
+            KeychainHelper.delete(id: sudoID)
+        }
+        
+        // Cleanup metrics
+        metricsStore.clearRecords(for: id)
+        
+        // Cleanup host keys
+        do {
+            try KnownHostsStore.shared.remove(
+                host: server.hostname,
+                port: server.port,
+                username: server.username
+            )
+        } catch {
+            logger.error("Host key removal failed: \(error.localizedDescription)")
+        }
+        
+        // Remove from servers array and favorites
+        servers.removeAll { $0.id == id }
+        favoriteServerIDs.remove(id)
+        saveFavorites()
+        save()
+    }
+
+    func server(for id: UUID) -> HostConfig? {
+        servers.first { $0.id == id }
+    }
+
+    // MARK: - Favorites
+
+    func isFavorite(_ id: UUID) -> Bool {
+        favoriteServerIDs.contains(id)
+    }
+
+    func toggleFavorite(_ id: UUID) {
+        if favoriteServerIDs.contains(id) {
+            favoriteServerIDs.remove(id)
+        } else {
+            favoriteServerIDs.insert(id)
+        }
+        saveFavorites()
+    }
+
+    var serversSortedForSwitcher: [HostConfig] {
+        servers.sorted { lhs, rhs in
+            let leftFavorite = favoriteServerIDs.contains(lhs.id)
+            let rightFavorite = favoriteServerIDs.contains(rhs.id)
+            if leftFavorite != rightFavorite {
+                return leftFavorite && !rightFavorite
+            }
+            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+    }
+
+    // MARK: - Private
+
+    private func loadFavorites() {
+        guard let data = UserDefaults.standard.data(forKey: userDefaultsFavoriteServersKey),
+            let decoded = try? JSONDecoder().decode([UUID].self, from: data)
+        else {
+            favoriteServerIDs = []
+            return
+        }
+        favoriteServerIDs = Set(decoded)
+    }
+
+    private func saveFavorites() {
+        if let data = try? JSONEncoder().encode(Array(favoriteServerIDs)) {
+            UserDefaults.standard.set(data, forKey: userDefaultsFavoriteServersKey)
+        }
+    }
+
+    private func pruneFavorites() {
+        let validIDs = Set(servers.map(\.id))
+        let pruned = favoriteServerIDs.intersection(validIDs)
+        if pruned != favoriteServerIDs {
+            favoriteServerIDs = pruned
+            saveFavorites()
+        }
+    }
+
+    private func normalizeKeychainIDsIfNeeded() {
+        guard !servers.isEmpty else { return }
+        var updatedServers: [HostConfig] = []
+        var didChange = false
+
+        for server in servers {
+            var updated = server
+            let targetAuthID = KeychainID.auth(for: server.id)
+            switch server.authMethod {
+            case .password(let id):
+                if migrateKeychainData(from: id, to: targetAuthID) {
+                    updated.authMethod = .password(keychainID: targetAuthID)
+                    didChange = true
+                }
+            case .keyData(let id):
+                if migrateKeychainData(from: id, to: targetAuthID) {
+                    updated.authMethod = .keyData(keychainID: targetAuthID)
+                    didChange = true
+                }
+            case .keyFile, .none:
+                break
+            }
+
+            if let sudoID = server.sudoKeychainID {
+                let targetSudoID = KeychainID.sudo(for: server.id)
+                if migrateKeychainData(from: sudoID, to: targetSudoID) {
+                    updated.sudoKeychainID = targetSudoID
+                    didChange = true
+                }
+            }
+
+            updatedServers.append(updated)
+        }
+
+        if didChange {
+            servers = updatedServers
+            save()
+        }
+    }
+
+    private func migrateKeychainData(from oldID: String, to newID: String) -> Bool {
+        guard oldID != newID else { return false }
+        guard let data = KeychainHelper.read(id: oldID) else { return false }
+        do {
+            try KeychainHelper.save(id: newID, data: data)
+            let oldPassphraseID = KeychainID.passphraseCompanion(for: oldID)
+            let newPassphraseID = KeychainID.passphraseCompanion(for: newID)
+            if let passphraseData = KeychainHelper.read(id: oldPassphraseID) {
+                try? KeychainHelper.save(id: newPassphraseID, data: passphraseData)
+                KeychainHelper.delete(id: oldPassphraseID)
+            }
+            KeychainHelper.delete(id: oldID)
+            return true
+        } catch {
+            return false
+        }
+    }
+}

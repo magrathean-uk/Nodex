@@ -89,11 +89,9 @@ extension AppViewModel {
             triggerHaptic(.warning)
             return
         }
-        if !servers.contains(where: { $0.id == server.id }) {
-            servers.append(server)
-            saveServers()
-            selectServer(server.id)
-        }
+        serverStore.add(server)
+        servers = serverStore.servers
+        selectServer(server.id)
     }
 
     func selectServer(_ id: UUID) {
@@ -104,7 +102,7 @@ extension AppViewModel {
         if selectedServerID != id {
             disconnect()
             selectedServerID = id
-            saveServers()
+            serverStore.save()
         }
     }
 
@@ -122,13 +120,13 @@ extension AppViewModel {
     func updateServer(_ server: HostConfig) {
         if let idx = servers.firstIndex(where: { $0.id == server.id }) {
             let previous = servers[idx]
-            servers[idx] = server
+            serverStore.update(server)
+            servers = serverStore.servers
             if server.id == selectedServerID, previous.publicIPEnabled != server.publicIPEnabled {
                 publicIP = nil
                 pollingService.lastPublicIPUpdated = nil
                 pollingService.lastSlowPollDate = nil
             }
-            saveServers()
         }
     }
 
@@ -137,110 +135,39 @@ extension AppViewModel {
             triggerHaptic(.warning)
             return
         }
-        if let server = servers.first(where: { $0.id == id }) {
-            // Cleanup Keychain
-            switch server.authMethod {
-            case .password(let kid), .keyData(let kid):
-                KeychainHelper.delete(id: kid)
-                KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: kid))
-            default: break
-            }
-            if let sudoID = server.sudoKeychainID {
-                KeychainHelper.delete(id: sudoID)
-            }
-            metricsStore.clearRecords(for: id)
-            do {
-                try KnownHostsStore.shared.remove(
-                    host: server.hostname,
-                    port: server.port,
-                    username: server.username
-                )
-            } catch {
-                logger.error("Host key removal failed: \(error.localizedDescription)")
-            }
-            // Disconnect if active
-            if selectedServerID == id {
-                disconnect(markManual: false)
-                selectedServerID = nil
-            }
+        
+        // Disconnect if active
+        if selectedServerID == id {
+            disconnect(markManual: false)
+            selectedServerID = nil
         }
-        servers.removeAll { $0.id == id }
+        
+        // Remove alert history for this server
         alertHistoryByServerID.removeValue(forKey: id)
-        favoriteServerIDs.remove(id)
-        saveFavoriteServers()
+        
+        serverStore.delete(id, metricsStore: metricsStore)
+        servers = serverStore.servers
+        favoriteServerIDs = serverStore.favoriteServerIDs
+        
         if selectedServerID == nil {
             selectedServerID = servers.first?.id
         }
-        saveServers()
     }
 
     func saveServers() {
-        guard let context = modelContext else {
-            // Fallback to UserDefaults if context not available
-            if let data = try? JSONEncoder().encode(servers) {
-                UserDefaults.standard.set(data, forKey: userDefaultsServersKey)
-            }
-            return
-        }
-
-        // Delete existing records
-        let descriptor = FetchDescriptor<ServerConfigRecord>()
-        do {
-            let existing = try context.fetch(descriptor)
-            for record in existing {
-                context.delete(record)
-            }
-        } catch {
-            logger.error("Server save failed: \(error.localizedDescription)")
-            return
-        }
-
-        // Insert current servers
-        for server in servers {
-            let record = ServerConfigRecord(from: server)
-            context.insert(record)
-        }
-
-        do {
-            try context.save()
-        } catch {
-            logger.error("Server save failed: \(error.localizedDescription)")
-        }
+        serverStore.save()
     }
 
     func loadServers() {
-        if let context = modelContext {
-            let descriptor = FetchDescriptor<ServerConfigRecord>(
-                sortBy: [SortDescriptor(\.createdAt)]
-            )
-
-            do {
-                let records = try context.fetch(descriptor)
-                servers = records.map { $0.toHostConfig() }
-            } catch {
-                logger.error("Server load failed: \(error.localizedDescription)")
-            }
-        } else {
-            // Fallback to UserDefaults if context not available
-            if let data = UserDefaults.standard.data(forKey: userDefaultsServersKey),
-                let decoded = try? JSONDecoder().decode([HostConfig].self, from: data)
-            {
-                servers = decoded
-            }
-        }
-
-        normalizeKeychainIDsIfNeeded()
-        let validIDs = Set(servers.map(\.id))
-        let prunedFavorites = favoriteServerIDs.intersection(validIDs)
-        if prunedFavorites != favoriteServerIDs {
-            favoriteServerIDs = prunedFavorites
-            saveFavoriteServers()
-        }
+        serverStore.load()
+        servers = serverStore.servers
+        favoriteServerIDs = serverStore.favoriteServerIDs
     }
 
     /// Called from the app entry point to inject the SwiftData context
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
+        serverStore.setModelContext(context)
         loadServers()
         if isDemoMode && !servers.contains(where: { $0.id == Self.demoServerConfig.id }) {
             isDemoMode = false
@@ -250,106 +177,21 @@ extension AppViewModel {
         }
     }
 
-    func normalizeKeychainIDsIfNeeded() {
-        guard !servers.isEmpty else { return }
-        var updatedServers: [HostConfig] = []
-        var didChange = false
-
-        for server in servers {
-            var updated = server
-            let targetAuthID = KeychainID.auth(for: server.id)
-            switch server.authMethod {
-            case .password(let id):
-                if migrateKeychainData(from: id, to: targetAuthID) {
-                    updated.authMethod = .password(keychainID: targetAuthID)
-                    didChange = true
-                }
-            case .keyData(let id):
-                if migrateKeychainData(from: id, to: targetAuthID) {
-                    updated.authMethod = .keyData(keychainID: targetAuthID)
-                    didChange = true
-                }
-            case .keyFile, .none:
-                break
-            }
-
-            if let sudoID = server.sudoKeychainID {
-                let targetSudoID = KeychainID.sudo(for: server.id)
-                if migrateKeychainData(from: sudoID, to: targetSudoID) {
-                    updated.sudoKeychainID = targetSudoID
-                    didChange = true
-                }
-            }
-
-            updatedServers.append(updated)
-        }
-
-        if didChange {
-            servers = updatedServers
-            saveServers()
-        }
-    }
-
-    func migrateKeychainData(from oldID: String, to newID: String) -> Bool {
-        guard oldID != newID else { return false }
-        guard let data = KeychainHelper.read(id: oldID) else { return false }
-        do {
-            try KeychainHelper.save(id: newID, data: data)
-            let oldPassphraseID = KeychainID.passphraseCompanion(for: oldID)
-            let newPassphraseID = KeychainID.passphraseCompanion(for: newID)
-            if let passphraseData = KeychainHelper.read(id: oldPassphraseID) {
-                try? KeychainHelper.save(id: newPassphraseID, data: passphraseData)
-                KeychainHelper.delete(id: oldPassphraseID)
-            }
-            KeychainHelper.delete(id: oldID)
-            return true
-        } catch {
-            return false
-        }
-    }
-
     func saveAutoConnect() {
         UserDefaults.standard.set(autoConnect, forKey: userDefaultsAutoConnectKey)
     }
 
     func isFavoriteServer(_ id: UUID) -> Bool {
-        favoriteServerIDs.contains(id)
+        return serverStore.isFavorite(id)
     }
 
     func toggleFavoriteServer(_ id: UUID) {
-        if favoriteServerIDs.contains(id) {
-            favoriteServerIDs.remove(id)
-        } else {
-            favoriteServerIDs.insert(id)
-        }
-        saveFavoriteServers()
+        serverStore.toggleFavorite(id)
+        favoriteServerIDs = serverStore.favoriteServerIDs
     }
 
     var serversSortedForSwitcher: [HostConfig] {
-        servers.sorted { lhs, rhs in
-            let leftFavorite = favoriteServerIDs.contains(lhs.id)
-            let rightFavorite = favoriteServerIDs.contains(rhs.id)
-            if leftFavorite != rightFavorite {
-                return leftFavorite && !rightFavorite
-            }
-            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
-        }
-    }
-
-    func saveFavoriteServers() {
-        if let data = try? JSONEncoder().encode(Array(favoriteServerIDs)) {
-            UserDefaults.standard.set(data, forKey: userDefaultsFavoriteServersKey)
-        }
-    }
-
-    func loadFavoriteServers() {
-        guard let data = UserDefaults.standard.data(forKey: userDefaultsFavoriteServersKey),
-            let decoded = try? JSONDecoder().decode([UUID].self, from: data)
-        else {
-            favoriteServerIDs = []
-            return
-        }
-        favoriteServerIDs = Set(decoded)
+        return serverStore.serversSortedForSwitcher
     }
 
     func loadAutoConnect() {
