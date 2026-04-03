@@ -396,6 +396,4 @@ private func formatBytesPerSecond(_ value: Int64) -> String {
     ByteFormatter.bytesPerSecond(value)
 }
 
-private func formatBytesTotal(_ value: Int64) -> String {
-    ByteFormatter.bytes(value)
-}
+
