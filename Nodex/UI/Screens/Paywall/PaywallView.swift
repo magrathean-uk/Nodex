@@ -35,8 +35,8 @@ struct PaywallView: View {
         return "\(periodDescription(offerPeriod)) free trial"
     }
 
-    private let termsURL = URL(string: "https://magrathean.uk/apps/nodex/terms")!
-    private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")!
+    private let termsURL = URL(string: "https://magrathean.uk/apps/nodex/terms")
+    private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")
 
     var body: some View {
         ZStack {
@@ -145,9 +145,15 @@ struct PaywallView: View {
 
                     // Terms & Privacy — shown above subscribe button per App Store guidelines
                     HStack(spacing: 16) {
-                        Link("Terms of Use (EULA)", destination: termsURL)
-                        Text("•").foregroundStyle(DS.textSecondary)
-                        Link("Privacy Policy", destination: privacyURL)
+                        if let termsURL {
+                            Link("Terms of Use (EULA)", destination: termsURL)
+                        }
+                        if termsURL != nil && privacyURL != nil {
+                            Text("•").foregroundStyle(DS.textSecondary)
+                        }
+                        if let privacyURL {
+                            Link("Privacy Policy", destination: privacyURL)
+                        }
                     }
                     .font(.footnote)
                     .foregroundStyle(DS.textSecondary)

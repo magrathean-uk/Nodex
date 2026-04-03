@@ -223,7 +223,13 @@ struct HistoryView: View {
         let csv = metricsStore.exportCSV(for: viewModel.hostConfig.id, since: since)
         
         let tempDir = FileManager.default.temporaryDirectory
-        let fileName = "nodex-history-\(viewModel.hostConfig.displayName)-\(selectedPeriod.rawValue).csv"
+        let sanitizedHostName = viewModel.hostConfig.displayName
+            .components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_ ")).inverted)
+            .joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "-")
+        let hostNameComponent = sanitizedHostName.isEmpty ? "server" : sanitizedHostName
+        let fileName = "nodex-history-\(hostNameComponent)-\(selectedPeriod.rawValue).csv"
         let fileURL = tempDir.appendingPathComponent(fileName)
         
         do {

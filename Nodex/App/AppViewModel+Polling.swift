@@ -82,22 +82,27 @@ extension AppViewModel {
     }
 
     func pollOnce() async throws {
+        let config = hostConfig
         let fastStart = Date()
         let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
         let interval = elapsed > 0 ? elapsed : configuredPollInterval
         self.lastPollInterval = interval  // Set the property here
 
         // Always pull core metrics first so the Overview can paint ASAP.
-        let fastRaw = try await monitoringService.fetchFastPollRaw(host: hostConfig)
+        let fastRaw = try await monitoringService.fetchFastPollRaw(host: config)
+        let previousCPUSummary = self.previousCPUSummary
+        let previousNetDevRaw = self.previousNetDevRaw
+        let lastPollInterval = self.lastPollInterval
         let res = await Task.detached(priority: .medium) {
             return await self.monitoringService.parseFastPoll(
                 raw: fastRaw,
-                host: self.hostConfig,
-                previousCPUSummary: self.previousCPUSummary,
-                previousNetDevRaw: self.previousNetDevRaw,
-                interval: self.lastPollInterval
+                host: config,
+                previousCPUSummary: previousCPUSummary,
+                previousNetDevRaw: previousNetDevRaw,
+                interval: lastPollInterval
             )
         }.value
+        guard selectedServerID == config.id else { return }
         await applyFastPollResult(
             snapshot: res.0,
             cpuSummary: res.1,
@@ -112,7 +117,7 @@ extension AppViewModel {
             lastSlowPollDate = fastStart
 
             // Parse static poll in background so main thread isn't stalled.
-            if let staticRaw = try? await monitoringService.fetchStaticPollRaw(host: hostConfig) {
+            if let staticRaw = try? await monitoringService.fetchStaticPollRaw(host: config) {
                 let parsed = await Task.detached(priority: .medium) { [staticRaw] in
                     Parsers.parseStaticPollSections(raw: staticRaw)
                 }.value
@@ -121,13 +126,21 @@ extension AppViewModel {
 
             // Public IP uses a slow external HTTP call — fire-and-forget so it never
             // blocks the fast-metrics loop. It lands whenever curl finishes.
-            if hostConfig.publicIPEnabled {
-                let capturedConfig = hostConfig
-                Task { [weak self] in
+            if config.publicIPEnabled {
+                publicIPTask?.cancel()
+                publicIPTask = Task { [weak self] in
                     guard let self else { return }
-                    let ip = try? await self.monitoringService.fetchPublicIP(host: capturedConfig)
-                    self.publicIP = ip ?? self.publicIP
-                    self.lastPublicIPUpdated = Date()
+                    defer {
+                        Task { @MainActor in
+                            self.publicIPTask = nil
+                        }
+                    }
+                    let ip = try? await self.monitoringService.fetchPublicIP(host: config)
+                    await MainActor.run {
+                        guard self.selectedServerID == config.id else { return }
+                        self.publicIP = ip ?? self.publicIP
+                        self.lastPublicIPUpdated = Date()
+                    }
                 }
             }
         }

@@ -203,6 +203,8 @@ struct ConnectionAuthStep: View {
                         Spacer()
                         Button("Remove") {
                             draft.keyData = nil
+                            draft.sshKeyPassphrase = ""
+                            keyImportError = nil
                             testPassed = false
                             authTestStatus = nil
                             authTestSucceeded = false
@@ -218,6 +220,18 @@ struct ConnectionAuthStep: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(DS.strokeSubtle, lineWidth: 1)
                     )
+                }
+
+                InputField(label: "Key Passphrase") {
+                    NoAutofillSecureField(
+                        text: $draft.sshKeyPassphrase,
+                        placeholder: "Only for encrypted keys"
+                    )
+                }
+                .onChange(of: draft.sshKeyPassphrase) {
+                    testPassed = false
+                    authTestStatus = nil
+                    authTestSucceeded = false
                 }
 
                 Button {
@@ -240,6 +254,8 @@ struct ConnectionAuthStep: View {
                     KeyLibraryPickerSheet { record in
                         if let data = SSHKeyStore.shared.keyData(for: record) {
                             draft.keyData = data
+                            draft.sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
+                            keyImportError = nil
                             testPassed = false
                             authTestStatus = nil
                             authTestSucceeded = false

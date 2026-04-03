@@ -195,15 +195,44 @@ final class MetricsStore {
     // MARK: - Cleanup
     
     func clearRecords(for serverId: UUID) {
+        saveTask?.cancel()
         recordsByServer.removeValue(forKey: serverId)
         loadedServers.remove(serverId)
-        saveRecords()
+        if let context = modelContext {
+            let serverIdValue = serverId
+            let descriptor = FetchDescriptor<MetricRecordData>(
+                predicate: #Predicate { $0.serverId == serverIdValue }
+            )
+            if let records = try? context.fetch(descriptor) {
+                for record in records {
+                    context.delete(record)
+                }
+                try? context.save()
+            }
+        } else {
+            rewriteFallbackStore(excludingServerID: serverId)
+        }
+        if latestRecord?.serverId == serverId {
+            latestRecord = nil
+        }
     }
     
     func clearAllRecords() {
+        saveTask?.cancel()
         recordsByServer.removeAll()
         loadedServers.removeAll()
-        saveRecords()
+        latestRecord = nil
+        if let context = modelContext {
+            let descriptor = FetchDescriptor<MetricRecordData>()
+            if let records = try? context.fetch(descriptor) {
+                for record in records {
+                    context.delete(record)
+                }
+                try? context.save()
+            }
+        } else {
+            UserDefaults.standard.removeObject(forKey: storageKey)
+        }
     }
 
     func resetAll() {
@@ -262,6 +291,27 @@ final class MetricsStore {
         try? context.save()
     }
     
+    private func rewriteFallbackStore(excludingServerID serverId: UUID?) {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) else {
+            if serverId == nil {
+                UserDefaults.standard.removeObject(forKey: storageKey)
+            }
+            return
+        }
+
+        let filtered = decoded.filter { record in
+            guard let serverId else { return false }
+            return record.serverId != serverId
+        }
+
+        if filtered.isEmpty {
+            UserDefaults.standard.removeObject(forKey: storageKey)
+        } else if let encoded = try? JSONEncoder().encode(filtered) {
+            UserDefaults.standard.set(encoded, forKey: storageKey)
+        }
+    }
+
     private func ensureLoaded(_ serverId: UUID) {
         guard !loadedServers.contains(serverId) else { return }
         loadedServers.insert(serverId)

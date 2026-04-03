@@ -10,6 +10,7 @@ struct ServerDraft {
     var authChoice: AuthChoice
     var password: String
     var keyData: Data?
+    var sshKeyPassphrase: String
     var serverName: String
     var sudoPassword: String  // Optional sudo password for journal access
 
@@ -29,6 +30,7 @@ struct ServerDraft {
             authChoice: .password,
             password: "",
             keyData: nil,
+            sshKeyPassphrase: "",
             serverName: "",
             sudoPassword: ""
         )

@@ -149,7 +149,7 @@ final class SubscriptionManager: ObservableObject {
     }
 
     private func observeTransactionUpdates() -> Task<Void, Never> {
-        Task.detached(priority: .background) { [weak self] in
+        Task(priority: .background) { [weak self] in
             for await result in Transaction.updates {
                 guard let self else { return }
 

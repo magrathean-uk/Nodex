@@ -6,6 +6,13 @@ import Security
 enum KeychainHelper {
     private static let service = Bundle.main.bundleIdentifier ?? "Nodex"
 
+    static func save(id: String, string: String) throws {
+        guard let data = string.data(using: .utf8) else {
+            throw KeychainError.stringEncodingFailed
+        }
+        try save(id: id, data: data)
+    }
+
     static func save(id: String, data: Data) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -46,6 +53,11 @@ enum KeychainHelper {
                 throw KeychainError.saveFailed(status)
             #endif
         }
+    }
+
+    static func readString(id: String) -> String? {
+        guard let data = read(id: id) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     static func read(id: String) -> Data? {
@@ -105,6 +117,7 @@ enum KeychainHelper {
     enum KeychainError: Error {
         case saveFailed(OSStatus)
         case updateFailed(OSStatus)
+        case stringEncodingFailed
     }
 
     fileprivate static func errorMessage(for status: OSStatus) -> String {
@@ -136,8 +149,18 @@ extension KeychainHelper.KeychainError: LocalizedError {
             return "Keychain save failed: \(KeychainHelper.errorMessage(for: status))"
         case .updateFailed(let status):
             return "Keychain update failed: \(KeychainHelper.errorMessage(for: status))"
+        case .stringEncodingFailed:
+            return "Could not encode this value for secure storage."
         }
     }
+}
+
+func normalizeSSHFingerprint(_ fingerprint: String) -> String {
+    let trimmed = fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("SHA256:") else { return trimmed }
+    let suffix = String(trimmed.dropFirst("SHA256:".count))
+        .trimmingCharacters(in: CharacterSet(charactersIn: "="))
+    return "SHA256:\(suffix)"
 }
 
 enum KeychainID {
@@ -151,6 +174,18 @@ enum KeychainID {
 
     static func sshKey(for keyID: UUID) -> String {
         "sshkey-\(keyID.uuidString)"
+    }
+
+    static func passphraseCompanion(for secretID: String) -> String {
+        "passphrase-\(secretID)"
+    }
+
+    static func sshKeyPassphrase(for keyID: UUID) -> String {
+        passphraseCompanion(for: sshKey(for: keyID))
+    }
+
+    static func authPassphrase(for serverID: UUID) -> String {
+        passphraseCompanion(for: auth(for: serverID))
     }
 }
 
@@ -191,6 +226,28 @@ enum AuthMethod: Codable, Equatable, Sendable {
         } else {
             // Fallback for legacy data (if any remains, though we should migrate)
             self = .none
+        }
+    }
+
+    var diagnosticDescription: String {
+        switch self {
+        case .password:
+            return "password"
+        case .keyFile:
+            return "keyFile"
+        case .keyData:
+            return "keyData"
+        case .none:
+            return "none"
+        }
+    }
+
+    var keychainSecretID: String? {
+        switch self {
+        case .password(let id), .keyData(let id):
+            return id
+        case .keyFile, .none:
+            return nil
         }
     }
 }

@@ -49,6 +49,12 @@ extension AppViewModel {
         alertsPollTask = nil
         dockerPollTask?.cancel()
         dockerPollTask = nil
+        seedTask?.cancel()
+        seedTask = nil
+        servicesSeedTask?.cancel()
+        servicesSeedTask = nil
+        publicIPTask?.cancel()
+        publicIPTask = nil
         if networkStreamTask != nil {
             Task { await self.stopNetworkStreaming() }
         }
@@ -58,7 +64,7 @@ extension AppViewModel {
             guard let self else { return }
             Task { @MainActor in
                 if !self.isSceneActive {
-                    self.disconnect()
+                    self.disconnect(markManual: false, preservePrefetch: true)
                 }
             }
         }
@@ -68,7 +74,7 @@ extension AppViewModel {
             try? await Task.sleep(nanoseconds: UInt64(Self.backgroundGraceSeconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             if !self.isSceneActive {
-                self.disconnect()
+                self.disconnect(markManual: false, preservePrefetch: true)
             }
             BackgroundSessionKeeper.shared.end()
         }
@@ -180,14 +186,21 @@ extension AppViewModel {
             switch server.authMethod {
             case .password(let kid), .keyData(let kid):
                 KeychainHelper.delete(id: kid)
+                KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: kid))
             default: break
             }
             if let sudoID = server.sudoKeychainID {
                 KeychainHelper.delete(id: sudoID)
             }
+            metricsStore.clearRecords(for: id)
+            try? KnownHostsStore.shared.remove(
+                host: server.hostname,
+                port: server.port,
+                username: server.username
+            )
             // Disconnect if active
             if selectedServerID == id {
-                disconnect()
+                disconnect(markManual: false)
                 selectedServerID = nil
             }
         }
@@ -311,6 +324,12 @@ extension AppViewModel {
         guard let data = KeychainHelper.read(id: oldID) else { return false }
         do {
             try KeychainHelper.save(id: newID, data: data)
+            let oldPassphraseID = KeychainID.passphraseCompanion(for: oldID)
+            let newPassphraseID = KeychainID.passphraseCompanion(for: newID)
+            if let passphraseData = KeychainHelper.read(id: oldPassphraseID) {
+                try? KeychainHelper.save(id: newPassphraseID, data: passphraseData)
+                KeychainHelper.delete(id: oldPassphraseID)
+            }
             KeychainHelper.delete(id: oldID)
             return true
         } catch {

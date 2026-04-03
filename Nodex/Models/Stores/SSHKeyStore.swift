@@ -31,14 +31,21 @@ final class SSHKeyStore {
 
     /// Import raw key bytes, validate, compute fingerprint, and persist.
     @discardableResult
-    func importKey(name: String, data: Data) throws -> SSHKeyRecord {
+    func importKey(name: String, data: Data, passphrase: String? = nil) throws -> SSHKeyRecord {
         guard let context else { throw SSHKeyStoreError.notConfigured }
-        let fingerprint = try computeFingerprint(data)
-        let keyType = inferKeyType(data)
+        let normalizedPassphrase = normalizedPassphrase(passphrase)
+        let fingerprint = try computeFingerprint(data, passphrase: normalizedPassphrase)
+        let keyType = try inferKeyType(data, passphrase: normalizedPassphrase)
 
         let id = UUID()
         let keychainID = KeychainID.sshKey(for: id)
         try KeychainHelper.save(id: keychainID, data: data)
+        let passphraseID = KeychainID.passphraseCompanion(for: keychainID)
+        if let normalizedPassphrase {
+            try KeychainHelper.save(id: passphraseID, string: normalizedPassphrase)
+        } else {
+            KeychainHelper.delete(id: passphraseID)
+        }
 
         let record = SSHKeyRecord(
             id: id,
@@ -56,6 +63,7 @@ final class SSHKeyStore {
     func delete(_ record: SSHKeyRecord) {
         guard let context else { return }
         KeychainHelper.delete(id: record.keychainID)
+        KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: record.keychainID))
         context.delete(record)
         try? context.save()
         reload()
@@ -65,14 +73,18 @@ final class SSHKeyStore {
         KeychainHelper.read(id: record.keychainID)
     }
 
+    func passphrase(for record: SSHKeyRecord) -> String? {
+        KeychainHelper.readString(id: KeychainID.passphraseCompanion(for: record.keychainID))
+    }
+
     func record(forKeychainID id: String) -> SSHKeyRecord? {
         keys.first { $0.keychainID == id }
     }
 
     // MARK: - Helpers
 
-    private func computeFingerprint(_ data: Data) throws -> String {
-        let variants = try OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: nil)
+    private func computeFingerprint(_ data: Data, passphrase: String?) throws -> String {
+        let variants = try OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: passphrase)
         guard let key = variants.last ?? variants.first else {
             throw SSHKeyStoreError.invalidKey("No key variants parsed")
         }
@@ -84,17 +96,25 @@ final class SSHKeyStore {
         let digest = SHA256.hash(data: keyBytes)
         let b64 = Data(digest).base64EncodedString()
             .trimmingCharacters(in: CharacterSet(charactersIn: "="))
-        return "SHA256:\(b64)"
+        return normalizeSSHFingerprint("SHA256:\(b64)")
     }
 
-    private func inferKeyType(_ data: Data) -> String {
-        guard let variants = try? OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: nil),
-              let v = variants.first else { return "rsa" }
+    private func inferKeyType(_ data: Data, passphrase: String?) throws -> String {
+        guard let variants = try? OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: passphrase),
+              let v = variants.first else {
+            throw SSHKeyStoreError.invalidKey("Could not determine key type")
+        }
         let line = String(openSSHPublicKey: v.publicKey)
         if line.hasPrefix("ssh-rsa") { return "rsa" }
         if line.hasPrefix("ssh-ed25519") { return "ed25519" }
         if line.hasPrefix("ecdsa") { return "ecdsa" }
         return "rsa"
+    }
+
+    private func normalizedPassphrase(_ passphrase: String?) -> String? {
+        guard let passphrase else { return nil }
+        let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 

@@ -29,9 +29,7 @@ enum DataContainer {
         do {
             return try ModelContainer(for: schema, configurations: [config])
         } catch {
-            #if DEBUG
-            Logger.data.error("Persistent store unavailable, falling back to in-memory store: \(error)")
-            #endif
+            Logger.data.fault("Persistent store unavailable, falling back to in-memory store: \(error, privacy: .public)")
             let fallback = ModelConfiguration(
                 "Nodex-Fallback",
                 schema: schema,

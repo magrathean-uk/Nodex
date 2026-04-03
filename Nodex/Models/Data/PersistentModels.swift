@@ -44,6 +44,8 @@ final class ServerConfigRecord {
     var hasNvme: Bool = false
     var hasEthtool: Bool = false
     var hasDocker: Bool = false
+    var dockerNeedsSudo: Bool = false
+    var isPodman: Bool = false
 
     init(
         id: UUID,
@@ -122,6 +124,8 @@ final class ServerConfigRecord {
             self.hasNvme = caps.hasNvme
             self.hasEthtool = caps.hasEthtool
             self.hasDocker = caps.hasDocker
+            self.dockerNeedsSudo = caps.dockerNeedsSudo
+            self.isPodman = caps.isPodman
         }
 
         self.sudoKeychainID = config.sudoKeychainID
@@ -155,7 +159,9 @@ final class ServerConfigRecord {
                 hasSensors: hasSensors,
                 hasNvme: hasNvme,
                 hasEthtool: hasEthtool,
-                hasDocker: hasDocker
+                hasDocker: hasDocker,
+                dockerNeedsSudo: dockerNeedsSudo,
+                isPodman: isPodman
             )
         }
 
@@ -209,7 +215,7 @@ final class KnownHostKeyRecord {
         self.port = port
         self.username = normalizedUser
         self.keyType = keyType
-        self.fingerprint = fingerprint
+        self.fingerprint = normalizeSSHFingerprint(fingerprint)
         self.publicKey = publicKey
         self.trustedAt = trustedAt
         self.lastSeenAt = lastSeenAt

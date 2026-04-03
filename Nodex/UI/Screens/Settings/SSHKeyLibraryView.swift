@@ -11,6 +11,8 @@ struct SSHKeyLibraryView: View {
     @State private var showNamePrompt = false
     @State private var pendingKeyData: Data?
     @State private var keyName: String = ""
+    @State private var keyPassphrase: String = ""
+    @State private var pendingKeyAppearsEncrypted = false
     @State private var deleteConfirmID: UUID?
 
     var body: some View {
@@ -48,12 +50,21 @@ struct SSHKeyLibraryView: View {
         ) { result in
             handleImport(result)
         }
-        .alert("Name this key", isPresented: $showNamePrompt) {
+        .alert("Import SSH Key", isPresented: $showNamePrompt) {
             TextField("e.g. MacBook Ed25519", text: $keyName)
+            SecureField("Passphrase (if needed)", text: $keyPassphrase)
             Button("Save") { saveImportedKey() }
-            Button("Cancel", role: .cancel) { pendingKeyData = nil }
+            Button("Cancel", role: .cancel) {
+                pendingKeyData = nil
+                keyPassphrase = ""
+                pendingKeyAppearsEncrypted = false
+            }
         } message: {
-            Text("Give this key a name to identify it in the library.")
+            Text(
+                pendingKeyAppearsEncrypted
+                    ? "This key appears to be encrypted. Give it a name and enter its passphrase to save it securely."
+                    : "Give this key a name to identify it in the library. Add a passphrase only if the key is encrypted."
+            )
         }
     }
 
@@ -161,10 +172,11 @@ struct SSHKeyLibraryView: View {
                         defer { if granted { url.stopAccessingSecurityScopedResource() } }
                         return try Data(contentsOf: url)
                     }.value
-                    try validatePrivateKeyData(data)
                     await MainActor.run {
                         pendingKeyData = data
                         keyName = url.deletingPathExtension().lastPathComponent
+                        keyPassphrase = ""
+                        pendingKeyAppearsEncrypted = (try? OpenSSHPrivateKeyParser.isEncrypted(data)) ?? false
                         showNamePrompt = true
                     }
                 } catch {
@@ -180,10 +192,15 @@ struct SSHKeyLibraryView: View {
         guard let data = pendingKeyData else { return }
         let finalName = keyName.trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty ? "Imported Key" : keyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedPassphrase = keyPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        let passphrase = normalizedPassphrase.isEmpty ? nil : normalizedPassphrase
         do {
-            try keyStore.importKey(name: finalName, data: data)
+            try validatePrivateKeyData(data, passphrase: passphrase)
+            try keyStore.importKey(name: finalName, data: data, passphrase: passphrase)
             pendingKeyData = nil
             keyName = ""
+            keyPassphrase = ""
+            pendingKeyAppearsEncrypted = false
             importError = nil
         } catch {
             importError = "Failed to save key: \(error.localizedDescription)"

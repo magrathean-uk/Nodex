@@ -10,6 +10,8 @@ struct ServerDetailView: View {
     @State private var authChoice: ServerDraft.AuthChoice
     @State private var password: String = ""
     @State private var keyData: Data?
+    @State private var sshKeyPassphrase: String = ""
+    @State private var keyImportError: String?
     @State private var showingPicker = false
     @State private var showKeyLibraryPicker = false
     @State private var showPowerActionAlert = false
@@ -47,6 +49,11 @@ struct ServerDetailView: View {
             _authChoice = State(initialValue: .sshKey)
             if let data = KeychainHelper.read(id: id) {
                 _keyData = State(initialValue: data)
+                _sshKeyPassphrase = State(
+                    initialValue: KeychainHelper.readString(
+                        id: KeychainID.passphraseCompanion(for: id)
+                    ) ?? ""
+                )
             }
         case .keyFile:
             _authChoice = State(initialValue: .sshKey)
@@ -207,6 +214,24 @@ struct ServerDetailView: View {
                             CardRow(title: "Import Private Key", leadingIcon: "square.and.arrow.down", action: { showingPicker = true })
                             CardDivider()
                             CardRow(title: "Choose from Library", leadingIcon: "key.horizontal", leadingIconColor: DS.accentPrimary, action: { showKeyLibraryPicker = true })
+                            CardDivider()
+                            CardRow(title: "Key Passphrase")
+                                .overlay(alignment: .trailing) {
+                                    NoAutofillSecureField(
+                                        text: $sshKeyPassphrase,
+                                        placeholder: "Only for encrypted keys"
+                                    )
+                                    .multilineTextAlignment(.trailing)
+                                    .padding(.trailing, DS.rowHorizontalPadding)
+                                }
+                            if let keyImportError {
+                                CardDivider()
+                                Text(keyImportError)
+                                    .font(DS.rowSubtitleFont)
+                                    .foregroundStyle(DS.destructive)
+                                    .padding(.horizontal, DS.rowHorizontalPadding)
+                                    .padding(.vertical, 10)
+                            }
                         }
                         .padding(.bottom, 4)
                     case .none:
@@ -411,7 +436,11 @@ struct ServerDetailView: View {
         }
         .onChange(of: authChoice) { old, newValue in
             if newValue == .password { password = "" }
-            if newValue == .sshKey { keyData = nil }
+            if newValue == .sshKey {
+                keyData = nil
+                sshKeyPassphrase = ""
+                keyImportError = nil
+            }
         }
         .fileImporter(
             isPresented: $showingPicker, allowedContentTypes: [.data, .item, .text],
@@ -429,9 +458,26 @@ struct ServerDetailView: View {
                             }
                             return try Data(contentsOf: url)
                         }.value
-                        try validatePrivateKeyData(data)
-                        await MainActor.run {
-                            keyData = data
+                        let passphrase = normalizedSSHKeyPassphrase()
+                        do {
+                            try validatePrivateKeyData(data, passphrase: passphrase)
+                            await MainActor.run {
+                                keyData = data
+                                if passphrase == nil {
+                                    sshKeyPassphrase = ""
+                                }
+                                keyImportError = nil
+                            }
+                        } catch let sshError as SSHError {
+                            let message = sshError.localizedDescription
+                            if message.localizedCaseInsensitiveContains("encrypted") {
+                                await MainActor.run {
+                                    keyData = data
+                                    keyImportError = "Encrypted private key imported. Enter its passphrase to save it."
+                                }
+                            } else {
+                                throw sshError
+                            }
                         }
                     } catch {
                         Logger.ui.error("Key import failed: \(error.localizedDescription)")
@@ -445,6 +491,8 @@ struct ServerDetailView: View {
             KeyLibraryPickerSheet { record in
                 if let data = SSHKeyStore.shared.keyData(for: record) {
                     keyData = data
+                    sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
+                    keyImportError = nil
                 }
                 showKeyLibraryPicker = false
             }
@@ -482,6 +530,11 @@ struct ServerDetailView: View {
         )
     }
 
+    private func normalizedSSHKeyPassphrase() -> String? {
+        let trimmed = sshKeyPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private var statusText: String {
         if settings.selectedServerID != workingServer.id {
             return "Inactive"
@@ -511,6 +564,12 @@ struct ServerDetailView: View {
             guard let data = KeychainHelper.read(id: oldID) else { return oldID }
             do {
                 try KeychainHelper.save(id: newID, data: data)
+                let oldPassphraseID = KeychainID.passphraseCompanion(for: oldID)
+                let newPassphraseID = KeychainID.passphraseCompanion(for: newID)
+                if let passphraseData = KeychainHelper.read(id: oldPassphraseID) {
+                    try? KeychainHelper.save(id: newPassphraseID, data: passphraseData)
+                    KeychainHelper.delete(id: oldPassphraseID)
+                }
                 KeychainHelper.delete(id: oldID)
                 return newID
             } catch {
@@ -522,10 +581,12 @@ struct ServerDetailView: View {
         case .password:
             if !password.isEmpty {
                 try? KeychainHelper.save(id: stableAuthID, data: Data(password.utf8))
+                KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: stableAuthID))
                 updated.authMethod = .password(keychainID: stableAuthID)
                 hasSavedPassword = true
                 if let previousAuthID, previousAuthID != stableAuthID {
                     KeychainHelper.delete(id: previousAuthID)
+                    KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: previousAuthID))
                 }
             } else if case .password(let existingID) = workingServer.authMethod {
                 let migrated = migrateKeychainIDIfNeeded(from: existingID, to: stableAuthID)
@@ -536,17 +597,28 @@ struct ServerDetailView: View {
         case .sshKey:
             if let keyData {
                 try? KeychainHelper.save(id: stableAuthID, data: keyData)
+                if let passphrase = normalizedSSHKeyPassphrase() {
+                    try? KeychainHelper.save(
+                        id: KeychainID.passphraseCompanion(for: stableAuthID),
+                        string: passphrase
+                    )
+                } else {
+                    KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: stableAuthID))
+                }
                 updated.authMethod = .keyData(keychainID: stableAuthID)
                 if let previousAuthID, previousAuthID != stableAuthID {
                     KeychainHelper.delete(id: previousAuthID)
+                    KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: previousAuthID))
                 }
-            } else if case .keyData = workingServer.authMethod {
-                // Key data was loaded from keychain at init but not re-imported;
-                // preserve the existing key auth instead of wiping it.
-                break
+            } else if case .keyData(let existingID) = workingServer.authMethod {
+                let migrated = migrateKeychainIDIfNeeded(from: existingID, to: stableAuthID)
+                if migrated != existingID {
+                    updated.authMethod = .keyData(keychainID: migrated)
+                }
             } else {
                 if let previousAuthID {
                     KeychainHelper.delete(id: previousAuthID)
+                    KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: previousAuthID))
                 }
                 updated.authMethod = .none
             }
@@ -554,7 +626,9 @@ struct ServerDetailView: View {
         case .none:
             if let previousAuthID {
                 KeychainHelper.delete(id: previousAuthID)
+                KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: previousAuthID))
             }
+            KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: stableAuthID))
             updated.authMethod = .none
             hasSavedPassword = false
         }

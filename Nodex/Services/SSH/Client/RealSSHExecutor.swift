@@ -30,7 +30,6 @@ final class SSHDiagnosticLog: @unchecked Sendable {
         }
         lock.unlock()
         sshLog.info("\(msg)")
-        NSLog("[SSH] %@", msg)
     }
 
     func dump() -> String {
@@ -469,7 +468,7 @@ actor SSHClient {
         authTracker: AuthAttemptTracker?
     ) async throws -> Channel {
         SSHDiagnosticLog.shared.reset()
-        SSHDiagnosticLog.shared.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(String(describing: server.authMethod))")
+        SSHDiagnosticLog.shared.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authBox = SSHAuthPromiseBox()
 
         let bootstrap = ClientBootstrap(group: group)
@@ -781,7 +780,7 @@ actor SSHClient {
         for host: HostConfig,
         tracker: AuthAttemptTracker?
     ) throws -> NIOSSHClientUserAuthenticationDelegate {
-        SSHDiagnosticLog.shared.log("createAuthDelegate: username=\(host.username) authMethod=\(String(describing: host.authMethod))")
+        SSHDiagnosticLog.shared.log("createAuthDelegate: username=\(host.username) authMethod=\(host.authMethod.diagnosticDescription)")
         switch host.authMethod {
         case .password(let id):
             guard let pwdData = KeychainHelper.read(id: id),
@@ -798,16 +797,17 @@ actor SSHClient {
                 tracker: tracker
             )
         case .keyFile(let path):
-            SSHDiagnosticLog.shared.log("createAuthDelegate: loading key file at \(path)")
+            SSHDiagnosticLog.shared.log("createAuthDelegate: loading key file")
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
-            return try delegateForKeyData(data, username: host.username, tracker: tracker)
+            return try delegateForKeyData(data, username: host.username, passphrase: nil, tracker: tracker)
         case .keyData(let id):
             guard let keyData = KeychainHelper.read(id: id) else {
-                SSHDiagnosticLog.shared.log("createAuthDelegate: keychain read FAILED for id=\(id)")
+                SSHDiagnosticLog.shared.log("createAuthDelegate: keychain read FAILED")
                 throw SSHError.connectionFailed("SSH Key not found in Keychain")
             }
+            let passphrase = KeychainHelper.readString(id: KeychainID.passphraseCompanion(for: id))
             SSHDiagnosticLog.shared.log("createAuthDelegate: keychain read OK, keyData=\(keyData.count) bytes")
-            return try delegateForKeyData(keyData, username: host.username, tracker: tracker)
+            return try delegateForKeyData(keyData, username: host.username, passphrase: passphrase, tracker: tracker)
         case .none:
             throw SSHError.connectionFailed("No authentication configured")
         }
@@ -816,15 +816,16 @@ actor SSHClient {
     private static func delegateForKeyData(
         _ data: Data,
         username: String,
+        passphrase: String?,
         tracker: AuthAttemptTracker?
     ) throws -> NIOSSHClientUserAuthenticationDelegate {
         SSHDiagnosticLog.shared.log("delegateForKeyData: parsing \(data.count) bytes for user=\(username)")
         let keys: [NIOSSHPrivateKey]
         do {
-            keys = try OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: nil)
+            keys = try OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: normalizedPassphrase(passphrase))
         } catch OpenSSHKeyParserError.encryptedKeyUnsupported {
             throw SSHError.connectionFailed(
-                "Encrypted private keys are not supported. Import an unencrypted key.")
+                "This private key is encrypted. Enter its passphrase and try again.")
         } catch {
             SSHDiagnosticLog.shared.log("delegateForKeyData: parse FAILED — \(error)")
             throw SSHError.connectionFailed(
@@ -839,7 +840,6 @@ actor SSHClient {
             // Use the ssh-rsa (SHA1) variant — same format as `ssh-keygen -l -E sha256`
             let fp = sshPublicKeyFingerprint(sshRsaKey)
             SSHDiagnosticLog.shared.log("delegateForKeyData: public key fingerprint = \(fp)")
-            SSHDiagnosticLog.shared.log("delegateForKeyData: add to authorized_keys: \(sshPublicKeyLine(sshRsaKey))")
         }
         let offers = keys.map { key in
             NIOSSHUserAuthenticationOffer(
@@ -862,26 +862,27 @@ private func sshPublicKeyFingerprint(_ privateKey: NIOSSHPrivateKey) -> String {
           let keyBytes = Data(base64Encoded: String(parts[1])) else { return "(error)" }
     let digest = SHA256.hash(data: keyBytes)
     let b64 = Data(digest).base64EncodedString()
-    return "SHA256:\(b64.trimmingCharacters(in: CharacterSet(charactersIn: "=")))"
+    return normalizeSSHFingerprint("SHA256:\(b64)")
 }
 
-/// Returns the one-line public key in authorized_keys format: `<type> <base64>`.
-private func sshPublicKeyLine(_ privateKey: NIOSSHPrivateKey) -> String {
-    String(openSSHPublicKey: privateKey.publicKey)
+private func normalizedPassphrase(_ passphrase: String?) -> String? {
+    guard let passphrase else { return nil }
+    let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
 }
 
-func validatePrivateKeyData(_ data: Data) throws {
-    _ = try parsePrivateKey(from: data)
+func validatePrivateKeyData(_ data: Data, passphrase: String? = nil) throws {
+    _ = try parsePrivateKey(from: data, passphrase: passphrase)
 }
 
-private func parsePrivateKey(from data: Data) throws -> NIOSSHPrivateKey {
+private func parsePrivateKey(from data: Data, passphrase: String? = nil) throws -> NIOSSHPrivateKey {
     do {
-        return try OpenSSHPrivateKeyParser.parse(data, passphrase: nil)
+        return try OpenSSHPrivateKeyParser.parse(data, passphrase: normalizedPassphrase(passphrase))
     } catch OpenSSHKeyParserError.invalidFormat {
         // Fall back to traditional PEM parsing below.
     } catch OpenSSHKeyParserError.encryptedKeyUnsupported {
         throw SSHError.connectionFailed(
-            "Encrypted private keys are not supported. Import an unencrypted key."
+            "This private key is encrypted. Enter its passphrase and try again."
         )
     } catch {
         throw SSHError.connectionFailed(error.localizedDescription)

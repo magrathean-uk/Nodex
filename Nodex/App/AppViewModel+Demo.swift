@@ -88,6 +88,13 @@ extension AppViewModel {
                 }
             }
 
+            let keyDescriptor = FetchDescriptor<SSHKeyRecord>()
+            if let records = try? context.fetch(keyDescriptor) {
+                for record in records {
+                    context.delete(record)
+                }
+            }
+
             try? context.save()
         }
 

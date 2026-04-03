@@ -330,7 +330,7 @@ extension AppViewModel {
         }
         do {
             let base = "kill \(signal.flag) \(pid)"
-            let hasSudo = hostConfig.passwordlessSudo || (sudoPassword != nil && !sudoPassword!.isEmpty)
+            let hasSudo = hostConfig.passwordlessSudo || !(sudoPassword?.isEmpty ?? true)
             if hasSudo {
                 try await sshClient.primeSudoTicket(
                     on: hostConfig, password: sudoPassword ?? "", channel: .ops)

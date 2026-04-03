@@ -12,11 +12,12 @@ extension AppViewModel {
     // MARK: - Connection Management
 
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
+        let target = hostConfig
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         isManuallyDisconnected = false
         // Restore persisted journalUseRoot from stored config
-        journalUseRoot = hostConfig.journalUseRoot
+        journalUseRoot = target.journalUseRoot
         if pollTask != nil {
             if connectionState == .connected {
                 return
@@ -24,7 +25,7 @@ extension AppViewModel {
             cancelAllTasks()
         }
         if connectionState != .connected {
-            await sshClient.disconnect(server: hostConfig)
+            await sshClient.disconnect(server: target)
         }
 
         if isDemoMode {
@@ -41,20 +42,22 @@ extension AppViewModel {
             connectionState = .connecting
         }
 
-        let primeResult = await primeConnection()
+        let primeResult = await primeConnection(for: target)
+        guard selectedServerID == target.id else { return }
+
         switch primeResult {
         case .success:
             connectionState = .connected
             if !assumeConnected {
                 hasConnectedOnce = true
             }
-            seedInitialSnapshotIfNeeded()
-            seedServicesIfNeeded()
-            seedPublicIPIfNeeded()
+            seedInitialSnapshotIfNeeded(for: target)
+            seedServicesIfNeeded(for: target)
+            seedPublicIPIfNeeded(for: target)
             pollTask = Task { await self.pollLoop() }
             startHeartbeat()
             // Pre-warm fast+ops channels in parallel so first poll has no cold-start delay.
-            Task { await self.sshClient.prewarmChannels(for: self.hostConfig) }
+            Task { await self.sshClient.prewarmChannels(for: target) }
         case .failure(let error):
             connectionState = .error(message: displayErrorMessage(error))
             if !isManuallyDisconnected {
@@ -78,19 +81,22 @@ extension AppViewModel {
         }
     }
 
-    func disconnect() {
-        isManuallyDisconnected = true
+    func disconnect(markManual: Bool = true, preservePrefetch: Bool = false) {
+        let target = hostConfig
+        isManuallyDisconnected = markManual
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         BackgroundSessionKeeper.shared.end()
         cancelAllTasks()
-        resetLiveData()
-        resetConnectionState()
+        if !preservePrefetch {
+            resetLiveData()
+        }
+        resetConnectionState(preservingPrefetch: preservePrefetch)
         connectionState = .disconnected
 
         Task {
             await stopNetworkStreaming()
-            await sshClient.disconnect(server: hostConfig)
+            await sshClient.disconnect(server: target)
         }
     }
 
@@ -105,8 +111,8 @@ extension AppViewModel {
         isReconnecting = false
         latencyHistory = []
         connectionQuality = .unknown
-        hasConnectedOnce = false
         if !preservingPrefetch {
+            hasConnectedOnce = false
             previousCPUSummary = nil
             previousNetDevRaw = nil
             previousDiskstatsRaw = nil
@@ -118,16 +124,16 @@ extension AppViewModel {
         }
     }
 
-    func primeConnection() async -> Result<Void, Error> {
+    func primeConnection(for config: HostConfig) async -> Result<Void, Error> {
         do {
-            _ = try await sshClient.executeDirect(on: hostConfig, rawCommand: "echo ok", timeout: 12)
+            _ = try await sshClient.executeDirect(on: config, rawCommand: "echo ok", timeout: 12)
             Task {
                 _ = try? await self.sshClient.execute(
-                    on: self.hostConfig, rawCommand: "echo ok", timeout: 12, channel: .fast)
+                    on: config, rawCommand: "echo ok", timeout: 12, channel: .fast)
             }
             Task {
                 _ = try? await self.sshClient.execute(
-                    on: self.hostConfig, rawCommand: "echo ok", timeout: 12, channel: .ops)
+                    on: config, rawCommand: "echo ok", timeout: 12, channel: .ops)
             }
             return .success(())
         } catch {
@@ -135,9 +141,8 @@ extension AppViewModel {
         }
     }
 
-    func seedInitialSnapshotIfNeeded() {
+    func seedInitialSnapshotIfNeeded(for config: HostConfig) {
         guard seedTask == nil, lastUpdated == nil else { return }
-        let config = hostConfig
         seedTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -148,6 +153,7 @@ extension AppViewModel {
                         previousCPUSummary: self.previousCPUSummary,
                         previousNetDevRaw: self.previousNetDevRaw
                     )
+                guard self.selectedServerID == config.id else { return }
                 await self.applyFastPollResult(
                     snapshot: snapshot,
                     cpuSummary: cpuSummary,
@@ -165,20 +171,26 @@ extension AppViewModel {
         }
     }
 
-    func seedServicesIfNeeded() {
-        guard services.isEmpty else { return }
-        let config = hostConfig
-        Task { [weak self] in
+    func seedServicesIfNeeded(for config: HostConfig) {
+        guard services.isEmpty, servicesSeedTask == nil else { return }
+        servicesSeedTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                Task { @MainActor in
+                    self.servicesSeedTask = nil
+                }
+            }
             do {
                 let result = try await self.monitoringService.fetchServicesDirect(host: config)
                 await MainActor.run {
+                    guard self.selectedServerID == config.id else { return }
                     self.services = result
                     self.servicesError = nil
                     self.lastServicesUpdated = Date()
                 }
             } catch {
                 await MainActor.run {
+                    guard self.selectedServerID == config.id else { return }
                     self.servicesError = error.localizedDescription
                     self.lastServicesUpdated = Date()
                 }
@@ -186,17 +198,22 @@ extension AppViewModel {
         }
     }
 
-    func seedPublicIPIfNeeded() {
-        guard lastPublicIPUpdated == nil else { return }
-        let config = hostConfig
+    func seedPublicIPIfNeeded(for config: HostConfig) {
+        guard lastPublicIPUpdated == nil, publicIPTask == nil else { return }
         guard config.publicIPEnabled else {
             publicIP = nil
             return
         }
-        Task { [weak self] in
+        publicIPTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                Task { @MainActor in
+                    self.publicIPTask = nil
+                }
+            }
             let ip = try? await self.monitoringService.fetchPublicIPDirect(host: config)
             await MainActor.run {
+                guard self.selectedServerID == config.id else { return }
                 self.publicIP = ip
                 self.lastPublicIPUpdated = Date()
             }
@@ -218,7 +235,12 @@ extension AppViewModel {
         alertsPollTask = nil
         dockerPollTask?.cancel()
         dockerPollTask = nil
+        seedTask?.cancel()
         seedTask = nil
+        servicesSeedTask?.cancel()
+        servicesSeedTask = nil
+        publicIPTask?.cancel()
+        publicIPTask = nil
         if networkStreamTask != nil {
             Task { await self.stopNetworkStreaming() }
         }
@@ -228,6 +250,7 @@ extension AppViewModel {
 
     func reconnectWithBackoff() async {
         guard !isManuallyDisconnected, reconnectTask == nil else { return }
+        let target = hostConfig
 
         isReconnecting = true
         reconnectTask = Task {
@@ -246,7 +269,7 @@ extension AppViewModel {
                 connectionState = .connecting
 
                 do {
-                    await sshClient.disconnect(server: hostConfig)
+                    await sshClient.disconnect(server: target)
                     // Test connection
                     _ = try await sshClient.executeDirect(
                         on: hostConfig, rawCommand: "echo ok", timeout: 10)

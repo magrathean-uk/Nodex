@@ -147,9 +147,7 @@ Verify the server before trusting the new key.
     }
     
     private func updateNetworkStreaming(for tab: RootTab) {
-        if tab == .network, viewModel.connectionState == .connected {
-            viewModel.startNetworkStreaming()
-        } else {
+        if tab != .network || viewModel.connectionState != .connected {
             Task { await viewModel.stopNetworkStreaming() }
         }
     }

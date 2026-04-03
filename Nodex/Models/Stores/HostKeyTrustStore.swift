@@ -10,7 +10,7 @@ struct HostKeyInfo: Equatable {
 
     init(keyType: String, fingerprint: String, publicKey: String) {
         self.keyType = keyType
-        self.fingerprint = fingerprint
+        self.fingerprint = normalizeSSHFingerprint(fingerprint)
         self.publicKey = publicKey
     }
 
@@ -22,7 +22,7 @@ struct HostKeyInfo: Equatable {
             return nil
         }
         let digest = SHA256.hash(data: keyData)
-        let fingerprint = "SHA256:\(Data(digest).base64EncodedString())"
+        let fingerprint = normalizeSSHFingerprint("SHA256:\(Data(digest).base64EncodedString())")
         self.keyType = String(parts[0])
         self.fingerprint = fingerprint
         self.publicKey = openSSH
@@ -178,9 +178,14 @@ final class KnownHostsStore {
         guard let record = try fetchRecord(host: host, port: port, username: username) else {
             return nil
         }
+        let normalizedFingerprint = normalizeSSHFingerprint(record.fingerprint)
+        if record.fingerprint != normalizedFingerprint, let context {
+            record.fingerprint = normalizedFingerprint
+            try? context.save()
+        }
         return HostKeyInfo(
             keyType: record.keyType,
-            fingerprint: record.fingerprint,
+            fingerprint: normalizedFingerprint,
             publicKey: record.publicKey
         )
     }
@@ -196,7 +201,7 @@ final class KnownHostsStore {
             existing.port = port
             existing.username = normalizedUser
             existing.keyType = info.keyType
-            existing.fingerprint = info.fingerprint
+            existing.fingerprint = normalizeSSHFingerprint(info.fingerprint)
             existing.publicKey = info.publicKey
             existing.lastSeenAt = Date()
         } else {
@@ -205,7 +210,7 @@ final class KnownHostsStore {
                 port: port,
                 username: normalizedUser,
                 keyType: info.keyType,
-                fingerprint: info.fingerprint,
+                fingerprint: normalizeSSHFingerprint(info.fingerprint),
                 publicKey: info.publicKey
             )
             context.insert(record)

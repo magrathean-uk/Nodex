@@ -94,6 +94,8 @@ final class AppViewModel {
     var alertsPollTask: Task<Void, Never>?
     var dockerPollTask: Task<Void, Never>?
     var seedTask: Task<Void, Never>?
+    var servicesSeedTask: Task<Void, Never>?
+    var publicIPTask: Task<Void, Never>?
     var networkStreamTask: Task<Void, Never>?
     var networkStreamToken = UUID()
     var backgroundDisconnectTask: Task<Void, Never>?

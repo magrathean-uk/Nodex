@@ -226,6 +226,11 @@ Verify the server before trusting the new key.
         }
     }
 
+    private func normalizedSSHKeyPassphrase() -> String? {
+        let trimmed = draft.sshKeyPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private func testAuthentication() async {
         if viewModel.isDemoMode {
             authTestRunning = true
@@ -260,6 +265,14 @@ Verify the server before trusting the new key.
             case .sshKey:
                 if let data = draft.keyData {
                     try KeychainHelper.save(id: tempID, data: data)
+                    if let passphrase = normalizedSSHKeyPassphrase() {
+                        try KeychainHelper.save(
+                            id: KeychainID.passphraseCompanion(for: tempID),
+                            string: passphrase
+                        )
+                    } else {
+                        KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: tempID))
+                    }
                 }
             case .none:
                 break
@@ -276,6 +289,7 @@ Verify the server before trusting the new key.
 
         defer {
             KeychainHelper.delete(id: tempID)
+            KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: tempID))
             authTestRunning = false
         }
 
@@ -509,13 +523,32 @@ Verify the server before trusting the new key.
                     }
                     return try Data(contentsOf: url)
                 }.value
-                try validatePrivateKeyData(data)
-                await MainActor.run {
-                    draft.keyData = data
-                    keyImportError = nil
-                    testPassed = false
-                    authTestStatus = nil
-                    authTestSucceeded = false
+                let passphrase = normalizedSSHKeyPassphrase()
+                do {
+                    try validatePrivateKeyData(data, passphrase: passphrase)
+                    await MainActor.run {
+                        draft.keyData = data
+                        if passphrase == nil {
+                            draft.sshKeyPassphrase = ""
+                        }
+                        keyImportError = nil
+                        testPassed = false
+                        authTestStatus = nil
+                        authTestSucceeded = false
+                    }
+                } catch let sshError as SSHError {
+                    let message = sshError.localizedDescription
+                    if message.localizedCaseInsensitiveContains("encrypted") {
+                        await MainActor.run {
+                            draft.keyData = data
+                            keyImportError = "Encrypted private key imported. Enter its passphrase to continue."
+                            testPassed = false
+                            authTestStatus = nil
+                            authTestSucceeded = false
+                        }
+                    } else {
+                        throw sshError
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -551,6 +584,14 @@ Verify the server before trusting the new key.
             case .sshKey:
                 if let data = draft.keyData {
                     try KeychainHelper.save(id: credID, data: data)
+                    if let passphrase = normalizedSSHKeyPassphrase() {
+                        try KeychainHelper.save(
+                            id: KeychainID.passphraseCompanion(for: credID),
+                            string: passphrase
+                        )
+                    } else {
+                        KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: credID))
+                    }
                 }
             case .none: break
             }
