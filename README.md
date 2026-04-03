@@ -1,45 +1,53 @@
-# Nodex (v0.9)
+# Nodex
 
-Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH, with live metrics, service controls, and alert visibility.
+Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH — live metrics, service controls, alerts, and history. No agent on the server; everything runs over SSH against `/proc`, `systemctl`, and `journalctl`.
 
 ## What You Get
 
 - SSH-first server monitoring with no agent installed on the server.
 - Fast system overview for CPU, memory, disk, swap, uptime, and network.
 - Service status and service actions (`start`, `stop`, `restart`, `enable`, `disable`).
+- Docker/Podman container management and monitoring.
 - Alert view based on journal events plus failed service state.
 - Historical metrics storage with CSV export.
 - Multi-server management with favorites and quick switching.
 - Host key trust/mismatch protection before connecting.
+- **Encrypted SSH private key support** with passphrase handling.
 - Optional subscription/paywall flow with StoreKit.
 
 ## Tech Stack
 
-- Swift 6
+- Swift 6 with strict concurrency
 - SwiftUI + Observation
 - SwiftData (local persistence)
 - StoreKit 2 (subscriptions)
-- SwiftNIO + NIOSSH (SSH transport)
+- SwiftNIO + NIOSSH (SSH transport, vendored local fork)
 
 ## Project Layout
 
-- `Nodex/App` app entry and app-level state orchestration.
-- `Nodex/Models` domain models, SwiftData records, and state stores.
-- `Nodex/Services/SSH` SSH client, command runner, parsers, and key handling.
-- `Nodex/UI` onboarding, tabs, screens, and design system components.
-- `Nodex/Services/Subscription` StoreKit purchase and entitlement logic.
+| Path | Role |
+|------|------|
+| `Nodex/App/` | Entry point (`NodexApp.swift`), core state (`AppViewModel` + extensions) |
+| `Nodex/Models/` | Domain types, SwiftData entities, state stores |
+| `Nodex/Services/SSH/` | SSH client, PTY runner, parsers, encryption, agent |
+| `Nodex/Services/Subscription/` | StoreKit purchase and entitlement logic |
+| `Nodex/UI/` | Screens, navigation, onboarding, paywall, shared components |
+| `Nodex/Core/` | Design system (`DS` namespace), formatters, build gates, bridging |
+| `Packages/swift-nio-ssh/` | Vendored SwiftNIO SSH dependency |
 
-## Run Locally
-
-1. Open `Nodex.xcodeproj` in Xcode.
-2. Pick scheme `Nodex` or `Nodex Dev`.
-3. Build and run on an iOS device or simulator.
-
-Optional CLI build example:
+## Build
 
 ```bash
-xcodebuild -project Nodex.xcodeproj -scheme Nodex -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 16'
+# Development build (subscription bypass, demo mode available)
+xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
+
+# Production build (subscription gating enabled)
+xcodebuild -project Nodex.xcodeproj -scheme Nodex \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
 ```
+
+Or open `Nodex.xcodeproj` in Xcode, pick scheme `Nodex` or `Nodex Dev`, and build.
 
 ## Server Requirements
 
@@ -51,6 +59,7 @@ xcodebuild -project Nodex.xcodeproj -scheme Nodex -configuration Debug -destinat
 
 ## Documentation
 
-- Feature list: `FEATURES.md`
-- Architecture and runtime behavior: `HOW_IT_WORKS.md`
+- Feature inventory: `FEATURES.md`
+- Architecture and runtime: `HOW_IT_WORKS.md`
+- Version history: `CHANGELOG.md`
 
