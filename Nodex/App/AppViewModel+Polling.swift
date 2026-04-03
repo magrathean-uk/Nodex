@@ -94,7 +94,7 @@ extension AppViewModel {
         // Always pull core metrics first so the Overview can paint ASAP.
         let fastRaw = try await monitoringService.fetchFastPollRaw(host: config)
         let previousCPUSummary = self.previousCPUSummary
-        let previousNetDevRaw = self.previousNetDevRaw
+        let previousNetDevRaw = self.pollingService.previousNetDevRaw
         let lastPollInterval = self.lastPollInterval
         let res = await Task.detached(priority: .medium) {
             return await self.monitoringService.parseFastPoll(
@@ -116,8 +116,8 @@ extension AppViewModel {
         )
 
         // Slow-changing metrics (mounts, addresses, interface speeds, thermal).
-        if shouldRunSlowPoll(now: fastStart) {
-            lastSlowPollDate = fastStart
+        if pollingService.shouldRunSlowPoll(now: fastStart) {
+            pollingService.lastSlowPollDate = fastStart
 
             // Parse static poll in background so main thread isn't stalled.
             do {
@@ -145,7 +145,7 @@ extension AppViewModel {
                     await MainActor.run {
                         guard self.selectedServerID == config.id else { return }
                         self.publicIP = ip ?? self.publicIP
-                        self.lastPublicIPUpdated = Date()
+                        self.pollingService.lastPublicIPUpdated = Date()
                     }
                 }
             }
@@ -235,9 +235,9 @@ extension AppViewModel {
             fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
             configuredPollInterval)
         let previousNetwork = network
-        let previousDiskstats = previousDiskstatsRaw
+        let previousDiskstats = pollingService.previousDiskstatsRaw
         let computed = await Task.detached(priority: .userInitiated) {
-            let updatedInterfaces = Self.rateAwareNetwork(
+            let updatedInterfaces = PollingService.rateAwareNetwork(
                 from: snapshot.interfaces,
                 previous: previousNetwork
             )
@@ -251,8 +251,8 @@ extension AppViewModel {
         guard !Task.isCancelled else { return }
 
         network = computed.0
-        previousNetDevRaw = netDevRaw
-        previousDiskstatsRaw = diskstatsRaw
+        pollingService.previousNetDevRaw = netDevRaw
+        pollingService.previousDiskstatsRaw = diskstatsRaw
         lastFastPollDate = fastStart
 
         if let temp = tempReading {
@@ -472,7 +472,7 @@ extension AppViewModel {
             try await performPollOnce()
             if hostConfig.publicIPEnabled, publicIP == nil {
                 publicIP = try? await monitoringService.fetchPublicIP(host: hostConfig)
-                lastPublicIPUpdated = Date()
+                pollingService.lastPublicIPUpdated = Date()
             }
         } catch {
             if Task.isCancelled { return }
@@ -559,14 +559,14 @@ extension AppViewModel {
         temperatures = prefetch.temperatures
         cpuHistory = [prefetch.cpuSummary.totalUsage]
         previousCPUSummary = prefetch.cpuSummary
-        previousNetDevRaw = prefetch.netDevRaw
-        previousDiskstatsRaw = prefetch.diskstatsRaw
+        pollingService.previousNetDevRaw = prefetch.netDevRaw
+        pollingService.previousDiskstatsRaw = prefetch.diskstatsRaw
         lastFastPollDate = prefetch.timestamp
         if hostConfig.publicIPEnabled {
             publicIP = prefetch.publicIP
-            lastPublicIPUpdated = prefetch.timestamp
+            pollingService.lastPublicIPUpdated = prefetch.timestamp
             if prefetch.publicIP != nil {
-                lastSlowPollDate = prefetch.timestamp
+                pollingService.lastSlowPollDate = prefetch.timestamp
             }
         }
         if let caps = prefetch.capabilities {

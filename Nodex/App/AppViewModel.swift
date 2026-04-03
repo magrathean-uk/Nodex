@@ -21,6 +21,7 @@ final class AppViewModel {
     let networkMonitor = NetworkMonitorService()
     let alertEngine = AlertEngine()
     let metricsStore = MetricsStore.shared
+    let pollingService = PollingService()
     var modelContext: ModelContext?
 
     // MARK: - State
@@ -38,7 +39,6 @@ final class AppViewModel {
     var lastUpdated: Date?
     var publicIP: String?
     var lastServicesUpdated: Date?
-    var lastPublicIPUpdated: Date?
     var cpuHistory: [Double] = []
     var servicesError: String?
     var autoConnect: Bool = true {
@@ -116,10 +116,7 @@ final class AppViewModel {
 
     // Polling State Helpers
     var previousCPUSummary: CPUSummary?
-    var previousNetDevRaw: String?
-    var previousDiskstatsRaw: String?
     var lastFastPollDate: Date?
-    var lastSlowPollDate: Date?
     var lastJournalTimestamp: Date?
     var latencyHistory: [TimeInterval] = []
     var lastPollInterval: TimeInterval = 2.0

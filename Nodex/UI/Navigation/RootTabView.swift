@@ -354,7 +354,7 @@ private struct InitialSyncOverlay: View {
         .onChange(of: viewModel.lastServicesUpdated) { _, _ in
             updateProgressFromSignals()
         }
-        .onChange(of: viewModel.lastPublicIPUpdated) { _, _ in
+        .onChange(of: viewModel.pollingService.lastPublicIPUpdated) { _, _ in
             updateProgressFromSignals()
         }
         .onChange(of: viewModel.overview) { _, _ in
@@ -471,7 +471,7 @@ private struct InitialSyncOverlay: View {
         let hasDisks = viewModel.overview.rootTotalBytes > 0 || !viewModel.overview.volumes.isEmpty
         let hasNetwork = !viewModel.network.isEmpty
         let servicesReady = viewModel.lastServicesUpdated.map { $0 >= startDate } ?? false
-        let publicIPReady = viewModel.lastPublicIPUpdated.map { $0 >= startDate } ?? false
+        let publicIPReady = viewModel.pollingService.lastPublicIPUpdated.map { $0 >= startDate } ?? false
         var steps: [SyncStep] = [
             SyncStep(title: "Connecting", status: "Connecting to server", isDone: connected),
             SyncStep(title: "CPU & memory", status: "Pulling CPU & memory", isDone: hasMetrics),

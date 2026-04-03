@@ -1,0 +1,87 @@
+//
+//  PollingService.swift
+//  Nodex
+//
+//  Owns poll delta-state and timing, extracted from AppViewModel.
+//
+
+import Combine
+import Foundation
+import SwiftData
+import SwiftUI
+import os
+
+private let logger = Logger(subsystem: "dev.nodex", category: "polling-service")
+
+@MainActor
+final class PollingService {
+    
+    // Delta state for computing rates between polls
+    var previousCPUSummary: CPUSummary?
+    var previousNetDevRaw: String?
+    var previousDiskstatsRaw: String?
+    
+    // Timing
+    var lastSlowPollDate: Date?
+    var lastPublicIPUpdated: Date?
+    
+    func shouldRunSlowPoll(now: Date = .now) -> Bool {
+        guard let last = lastSlowPollDate else { return true }
+        return now.timeIntervalSince(last) >= 60
+    }
+    
+    func reset() {
+        previousCPUSummary = nil
+        previousNetDevRaw = nil
+        previousDiskstatsRaw = nil
+        lastSlowPollDate = nil
+        lastPublicIPUpdated = nil
+    }
+    
+    // Rate-aware network helper moved from AppViewModel+Helpers
+    nonisolated static func rateAwareNetwork(
+        from interfaces: [NetworkInterfaceSample],
+        previous: [NetworkInterfaceSample]
+    ) -> [NetworkInterfaceSample] {
+        let maxNetworkHistorySamples = 240
+        let previousByName = Dictionary(
+            uniqueKeysWithValues: previous.map { ($0.name, $0) }
+        )
+        var updatedInterfaces: [NetworkInterfaceSample] = []
+        // Simple rate calc: assume 1s interval roughly, or just push to history.
+        // Real implementation would use timestamps. For UI sparklines, raw history is fine.
+
+        for interface in interfaces {
+            let previousSample = previousByName[interface.name]
+            var rxHist = previousSample?.rxHistory ?? []
+            var txHist = previousSample?.txHistory ?? []
+
+            rxHist.append(interface.rxBytesPerSec)
+            txHist.append(interface.txBytesPerSec)
+            if rxHist.count > maxNetworkHistorySamples {
+                rxHist.removeFirst(rxHist.count - maxNetworkHistorySamples)
+            }
+            if txHist.count > maxNetworkHistorySamples {
+                txHist.removeFirst(txHist.count - maxNetworkHistorySamples)
+            }
+
+            let sample = NetworkInterfaceSample(
+                id: interface.id,
+                name: interface.name,
+                ipv4: interface.ipv4Address,
+                ipv6: interface.ipv6Address,
+                rxBytesPerSec: interface.rxBytesPerSec,
+                txBytesPerSec: interface.txBytesPerSec,
+                rxTotalBytes: interface.rxTotalBytes,
+                txTotalBytes: interface.txTotalBytes,
+                isUp: interface.isUp,
+                isDefaultRoute: interface.isDefaultRoute,
+                speed: interface.speed,
+                rxHistory: rxHist,
+                txHistory: txHist
+            )
+            updatedInterfaces.append(sample)
+        }
+        return updatedInterfaces
+    }
+}

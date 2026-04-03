@@ -193,7 +193,7 @@ private extension NetworkView {
     var publicIPValue: String {
         guard viewModel.hostConfig.publicIPEnabled else { return "Disabled" }
         if let ip = viewModel.publicIP, !ip.isEmpty { return ip }
-        if viewModel.lastPublicIPUpdated == nil { return "Fetching…" }
+        if viewModel.pollingService.lastPublicIPUpdated == nil { return "Fetching…" }
         return "Unavailable"
     }
 

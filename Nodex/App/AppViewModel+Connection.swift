@@ -117,10 +117,8 @@ extension AppViewModel {
         if !preservingPrefetch {
             hasConnectedOnce = false
             previousCPUSummary = nil
-            previousNetDevRaw = nil
-            previousDiskstatsRaw = nil
+            pollingService.reset()
             lastFastPollDate = nil
-            lastSlowPollDate = nil
             capabilities = nil
             capabilitiesReady = false
             capabilityDetectionError = nil
@@ -154,7 +152,7 @@ extension AppViewModel {
                     try await self.monitoringService.fetchFastPollDirect(
                         host: config,
                         previousCPUSummary: self.previousCPUSummary,
-                        previousNetDevRaw: self.previousNetDevRaw
+                        previousNetDevRaw: self.pollingService.previousNetDevRaw
                     )
                 guard self.selectedServerID == config.id else { return }
                 await self.applyFastPollResult(
@@ -202,7 +200,7 @@ extension AppViewModel {
     }
 
     func seedPublicIPIfNeeded(for config: HostConfig) {
-        guard lastPublicIPUpdated == nil, publicIPTask == nil else { return }
+        guard pollingService.lastPublicIPUpdated == nil, publicIPTask == nil else { return }
         guard config.publicIPEnabled else {
             publicIP = nil
             return
@@ -224,7 +222,7 @@ extension AppViewModel {
             await MainActor.run {
                 guard self.selectedServerID == config.id else { return }
                 self.publicIP = ip
-                self.lastPublicIPUpdated = Date()
+                self.pollingService.lastPublicIPUpdated = Date()
             }
         }
     }

@@ -185,7 +185,7 @@ extension AppViewModel {
         // Demo public IP
         if publicIP == nil {
             publicIP = "203.0.113.42"
-            lastPublicIPUpdated = Date()
+            pollingService.lastPublicIPUpdated = Date()
         }
         
         // Mock Services if empty

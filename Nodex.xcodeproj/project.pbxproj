@@ -11,6 +11,7 @@
 		C0AA00062F60000000000001 /* AppViewModel+Polling.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00022F60000000000001 /* AppViewModel+Polling.swift */; };
 		C0AA00072F60000000000001 /* AppViewModel+Docker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00032F60000000000001 /* AppViewModel+Docker.swift */; };
 		C0AA00082F60000000000001 /* AppViewModel+Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00042F60000000000001 /* AppViewModel+Services.swift */; };
+		C0POLLBF0000000000000000 /* PollingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0POLLING0000000000000000 /* PollingService.swift */; };
 		376B734509246C67EBB0AA2C /* AppViewModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */; };
 		48F069698FF5D79BC02B5A61 /* AppViewModel+Helpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */; };
 		A2B300022F90000000000001 /* BackgroundSessionKeeper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B300012F90000000000001 /* BackgroundSessionKeeper.swift */; };
@@ -97,6 +98,7 @@
 		C0AA00022F60000000000001 /* AppViewModel+Polling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Polling.swift"; sourceTree = SOURCE_ROOT; };
 		C0AA00032F60000000000001 /* AppViewModel+Docker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Docker.swift"; sourceTree = SOURCE_ROOT; };
 		C0AA00042F60000000000001 /* AppViewModel+Services.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Services.swift"; sourceTree = SOURCE_ROOT; };
+		C0POLLING0000000000000000 /* PollingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/PollingService.swift"; sourceTree = SOURCE_ROOT; };
 		115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Demo.swift"; sourceTree = SOURCE_ROOT; };
 		3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Helpers.swift"; sourceTree = SOURCE_ROOT; };
 		A2B300012F90000000000001 /* BackgroundSessionKeeper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/BackgroundSessionKeeper.swift; sourceTree = SOURCE_ROOT; };
@@ -216,6 +218,7 @@
 				C0AA00022F60000000000001 /* AppViewModel+Polling.swift */,
 				C0AA00032F60000000000001 /* AppViewModel+Docker.swift */,
 				C0AA00042F60000000000001 /* AppViewModel+Services.swift */,
+				C0POLLING0000000000000000 /* PollingService.swift */,
 				115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */,
 				3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */,
 				A2B300012F90000000000001 /* BackgroundSessionKeeper.swift */,
@@ -644,6 +647,7 @@
 				C0AA00062F60000000000001 /* AppViewModel+Polling.swift in Sources */,
 				C0AA00072F60000000000001 /* AppViewModel+Docker.swift in Sources */,
 				C0AA00082F60000000000001 /* AppViewModel+Services.swift in Sources */,
+				C0POLLBF0000000000000000 /* PollingService.swift in Sources */,
 				376B734509246C67EBB0AA2C /* AppViewModel+Demo.swift in Sources */,
 				48F069698FF5D79BC02B5A61 /* AppViewModel+Helpers.swift in Sources */,
 				A2B300022F90000000000001 /* BackgroundSessionKeeper.swift in Sources */,

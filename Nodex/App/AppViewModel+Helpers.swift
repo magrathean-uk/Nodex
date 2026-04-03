@@ -84,52 +84,6 @@ extension AppViewModel {
 
     // MARK: - Helpers & Data Management
 
-    nonisolated static func rateAwareNetwork(
-        from interfaces: [NetworkInterfaceSample],
-        previous: [NetworkInterfaceSample]
-    ) -> [NetworkInterfaceSample] {
-        let maxNetworkHistorySamples = 240
-        let previousByName = Dictionary(
-            uniqueKeysWithValues: previous.map { ($0.name, $0) }
-        )
-        var updatedInterfaces: [NetworkInterfaceSample] = []
-        // Simple rate calc: assume 1s interval roughly, or just push to history.
-        // Real implementation would use timestamps. For UI sparklines, raw history is fine.
-
-        for interface in interfaces {
-            let previousSample = previousByName[interface.name]
-            var rxHist = previousSample?.rxHistory ?? []
-            var txHist = previousSample?.txHistory ?? []
-
-            rxHist.append(interface.rxBytesPerSec)
-            txHist.append(interface.txBytesPerSec)
-            if rxHist.count > maxNetworkHistorySamples {
-                rxHist.removeFirst(rxHist.count - maxNetworkHistorySamples)
-            }
-            if txHist.count > maxNetworkHistorySamples {
-                txHist.removeFirst(txHist.count - maxNetworkHistorySamples)
-            }
-
-            let sample = NetworkInterfaceSample(
-                id: interface.id,
-                name: interface.name,
-                ipv4: interface.ipv4Address,
-                ipv6: interface.ipv6Address,
-                rxBytesPerSec: interface.rxBytesPerSec,
-                txBytesPerSec: interface.txBytesPerSec,
-                rxTotalBytes: interface.rxTotalBytes,
-                txTotalBytes: interface.txTotalBytes,
-                isUp: interface.isUp,
-                isDefaultRoute: interface.isDefaultRoute,
-                speed: interface.speed,
-                rxHistory: rxHist,
-                txHistory: txHist
-            )
-            updatedInterfaces.append(sample)
-        }
-        return updatedInterfaces
-    }
-
     func addServer(_ server: HostConfig) {
         if isDemoMode && server.id != Self.demoServerConfig.id {
             triggerHaptic(.warning)
@@ -171,8 +125,8 @@ extension AppViewModel {
             servers[idx] = server
             if server.id == selectedServerID, previous.publicIPEnabled != server.publicIPEnabled {
                 publicIP = nil
-                lastPublicIPUpdated = nil
-                lastSlowPollDate = nil
+                pollingService.lastPublicIPUpdated = nil
+                pollingService.lastSlowPollDate = nil
             }
             saveServers()
         }
@@ -408,11 +362,6 @@ extension AppViewModel {
         }
     }
 
-    func shouldRunSlowPoll(now: Date) -> Bool {
-        guard let last = lastSlowPollDate else { return true }
-        return now.timeIntervalSince(last) >= 60
-    }
-
     func startHeartbeat() {
         heartbeatTask?.cancel()
         heartbeatTask = Task {
@@ -514,7 +463,7 @@ extension AppViewModel {
         publicIP = nil
         lastUpdated = nil
         lastServicesUpdated = nil
-        lastPublicIPUpdated = nil
+        pollingService.lastPublicIPUpdated = nil
         cpuHistory = []
         dockerContainers = []
         dockerStats = [:]
