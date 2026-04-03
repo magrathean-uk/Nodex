@@ -16,9 +16,7 @@ extension View {
     }
 }
 #endif
-#if canImport(UIKit)
-import UIKit
-#endif
+
 
 // MARK: - Components
 
@@ -91,8 +89,8 @@ struct AppIconView: View {
 
     @ViewBuilder
     private var iconContent: some View {
-        if let image = AppIconProvider.image {
-            Image(uiImage: image)
+        if let cgImage = Self.loadAppIconCGImage() {
+            Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .scaledToFit()
         } else {
@@ -105,29 +103,35 @@ struct AppIconView: View {
             }
         }
     }
-}
 
-private enum AppIconProvider {
-    static let image: UIImage? = {
+    /// Load the primary app icon as a CGImage from the bundle without UIKit.
+    private static func loadAppIconCGImage() -> CGImage? {
         let info = Bundle.main.infoDictionary
-        let fileName =
-            iconFileName(from: info?["CFBundleIcons"] as? [String: Any])
-            ?? iconFileName(from: info?["CFBundleIcons~ipad"] as? [String: Any])
-
-        guard let fileName else { return nil }
-        return UIImage(named: fileName)
-    }()
-
-    private static func iconFileName(from icons: [String: Any]?) -> String? {
-        guard
-            let icons,
-            let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
-            let files = primary["CFBundleIconFiles"] as? [String],
-            let name = files.last
-        else {
+        let fileName: String? = {
+            let sources = [
+                info?["CFBundleIcons"] as? [String: Any],
+                info?["CFBundleIcons~ipad"] as? [String: Any]
+            ]
+            for icons in sources {
+                guard let icons,
+                      let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+                      let files = primary["CFBundleIconFiles"] as? [String],
+                      let name = files.last
+                else { continue }
+                return name
+            }
             return nil
-        }
-        return name
+        }()
+        guard let fileName,
+              let url = Bundle.main.url(forResource: fileName, withExtension: "png")
+                        ?? Bundle.main.url(forResource: fileName + "@2x", withExtension: "png")
+                        ?? Bundle.main.url(forResource: fileName + "@3x", withExtension: "png"),
+              let provider = CGDataProvider(url: url as CFURL),
+              let image = CGImage(pngDataProviderSource: provider,
+                                  decode: nil, shouldInterpolate: true,
+                                  intent: .defaultIntent)
+        else { return nil }
+        return image
     }
 }
 

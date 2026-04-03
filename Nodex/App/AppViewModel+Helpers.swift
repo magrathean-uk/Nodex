@@ -6,7 +6,6 @@
 import Foundation
 import SwiftData
 import SwiftUI
-import UIKit
 
 extension AppViewModel {
     private static let backgroundGraceSeconds: TimeInterval = 45

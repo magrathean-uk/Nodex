@@ -1,23 +1,47 @@
-import UIKit
+//
+//  BackgroundSessionKeeper.swift
+//  Nodex
+//
+//  Manages background task lifetime using Foundation's performExpiringActivity.
+//  Zero UIKit dependency.
+//
+
+import Foundation
+import os
 
 @MainActor
 final class BackgroundSessionKeeper {
     static let shared = BackgroundSessionKeeper()
 
-    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private nonisolated let shouldStop = OSAllocatedUnfairLock(initialState: false)
+    private var activityTask: Task<Void, Never>?
 
-    func begin(named name: String = "Nodex SSH Grace", onExpiration: @escaping @MainActor () -> Void) {
+    /// Begin a background-extending activity. The `onExpiration` closure is called
+    /// on the main actor when the OS signals time is nearly up.
+    func begin(
+        named name: String = "Nodex SSH Grace",
+        onExpiration: @escaping @MainActor @Sendable () -> Void
+    ) {
         end()
-        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: name) {
-            onExpiration()
-            UIApplication.shared.endBackgroundTask(self.backgroundTaskID)
-            self.backgroundTaskID = .invalid
+        shouldStop.withLock { $0 = false }
+        let stopLock = shouldStop
+        activityTask = Task.detached {
+            Foundation.ProcessInfo.processInfo.performExpiringActivity(withReason: name) { expiring in
+                if expiring {
+                    Task { @MainActor in onExpiration() }
+                    return
+                }
+                while !stopLock.withLock({ $0 }) {
+                    Thread.sleep(forTimeInterval: 0.5)
+                }
+            }
         }
     }
 
+    /// Signal the background activity to stop.
     func end() {
-        guard backgroundTaskID != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTaskID)
-        backgroundTaskID = .invalid
+        shouldStop.withLock { $0 = true }
+        activityTask?.cancel()
+        activityTask = nil
     }
 }
