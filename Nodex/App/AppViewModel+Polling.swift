@@ -6,6 +6,9 @@
 import Foundation
 import SwiftData
 import SwiftUI
+import os
+
+private let logger = Logger(subsystem: "dev.nodex", category: "polling")
 
 extension AppViewModel {
 
@@ -117,11 +120,14 @@ extension AppViewModel {
             lastSlowPollDate = fastStart
 
             // Parse static poll in background so main thread isn't stalled.
-            if let staticRaw = try? await monitoringService.fetchStaticPollRaw(host: config) {
+            do {
+                let staticRaw = try await monitoringService.fetchStaticPollRaw(host: config)
                 let parsed = await Task.detached(priority: .medium) { [staticRaw] in
                     Parsers.parseStaticPollSections(raw: staticRaw)
                 }.value
                 applyStaticPollEnrichment(parsed: parsed)
+            } catch {
+                logger.warning("Static poll fetch failed: \(error.localizedDescription)")
             }
 
             // Public IP uses a slow external HTTP call — fire-and-forget so it never

@@ -6,6 +6,9 @@
 import Foundation
 import SwiftData
 import SwiftUI
+import os
+
+private let logger = Logger(subsystem: "dev.nodex", category: "connection")
 
 extension AppViewModel {
 
@@ -211,7 +214,13 @@ extension AppViewModel {
                     self.publicIPTask = nil
                 }
             }
-            let ip = try? await self.monitoringService.fetchPublicIPDirect(host: config)
+            let ip: String?
+            do {
+                ip = try await self.monitoringService.fetchPublicIPDirect(host: config)
+            } catch {
+                logger.info("Public IP fetch unavailable: \(error.localizedDescription)")
+                ip = nil
+            }
             await MainActor.run {
                 guard self.selectedServerID == config.id else { return }
                 self.publicIP = ip

@@ -6,6 +6,9 @@
 import Foundation
 import SwiftData
 import SwiftUI
+import os
+
+private let logger = Logger(subsystem: "dev.nodex", category: "helpers")
 
 extension AppViewModel {
     private static let backgroundGraceSeconds: TimeInterval = 45
@@ -192,11 +195,15 @@ extension AppViewModel {
                 KeychainHelper.delete(id: sudoID)
             }
             metricsStore.clearRecords(for: id)
-            try? KnownHostsStore.shared.remove(
-                host: server.hostname,
-                port: server.port,
-                username: server.username
-            )
+            do {
+                try KnownHostsStore.shared.remove(
+                    host: server.hostname,
+                    port: server.port,
+                    username: server.username
+                )
+            } catch {
+                logger.error("Host key removal failed: \(error.localizedDescription)")
+            }
             // Disconnect if active
             if selectedServerID == id {
                 disconnect(markManual: false)
@@ -224,10 +231,14 @@ extension AppViewModel {
 
         // Delete existing records
         let descriptor = FetchDescriptor<ServerConfigRecord>()
-        if let existing = try? context.fetch(descriptor) {
+        do {
+            let existing = try context.fetch(descriptor)
             for record in existing {
                 context.delete(record)
             }
+        } catch {
+            logger.error("Server save failed: \(error.localizedDescription)")
+            return
         }
 
         // Insert current servers
@@ -236,7 +247,11 @@ extension AppViewModel {
             context.insert(record)
         }
 
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            logger.error("Server save failed: \(error.localizedDescription)")
+        }
     }
 
     func loadServers() {
@@ -245,8 +260,11 @@ extension AppViewModel {
                 sortBy: [SortDescriptor(\.createdAt)]
             )
 
-            if let records = try? context.fetch(descriptor) {
+            do {
+                let records = try context.fetch(descriptor)
                 servers = records.map { $0.toHostConfig() }
+            } catch {
+                logger.error("Server load failed: \(error.localizedDescription)")
             }
         } else {
             // Fallback to UserDefaults if context not available
