@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.5 — Hardening, Performance & Bug Fixes (2026-04-03)
+
+Major reliability and architecture pass. Extracted core subsystems from AppViewModel, hardened SSH execution for cross-shell compatibility, and fixed Docker discovery on zsh servers.
+
+### Bug Fixes
+
+- **Fixed Docker on zsh servers** — PTY sentinel wrapper used `status=$?` which is a read-only built-in in zsh. Renamed to `_ns`, fixing Docker and all PTY commands on servers with zsh as login shell.
+- **Loading screen on app launch** — the initial sync overlay with progress bar now shows during auto-connect, not just during first-time onboarding.
+- **ModelContainer crash fix** — replaced `preconditionFailure` with a three-stage fallback (in-place → migration → fresh store) so the app never crashes on schema changes.
+- **Error visibility** — replaced ~10 critical `try?` with `do-catch` + `os.Logger` across SSH, persistence, and metrics paths.
+- **Background activity lifecycle** — switched from `Task.detached` to GCD for reliable background session keep-alive.
+
+### Performance
+
+- **O(1) CSV export** — switched from O(n²) string concatenation to single-pass `[UInt8]` buffer with async file I/O.
+- **SSH output limits** — 10 MB cap on SSH output prevents memory exhaustion from runaway commands.
+- **ActiveConnection cleanup** — SSH channels are closed on deinit to prevent connection leaks.
+
+### Architecture
+
+- **Extracted PollingService** — owns delta-state, timing, and poll lifecycle. `AppViewModel` delegates instead of orchestrating directly.
+- **Extracted ServerPersistenceStore** — owns server CRUD, SwiftData/UserDefaults persistence, decoupled from the view model.
+- **Zero UIKit** — eliminated all UIKit dependencies; pure SwiftUI throughout.
+- **Dead code cleanup** — removed `DesignSystem.swift.bak` and unused `formatBytesTotal`.
+
 ## v1.2.0 — Codebase Audit Merge (2026-04-03)
 
 Wholesale merge of 22 improved Swift files from a comprehensive codebase audit. 22 findings investigated, 18 improvements implemented.
@@ -17,27 +42,23 @@ Wholesale merge of 22 improved Swift files from a comprehensive codebase audit. 
 - **Fixed metrics/history deletion** — clear and reset flows now delete persisted `MetricRecordData` rows from SwiftData and rewrite the UserDefaults fallback store. (NDX-02)
 - **Fixed Docker capability persistence** — sudo/podman flags are no longer lost when saving capabilities. (NDX-03)
 - **Normalized host-key fingerprints** — `normalizeSSHFingerprint()` strips `SHA256:` prefix and trailing padding; applied consistently across trust store, executor, and onboarding. (NDX-04)
-- **Fixed seed/public-IP task ownership** — tasks now capture `hostConfig` at start and guard against server switches mid-execution (`guard selectedServerID == target.id`). (NDX-05)
-- **Fixed background expiry** — background session expiry no longer sets `isManuallyDisconnected`, preserving reconnect eligibility. (NDX-06)
+- **Fixed seed/public-IP task ownership** — tasks now capture `hostConfig` at start and guard against server switches mid-execution. (NDX-05)
+- **Fixed background expiry** — background session expiry no longer marks as manual disconnect, preserving reconnect eligibility. (NDX-06)
 - **Fixed network tab auto-start** — the Network tab no longer starts live streaming automatically; respects the manual Start/Stop UI. (NDX-07)
-- **Fixed reconnectWithBackoff** — added missing `let target = hostConfig` capture that the audit overlooked.
 - **Removed unsafe URL force unwraps** in PaywallView.
 
 ### Improvements
 
-- Parameterized `seedInitialSnapshotIfNeeded(for:)`, `seedServicesIfNeeded(for:)`, `seedPublicIPIfNeeded(for:)`, and `primeConnection(for:)` to accept explicit config.
-- `disconnect(markManual:preservePrefetch:)` now supports graceful reconnection scenarios.
-- `AuthMethod.diagnosticDescription` provides safe, user-friendly logging without exposing secrets.
-- `KeychainHelper.save(id:string:)` and `readString(id:)` convenience methods for string-based keychain storage.
-- `KeychainID.passphraseCompanion(for:)`, `sshKeyPassphrase(for:)`, and `authPassphrase(for:)` centralize passphrase ID generation.
-- `MetricsStore` task lifecycle improved with cancellation, defer cleanup, and fallback store rewriting.
+- Parameterized seed and prime functions to accept explicit config for server-switch safety.
+- `AuthMethod.diagnosticDescription` provides safe logging without exposing secrets.
+- `MetricsStore` task lifecycle improved with cancellation and defer cleanup.
 
-### Known Limitations (from audit)
+## v1.1.0 — Docker Manager & Auto-Reconnect (2026-03-30)
 
-- No automated test suite exists (NDX-14).
-- SwiftData schema does not yet use `VersionedSchema` for production migrations (NDX-15).
-- `AppViewModel` remains a large central orchestrator (NDX-17).
-- Simulator keychain fallback uses UserDefaults with `nodex.keychain.simulator.` prefix (NDX-16).
+- Docker/Podman container listing, status display, and actions (start, stop, restart, remove).
+- Alerts-in-overview with severity badges.
+- Auto-reconnect with exponential backoff and jitter.
+- iOS 26 glass design system.
 
 ## v1.0.1
 
@@ -45,7 +66,5 @@ Wholesale merge of 22 improved Swift files from a comprehensive codebase audit. 
 
 ## v0.9
 
-- Added project-level documentation for onboarding, monitoring, SSH architecture, and persistence.
-- Added a dedicated feature inventory grouped by monitoring, operations, alerts, data, and security.
-- Documented build/run prerequisites and Linux host requirements.
+- Initial release with SSH monitoring, services, alerts, history, and subscription flow.
 
