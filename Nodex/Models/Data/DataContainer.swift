@@ -36,10 +36,21 @@ enum DataContainer {
                 isStoredInMemoryOnly: true,
                 cloudKitDatabase: .none
             )
-            if let container = try? ModelContainer(for: schema, configurations: [fallback]) {
-                return container
+            do {
+                return try ModelContainer(for: schema, configurations: [fallback])
+            } catch let memError {
+                // Third fallback – plain container, no configuration at all
+                do {
+                    return try ModelContainer(for: schema)
+                } catch let plainError {
+                    fatalError("""
+                        Nodex: every ModelContainer strategy failed.
+                        • Primary:   \(error)
+                        • In-memory: \(memError)
+                        • Plain:     \(plainError)
+                        """)
+                }
             }
-            preconditionFailure("Failed to initialize fallback ModelContainer")
         }
     }()
 }
