@@ -232,12 +232,21 @@ struct HistoryView: View {
         let fileName = "nodex-history-\(hostNameComponent)-\(selectedPeriod.rawValue).csv"
         let fileURL = tempDir.appendingPathComponent(fileName)
         
-        do {
-            try csv.write(to: fileURL, atomically: true, encoding: .utf8)
-            exportURL = fileURL
-            showingExport = true
-        } catch {
-            Logger.ui.error("Failed to export CSV: \(error.localizedDescription)")
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try csv.write(to: fileURL, atomically: true, encoding: .utf8)
+                }.value
+                
+                await MainActor.run {
+                    exportURL = fileURL
+                    showingExport = true
+                }
+            } catch {
+                await MainActor.run {
+                    Logger.ui.error("Failed to export CSV: \(error.localizedDescription)")
+                }
+            }
         }
     }
 }

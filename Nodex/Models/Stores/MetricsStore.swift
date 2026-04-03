@@ -175,21 +175,22 @@ final class MetricsStore {
     
     func exportCSV(for serverId: UUID, since date: Date) -> String {
         let data = records(for: serverId, since: date)
-        var csv = "timestamp,cpu_usage,memory_usage,disk_usage,temperature,network_rx,network_tx\n"
+        let header = "timestamp,cpu_usage,memory_usage,disk_usage,temperature,network_rx,network_tx"
         
         let formatter = ISO8601DateFormatter()
         
-        for record in data {
-            csv += "\(formatter.string(from: record.timestamp)),"
-            csv += "\(String(format: "%.1f", record.cpuUsage)),"
-            csv += "\(String(format: "%.1f", record.memoryUsage)),"
-            csv += "\(String(format: "%.1f", record.diskUsage)),"
-            csv += "\(record.cpuTemperature.map { String(format: "%.1f", $0) } ?? ""),"
-            csv += "\(record.networkRxBytes),"
-            csv += "\(record.networkTxBytes)\n"
+        let rows = data.map { record -> String in
+            let timestamp = formatter.string(from: record.timestamp)
+            let cpuUsage = String(format: "%.1f", record.cpuUsage)
+            let memoryUsage = String(format: "%.1f", record.memoryUsage)
+            let diskUsage = String(format: "%.1f", record.diskUsage)
+            let temperature = record.cpuTemperature.map { String(format: "%.1f", $0) } ?? ""
+            let networkRx = "\(record.networkRxBytes)"
+            let networkTx = "\(record.networkTxBytes)"
+            return "\(timestamp),\(cpuUsage),\(memoryUsage),\(diskUsage),\(temperature),\(networkRx),\(networkTx)"
         }
         
-        return csv
+        return ([header] + rows).joined(separator: "\n") + "\n"
     }
     
     // MARK: - Cleanup
