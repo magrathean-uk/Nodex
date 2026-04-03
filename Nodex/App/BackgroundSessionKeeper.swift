@@ -14,7 +14,6 @@ final class BackgroundSessionKeeper {
     static let shared = BackgroundSessionKeeper()
 
     private nonisolated let shouldStop = OSAllocatedUnfairLock(initialState: false)
-    private var activityTask: Task<Void, Never>?
 
     /// Begin a background-extending activity. The `onExpiration` closure is called
     /// on the main actor when the OS signals time is nearly up.
@@ -25,7 +24,9 @@ final class BackgroundSessionKeeper {
         end()
         shouldStop.withLock { $0 = false }
         let stopLock = shouldStop
-        activityTask = Task.detached {
+        // Use GCD instead of Task.detached to avoid blocking a cooperative thread.
+        // performExpiringActivity is blocking by design — it must hold its thread.
+        DispatchQueue.global(qos: .utility).async {
             Foundation.ProcessInfo.processInfo.performExpiringActivity(withReason: name) { expiring in
                 if expiring {
                     Task { @MainActor in onExpiration() }
@@ -41,7 +42,5 @@ final class BackgroundSessionKeeper {
     /// Signal the background activity to stop.
     func end() {
         shouldStop.withLock { $0 = true }
-        activityTask?.cancel()
-        activityTask = nil
     }
 }
