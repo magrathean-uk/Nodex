@@ -267,7 +267,7 @@ actor PTYCommandRunner {
         let begin = "__NODEX_BEGIN__\(id)__"
         let end = "__NODEX_END__\(id)__"
         let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null"
-        return "\(quiet); printf '%s\\n' '\(begin)'; \(command); status=$?; printf '%s:%d\\n' '\(end)' \"$status\""
+        return "\(quiet); printf '%s\\n' '\(begin)'; \(command); _ns=$?; printf '%s:%d\\n' '\(end)' \"$_ns\""
     }
 
     private func decode(_ bytes: [UInt8]) -> String {

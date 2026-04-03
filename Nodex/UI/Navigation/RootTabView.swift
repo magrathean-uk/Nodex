@@ -112,7 +112,8 @@ Verify the server before trusting the new key.
         .task {
             viewModel.loadData()
             if viewModel.autoConnect, !viewModel.servers.isEmpty {
-                // Delay connection slightly to allow UI to render
+                initialSyncStart = Date()
+                showInitialSync = true
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 await viewModel.connect()
             }
