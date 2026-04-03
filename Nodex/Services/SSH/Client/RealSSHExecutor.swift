@@ -91,7 +91,13 @@ actor SSHClient {
         }
 
         func close() async {
+            connectionTask?.cancel()
             channel?.close(promise: nil)
+            channel = nil
+        }
+        
+        deinit {
+            connectionTask?.cancel()
         }
     }
 
@@ -1129,6 +1135,8 @@ private final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDel
     }
 }
 
+private let maxOutputSize = 10 * 1024 * 1024  // 10 MB
+
 private final class SSHSessionCommandHandler: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
 
@@ -1157,7 +1165,9 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
         let data = self.unwrapInboundIn(data)
         if case .byteBuffer(let buffer) = data.data {
             let str = String(buffer: buffer)
-            output += str
+            if output.utf8.count < maxOutputSize {
+                output += str
+            }
         }
     }
 

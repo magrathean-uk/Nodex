@@ -1,5 +1,7 @@
 import Foundation
 
+private let maxOutputSize = 10 * 1024 * 1024  // 10 MB
+
 struct PTYCommandResult {
     let output: String
     let exitCode: Int
@@ -226,7 +228,9 @@ actor PTYCommandRunner {
         if collecting {
             if let range = buffer.range(of: endToken) {
                 let outputPart = String(buffer[..<range.lowerBound])
-                activeOutput += outputPart
+                if activeOutput.utf8.count < maxOutputSize {
+                    activeOutput += outputPart
+                }
                 let afterToken = buffer[range.upperBound...]
                 if let newlineRange = afterToken.range(of: "\n") {
                     let statusRaw = String(afterToken[..<newlineRange.lowerBound])
@@ -289,7 +293,9 @@ actor PTYCommandRunner {
         let keep = max(1, token.count)
         guard text.count > keep else { return text }
         let cutIndex = text.index(text.endIndex, offsetBy: -keep)
-        activeOutput += String(text[..<cutIndex])
+        if activeOutput.utf8.count < maxOutputSize {
+            activeOutput += String(text[..<cutIndex])
+        }
         return String(text[cutIndex...])
     }
 
