@@ -450,6 +450,9 @@ actor NetworkMonitorService {
                 for try await chunk in stream {
                     if Task.isCancelled { break }
                     buffer += chunk
+                    if buffer.count > 10_000_000 {
+                        buffer = String(buffer.suffix(1_000_000))
+                    }
                     while let range = buffer.range(of: "__NDX_END__") {
                         let snapshot = String(buffer[..<range.lowerBound])
                         buffer.removeSubrange(..<range.upperBound)

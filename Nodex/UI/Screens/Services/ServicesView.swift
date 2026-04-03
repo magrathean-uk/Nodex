@@ -48,8 +48,9 @@ struct ServicesView: View {
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding)
+            .contentColumn()
         }
-        .background(DS.appBackground.ignoresSafeArea())
+        .background(AppBackground().ignoresSafeArea())
         .animation(.default, value: filter)
         .animation(.default, value: searchText)
         .task {

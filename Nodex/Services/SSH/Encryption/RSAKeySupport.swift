@@ -263,6 +263,10 @@ private func rsaSign<Algorithm: RSAAlgorithm>(
         throw RSAKeySupportError.missingPrivateComponents
     }
 
+    guard material.modulus.count >= 256 else {
+        throw RSAKeySupportError.missingPrivateComponents
+    }
+
     let privateKey = try _RSA.Signing.PrivateKey(
         n: material.modulus,
         e: material.publicExponent,
@@ -281,6 +285,7 @@ private func rsaVerify<Algorithm: RSAAlgorithm>(
     material: RSAKeyMaterial,
     algorithm: Algorithm.Type
 ) -> Bool {
+    guard material.modulus.count >= 256 else { return false }
     do {
         let publicKey = try _RSA.Signing.PublicKey(n: material.modulus, e: material.publicExponent)
         let digest = Algorithm.digest(data: data)

@@ -12,6 +12,7 @@ private let sshLog = Logger(subsystem: "com.magrathean.nodexApp", category: "SSH
 /// Captured messages are included in error output so the user can see exactly where auth failed.
 final class SSHDiagnosticLog: @unchecked Sendable {
     static let shared = SSHDiagnosticLog()
+    private static let maxMessages = 1000
     private var messages: [String] = []
     private let lock = NSLock()
 
@@ -24,6 +25,9 @@ final class SSHDiagnosticLog: @unchecked Sendable {
     func log(_ msg: String) {
         lock.lock()
         messages.append(msg)
+        if messages.count > Self.maxMessages {
+            messages.removeFirst(messages.count - Self.maxMessages)
+        }
         lock.unlock()
         sshLog.info("\(msg)")
         NSLog("[SSH] %@", msg)

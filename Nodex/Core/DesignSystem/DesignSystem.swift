@@ -15,9 +15,9 @@ extension Color {
     static let semanticBlue = Color(hex: "3B82F6")
     
     // Card backgrounds (Teslatlas-style solid fill)
-    static let cardBackgroundDark = Color.white.opacity(0.05)
+    static let cardBackgroundDark = Color(red: 0.038, green: 0.060, blue: 0.110)
     #if os(iOS)
-    static let cardBackgroundLight = Color(.secondarySystemBackground)
+    static let cardBackgroundLight = Color(red: 0.970, green: 0.976, blue: 0.988)
     #else
     static let cardBackgroundLight = Color.gray.opacity(0.2)
     #endif
@@ -50,49 +50,36 @@ extension Color {
     }
 }
 
-// MARK: - Spacing
-@available(*, deprecated, message: "Use DS namespace spacing values instead")
-enum Spacing {
-    static let xs: CGFloat = 6
-    static let s: CGFloat = 10
-    static let m: CGFloat = 14
-    static let l: CGFloat = 18
-    static let xl: CGFloat = 24
-    static let xxl: CGFloat = 32
+// MARK: - Spacing (removed — use DS namespace)
 
-    static let screenPadding: CGFloat = l
-    static let sectionSpacing: CGFloat = l
-    static let contentSpacing: CGFloat = m
-    static let compactSpacing: CGFloat = s
-}
-
-// MARK: - Radii
-@available(*, deprecated, message: "Use DS namespace radius values instead")
-enum Radii {
-    static let s: CGFloat = 16
-    static let m: CGFloat = 20
-    static let l: CGFloat = 24
-
-    static let card: CGFloat = 16
-    static let button: CGFloat = 14
-    static let control: CGFloat = 12
-}
+// MARK: - Radii (removed — use DS namespace)
 
 // MARK: - Glass Card Modifier
 struct GlassModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = DS.cardPadding
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+        let fillOpacity: CGFloat = colorScheme == .dark ? 0.96 : 0.82
+        let tintOpacity: CGFloat = colorScheme == .dark ? 0.05 : 0.02
         content
             .padding(padding)
             .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(DS.surfacePrimary.opacity(0.82))
+                if colorScheme == .dark {
+                    ZStack {
+                        shape.fill(DS.surfacePrimary.opacity(fillOpacity))
+                        shape.fill(DS.accentSoft.opacity(tintOpacity))
+                    }
+                } else {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(DS.surfacePrimary.opacity(fillOpacity))
+                        shape.fill(DS.accentSoft.opacity(tintOpacity))
+                    }
                 }
             }
-            .overlay(shape.stroke(DS.strokeSubtle, lineWidth: 1))
+            .overlay(shape.stroke(colorScheme == .dark ? DS.strokeStrong : DS.strokeSubtle, lineWidth: 1))
             .shadow(color: Color.black.opacity(0.07), radius: 12, x: 0, y: 4)
     }
 }
@@ -104,18 +91,22 @@ struct LiquidGlassModifier: ViewModifier {
     var cornerRadius: CGFloat = DS.cardRadius
     
     func body(content: Content) -> some View {
+        let fill: AnyShapeStyle = colorScheme == .dark
+            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.94))
+            : AnyShapeStyle(.regularMaterial)
+
         content
             .padding(padding)
             .background {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(.regularMaterial)
+                    .fill(fill)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .fill(
                                 LinearGradient(
                                     colors: [
-                                        Color.white.opacity(colorScheme == .dark ? 0.08 : 0.15),
-                                        Color.white.opacity(colorScheme == .dark ? 0.02 : 0.05)
+                                        DS.accentSoft.opacity(colorScheme == .dark ? 0.18 : 0.12),
+                                        Color.white.opacity(colorScheme == .dark ? 0.03 : 0.06)
                                     ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
@@ -127,8 +118,8 @@ struct LiquidGlassModifier: ViewModifier {
                             .strokeBorder(
                                 LinearGradient(
                                     colors: [
-                                        Color.white.opacity(colorScheme == .dark ? 0.2 : 0.4),
-                                        Color.white.opacity(colorScheme == .dark ? 0.05 : 0.1)
+                                        DS.strokeStrong.opacity(colorScheme == .dark ? 0.9 : 1.0),
+                                        DS.strokeSubtle.opacity(colorScheme == .dark ? 0.7 : 1.0)
                                     ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
@@ -137,7 +128,7 @@ struct LiquidGlassModifier: ViewModifier {
                             )
                     )
             }
-            .shadow(color: Color.black.opacity(0.15), radius: 12, x: 0, y: 6)
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.16 : 0.15), radius: 12, x: 0, y: 6)
     }
 }
 
@@ -152,14 +143,7 @@ extension View {
     }
 
     func glassBar() -> some View {
-        self
-            .background(.ultraThinMaterial)
-            .overlay(
-                Rectangle()
-                    .frame(height: 0.5)
-                    .foregroundColor(Color.white.opacity(0.15)),
-                alignment: .top
-            )
+        modifier(GlassBarModifier())
     }
     
     /// Pulsing indicator animation for live status badges
@@ -211,21 +195,44 @@ struct BounceOnTapModifier: ViewModifier {
     }
 }
 
+struct GlassBarModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let fill: AnyShapeStyle = colorScheme == .dark
+            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.94))
+            : AnyShapeStyle(.ultraThinMaterial)
+
+        content
+            .background(fill)
+            .overlay(
+                Rectangle()
+                    .frame(height: 0.5)
+                    .foregroundColor(colorScheme == .dark ? DS.strokeStrong : Color.white.opacity(0.15)),
+                alignment: .top
+            )
+    }
+}
+
 // MARK: - Glass Pill (Teslatlas-style pills/badges)
 struct GlassPillModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = DS.cardPadding
 
     func body(content: Content) -> some View {
+        let fill: AnyShapeStyle = colorScheme == .dark
+            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.94))
+            : AnyShapeStyle(.regularMaterial)
+
         content
             .padding(padding)
             .background(
                 Capsule(style: .continuous)
-                    .fill(.ultraThinMaterial)
+                    .fill(fill)
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 1)
+                    .strokeBorder(colorScheme == .dark ? DS.strokeStrong : Color.white.opacity(0.08), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.06), radius: 8, x: 0, y: 4)
     }
@@ -238,11 +245,10 @@ extension View {
 }
 
 // MARK: - Background
-// AppBackground is defined in UIHelpers.swift and uses DS.backgroundStart / DS.backgroundEnd,
-// which now both resolve to DS.appBackground (flat adaptive colour).
+// AppBackground is defined in UIHelpers.swift and provides the shared layered background.
 
 // Legacy BackgroundGradient kept for callers that still reference it;
-// now renders the flat app background instead of a gradient.
+// it now renders the shared app background instead of a separate gradient.
 struct BackgroundGradient: View {
     enum Style {
         case `default`
@@ -259,7 +265,7 @@ struct BackgroundGradient: View {
     }
 
     var body: some View {
-        DS.appBackground.ignoresSafeArea()
+        AppBackground()
     }
 }
 
@@ -276,49 +282,9 @@ extension View {
     }
 }
 
-// MARK: - Surface Colors
-@available(*, deprecated, message: "Use DS namespace instead (e.g., DS.backgroundStart, DS.cardFill, DS.textPrimary)")
-enum SurfaceColor {
-    static let background = Color("AppBackgroundStart")
-    static let surface = Color("Surface")
-    static let surface2 = Color("Surface2")
-    static let separator = Color("Divider")
-    static let textPrimary = Color("TextPrimary")
-    static let textSecondary = Color("TextSecondary")
-    static let accent = Color.accentColor
-}
+// MARK: - Surface Colors (removed — use DS namespace)
 
-// MARK: - Typography
-@available(*, deprecated, message: "Use DS namespace instead (e.g., DS.sectionTitleFont, DS.rowTitleFont)")
-enum AppTypography {
-    static let largeTitle = Font.system(.title2, design: .default).weight(.bold)
-    static let title = Font.system(.title3, design: .default).weight(.bold)
-    static let title2 = Font.system(.headline, design: .default).weight(.semibold)
-    static let title3 = Font.system(.subheadline, design: .default).weight(.semibold)
-    
-    static let headline = Font.system(.headline, design: .default).weight(.semibold)
-    static let body = Font.system(.body, design: .default)
-    static let subheadline = Font.system(.subheadline, design: .default)
-    static let footnote = Font.system(.footnote, design: .default)
-    static let caption = Font.system(.caption, design: .default)
-    static let caption2 = Font.system(.caption2, design: .default)
-    
-    // Teslatlas-style rounded fonts for metrics - reduced size
-    static let metricNumber = Font.system(.headline, design: .rounded).weight(.bold)
-    static let metricLabel = Font.system(.caption2, design: .default).weight(.medium)
-    static let code = Font.system(.caption2, design: .monospaced)
-
-    static let heading = title3
-
-    // Semantic aliases
-    static let onboardingTitle = largeTitle
-    static let onboardingSubtitle = subheadline
-    static let sectionTitle = title2
-}
-
-// Aliases for compatibility
-@available(*, deprecated, message: "Use DS namespace instead")
-typealias AppFont = AppTypography
+// MARK: - Typography (removed — use DS namespace)
 
 // MARK: - Buttons
 struct PrimaryButtonStyle: ButtonStyle {

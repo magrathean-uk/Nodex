@@ -22,6 +22,11 @@ public final class AgentServerHandler: ChannelInboundHandler {
         while true {
             guard let length: UInt32 = buffer.getInteger(at: buffer.readerIndex) else { return }
             let frameLength = Int(length)
+            guard frameLength <= 1_048_576 else {
+                buffer.clear()
+                writeFailure(context: context)
+                return
+            }
             guard buffer.readableBytes >= frameLength + 4 else { return }
             _ = buffer.readInteger(as: UInt32.self)
             guard let payloadBuffer = buffer.readSlice(length: frameLength) else { return }

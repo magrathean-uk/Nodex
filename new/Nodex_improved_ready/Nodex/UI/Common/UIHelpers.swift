@@ -1,0 +1,382 @@
+import SwiftUI
+
+#if os(iOS)
+extension View {
+    func navigationTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View {
+        self.navigationBarTitleDisplayMode(mode)
+    }
+}
+#else
+enum TitleDisplayMode {
+    case inline, large, automatic
+}
+extension View {
+    func navigationTitleDisplayMode(_ mode: TitleDisplayMode) -> some View {
+        self
+    }
+}
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+// MARK: - Components
+
+struct AppBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: baseColors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Circle()
+                .fill(DS.accentSoft.opacity(colorScheme == .dark ? 0.18 : 0.08))
+                .frame(width: 360, height: 360)
+                .blur(radius: 90)
+                .offset(x: 160, y: -220)
+
+            Circle()
+                .fill(DS.success.opacity(colorScheme == .dark ? 0.10 : 0.05))
+                .frame(width: 280, height: 280)
+                .blur(radius: 110)
+                .offset(x: -180, y: 280)
+        }
+        .ignoresSafeArea()
+    }
+
+    private var baseColors: [Color] {
+        if colorScheme == .dark {
+            return [
+                Color(red: 0.008, green: 0.012, blue: 0.022),
+                Color(red: 0.020, green: 0.030, blue: 0.058),
+                Color(red: 0.040, green: 0.060, blue: 0.104)
+            ]
+        }
+        return [
+            Color(red: 0.990, green: 0.992, blue: 0.996),
+            Color(red: 0.972, green: 0.978, blue: 0.988),
+            Color(red: 0.945, green: 0.955, blue: 0.975)
+        ]
+    }
+}
+
+struct AppIconView: View {
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let shadowRadius: CGFloat
+    let shadowOffset: CGSize
+
+    init(
+        size: CGFloat,
+        cornerRadius: CGFloat,
+        shadowRadius: CGFloat = 0,
+        shadowOffset: CGSize = .zero
+    ) {
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.shadowRadius = shadowRadius
+        self.shadowOffset = shadowOffset
+    }
+
+    var body: some View {
+        iconContent
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .shadow(color: Color.black.opacity(0.2), radius: shadowRadius, x: shadowOffset.width, y: shadowOffset.height)
+    }
+
+    @ViewBuilder
+    private var iconContent: some View {
+        if let image = AppIconProvider.image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(DS.cardFillElevated)
+                Image(systemName: "app.fill")
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(DS.textSecondary)
+            }
+        }
+    }
+}
+
+private enum AppIconProvider {
+    static let image: UIImage? = {
+        let info = Bundle.main.infoDictionary
+        let fileName =
+            iconFileName(from: info?["CFBundleIcons"] as? [String: Any])
+            ?? iconFileName(from: info?["CFBundleIcons~ipad"] as? [String: Any])
+
+        guard let fileName else { return nil }
+        return UIImage(named: fileName)
+    }()
+
+    private static func iconFileName(from icons: [String: Any]?) -> String? {
+        guard
+            let icons,
+            let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+            let files = primary["CFBundleIconFiles"] as? [String],
+            let name = files.last
+        else {
+            return nil
+        }
+        return name
+    }
+}
+
+// MARK: - Layout Shell
+
+struct AppShell<Content: View, Footer: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let content: Content
+    let footer: Footer
+
+    init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer = { EmptyView() }) {
+        self.content = content()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        content
+            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background {
+                AppBackground()
+            }
+            .safeAreaInset(edge: .bottom) {
+                footer
+                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+            }
+    }
+}
+
+// MARK: - Scroll Offset tracking
+
+struct ScrollOffsetPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+private struct HapticRefreshableModifier: ViewModifier {
+    let action: () async -> Void
+    @State private var impactTrigger = 0
+    @State private var successTrigger = 0
+
+    func body(content: Content) -> some View {
+        content
+            .refreshable {
+                impactTrigger += 1
+                await action()
+                successTrigger += 1
+            }
+            .sensoryFeedback(.impact(weight: .medium), trigger: impactTrigger)
+            .sensoryFeedback(.success, trigger: successTrigger)
+    }
+}
+
+extension View {
+    func contentColumn(maxWidth: CGFloat = DS.contentMaxWidth) -> some View {
+        self
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    func onScrollOffset(in space: String, perform: @escaping (CGFloat) -> Void) -> some View {
+        self
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .preference(
+                            key: ScrollOffsetPreferenceKey.self,
+                            value: geo.frame(in: .named(space)).minY)
+                }
+            )
+            .onPreferenceChange(ScrollOffsetPreferenceKey.self, perform: perform)
+    }
+
+    func hapticRefreshable(action: @escaping () async -> Void) -> some View {
+        self.modifier(HapticRefreshableModifier(action: action))
+    }
+}
+
+/// A secure text field that attempts to disable password autofill.
+/// Uses .oneTimeCode content type and disables autocorrection to minimize
+/// password manager interference.
+struct NoAutofillSecureField: View {
+    @Binding var text: String
+    var placeholder: String = ""
+    var onCommit: (() -> Void)? = nil
+
+    var body: some View {
+        SecureField(placeholder, text: $text)
+            .textContentType(.oneTimeCode)
+            .autocorrectionDisabled()
+#if os(iOS)
+            .textInputAutocapitalization(.never)
+#endif
+            .onSubmit {
+                onCommit?()
+            }
+    }
+}
+
+/// A plain text field that disables autofill suggestions.
+/// Uses .oneTimeCode content type to prevent standard autofill popups.
+struct NoAutofillTextField: View {
+    @Binding var text: String
+    var placeholder: String = ""
+#if os(iOS)
+    var keyboardType: UIKeyboardType = .default
+#endif
+    var onCommit: (() -> Void)? = nil
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .textContentType(.oneTimeCode)
+            .autocorrectionDisabled()
+#if os(iOS)
+            .textInputAutocapitalization(.never)
+#endif
+#if os(iOS)
+            .keyboardType(keyboardType)
+#endif
+            .onSubmit {
+                onCommit?()
+            }
+    }
+}
+
+// MARK: - Toolbar Capsule
+
+/// Reusable top-right action capsule used on monitor pages.
+struct ToolbarCapsule<Buttons: View>: View {
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(spacing: 0) {
+            buttons
+        }
+        .frame(height: 36)
+        .padding(.horizontal, 12)
+        .background(
+            Capsule()
+                .fill(DS.surfacePrimary)
+                .overlay(Capsule().strokeBorder(DS.strokeSubtle, lineWidth: 1))
+        )
+    }
+}
+
+/// A single icon button for use inside `ToolbarCapsule`.
+struct ToolbarCapsuleItem: View {
+    let icon: String
+    let action: () -> Void
+    var isActive: Bool = false
+
+    @State private var isPressed = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(isActive ? DS.accentPrimary : DS.textSecondary)
+                .frame(width: 32, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isPressed ? 0.95 : 1.0)
+        ._onButtonGesture(pressing: { pressing in
+            withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) {
+                isPressed = pressing
+            }
+        }, perform: {})
+    }
+}
+
+/// Small animated blue pulsing dot — use alongside live-updating content.
+struct LiveIndicator: View {
+    @State private var pulsing = false
+
+    var body: some View {
+        Circle()
+            .fill(DS.accentPrimary)
+            .frame(width: 8, height: 8)
+            .opacity(pulsing ? 1.0 : 0.4)
+            .animation(
+                .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                value: pulsing
+            )
+            .onAppear { pulsing = true }
+    }
+}
+
+struct PasswordPromptSheet: View {
+    let title: String
+    let message: String
+    let confirmTitle: String
+    var confirmRole: ButtonRole? = nil
+    @Binding var password: String
+    let onConfirm: (String) -> Void
+    let onCancel: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            VStack(spacing: 16) {
+                VStack(spacing: 6) {
+                    Text(title)
+                        .font(DS.titleFont)
+                        .foregroundStyle(DS.textPrimary)
+                    Text(message)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                NoAutofillSecureField(text: $password, placeholder: "Password")
+                    .frame(height: 44)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                    .background(
+                        DS.cardFillElevated,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    )
+
+                HStack(spacing: 12) {
+                    Button("Cancel") {
+                        password = ""
+                        onCancel()
+                        dismiss()
+                    }
+                    .buttonStyle(DSSecondaryButtonStyle())
+
+                    Button(confirmTitle, role: confirmRole) {
+                        let current = password
+                        password = ""
+                        onConfirm(current)
+                        dismiss()
+                    }
+                    .buttonStyle(DSPrimaryButtonStyle())
+                    .disabled(password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(DS.screenPadding)
+            .background(DS.cardFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(DS.screenPadding)
+        }
+    }
+}

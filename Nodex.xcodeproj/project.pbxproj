@@ -11,6 +11,14 @@
 		C0AA00062F60000000000001 /* AppViewModel+Polling.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00022F60000000000001 /* AppViewModel+Polling.swift */; };
 		C0AA00072F60000000000001 /* AppViewModel+Docker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00032F60000000000001 /* AppViewModel+Docker.swift */; };
 		C0AA00082F60000000000001 /* AppViewModel+Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00042F60000000000001 /* AppViewModel+Services.swift */; };
+		376B734509246C67EBB0AA2C /* AppViewModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */; };
+		48F069698FF5D79BC02B5A61 /* AppViewModel+Helpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */; };
+		A2B300022F90000000000001 /* BackgroundSessionKeeper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B300012F90000000000001 /* BackgroundSessionKeeper.swift */; };
+		A2B300042F90000000000001 /* ServerDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B300032F90000000000001 /* ServerDraft.swift */; };
+		5A556702C039C672C50AF5CC /* OverviewFleetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54BB87930B40F70EB3512701 /* OverviewFleetSnapshot.swift */; };
+		6DDF42109233C1BEDF9D0727 /* OverviewHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62499CA8B3A1CE3C343A4A9E /* OverviewHelpers.swift */; };
+		8C04BC1C904AE4F56BD5BFAD /* OverviewMetricsGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E19D11FA1959DD920160F9D /* OverviewMetricsGrid.swift */; };
+		F0D07C4BBF767811AC6C330E /* OverviewStorageSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DCF8CEA650BDE7281B45AE0 /* OverviewStorageSection.swift */; };
 		4A5393214A7043E18B814D60 /* Nodex/UI/Navigation/ContentGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ECA3755CA4D4B57A307A439 /* Nodex/UI/Navigation/ContentGate.swift */; };
 		5066181E2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618192F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift */; };
 		5066181F2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618142F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift */; };
@@ -39,6 +47,11 @@
 		50A0002B2F00000000000001 /* Nodex/UI/Common/UIHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000112F00000000000001 /* Nodex/UI/Common/UIHelpers.swift */; };
 		50A001022F00000000000001 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = 50A001012F00000000000001 /* NIOSSH */; };
 		50A200112F20000000000001 /* Nodex/UI/Screens/Onboarding/OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A200102F20000000000001 /* Nodex/UI/Screens/Onboarding/OnboardingView.swift */; };
+		B1C400062F91000000000001 /* OnboardingComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C400012F91000000000001 /* OnboardingComponents.swift */; };
+		B1C400072F91000000000001 /* OnboardingWelcomeStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C400022F91000000000001 /* OnboardingWelcomeStep.swift */; };
+		B1C400082F91000000000001 /* OnboardingConnectionDetailsStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C400032F91000000000001 /* OnboardingConnectionDetailsStep.swift */; };
+		B1C400092F91000000000001 /* OnboardingConnectionAuthStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C400042F91000000000001 /* OnboardingConnectionAuthStep.swift */; };
+		B1C4000A2F91000000000001 /* OnboardingSubscriptionStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C400052F91000000000001 /* OnboardingSubscriptionStep.swift */; };
 		50A500112F40000000000001 /* Nodex/Models/Stores/SettingsState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500012F40000000000001 /* Nodex/Models/Stores/SettingsState.swift */; };
 		50A500122F40000000000001 /* Nodex/Services/Subscription/SubscriptionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500022F40000000000001 /* Nodex/Services/Subscription/SubscriptionManager.swift */; };
 		50A500132F40000000000001 /* Nodex/Core/Utils/BuildGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500032F40000000000001 /* Nodex/Core/Utils/BuildGate.swift */; };
@@ -60,6 +73,14 @@
 		97021E25D67A4380944AF495 /* nodex.icon in Resources */ = {isa = PBXBuildFile; fileRef = 17BAF42A278B4DBD93301678 /* nodex.icon */; };
 		A1B200012F80000000000001 /* Nodex/UI/Screens/History/HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B200002F80000000000001 /* Nodex/UI/Screens/History/HistoryView.swift */; };
 		A1B200052F80000000000002 /* Nodex/Core/Utils/Logging.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B200042F80000000000002 /* Nodex/Core/Utils/Logging.swift */; };
+		B1C500092F92000000000001 /* ServerDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500012F92000000000001 /* ServerDetailView.swift */; };
+		B1C5000A2F92000000000001 /* SettingsAppearanceSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500022F92000000000001 /* SettingsAppearanceSection.swift */; };
+		B1C5000B2F92000000000001 /* SettingsConnectionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500032F92000000000001 /* SettingsConnectionSection.swift */; };
+		B1C5000C2F92000000000001 /* SettingsInsightsSecuritySection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */; };
+		B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500052F92000000000001 /* SettingsLegalResetSection.swift */; };
+		B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500062F92000000000001 /* SettingsPollingSection.swift */; };
+		B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500072F92000000000001 /* SettingsServerSection.swift */; };
+		B1C500102F92000000000001 /* SettingsSubscriptionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */; };
 		D0A000112F60000000000001 /* Nodex/Models/Data/PersistentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000012F60000000000001 /* Nodex/Models/Data/PersistentModels.swift */; };
 		D0A000122F60000000000001 /* Nodex/Models/Data/DataContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000022F60000000000001 /* Nodex/Models/Data/DataContainer.swift */; };
 		D0A000132F60000000000001 /* Nodex/Models/Data/DataMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000032F60000000000001 /* Nodex/Models/Data/DataMigration.swift */; };
@@ -76,6 +97,14 @@
 		C0AA00022F60000000000001 /* AppViewModel+Polling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Polling.swift"; sourceTree = SOURCE_ROOT; };
 		C0AA00032F60000000000001 /* AppViewModel+Docker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Docker.swift"; sourceTree = SOURCE_ROOT; };
 		C0AA00042F60000000000001 /* AppViewModel+Services.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Services.swift"; sourceTree = SOURCE_ROOT; };
+		115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Demo.swift"; sourceTree = SOURCE_ROOT; };
+		3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Helpers.swift"; sourceTree = SOURCE_ROOT; };
+		A2B300012F90000000000001 /* BackgroundSessionKeeper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/BackgroundSessionKeeper.swift; sourceTree = SOURCE_ROOT; };
+		A2B300032F90000000000001 /* ServerDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/ServerDraft.swift; sourceTree = SOURCE_ROOT; };
+		54BB87930B40F70EB3512701 /* OverviewFleetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift; sourceTree = SOURCE_ROOT; };
+		62499CA8B3A1CE3C343A4A9E /* OverviewHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewHelpers.swift; sourceTree = SOURCE_ROOT; };
+		7E19D11FA1959DD920160F9D /* OverviewMetricsGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewMetricsGrid.swift; sourceTree = SOURCE_ROOT; };
+		9DCF8CEA650BDE7281B45AE0 /* OverviewStorageSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewStorageSection.swift; sourceTree = SOURCE_ROOT; };
 		17BAF42A278B4DBD93301678 /* nodex.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = nodex.icon; sourceTree = SOURCE_ROOT; };
 		4C4CFE3654E543B89D3E588D /* Nodex/Core/DesignSystem/DesignSystem.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/DesignSystem/DesignSystem.swift; sourceTree = SOURCE_ROOT; };
 		506618092F0E6F5B00DFEB4C /* Nodex/Services/SSH/Agent/AgentProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Agent/AgentProtocol.swift; sourceTree = SOURCE_ROOT; };
@@ -111,6 +140,11 @@
 		50A000102F00000000000001 /* Nodex/UI/Screens/Dashboard/OverviewDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewDetails.swift; sourceTree = SOURCE_ROOT; };
 		50A000112F00000000000001 /* Nodex/UI/Common/UIHelpers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/UIHelpers.swift; sourceTree = SOURCE_ROOT; };
 		50A200102F20000000000001 /* Nodex/UI/Screens/Onboarding/OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingView.swift; sourceTree = SOURCE_ROOT; };
+		B1C400012F91000000000001 /* OnboardingComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingComponents.swift; sourceTree = SOURCE_ROOT; };
+		B1C400022F91000000000001 /* OnboardingWelcomeStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingWelcomeStep.swift; sourceTree = SOURCE_ROOT; };
+		B1C400032F91000000000001 /* OnboardingConnectionDetailsStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingConnectionDetailsStep.swift; sourceTree = SOURCE_ROOT; };
+		B1C400042F91000000000001 /* OnboardingConnectionAuthStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingConnectionAuthStep.swift; sourceTree = SOURCE_ROOT; };
+		B1C400052F91000000000001 /* OnboardingSubscriptionStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingSubscriptionStep.swift; sourceTree = SOURCE_ROOT; };
 		50A500012F40000000000001 /* Nodex/Models/Stores/SettingsState.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/SettingsState.swift; sourceTree = SOURCE_ROOT; };
 		50A500022F40000000000001 /* Nodex/Services/Subscription/SubscriptionManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionManager.swift; sourceTree = SOURCE_ROOT; };
 		50A500032F40000000000001 /* Nodex/Core/Utils/BuildGate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/Utils/BuildGate.swift; sourceTree = SOURCE_ROOT; };
@@ -130,6 +164,14 @@
 		9ECA3755CA4D4B57A307A439 /* Nodex/UI/Navigation/ContentGate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/ContentGate.swift; sourceTree = SOURCE_ROOT; };
 		A1B200002F80000000000001 /* Nodex/UI/Screens/History/HistoryView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/History/HistoryView.swift; sourceTree = SOURCE_ROOT; };
 		A1B200042F80000000000002 /* Nodex/Core/Utils/Logging.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/Utils/Logging.swift; sourceTree = SOURCE_ROOT; };
+		B1C500012F92000000000001 /* ServerDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/ServerDetailView.swift; sourceTree = SOURCE_ROOT; };
+		B1C500022F92000000000001 /* SettingsAppearanceSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsAppearanceSection.swift; sourceTree = SOURCE_ROOT; };
+		B1C500032F92000000000001 /* SettingsConnectionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsConnectionSection.swift; sourceTree = SOURCE_ROOT; };
+		B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsInsightsSecuritySection.swift; sourceTree = SOURCE_ROOT; };
+		B1C500052F92000000000001 /* SettingsLegalResetSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsLegalResetSection.swift; sourceTree = SOURCE_ROOT; };
+		B1C500062F92000000000001 /* SettingsPollingSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsPollingSection.swift; sourceTree = SOURCE_ROOT; };
+		B1C500072F92000000000001 /* SettingsServerSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsServerSection.swift; sourceTree = SOURCE_ROOT; };
+		B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsSubscriptionSection.swift; sourceTree = SOURCE_ROOT; };
 		D0A000012F60000000000001 /* Nodex/Models/Data/PersistentModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/PersistentModels.swift; sourceTree = SOURCE_ROOT; };
 		D0A000022F60000000000001 /* Nodex/Models/Data/DataContainer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataContainer.swift; sourceTree = SOURCE_ROOT; };
 		D0A000032F60000000000001 /* Nodex/Models/Data/DataMigration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataMigration.swift; sourceTree = SOURCE_ROOT; };
@@ -174,6 +216,9 @@
 				C0AA00022F60000000000001 /* AppViewModel+Polling.swift */,
 				C0AA00032F60000000000001 /* AppViewModel+Docker.swift */,
 				C0AA00042F60000000000001 /* AppViewModel+Services.swift */,
+				115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */,
+				3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */,
+				A2B300012F90000000000001 /* BackgroundSessionKeeper.swift */,
 				70B0000B2F30000000000001 /* Nodex/App/Assets.xcassets */,
 				D429EC8A17E74D699FEF34B5 /* Resources */,
 			);
@@ -389,6 +434,10 @@
 			children = (
 				50A000062F00000000000001 /* Nodex/UI/Screens/Dashboard/OverviewView.swift */,
 				50A000102F00000000000001 /* Nodex/UI/Screens/Dashboard/OverviewDetails.swift */,
+				54BB87930B40F70EB3512701 /* OverviewFleetSnapshot.swift */,
+				62499CA8B3A1CE3C343A4A9E /* OverviewHelpers.swift */,
+				7E19D11FA1959DD920160F9D /* OverviewMetricsGrid.swift */,
+				9DCF8CEA650BDE7281B45AE0 /* OverviewStorageSection.swift */,
 			);
 			path = Dashboard;
 			sourceTree = "<group>";
@@ -433,6 +482,14 @@
 			isa = PBXGroup;
 			children = (
 				50A0000A2F00000000000001 /* Nodex/UI/Screens/Settings/SettingsView.swift */,
+				B1C500012F92000000000001 /* ServerDetailView.swift */,
+				B1C500022F92000000000001 /* SettingsAppearanceSection.swift */,
+				B1C500032F92000000000001 /* SettingsConnectionSection.swift */,
+				B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */,
+				B1C500052F92000000000001 /* SettingsLegalResetSection.swift */,
+				B1C500062F92000000000001 /* SettingsPollingSection.swift */,
+				B1C500072F92000000000001 /* SettingsServerSection.swift */,
+				B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */,
 				70C000032F70000000000001 /* Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift */,
 				E0B000012FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift */,
 			);
@@ -464,6 +521,12 @@
 			isa = PBXGroup;
 			children = (
 				50A200102F20000000000001 /* Nodex/UI/Screens/Onboarding/OnboardingView.swift */,
+				A2B300032F90000000000001 /* ServerDraft.swift */,
+				B1C400012F91000000000001 /* OnboardingComponents.swift */,
+				B1C400022F91000000000001 /* OnboardingWelcomeStep.swift */,
+				B1C400032F91000000000001 /* OnboardingConnectionDetailsStep.swift */,
+				B1C400042F91000000000001 /* OnboardingConnectionAuthStep.swift */,
+				B1C400052F91000000000001 /* OnboardingSubscriptionStep.swift */,
 			);
 			path = Onboarding;
 			sourceTree = "<group>";
@@ -581,6 +644,9 @@
 				C0AA00062F60000000000001 /* AppViewModel+Polling.swift in Sources */,
 				C0AA00072F60000000000001 /* AppViewModel+Docker.swift in Sources */,
 				C0AA00082F60000000000001 /* AppViewModel+Services.swift in Sources */,
+				376B734509246C67EBB0AA2C /* AppViewModel+Demo.swift in Sources */,
+				48F069698FF5D79BC02B5A61 /* AppViewModel+Helpers.swift in Sources */,
+				A2B300022F90000000000001 /* BackgroundSessionKeeper.swift in Sources */,
 				50A0001E2F00000000000001 /* Nodex/Models/Models.swift in Sources */,
 				5066181E2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift in Sources */,
 				5066181F2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Encryption/BcryptKDF.swift in Sources */,
@@ -611,6 +677,10 @@
 				50A900122F50000000000001 /* Nodex/Services/SSH/PTY/PTYShellSession.swift in Sources */,
 				50A000292F00000000000001 /* Nodex/Core/Formatters.swift in Sources */,
 				50A0002A2F00000000000001 /* Nodex/UI/Screens/Dashboard/OverviewDetails.swift in Sources */,
+				5A556702C039C672C50AF5CC /* OverviewFleetSnapshot.swift in Sources */,
+				6DDF42109233C1BEDF9D0727 /* OverviewHelpers.swift in Sources */,
+				8C04BC1C904AE4F56BD5BFAD /* OverviewMetricsGrid.swift in Sources */,
+				F0D07C4BBF767811AC6C330E /* OverviewStorageSection.swift in Sources */,
 				50A200112F20000000000001 /* Nodex/UI/Screens/Onboarding/OnboardingView.swift in Sources */,
 				50A0002B2F00000000000001 /* Nodex/UI/Common/UIHelpers.swift in Sources */,
 				4A5393214A7043E18B814D60 /* Nodex/UI/Navigation/ContentGate.swift in Sources */,
@@ -619,6 +689,20 @@
 				70B000062F30000000000001 /* Nodex/Models/Stores/MetricsStore.swift in Sources */,
 				70B0000A2F30000000000001 /* Nodex/UI/Common/ChartsView.swift in Sources */,
 				70B0000D2F30000000000001 /* Nodex/UI/Common/SudoSuggestionBanner.swift in Sources */,
+				A2B300042F90000000000001 /* ServerDraft.swift in Sources */,
+				B1C400062F91000000000001 /* OnboardingComponents.swift in Sources */,
+				B1C400072F91000000000001 /* OnboardingWelcomeStep.swift in Sources */,
+				B1C400082F91000000000001 /* OnboardingConnectionDetailsStep.swift in Sources */,
+				B1C400092F91000000000001 /* OnboardingConnectionAuthStep.swift in Sources */,
+				B1C4000A2F91000000000001 /* OnboardingSubscriptionStep.swift in Sources */,
+				B1C500092F92000000000001 /* ServerDetailView.swift in Sources */,
+				B1C5000A2F92000000000001 /* SettingsAppearanceSection.swift in Sources */,
+				B1C5000B2F92000000000001 /* SettingsConnectionSection.swift in Sources */,
+				B1C5000C2F92000000000001 /* SettingsInsightsSecuritySection.swift in Sources */,
+				B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */,
+				B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */,
+				B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */,
+				B1C500102F92000000000001 /* SettingsSubscriptionSection.swift in Sources */,
 				FC784FADF51E4369A7C08AA2 /* Nodex/UI/Screens/Paywall/PaywallView.swift in Sources */,
 				D0A000112F60000000000001 /* Nodex/Models/Data/PersistentModels.swift in Sources */,
 				D0A000122F60000000000001 /* Nodex/Models/Data/DataContainer.swift in Sources */,

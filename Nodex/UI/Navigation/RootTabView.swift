@@ -135,10 +135,9 @@ Verify the server before trusting the new key.
         .onChange(of: scenePhase) { old, newPhase in
             switch newPhase {
             case .active:
-                guard viewModel.autoConnect, !viewModel.servers.isEmpty else { return }
-                Task { await viewModel.connect() }
+                viewModel.sceneDidBecomeActive()
             case .background:
-                viewModel.disconnect()
+                viewModel.sceneDidEnterBackground()
             case .inactive:
                 break
             @unknown default:

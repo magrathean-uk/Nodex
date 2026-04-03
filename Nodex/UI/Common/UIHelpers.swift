@@ -23,13 +23,44 @@ import UIKit
 // MARK: - Components
 
 struct AppBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
-        LinearGradient(
-            colors: [DS.backgroundStart, DS.backgroundEnd],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        ZStack {
+            LinearGradient(
+                colors: baseColors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Circle()
+                .fill(DS.accentSoft.opacity(colorScheme == .dark ? 0.18 : 0.08))
+                .frame(width: 360, height: 360)
+                .blur(radius: 90)
+                .offset(x: 160, y: -220)
+
+            Circle()
+                .fill(DS.success.opacity(colorScheme == .dark ? 0.10 : 0.05))
+                .frame(width: 280, height: 280)
+                .blur(radius: 110)
+                .offset(x: -180, y: 280)
+        }
         .ignoresSafeArea()
+    }
+
+    private var baseColors: [Color] {
+        if colorScheme == .dark {
+            return [
+                Color(red: 0.008, green: 0.012, blue: 0.022),
+                Color(red: 0.020, green: 0.030, blue: 0.058),
+                Color(red: 0.040, green: 0.060, blue: 0.104)
+            ]
+        }
+        return [
+            Color(red: 0.990, green: 0.992, blue: 0.996),
+            Color(red: 0.972, green: 0.978, blue: 0.988),
+            Color(red: 0.945, green: 0.955, blue: 0.975)
+        ]
     }
 }
 
@@ -114,16 +145,14 @@ struct AppShell<Content: View, Footer: View>: View {
 
     var body: some View {
         content
-            .frame(maxWidth: sizeClass == .regular ? 700 : .infinity)
-            .padding(.horizontal, sizeClass == .regular ? 24 : 0)
+            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background {
                 AppBackground()
             }
             .safeAreaInset(edge: .bottom) {
                 footer
-                    .frame(maxWidth: sizeClass == .regular ? 700 : .infinity)
-                    .padding(.horizontal, sizeClass == .regular ? 24 : 0)
+                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
             }
     }
 }
@@ -155,6 +184,12 @@ private struct HapticRefreshableModifier: ViewModifier {
 }
 
 extension View {
+    func contentColumn(maxWidth: CGFloat = DS.contentMaxWidth) -> some View {
+        self
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
     func onScrollOffset(in space: String, perform: @escaping (CGFloat) -> Void) -> some View {
         self
             .background(

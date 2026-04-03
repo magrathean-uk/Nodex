@@ -27,8 +27,9 @@ struct NetworkView: View {
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.sectionSpacing)
+            .contentColumn()
         }
-        .background(DS.appBackground.ignoresSafeArea())
+        .background(AppBackground().ignoresSafeArea())
         .coordinateSpace(name: "networkScroll")
         .onScrollOffset(in: "networkScroll", perform: onScroll)
         .hapticRefreshable {

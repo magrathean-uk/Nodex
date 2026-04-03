@@ -64,10 +64,11 @@ struct DS {
     static let dividerInset: CGFloat        = 14
     static let rowMinHeight: CGFloat        = 64
     static let bottomContentInset: CGFloat  = 20
+    static let contentMaxWidth: CGFloat     = 560
 
     // MARK: - Radii
-    static let cardRadius: CGFloat          = 24
-    static let cardRadiusSmall: CGFloat     = 20
+    static let cardRadius: CGFloat          = 18
+    static let cardRadiusSmall: CGFloat     = 14
     static let chipRadius: CGFloat          = 12
     static let segmentedRadius: CGFloat     = 12
     static let tabPillRadius: CGFloat       = 16

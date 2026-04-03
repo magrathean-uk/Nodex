@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 // MARK: - SSH Key Library View
 
 struct SSHKeyLibraryView: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var keyStore = SSHKeyStore.shared
     @State private var isImporting = false
     @State private var importError: String?
@@ -14,7 +15,7 @@ struct SSHKeyLibraryView: View {
 
     var body: some View {
         ZStack {
-            DS.appBackground.ignoresSafeArea()
+            AppBackground()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
                     if keyStore.keys.isEmpty {
@@ -33,6 +34,7 @@ struct SSHKeyLibraryView: View {
                 .padding(.horizontal, DS.screenPadding)
                 .padding(.top, DS.screenPadding)
                 .padding(.bottom, DS.bottomContentInset + DS.screenPadding)
+                .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
             }
         }
         .navigationTitle("SSH Key Library")
@@ -193,13 +195,14 @@ struct SSHKeyLibraryView: View {
 
 struct KeyLibraryPickerSheet: View {
     let onSelect: (SSHKeyRecord) -> Void
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var keyStore = SSHKeyStore.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ZStack {
-                DS.appBackground.ignoresSafeArea()
+                AppBackground()
                 Group {
                     if keyStore.keys.isEmpty {
                         VStack(spacing: 16) {
@@ -253,6 +256,7 @@ struct KeyLibraryPickerSheet: View {
                                 .padding(.horizontal, DS.screenPadding)
                             }
                             .padding(.top, DS.screenPadding)
+                            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
                         }
                     }
                 }

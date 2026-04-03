@@ -1,0 +1,563 @@
+//
+//  AppViewModel+Polling.swift
+//  Nodex
+//
+
+import Foundation
+import SwiftData
+import SwiftUI
+
+extension AppViewModel {
+
+    // MARK: - Polling Loop
+
+    // MARK: - Polling Loop
+
+    var configuredPollInterval: TimeInterval {
+        var base = max(minimumPollInterval, TimeInterval(hostConfig.pollIntervalSeconds))
+
+        // Thermal / low-power back-off — reduce polling when the device is under pressure.
+        let thermalState = Foundation.ProcessInfo.processInfo.thermalState
+        if thermalState == .critical {
+            base = max(base, 10.0)
+        } else if thermalState == .serious {
+            base = max(base, 6.0)
+        }
+        if Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled {
+            base = max(base, 5.0)
+        }
+
+        // Back off when the connection is struggling: poor latency means the server is busy or
+        // the link is congested — polling harder would make it worse.
+        guard let latency = lastPingLatency, latency > 0.4 else { return base }
+        let factor: TimeInterval = latency > 1.0 ? 2.0 : 1.5
+        return min(base * factor, 12.0)
+    }
+
+    func pollLoop() async {
+        defer { pollTask = nil }
+        while !Task.isCancelled && !isManuallyDisconnected {
+            if isDemoMode {
+                await pollDemoOnce()
+            } else {
+                do {
+                    try await performPollOnce()
+                    consecutiveFailures = 0
+                    if connectionState != .connected {
+                        connectionState = .connected
+                    }
+                    hasConnectedOnce = true
+
+                    if !capabilitiesReady {
+                        await refreshCapabilities()
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    handlePollError(error)
+                    if consecutiveFailures >= maxConsecutiveFailures {
+                        await reconnectWithBackoff()
+                        return
+                    }
+                }
+            }
+
+            let interval = configuredPollInterval
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+        }
+    }
+
+    func performPollOnce() async throws {
+        if let task = inFlightPollOnceTask {
+            try await task.value
+            return
+        }
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            try await self.pollOnce()
+        }
+        inFlightPollOnceTask = task
+        defer { inFlightPollOnceTask = nil }
+        try await task.value
+    }
+
+    func pollOnce() async throws {
+        let fastStart = Date()
+        let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
+        let interval = elapsed > 0 ? elapsed : configuredPollInterval
+        self.lastPollInterval = interval  // Set the property here
+
+        // Always pull core metrics first so the Overview can paint ASAP.
+        let fastRaw = try await monitoringService.fetchFastPollRaw(host: hostConfig)
+        let res = await Task.detached(priority: .medium) {
+            return await self.monitoringService.parseFastPoll(
+                raw: fastRaw,
+                host: self.hostConfig,
+                previousCPUSummary: self.previousCPUSummary,
+                previousNetDevRaw: self.previousNetDevRaw,
+                interval: self.lastPollInterval
+            )
+        }.value
+        await applyFastPollResult(
+            snapshot: res.0,
+            cpuSummary: res.1,
+            tempReading: res.2,
+            diskstatsRaw: res.4,
+            netDevRaw: res.5,
+            fastStart: fastStart
+        )
+
+        // Slow-changing metrics (mounts, addresses, interface speeds, thermal).
+        if shouldRunSlowPoll(now: fastStart) {
+            lastSlowPollDate = fastStart
+
+            // Parse static poll in background so main thread isn't stalled.
+            if let staticRaw = try? await monitoringService.fetchStaticPollRaw(host: hostConfig) {
+                let parsed = await Task.detached(priority: .medium) { [staticRaw] in
+                    Parsers.parseStaticPollSections(raw: staticRaw)
+                }.value
+                applyStaticPollEnrichment(parsed: parsed)
+            }
+
+            // Public IP uses a slow external HTTP call — fire-and-forget so it never
+            // blocks the fast-metrics loop. It lands whenever curl finishes.
+            if hostConfig.publicIPEnabled {
+                let capturedConfig = hostConfig
+                Task { [weak self] in
+                    guard let self else { return }
+                    let ip = try? await self.monitoringService.fetchPublicIP(host: capturedConfig)
+                    self.publicIP = ip ?? self.publicIP
+                    self.lastPublicIPUpdated = Date()
+                }
+            }
+        }
+    }
+
+    func applyStaticPollEnrichment(parsed: StaticPollResult) {
+        let mounts = parsed.mounts
+        if !mounts.isEmpty {
+            let rootVolume = mounts.first(where: { $0.mountPoint == "/" })
+            let volumes = mounts.map {
+                DiskVolume(
+                    mountPoint: $0.mountPoint,
+                    totalBytes: $0.totalBytes,
+                    usedBytes: $0.usedBytes,
+                    fsType: $0.fsType
+                )
+            }
+
+            var updated = overview
+            if let rootVolume {
+                updated.rootUsedBytes = rootVolume.usedBytes
+                updated.rootTotalBytes = rootVolume.totalBytes
+            }
+            updated.volumes = volumes
+            overview = updated
+        }
+
+        let addrMap = parsed.addrMap
+        let speedMap = parsed.speedMap
+        let defaultRouteIface = parsed.defaultRouteIface
+
+        if !addrMap.isEmpty || !speedMap.isEmpty || defaultRouteIface != nil {
+            network = network.map { iface in
+                let addrs = addrMap[iface.name]
+                let mergedIpv4 = addrs?.0 ?? iface.ipv4
+                let mergedIpv6 = addrs?.1 ?? iface.ipv6
+                let mergedSpeed = speedMap[iface.name] ?? iface.speed
+                let mergedDefaultRoute =
+                    defaultRouteIface.map { $0 == iface.name } ?? iface.isDefaultRoute
+                return NetworkInterfaceSample(
+                    id: iface.id,
+                    name: iface.name,
+                    ipv4: mergedIpv4,
+                    ipv6: mergedIpv6,
+                    rxBytesPerSec: iface.rxBytesPerSec,
+                    txBytesPerSec: iface.txBytesPerSec,
+                    rxTotalBytes: iface.rxTotalBytes,
+                    txTotalBytes: iface.txTotalBytes,
+                    isUp: iface.isUp,
+                    isDefaultRoute: mergedDefaultRoute,
+                    speed: mergedSpeed,
+                    rxHistory: iface.rxHistory,
+                    txHistory: iface.txHistory
+                )
+            }
+        }
+
+        if let temp = parsed.thermalTemp {
+            temperatures.cpu = TemperatureReading(
+                id: "cpu-thermal",
+                sensorName: "CPU",
+                label: "CPU",
+                currentCelsius: temp,
+                highCelsius: 85.0,
+                criticalCelsius: 100.0
+            )
+            var updated = overview
+            updated.cpuTemperature = temperatures.cpu
+            overview = updated
+        }
+    }
+
+    func applyFastPollResult(
+        snapshot: SystemSnapshot,
+        cpuSummary: CPUSummary,
+        tempReading: Double?,
+        diskstatsRaw: String,
+        netDevRaw: String,
+        fastStart: Date
+    ) async {
+        previousCPUSummary = cpuSummary
+        cpuHistory.append(cpuSummary.totalUsage)
+        if cpuHistory.count > 360 { cpuHistory.removeFirst() }
+
+        let interval = max(
+            fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
+            configuredPollInterval)
+        let previousNetwork = network
+        let previousDiskstats = previousDiskstatsRaw
+        let computed = await Task.detached(priority: .userInitiated) {
+            let updatedInterfaces = Self.rateAwareNetwork(
+                from: snapshot.interfaces,
+                previous: previousNetwork
+            )
+            let currentDiskstats = Parsers.parseDiskstats(
+                currentRaw: diskstatsRaw,
+                previousRaw: previousDiskstats,
+                intervalSeconds: interval
+            )
+            return (updatedInterfaces, currentDiskstats)
+        }.value
+        guard !Task.isCancelled else { return }
+
+        network = computed.0
+        previousNetDevRaw = netDevRaw
+        previousDiskstatsRaw = diskstatsRaw
+        lastFastPollDate = fastStart
+
+        if let temp = tempReading {
+            temperatures.cpu = TemperatureReading(
+                id: "cpu-thermal",
+                sensorName: "CPU",
+                label: "CPU",
+                currentCelsius: temp,
+                highCelsius: 85.0,
+                criticalCelsius: 100.0
+            )
+        }
+
+        let fullSnapshot = SystemSnapshot(
+            cpu: snapshot.cpu,
+            memory: snapshot.memory,
+            mounts: snapshot.mounts,
+            disks: computed.1,
+            interfaces: computed.0
+        )
+
+        var newOverview = overviewFromSnapshot(
+            fullSnapshot, processesCount: processes.count, cpuTemp: temperatures.cpu?.currentCelsius
+        )
+        // fastPollCore omits [DF], so mounts come only from the static poll every ~60s.
+        // Preserve the last known volumes so the storage section never flickers empty.
+        if fullSnapshot.mounts.isEmpty {
+            newOverview.volumes = overview.volumes
+            newOverview.rootUsedBytes = overview.rootUsedBytes
+            newOverview.rootTotalBytes = overview.rootTotalBytes
+        }
+        overview = newOverview
+        persistMetricSnapshot(fullSnapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage)
+        updateWidgetData()
+        lastUpdated = fastStart
+    }
+
+    func handlePollError(_ error: Error) {
+        consecutiveFailures += 1
+        if !hasConnectedOnce {
+            if connectionState != .connecting {
+                connectionState = .connecting
+            }
+            return
+        }
+        connectionState = .error(message: displayErrorMessage(error))
+        appendSSHLog(
+            SSHLogEntry(
+                timestamp: Date(), direction: .error, command: "Poll Loop", content: "",
+                duration: 0, error: error.localizedDescription))
+    }
+
+    func displayErrorMessage(_ error: Error) -> String {
+        if let sshError = error as? SSHError {
+            switch sshError {
+            case .commandFailed(let message):
+                let lower = message.lowercased()
+                if lower.contains("__nodex") || lower.contains("printf")
+                    || lower.contains("export path")
+                {
+                    return "SSH command failed. Tap to reconnect."
+                }
+                if message.contains("\n") || message.count > 140 {
+                    return "SSH command failed. Tap to reconnect."
+                }
+                return sshError.localizedDescription
+            case .authenticationFailed:
+                return "Authentication failed. Tap to reconnect."
+            case .connectionFailed(let message):
+                let lower = message.lowercased()
+                if lower.contains("__nodex") || lower.contains("printf")
+                    || lower.contains("export path") || message.contains("\n")
+                {
+                    return "SSH connection failed. Tap to reconnect."
+                }
+                // Use diagnostic summary+suggestion for rich error messages produced by SSHDiagnostic
+                return SSHDiagnostic.from(sshError).userMessage
+            case .timeout:
+                return "SSH command timed out. Tap to reconnect."
+            case .parseError:
+                return "SSH response error. Tap to reconnect."
+            case .notImplemented:
+                return sshError.localizedDescription
+            case .hostKeyMismatch:
+                return "Host key changed. Verify the fingerprint before reconnecting."
+            case .hostKeyNotTrusted:
+                return "Host key not trusted. Tap to reconnect."
+            }
+        }
+        let description = error.localizedDescription
+        if description.contains("\n") || description.count > 140 {
+            return SSHDiagnostic.from(error).userMessage
+        }
+        return description
+    }
+
+    // MARK: - Capabilities
+
+    func refreshCapabilities() async {
+        guard connectionState == .connected else { return }
+        do {
+            let caps = try await monitoringService.fetchCapabilities(host: hostConfig)
+            capabilities = caps
+            var updated = hostConfig
+            updated.capabilities = caps
+            updateServer(updated)
+            capabilitiesReady = true
+            capabilityDetectionError = nil
+        } catch {
+            capabilitiesReady = true
+            capabilityDetectionError = error.localizedDescription
+        }
+    }
+
+    // MARK: - Distro Detection
+
+    func detectAndUpdateDistro() async {
+        do {
+            let osRelease = try await sshClient.execute(
+                on: hostConfig, command: .detectDistro, timeout: 5, channel: .ops)
+            guard let detected = detectDistro(from: osRelease) else { return }
+            if detected != hostConfig.distro {
+                var updated = hostConfig
+                updated.distro = detected
+                updateServer(updated)
+            }
+        } catch {
+            // Best-effort; keep existing distro if detection fails.
+        }
+    }
+
+    func detectDistro(from output: String) -> DistroFamily? {
+        let lines = output.split(separator: "\n")
+        var props: [String: String] = [:]
+
+        for line in lines {
+            let parts = line.split(separator: "=", maxSplits: 1).map {
+                $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
+            }
+            if parts.count == 2 {
+                props[parts[0]] = parts[1].lowercased()
+            }
+        }
+
+        if let id = props["ID"] {
+            if id.contains("debian") || id.contains("ubuntu") || id.contains("pop")
+                || id.contains("mint") || id.contains("elementary")
+            {
+                return .debian
+            }
+            if id.contains("almalinux") || id.contains("rocky") || id.contains("centos")
+                || id.contains("rhel")
+            {
+                return .rhel
+            }
+            if id.contains("fedora") { return .fedora }
+            if id.contains("opensuse") { return .opensuse }
+            if id.contains("suse") || id.contains("sled") { return .suse }
+            if id.contains("manjaro") || id.contains("arch") { return .arch }
+        }
+
+        let lower = output.lowercased()
+        if lower.contains("debian") || lower.contains("ubuntu") || lower.contains("pop")
+            || lower.contains("mint") || lower.contains("elementary")
+        {
+            return .debian
+        }
+        if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") {
+            return .rhel
+        }
+        if lower.contains("fedora") { return .fedora }
+        if lower.contains("rhel") || lower.contains("red hat") { return .rhel }
+        if lower.contains("opensuse") { return .opensuse }
+        if lower.contains("suse") || lower.contains("sled") { return .suse }
+        if lower.contains("manjaro") || lower.contains("arch") { return .arch }
+
+        return nil
+    }
+
+    // MARK: - Ad-hoc Refresh
+
+    enum RefreshScope {
+        case overview
+        case network
+        case services
+        case alerts
+        case docker
+        case all
+    }
+
+    func refreshNow(scope: RefreshScope) async {
+        guard connectionState == .connected else { return }
+        switch scope {
+        case .overview:
+            await refreshMetricsNow()
+            await refreshTopProcesses()
+        case .network:
+            await refreshMetricsNow()
+        case .services:
+            await refreshServices()
+        case .alerts:
+            await refreshAlertsNow()
+            await refreshServices()
+        case .docker:
+            await refreshDockerNow()
+        case .all:
+            await refreshMetricsNow()
+            await refreshTopProcesses()
+            await refreshServices()
+            await refreshAlertsNow()
+        }
+    }
+
+    func refreshMetricsNow() async {
+        guard connectionState == .connected else { return }
+        do {
+            try await performPollOnce()
+            if hostConfig.publicIPEnabled, publicIP == nil {
+                publicIP = try? await monitoringService.fetchPublicIP(host: hostConfig)
+                lastPublicIPUpdated = Date()
+            }
+        } catch {
+            if Task.isCancelled { return }
+            handlePollError(error)
+        }
+    }
+
+    func refreshTemperatures() async {
+
+        guard connectionState == .connected else { return }
+
+        do {
+
+            temperatures = try await monitoringService.fetchTemperatures(host: hostConfig)
+
+        } catch {
+
+            // log error
+
+        }
+
+    }
+
+    func prefetchOnboardingData(for config: HostConfig) async -> OnboardingPrefetch? {
+        do {
+            let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
+                try await monitoringService.fetchFastPollDirect(
+                    host: config,
+                    previousCPUSummary: nil,
+                    previousNetDevRaw: nil
+                )
+            let interval = Double(max(1, config.pollIntervalSeconds))
+            let diskstats = Parsers.parseDiskstats(
+                currentRaw: diskstatsRaw,
+                previousRaw: nil,
+                intervalSeconds: interval
+            )
+            let fullSnapshot = SystemSnapshot(
+                cpu: snapshot.cpu,
+                memory: snapshot.memory,
+                mounts: snapshot.mounts,
+                disks: diskstats,
+                interfaces: snapshot.interfaces
+            )
+            var temps = SystemTemperatures()
+            if let temp = tempReading {
+                temps.cpu = TemperatureReading(
+                    id: "cpu-thermal",
+                    sensorName: "CPU",
+                    label: "CPU",
+                    currentCelsius: temp,
+                    highCelsius: 85.0,
+                    criticalCelsius: 100.0
+                )
+            }
+            let overview = overviewFromSnapshot(
+                fullSnapshot, processesCount: 0, cpuTemp: temps.cpu?.currentCelsius)
+            let publicIP: String?
+            if config.publicIPEnabled {
+                publicIP = try? await monitoringService.fetchPublicIP(host: config)
+            } else {
+                publicIP = nil
+            }
+            let capabilities = try? await monitoringService.fetchCapabilities(host: config)
+            return OnboardingPrefetch(
+                overview: overview,
+                network: snapshot.interfaces,
+                cpuSummary: cpuSummary,
+                temperatures: temps,
+                publicIP: publicIP,
+                capabilities: capabilities,
+                netDevRaw: netDevRaw,
+                diskstatsRaw: diskstatsRaw,
+                timestamp: Date()
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    func applyOnboardingPrefetch(_ prefetch: OnboardingPrefetch) {
+        overview = prefetch.overview
+        network = prefetch.network
+        temperatures = prefetch.temperatures
+        cpuHistory = [prefetch.cpuSummary.totalUsage]
+        previousCPUSummary = prefetch.cpuSummary
+        previousNetDevRaw = prefetch.netDevRaw
+        previousDiskstatsRaw = prefetch.diskstatsRaw
+        lastFastPollDate = prefetch.timestamp
+        if hostConfig.publicIPEnabled {
+            publicIP = prefetch.publicIP
+            lastPublicIPUpdated = prefetch.timestamp
+            if prefetch.publicIP != nil {
+                lastSlowPollDate = prefetch.timestamp
+            }
+        }
+        if let caps = prefetch.capabilities {
+            capabilities = caps
+            capabilitiesReady = true
+            capabilityDetectionError = nil
+        } else {
+            capabilitiesReady = false
+        }
+        lastUpdated = prefetch.timestamp
+    }
+
+}

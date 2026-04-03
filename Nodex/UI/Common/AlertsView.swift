@@ -45,8 +45,9 @@ struct AlertsView: View {
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding)
+            .contentColumn()
         }
-        .background(DS.appBackground.ignoresSafeArea())
+        .background(AppBackground().ignoresSafeArea())
         .navigationTitle("Alerts")
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

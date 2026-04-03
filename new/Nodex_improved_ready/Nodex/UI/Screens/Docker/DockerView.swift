@@ -1,0 +1,471 @@
+//
+//  DockerView.swift
+//  Nodex
+
+import SwiftUI
+
+struct DockerView: View {
+    @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var selectedContainer: DockerContainer? = nil
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            if !viewModel.hasDockerAccess {
+                noDockerView
+            } else {
+                contentView
+            }
+        }
+        .navigationTitle("Docker")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            viewModel.dockerTabActive = true
+            viewModel.startDockerPolling()
+        }
+        .onDisappear {
+            viewModel.dockerTabActive = false
+            viewModel.stopDockerPolling()
+        }
+        .hapticRefreshable {
+            await viewModel.refreshDockerNow()
+        }
+        .sheet(item: $selectedContainer) { container in
+            DockerContainerDetailView(container: container)
+        }
+    }
+
+    private var noDockerView: some View {
+        ContentUnavailableView(
+            "Docker Not Detected",
+            systemImage: "shippingbox",
+            description: Text("Docker daemon is not running or not installed on this server.")
+        )
+    }
+
+    private var contentView: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                if let error = viewModel.dockerError {
+                    errorBanner(error)
+                }
+                if viewModel.dockerContainers.isEmpty && !viewModel.isRefreshingDocker {
+                    emptyState
+                } else {
+                    containerSections
+                }
+            }
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.top, DS.screenPadding)
+            .padding(.bottom, DS.screenPadding + 44)
+            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+        }
+    }
+
+    private var containerSections: some View {
+        let grouped = Dictionary(grouping: viewModel.dockerContainers) { $0.composeProject }
+        let projects = grouped.keys.compactMap { $0 }.sorted()
+        let ungrouped = grouped[nil] ?? []
+
+        return Group {
+            ForEach(Array(projects.enumerated()), id: \.element) { index, project in
+                let containers = grouped[project] ?? []
+                composeStackSection(project: project, containers: containers)
+                    .staggeredReveal(index: index, trigger: viewModel.dockerContainers.count)
+            }
+            if !ungrouped.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !projects.isEmpty {
+                        DSSectionHeader(title: "Standalone")
+                    }
+                    Card {
+                        VStack(spacing: 0) {
+                            ForEach(Array(ungrouped.enumerated()), id: \.element.id) { index, container in
+                                containerRow(container)
+                                if index < ungrouped.count - 1 { CardDivider() }
+                            }
+                        }
+                    }
+                }
+                .staggeredReveal(index: projects.count, trigger: viewModel.dockerContainers.count)
+            }
+        }
+    }
+
+    private func composeStackSection(project: String, containers: [DockerContainer]) -> some View {
+        let runningCount = containers.filter(\.isRunning).count
+        let allRunning = runningCount == containers.count
+        let stateColor: Color = allRunning ? DS.success : (runningCount > 0 ? DS.warning : DS.textSecondary)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                DSSectionHeader(title: project)
+                Spacer()
+                Chip(
+                    text: "\(runningCount)/\(containers.count)",
+                    color: stateColor
+                )
+            }
+            Card {
+                VStack(spacing: 0) {
+                    ForEach(Array(containers.enumerated()), id: \.element.id) { index, container in
+                        containerRow(container)
+                        if index < containers.count - 1 { CardDivider() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func containerRow(_ container: DockerContainer) -> some View {
+        Button {
+            selectedContainer = container
+        } label: {
+            HStack(spacing: 12) {
+                StatusPulseDot(isRunning: container.isRunning, status: container.status)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(container.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.textPrimary)
+                    Text(container.image)
+                        .font(.caption)
+                        .foregroundStyle(DS.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 3) {
+                    if let stats = viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID] {
+                        Text(String(format: "%.1f%%", stats.cpuPercent))
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                    Text(container.status.displayName)
+                        .font(.caption)
+                        .foregroundStyle(statusColor(container.status))
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                    .foregroundStyle(DS.textTertiary)
+            }
+            .padding(.horizontal, DS.cardPadding)
+            .padding(.vertical, DS.rowVerticalPadding + 2)
+            .frame(minHeight: DS.rowMinHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var emptyState: some View {
+        Card {
+            CardRow(
+                title: "No containers",
+                subtitle: "No Docker containers found on this server.",
+                leadingIcon: "shippingbox",
+                leadingIconColor: DS.textSecondary
+            )
+        }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        Card {
+            CardRow(
+                title: "Docker error",
+                subtitle: message,
+                leadingIcon: "exclamationmark.triangle",
+                leadingIconColor: DS.destructive
+            )
+        }
+    }
+
+    private func statusColor(_ status: DockerContainerStatus) -> Color {
+        switch status {
+        case .running: return DS.success
+        case .exited, .dead: return DS.textSecondary
+        case .paused: return DS.warning
+        case .restarting: return DS.accentPrimary
+        default: return DS.textTertiary
+        }
+    }
+}
+
+// MARK: - Status Pulse Dot
+
+struct StatusPulseDot: View {
+    let isRunning: Bool
+    let status: DockerContainerStatus
+    @State private var pulse = false
+
+    var dotColor: Color {
+        switch status {
+        case .running: return DS.success
+        case .paused: return DS.warning
+        case .restarting: return DS.accentPrimary
+        default: return DS.textTertiary
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if isRunning {
+                Circle()
+                    .fill(dotColor.opacity(pulse ? 0 : 0.3))
+                    .frame(width: 14, height: 14)
+                    .scaleEffect(pulse ? 1.8 : 1.0)
+            }
+            Circle()
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+        }
+        .frame(width: 16, height: 16)
+        .onAppear {
+            guard isRunning else { return }
+            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+        .onChange(of: isRunning) { _, running in
+            pulse = false
+            if running {
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Container Detail View
+
+struct DockerContainerDetailView: View {
+    @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let container: DockerContainer
+    @State private var logs: String = ""
+    @State private var isLoadingLogs = false
+    @State private var showingLogs = false
+    @State private var actionInProgress: String? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    var stats: DockerContainerStats? {
+        viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID]
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                        statusCard
+                        if let s = stats { statsCard(s) }
+                        if !container.ports.isEmpty { portsCard }
+                        actionsCard
+                    }
+                    .padding(.horizontal, DS.screenPadding)
+                    .padding(.vertical, DS.screenPadding)
+                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+                }
+            }
+            .navigationTitle(container.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showingLogs) {
+                DockerLogsView(container: container)
+            }
+        }
+    }
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Status")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(
+                        title: "State",
+                        value: container.status.displayName,
+                        leadingIcon: "circle.fill",
+                        leadingIconColor: container.isRunning ? DS.success : DS.textSecondary
+                    )
+                    CardDivider()
+                    CardRow(title: "Image", subtitle: container.image)
+                    CardDivider()
+                    CardRow(title: "Uptime", subtitle: container.statusString)
+                    CardDivider()
+                    CardRow(title: "ID", value: container.shortID)
+                    if let project = container.composeProject {
+                        CardDivider()
+                        CardRow(title: "Compose", subtitle: project)
+                    }
+                }
+            }
+        }
+    }
+
+    private func statsCard(_ s: DockerContainerStats) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Resources")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(
+                        title: "CPU",
+                        value: String(format: "%.2f%%", s.cpuPercent),
+                        isMonospaced: true
+                    )
+                    CardDivider()
+                    CardRow(
+                        title: "Memory",
+                        value: String(format: "%.1f%%", s.memPercent0to100),
+                        isMonospaced: true
+                    )
+                    CardDivider()
+                    CardRow(
+                        title: "Net I/O",
+                        value: "\(formatBytes(s.netRxBytes)) / \(formatBytes(s.netTxBytes))",
+                        isMonospaced: true
+                    )
+                    CardDivider()
+                    CardRow(title: "PIDs", value: "\(s.pids)", isMonospaced: true)
+                }
+            }
+        }
+    }
+
+    private var portsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Ports")
+            Card {
+                VStack(spacing: 0) {
+                    ForEach(Array(container.ports.enumerated()), id: \.offset) { index, port in
+                        CardRow(title: port, leadingIcon: "network", leadingIconColor: DS.accentPrimary)
+                        if index < container.ports.count - 1 { CardDivider() }
+                    }
+                }
+            }
+        }
+    }
+
+    private var actionsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Actions")
+            Card {
+                VStack(spacing: 0) {
+                    if container.isRunning {
+                        actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: "stop")
+                        CardDivider()
+                        actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.accentPrimary, action: "restart")
+                    } else {
+                        actionRow(title: "Start", icon: "play.fill", color: DS.success, action: "start")
+                        CardDivider()
+                        actionRow(title: "Remove", icon: "trash.fill", color: DS.destructive, action: "rm -f")
+                    }
+                    CardDivider()
+                    CardRow(
+                        title: "View Logs",
+                        leadingIcon: "doc.text",
+                        leadingIconColor: DS.textSecondary,
+                        action: {
+                            showingLogs = true
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private func actionRow(title: String, icon: String, color: Color, action: String) -> some View {
+        CardRow(
+            title: actionInProgress == action ? "\(title)ing…" : title,
+            leadingIcon: icon,
+            leadingIconColor: color,
+            action: actionInProgress == nil ? {
+                Task { await runAction(action) }
+            } : nil,
+            accessory: {
+                if actionInProgress == action {
+                    ProgressView().controlSize(.small)
+                }
+            }
+        )
+    }
+
+    private func runAction(_ action: String) async {
+        actionInProgress = action
+        await viewModel.performDockerAction(action, containerID: container.id)
+        actionInProgress = nil
+        dismiss()
+    }
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        let kb = Double(bytes) / 1024
+        let mb = kb / 1024
+        let gb = mb / 1024
+        if gb >= 1 { return String(format: "%.1f GB", gb) }
+        if mb >= 1 { return String(format: "%.1f MB", mb) }
+        if kb >= 1 { return String(format: "%.0f KB", kb) }
+        return "\(bytes) B"
+    }
+}
+
+// MARK: - Logs View
+
+struct DockerLogsView: View {
+    @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let container: DockerContainer
+    @State private var logs: String = ""
+    @State private var isLoading = true
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                if isLoading {
+                    ProgressView("Fetching logs...")
+                } else {
+                    ScrollView {
+                        Text(logs.isEmpty ? "No logs available." : logs)
+                            .font(DS.codeFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+                    }
+                }
+            }
+            .navigationTitle("\(container.name) Logs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await loadLogs() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+            .task {
+                await loadLogs()
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func loadLogs() async {
+        isLoading = true
+        logs = await viewModel.fetchDockerLogs(containerID: container.id, lines: 250)
+        isLoading = false
+    }
+}

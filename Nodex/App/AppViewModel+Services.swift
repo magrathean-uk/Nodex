@@ -1,0 +1,378 @@
+//
+//  AppViewModel+Services.swift
+//  Nodex
+//
+
+import Foundation
+import SwiftData
+import SwiftUI
+
+extension AppViewModel {
+
+    // MARK: - Feature Polling
+
+    // (Network, Services, Docker, etc.)
+
+    func startServicesPolling() {
+        guard servicesPollTask == nil else { return }
+        servicesPollTask = Task {
+            // Stagger 10s so services don't fire at same time as first metrics poll.
+            try? await Task.sleep(nanoseconds: 10 * 1_000_000_000)
+            while !Task.isCancelled && !isManuallyDisconnected {
+                await refreshServices()
+                try? await Task.sleep(
+                    nanoseconds: UInt64(max(30, hostConfig.pollIntervalSeconds)) * 1_000_000_000)
+            }
+        }
+    }
+
+    func stopServicesPolling() {
+        servicesPollTask?.cancel()
+        servicesPollTask = nil
+    }
+
+    func startAlertsPolling() {
+        guard alertsPollTask == nil else { return }
+        alertsPollTask = Task {
+            // Stagger 25s so alerts don't fire at same time as services (10s) or metrics.
+            try? await Task.sleep(nanoseconds: 25 * 1_000_000_000)
+            while !Task.isCancelled && !isManuallyDisconnected {
+                await refreshAlertsNow()
+                try? await Task.sleep(
+                    nanoseconds: UInt64(max(60, hostConfig.pollIntervalSeconds * 2)) * 1_000_000_000
+                )
+            }
+        }
+    }
+
+    func stopAlertsPolling() {
+        alertsPollTask?.cancel()
+        alertsPollTask = nil
+    }
+
+    func refreshAlertsNow() async {
+        if isDemoMode { return }
+        guard connectionState == .connected else { return }
+        do {
+            let now = Date()
+            // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
+            let lineCount = alertsExpanded ? 400 : 50
+            let events = try await monitoringService.fetchRecentLogs(
+                host: hostConfig,
+                minutesBack: hostConfig.alertLookbackMinutes,
+                lines: lineCount,
+                useRoot: journalUseRoot
+            )
+            let serverID = hostConfig.id
+            let servicesSnapshot = services
+            let historySnapshot = alertHistoryByServerID[serverID] ?? [:]
+            let lookbackMinutes = hostConfig.alertLookbackMinutes
+            let retentionSeconds = alertRetentionSeconds
+            let alertEngine = alertEngine
+
+            let result = await Task.detached(priority: .userInitiated) {
+                    var history = historySnapshot
+                    let incomingAlerts = alertEngine.aggregateAlerts(
+                        events: events,
+                        services: servicesSnapshot,
+                        lookbackMinutes: lookbackMinutes
+                    )
+                    var newKeys = Set<String>()
+
+                    func serviceState(for name: String?) -> ServiceState {
+                        guard let name,
+                            let match = servicesSnapshot.first(where: { $0.name == name })
+                        else { return .other("inactive") }
+                        return match.state
+                    }
+
+                    for alert in incomingAlerts {
+                        let key = Self.alertKey(for: alert)
+                        newKeys.insert(key)
+                        if var existing = history[key] {
+                            existing.lastSeen = max(existing.lastSeen, alert.lastSeen)
+                            existing.firstSeen = min(existing.firstSeen, alert.firstSeen)
+                            existing.occurrenceCount = max(existing.occurrenceCount, alert.occurrenceCount)
+                            existing.currentServiceState = alert.currentServiceState
+                            existing.severity = Self.maxSeverity(existing.severity, alert.severity)
+                            existing.timestamp = alert.timestamp
+                            existing.message = alert.message
+                            existing.title = alert.title
+                            existing.rawLog = alert.rawLog
+                            existing.relatedLogs = alert.relatedLogs
+                            existing.category = alert.category
+                            history[key] = existing
+                        } else {
+                            history[key] = alert
+                        }
+                    }
+
+                    for (key, var alert) in history {
+                        if let serviceName = alert.serviceName {
+                            alert.currentServiceState = serviceState(for: serviceName)
+                        } else if !newKeys.contains(key) {
+                            alert.currentServiceState = .other("inactive")
+                        }
+                        history[key] = alert
+                    }
+
+                    let cutoff = now.addingTimeInterval(-retentionSeconds)
+                    history = history.filter { _, alert in
+                        if alert.isResolved {
+                            return alert.lastSeen >= cutoff
+                        }
+                        return true
+                    }
+
+                    let sortedAlerts = history.values.sorted { $0.lastSeen > $1.lastSeen }
+                    return AlertsAggregationResult(history: history, alerts: sortedAlerts)
+            }.value
+
+            alertHistoryByServerID[serverID] = result.history
+            alerts = result.alerts
+        } catch {
+            // log error
+        }
+    }
+
+    func enableJournalRoot(password: String) async -> Bool {
+        if isDemoMode {
+            journalUseRoot = true
+            return true
+        }
+        // For passwordless sudo users, skip primeSudoTicket entirely
+        if hostConfig.passwordlessSudo {
+            journalUseRoot = true
+            persistJournalUseRoot(true)
+            return true
+        }
+        do {
+            try await sshClient.primeSudoTicket(
+                on: hostConfig, password: password, channel: .ops)
+            await sshClient.cacheSudoPassword(for: hostConfig, password: password)
+            journalUseRoot = true
+            persistJournalUseRoot(true)
+            return true
+        } catch {
+            // Ticket priming failed but mark as enabled anyway if sudo appears to work
+            // (e.g. first call on a new channel). The caller will surface the error only
+            // if we return false.
+            return false
+        }
+    }
+
+    func disableJournalRoot() {
+        journalUseRoot = false
+        persistJournalUseRoot(false)
+    }
+
+    func persistJournalUseRoot(_ value: Bool) {
+        var updated = hostConfig
+        updated.journalUseRoot = value
+        updateServer(updated)
+    }
+
+    func fetchServiceLogs(service: String) async -> [LogEvent] {
+        if isDemoMode {
+            return [
+                LogEvent(
+                    id: UUID(),
+                    timestamp: Date(),
+                    category: .system,
+                    severity: .info,
+                    message: "Started \(service) service",
+                    sourceService: "system"
+                ),
+                LogEvent(
+                    id: UUID(),
+                    timestamp: Date().addingTimeInterval(-60),
+                    category: .service,
+                    severity: .info,
+                    message: "Configuration loaded",
+                    sourceService: service
+                )
+            ]
+        }
+        guard connectionState == .connected else { return [] }
+        do {
+            return try await monitoringService.fetchServiceLogs(
+                host: hostConfig, service: service, lines: 50, useRoot: journalUseRoot)
+        } catch {
+            return []
+        }
+    }
+
+    /// Get cached sudo password for the current session, or load from Keychain if saved
+    func getSudoPassword() async -> String? {
+        if isDemoMode { return "demo" }
+        if hostConfig.passwordlessSudo { return "" }
+        // First check session cache
+        if let cached = await sshClient.getCachedSudoPassword(for: hostConfig) {
+            return cached
+        }
+        // Try loading from Keychain if saved during onboarding
+        if let keychainID = hostConfig.sudoKeychainID,
+            let data = KeychainHelper.read(id: keychainID),
+            let password = String(data: data, encoding: .utf8)
+        {
+            return password
+        }
+        return nil
+    }
+
+    func fetchServiceJournal(serviceName: String, lines: Int = 200) async throws -> [String] {
+        if isDemoMode {
+            return [
+                "Oct 10 10:00:00 demo systemd[1]: Starting \(serviceName)...",
+                "Oct 10 10:00:01 demo systemd[1]: Started \(serviceName).",
+                "Oct 10 10:05:00 demo \(serviceName)[1234]: Processing incoming request...",
+                "Oct 10 10:10:00 demo \(serviceName)[1234]: Request handled successfully."
+            ]
+        }
+        guard connectionState == .connected else {
+            throw NSError(
+                domain: "Nodex",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Not connected to the server."]
+            )
+        }
+        return try await monitoringService.fetchServiceJournal(
+            host: hostConfig,
+            serviceName: serviceName,
+            lines: lines,
+            useRoot: journalUseRoot
+        )
+    }
+
+    func refreshServices() async {
+        if isDemoMode { return }
+        if connectionState == .disconnected || connectionState == .connecting {
+            servicesError = nil
+            return
+        }
+        servicesError = nil
+        do {
+            services = try await monitoringService.fetchServices(host: hostConfig)
+            servicesError = nil
+            lastServicesUpdated = Date()
+            if case .error = connectionState {
+                connectionState = .connected
+            }
+        } catch {
+            servicesError = error.localizedDescription
+            lastServicesUpdated = Date()
+        }
+    }
+
+    func refreshTopProcesses() async {
+        if isDemoMode {
+            await MainActor.run {
+                processes = [
+                    ProcessInfo(id: 1, pid: 1, ppid: 0, user: "root", cpuPercent: 0.1, memPercent: 0.5, command: "systemd"),
+                    ProcessInfo(id: 234, pid: 234, ppid: 1, user: "root", cpuPercent: 12.5, memPercent: 4.2, command: "python3 backend.py"),
+                    ProcessInfo(id: 456, pid: 456, ppid: 1, user: "www-data", cpuPercent: 5.2, memPercent: 8.1, command: "nginx worker"),
+                    ProcessInfo(id: 789, pid: 789, ppid: 1, user: "postgres", cpuPercent: 2.1, memPercent: 15.3, command: "postgres")
+                ]
+            }
+            return
+        }
+        do {
+            processes = try await monitoringService.fetchTopProcesses(host: hostConfig)
+        } catch {
+            // log error
+        }
+    }
+
+    // MARK: - Actions (Service, Process, Power)
+
+    func manageService(_ serviceName: String, action: ServiceAction, sudoPassword: String?) async
+        -> QuickActionResult
+    {
+        if isDemoMode {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            triggerHaptic(.success)
+            return .success("simulated success")
+        }
+        do {
+            let command = action.command(for: serviceName)
+            let shouldUseSudo = action.requiresSudo && (hostConfig.passwordlessSudo || sudoPassword?.isEmpty == false)
+            let res: String
+            if shouldUseSudo {
+                try await sshClient.primeSudoTicket(
+                    on: hostConfig, password: sudoPassword ?? "", channel: .ops)
+                res = try await sshClient.executeWithSudo(
+                    on: hostConfig, rawCommand: command, timeout: 30, channel: .ops)
+            } else {
+                res = try await sshClient.execute(
+                    on: hostConfig, rawCommand: command, timeout: 30, channel: .ops)
+            }
+            if action.refreshesServices {
+                Task { await refreshServices() }
+            }
+            triggerHaptic(.success)
+            let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .success(trimmed.isEmpty ? "Done" : trimmed)
+        } catch {
+            triggerHaptic(.error)
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    func killProcess(pid: Int, signal: ProcessSignal = .term, sudoPassword: String?) async
+        -> QuickActionResult
+    {
+        if isDemoMode {
+             try? await Task.sleep(nanoseconds: 500_000_000)
+             triggerHaptic(.success)
+            // remove from list manually
+             processes.removeAll { $0.pid == pid }
+             return .success("Killed \(pid)")
+        }
+        do {
+            let base = "kill \(signal.flag) \(pid)"
+            let hasSudo = hostConfig.passwordlessSudo || (sudoPassword != nil && !sudoPassword!.isEmpty)
+            if hasSudo {
+                try await sshClient.primeSudoTicket(
+                    on: hostConfig, password: sudoPassword ?? "", channel: .ops)
+                _ = try await sshClient.executeWithSudo(
+                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
+            } else {
+                _ = try await sshClient.execute(
+                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
+            }
+            await refreshTopProcesses()
+            triggerHaptic(.success)
+            return .success("Killed \(pid)")
+        } catch {
+            triggerHaptic(.error)
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async
+        -> QuickActionResult
+    {
+        if isDemoMode {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            triggerHaptic(.success)
+            return .success("\(action.displayName) initiated")
+        }
+        do {
+            try await sshClient.primeSudoTicket(
+                on: hostConfig, password: sudoPassword, channel: .ops)
+            _ = try await sshClient.executeWithSudo(
+                on: hostConfig, rawCommand: action.command, timeout: 15, channel: .ops)
+            triggerHaptic(.success)
+            if action == .reboot || action == .shutdown { disconnect() }
+            return .success("\(action.displayName) initiated")
+        } catch {
+            if action == .reboot || action == .shutdown {
+                disconnect()
+                return .success("\(action.displayName) initiated (disconnected)")
+            }
+            triggerHaptic(.error)
+            return .failure(error.localizedDescription)
+        }
+    }
+
+}

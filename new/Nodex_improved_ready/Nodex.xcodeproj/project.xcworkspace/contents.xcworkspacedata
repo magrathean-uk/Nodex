@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Workspace
+   version = "1.0">
+   <FileRef
+      location = "self:">
+   </FileRef>
+   <FileRef
+      location = "group:Nodex/NodexApp.swift">
+   </FileRef>
+   <FileRef
+      location = "group:RootTabView.swift">
+   </FileRef>
+   <FileRef
+      location = "group:NetworkView.swift">
+   </FileRef>
+   <FileRef
+      location = "group:OverviewView.swift">
+   </FileRef>
+   <FileRef
+      location = "group:ServicesView.swift">
+   </FileRef>
+   <FileRef
+      location = "group:AlertsView.swift">
+   </FileRef>
+   <FileRef
+      location = "group:SettingsView.swift">
+   </FileRef>
+   <FileRef
+      location = "group:Models.swift">
+   </FileRef>
+   <FileRef
+      location = "group:AppViewModel.swift">
+   </FileRef>
+   <FileRef
+      location = "group:Stores.swift">
+   </FileRef>
+   <FileRef
+      location = "group:SSHAbstractions.swift">
+   </FileRef>
+   <FileRef
+      location = "group:SSHCommands.swift">
+   </FileRef>
+   <FileRef
+      location = "group:ParserFixtures.swift">
+   </FileRef>
+   <FileRef
+      location = "group:Parsers.swift">
+   </FileRef>
+   <FileRef
+      location = "group:RealSSHExecutor.swift">
+   </FileRef>
+</Workspace>

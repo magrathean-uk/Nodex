@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - ScreenScaffold
 
 struct ScreenScaffold<Content: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let title: String?
     let content: Content
 
@@ -13,7 +14,7 @@ struct ScreenScaffold<Content: View>: View {
 
     var body: some View {
         ZStack {
-            DS.appBackground.ignoresSafeArea()
+            AppBackground()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.sectionSpacing) {
@@ -26,6 +27,7 @@ struct ScreenScaffold<Content: View>: View {
                 }
                 .padding(.horizontal, DS.screenPadding)
                 .padding(.vertical, DS.screenPadding)
+                .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
             }
             .safeAreaInset(edge: .bottom) {
                 Color.clear.frame(height: DS.bottomContentInset)
@@ -50,6 +52,7 @@ struct DSSectionHeader: View {
 // MARK: - Card
 
 struct Card<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -58,18 +61,28 @@ struct Card<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+        let fillOpacity: CGFloat = colorScheme == .dark ? 0.96 : 0.94
+        let tintOpacity: CGFloat = colorScheme == .dark ? 0.05 : 0.015
+        let strokeOpacity: CGFloat = colorScheme == .dark ? 0.18 : 0.08
 
         VStack(spacing: 0) {
             content
         }
         .background {
-            shape.fill(.ultraThinMaterial)
-            shape.fill(DS.glassFill)
-            shape.strokeBorder(DS.glassStroke, lineWidth: 0.5)
+            if colorScheme == .dark {
+                shape.fill(DS.surfacePrimary.opacity(fillOpacity))
+                shape.fill(DS.accentSoft.opacity(tintOpacity))
+                shape.strokeBorder(DS.strokeStrong, lineWidth: 0.75)
+            } else {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(DS.surfacePrimary.opacity(fillOpacity))
+                shape.fill(DS.accentSoft.opacity(tintOpacity))
+                shape.strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: 0.75)
+            }
         }
         .clipShape(shape)
-        .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
-        .shadow(color: .black.opacity(0.04), radius: 2, x: 0, y: 1)
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.08), radius: 12, x: 0, y: 4)
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.04 : 0.02), radius: 2, x: 0, y: 1)
     }
 }
 
@@ -342,6 +355,7 @@ struct MetricTile: View {
     let accent: Color
     var subtitleIsVerbatim: Bool = false
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     init(
@@ -401,12 +415,16 @@ struct MetricTile: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .padding(10)
         .background {
+            let fill: AnyShapeStyle = colorScheme == .dark
+                ? AnyShapeStyle(DS.surfacePrimary.opacity(0.96))
+                : AnyShapeStyle(.ultraThinMaterial)
+
             RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
-                .fill(.ultraThinMaterial)
+                .fill(fill)
             RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
-                .fill(accent.opacity(0.08))
+                .fill(accent.opacity(colorScheme == .dark ? 0.05 : 0.08))
             RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
-                .strokeBorder(accent.opacity(0.2), lineWidth: 0.5)
+                .strokeBorder(colorScheme == .dark ? DS.strokeStrong.opacity(0.9) : accent.opacity(0.2), lineWidth: 0.5)
         }
         .frame(maxWidth: .infinity)
     }

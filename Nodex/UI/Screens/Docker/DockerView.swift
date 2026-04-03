@@ -6,11 +6,12 @@ import SwiftUI
 
 struct DockerView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedContainer: DockerContainer? = nil
 
     var body: some View {
         ZStack {
-            DS.appBackground.ignoresSafeArea()
+            AppBackground()
             if !viewModel.hasDockerAccess {
                 noDockerView
             } else {
@@ -58,6 +59,7 @@ struct DockerView: View {
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding + 44)
+            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
         }
     }
 
@@ -241,6 +243,7 @@ struct StatusPulseDot: View {
 
 struct DockerContainerDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let container: DockerContainer
     @State private var logs: String = ""
     @State private var isLoadingLogs = false
@@ -255,7 +258,7 @@ struct DockerContainerDetailView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                DS.appBackground.ignoresSafeArea()
+                AppBackground()
                 ScrollView {
                     VStack(alignment: .leading, spacing: DS.sectionSpacing) {
                         statusCard
@@ -265,6 +268,7 @@ struct DockerContainerDetailView: View {
                     }
                     .padding(.horizontal, DS.screenPadding)
                     .padding(.vertical, DS.screenPadding)
+                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
                 }
             }
             .navigationTitle(container.name)
@@ -415,6 +419,7 @@ struct DockerContainerDetailView: View {
 
 struct DockerLogsView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let container: DockerContainer
     @State private var logs: String = ""
     @State private var isLoading = true
@@ -423,7 +428,7 @@ struct DockerLogsView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                DS.appBackground.ignoresSafeArea()
+                AppBackground()
                 if isLoading {
                     ProgressView("Fetching logs...")
                 } else {
@@ -433,6 +438,7 @@ struct DockerLogsView: View {
                             .foregroundStyle(DS.textSecondary)
                             .padding()
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
                     }
                 }
             }

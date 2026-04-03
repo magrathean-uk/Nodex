@@ -1,20 +1,14 @@
-[
-  {
-    "type": "swiftlens",
-    "name": "swiftlens (Swift Language Server)",
-    "description": "Swift code analysis, symbol navigation, and refactoring. Essential for working with Nodex's SwiftUI and Swift codebase.",
-    "disabled": false
-  },
-  {
-    "type": "lsp-mcp",
-    "name": "LSP MCP (General Language Server Protocol)",
-    "description": "Generic LSP support for additional language services.",
-    "disabled": false
-  },
-  {
-    "type": "playwright",
-    "name": "Playwright (Documentation & UI Testing)",
-    "description": "Browser automation for testing web-based documentation or companion dashboards.",
-    "disabled": false
+{
+  "mcpServers": {
+    "swiftlens": {
+      "command": "uvx",
+      "args": ["swiftlens"],
+      "description": "SourceKit-LSP-backed semantic Swift analysis: symbol navigation, references, validation, refactoring."
+    },
+    "context7": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp@latest"],
+      "description": "Documentation lookup for Swift, SwiftNIO, SwiftData, StoreKit, and other dependencies."
+    }
   }
-]
+}

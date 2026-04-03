@@ -214,12 +214,23 @@ struct OnboardingSecondaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let fill: AnyShapeStyle = colorScheme == .dark
+            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.94))
+            : AnyShapeStyle(.regularMaterial)
+
         configuration.label
             .font(.headline.weight(.semibold))
             .frame(minHeight: 50)
             .frame(maxWidth: .infinity)
             .foregroundStyle(DS.textPrimary)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(fill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(DS.accentSoft.opacity(colorScheme == .dark ? 0.04 : 0.02))
+                    )
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(borderColor, lineWidth: 0.5)
@@ -231,7 +242,7 @@ struct OnboardingSecondaryButtonStyle: ButtonStyle {
     }
 
     private var borderColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.08)
+        colorScheme == .dark ? DS.strokeStrong : Color.black.opacity(0.08)
     }
 }
 
@@ -310,11 +321,13 @@ struct OnboardingLabeledField<Field: View>: View {
     }
 
     private var fieldBackground: AnyShapeStyle {
-        AnyShapeStyle(colorScheme == .dark ? .ultraThinMaterial : .thinMaterial)
+        colorScheme == .dark
+            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.96))
+            : AnyShapeStyle(.thinMaterial)
     }
 
     private var fieldBorder: Color {
-        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.12)
+        colorScheme == .dark ? DS.strokeStrong : Color.black.opacity(0.12)
     }
 }
 

@@ -5,6 +5,7 @@ import SwiftUI
 struct PaywallView: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     let onSubscribed: () -> Void
     var onDemoMode: (() -> Void)? = nil
@@ -38,155 +39,164 @@ struct PaywallView: View {
     private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")!
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
+        ZStack {
+            AppBackground()
 
-            // Header
-            VStack(spacing: 12) {
-                AppIconView(
-                    size: 80,
-                    cornerRadius: 18,
-                    shadowRadius: 12,
-                    shadowOffset: CGSize(width: 0, height: 6)
-                )
-                .onTapGesture { handleDevTap() }
+            Circle()
+                .fill(DS.accentSoft.opacity(0.22))
+                .frame(width: 300, height: 300)
+                .blur(radius: 42)
+                .offset(x: 140, y: -190)
 
-                Text("Unlock Nodex")
-                    .font(.title)
-                    .fontWeight(.bold)
-                    .onTapGesture { handleDevTap() }
+            Circle()
+                .fill(DS.success.opacity(0.12))
+                .frame(width: 220, height: 220)
+                .blur(radius: 52)
+                .offset(x: -150, y: 260)
 
-                Text("Monitor your Linux servers, anywhere.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                if let recurringPriceText {
-                    Text(recurringPriceText)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                } else if let loadError = subscriptionManager.loadError {
+            ScrollView {
+                VStack(spacing: 24) {
                     VStack(spacing: 12) {
-                        Text("Unable to load subscription")
+                        AppIconView(
+                            size: 80,
+                            cornerRadius: 18,
+                            shadowRadius: 12,
+                            shadowOffset: CGSize(width: 0, height: 6)
+                        )
+                        .onTapGesture { handleDevTap() }
+
+                        Text("Unlock Nodex")
+                            .font(.title)
+                            .fontWeight(.bold)
+                            .onTapGesture { handleDevTap() }
+
+                        Text("Monitor your Linux servers, anywhere.")
                             .font(.subheadline)
-                            .foregroundStyle(.red)
-                        Text(loadError)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Button {
-                            Task { await subscriptionManager.loadProduct() }
-                        } label: {
-                            Text("Retry")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 32)
-                                .padding(.vertical, 10)
-                                .background(Color.blue)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(DS.textSecondary)
+
+                        if let recurringPriceText {
+                            Text(recurringPriceText)
+                                .font(.headline)
+                                .foregroundStyle(DS.textPrimary)
+                        } else if let loadError = subscriptionManager.loadError {
+                            VStack(spacing: 12) {
+                                Text("Unable to load subscription")
+                                    .font(.subheadline)
+                                    .foregroundStyle(DS.destructive)
+                                Text(loadError)
+                                    .font(.caption)
+                                    .foregroundStyle(DS.textSecondary)
+                                Button {
+                                    Task { await subscriptionManager.loadProduct() }
+                                } label: {
+                                    Text("Retry")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(DS.textPrimary)
+                                        .padding(.horizontal, 32)
+                                        .padding(.vertical, 10)
+                                        .background(DS.accent)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                ProgressView().scaleEffect(0.8)
+                                Text("Loading subscription...")
+                                    .font(.caption)
+                                    .foregroundStyle(DS.textSecondary)
+                            }
                         }
                     }
-                } else {
-                    HStack(spacing: 8) {
-                        ProgressView().scaleEffect(0.8)
-                        Text("Loading subscription...")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        PaywallFeature(text: "Unlimited server monitoring")
+                        PaywallFeature(text: "Real-time metrics & streaming")
+                        PaywallFeature(text: "Service management & controls")
+                        PaywallFeature(text: "Alerts & log analysis")
+                        PaywallFeature(text: "All future updates included")
                     }
-                }
-            }
+                    .padding(.horizontal, 32)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer()
+                    if let freeTrialText, let recurringPriceText {
+                        VStack(spacing: 8) {
+                            Text(freeTrialText.uppercased())
+                                .font(.caption)
+                                .fontWeight(.bold)
+                                .foregroundStyle(DS.success)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                                .background(DS.success.opacity(0.16))
+                                .clipShape(Capsule())
 
-            // Features
-            VStack(alignment: .leading, spacing: 12) {
-                PaywallFeature(text: "Unlimited server monitoring")
-                PaywallFeature(text: "Real-time metrics & streaming")
-                PaywallFeature(text: "Service management & controls")
-                PaywallFeature(text: "Alerts & log analysis")
-                PaywallFeature(text: "All future updates included")
-            }
-            .padding(.horizontal, 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
+                            Text("Then \(recurringPriceText). Cancel anytime in Settings.")
+                                .font(.caption)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity)
+                        .background(DS.surfaceSecondary)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(DS.strokeSubtle, lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
 
-            Spacer()
+                    // Terms & Privacy — shown above subscribe button per App Store guidelines
+                    HStack(spacing: 16) {
+                        Link("Terms of Use (EULA)", destination: termsURL)
+                        Text("•").foregroundStyle(DS.textSecondary)
+                        Link("Privacy Policy", destination: privacyURL)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(DS.textSecondary)
 
-            // Trial badge + renewal info
-            if let freeTrialText, let recurringPriceText {
-                VStack(spacing: 8) {
-                    Text(freeTrialText.uppercased())
-                        .font(.caption)
-                        .fontWeight(.bold)
+                    // Subscribe button
+                    Button { subscribe() } label: {
+                        Group {
+                            if subscriptionManager.isLoading {
+                                ProgressView().tint(.white)
+                            } else {
+                                Text(hasFreeTrial ? "Start Free Trial" : "Subscribe Now")
+                            }
+                        }
+                        .font(.headline)
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .background(Color.green)
-                        .clipShape(Capsule())
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(
+                            LinearGradient(
+                                colors: [DS.accent, DS.success],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .disabled(subscriptionManager.isLoading || product == nil)
 
-                    Text("Then \(recurringPriceText). Cancel anytime in Settings.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding()
-                .frame(maxWidth: .infinity)
-                .background(Color(.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .padding(.horizontal, 24)
-            }
+                    if let onDemoMode {
+                        Button("Enter Demo Mode") { onDemoMode() }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.textSecondary)
+                    }
 
-            // Terms & Privacy — shown above subscribe button per App Store guidelines
-            HStack(spacing: 16) {
-                Link("Terms of Use (EULA)", destination: termsURL)
-                Text("•").foregroundStyle(.secondary)
-                Link("Privacy Policy", destination: privacyURL)
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 24)
+                    Button("Restore Purchases") { restore() }
+                        .font(.subheadline)
+                        .foregroundStyle(DS.textSecondary)
 
-            // Subscribe button
-            Button { subscribe() } label: {
-                Group {
-                    if subscriptionManager.isLoading {
-                        ProgressView().tint(.white)
-                    } else {
-                        Text(hasFreeTrial ? "Start Free Trial" : "Subscribe Now")
+                    if showingError, let errorMessage {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(DS.destructive)
                     }
                 }
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(
-                    LinearGradient(
-                        colors: [.blue, .purple],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 24)
+                .padding(.vertical, 24)
+                .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
             }
-            .disabled(subscriptionManager.isLoading || product == nil)
-            .padding(.horizontal, 24)
-
-            if let onDemoMode {
-                Button("Enter Demo Mode") { onDemoMode() }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-
-            Button("Restore Purchases") { restore() }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            if showingError, let errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 24)
-            }
-
-            Spacer().frame(height: 8)
         }
-        .background(Color(uiColor: .systemBackground))
         .task {
             await subscriptionManager.loadProduct()
             await subscriptionManager.refreshStatus()
@@ -263,9 +273,10 @@ private struct PaywallFeature: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+                .foregroundStyle(DS.success)
             Text(text)
                 .font(.subheadline)
+                .foregroundStyle(DS.textPrimary)
         }
     }
 }

@@ -1,0 +1,910 @@
+import Foundation
+import Security
+
+// MARK: - Keychain Helper
+
+enum KeychainHelper {
+    private static let service = Bundle.main.bundleIdentifier ?? "Nodex"
+
+    static func save(id: String, string: String) throws {
+        guard let data = string.data(using: .utf8) else {
+            throw KeychainError.stringEncodingFailed
+        }
+        try save(id: id, data: data)
+    }
+
+    static func save(id: String, data: Data) throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+
+        let status = SecItemAdd(query as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            let updateQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: id,
+                kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+            ]
+            let attributes: [String: Any] = [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+            ]
+            let updateStatus = SecItemUpdate(updateQuery as CFDictionary, attributes as CFDictionary)
+            if updateStatus != errSecSuccess {
+                #if targetEnvironment(simulator)
+                    saveSimulatorFallback(id: id, data: data)
+                    return
+                #else
+                    throw KeychainError.updateFailed(updateStatus)
+                #endif
+            }
+        } else if status != errSecSuccess {
+            #if targetEnvironment(simulator)
+                saveSimulatorFallback(id: id, data: data)
+                return
+            #else
+                throw KeychainError.saveFailed(status)
+            #endif
+        }
+    }
+
+    static func readString(id: String) -> String? {
+        guard let data = read(id: id) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func read(id: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+
+        if status == errSecSuccess {
+            return result as? Data
+        }
+        #if targetEnvironment(simulator)
+            return readSimulatorFallback(id: id)
+        #else
+            return nil
+        #endif
+    }
+
+    static func delete(id: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        SecItemDelete(query as CFDictionary)
+        #if targetEnvironment(simulator)
+            deleteSimulatorFallback(id: id)
+        #endif
+    }
+
+    static func deleteAll() {
+        let scopedQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        SecItemDelete(scopedQuery as CFDictionary)
+
+        #if targetEnvironment(simulator)
+            let defaults = UserDefaults.standard
+            for key in defaults.dictionaryRepresentation().keys {
+                if key.hasPrefix(simulatorFallbackPrefix) {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        #endif
+    }
+
+    enum KeychainError: Error {
+        case saveFailed(OSStatus)
+        case updateFailed(OSStatus)
+        case stringEncodingFailed
+    }
+
+    fileprivate static func errorMessage(for status: OSStatus) -> String {
+        if let message = SecCopyErrorMessageString(status, nil) as String? {
+            return message
+        }
+        return "Keychain error \(status)"
+    }
+
+    private static let simulatorFallbackPrefix = "nodex.keychain.simulator."
+
+    private static func saveSimulatorFallback(id: String, data: Data) {
+        UserDefaults.standard.set(data, forKey: simulatorFallbackPrefix + id)
+    }
+
+    private static func readSimulatorFallback(id: String) -> Data? {
+        UserDefaults.standard.data(forKey: simulatorFallbackPrefix + id)
+    }
+
+    private static func deleteSimulatorFallback(id: String) {
+        UserDefaults.standard.removeObject(forKey: simulatorFallbackPrefix + id)
+    }
+}
+
+extension KeychainHelper.KeychainError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .saveFailed(let status):
+            return "Keychain save failed: \(KeychainHelper.errorMessage(for: status))"
+        case .updateFailed(let status):
+            return "Keychain update failed: \(KeychainHelper.errorMessage(for: status))"
+        case .stringEncodingFailed:
+            return "Could not encode this value for secure storage."
+        }
+    }
+}
+
+func normalizeSSHFingerprint(_ fingerprint: String) -> String {
+    let trimmed = fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("SHA256:") else { return trimmed }
+    let suffix = String(trimmed.dropFirst("SHA256:".count))
+        .trimmingCharacters(in: CharacterSet(charactersIn: "="))
+    return "SHA256:\(suffix)"
+}
+
+enum KeychainID {
+    static func auth(for serverID: UUID) -> String {
+        "auth-\(serverID.uuidString)"
+    }
+
+    static func sudo(for serverID: UUID) -> String {
+        "sudo-\(serverID.uuidString)"
+    }
+
+    static func sshKey(for keyID: UUID) -> String {
+        "sshkey-\(keyID.uuidString)"
+    }
+
+    static func passphraseCompanion(for secretID: String) -> String {
+        "passphrase-\(secretID)"
+    }
+
+    static func sshKeyPassphrase(for keyID: UUID) -> String {
+        passphraseCompanion(for: sshKey(for: keyID))
+    }
+
+    static func authPassphrase(for serverID: UUID) -> String {
+        passphraseCompanion(for: auth(for: serverID))
+    }
+}
+
+enum AuthMethod: Codable, Equatable, Sendable {
+    case password(keychainID: String)
+    case keyFile(String)  // path to key file
+    case keyData(keychainID: String)  // raw key data stored in keychain
+    case none
+
+    private enum CodingKeys: String, CodingKey {
+        case password, keyFile, keyData, none
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .password(let id):
+            try container.encode(id, forKey: .password)
+        case .keyFile(let path):
+            try container.encode(path, forKey: .keyFile)
+        case .keyData(let id):
+            try container.encode(id, forKey: .keyData)
+        case .none:
+            try container.encode(true, forKey: .none)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let id = try container.decodeIfPresent(String.self, forKey: .password) {
+            self = .password(keychainID: id)
+        } else if let path = try container.decodeIfPresent(String.self, forKey: .keyFile) {
+            self = .keyFile(path)
+        } else if let id = try container.decodeIfPresent(String.self, forKey: .keyData) {
+            self = .keyData(keychainID: id)
+        } else if container.contains(.none) {
+            self = .none
+        } else {
+            // Fallback for legacy data (if any remains, though we should migrate)
+            self = .none
+        }
+    }
+
+    var diagnosticDescription: String {
+        switch self {
+        case .password:
+            return "password"
+        case .keyFile:
+            return "keyFile"
+        case .keyData:
+            return "keyData"
+        case .none:
+            return "none"
+        }
+    }
+
+    var keychainSecretID: String? {
+        switch self {
+        case .password(let id), .keyData(let id):
+            return id
+        case .keyFile, .none:
+            return nil
+        }
+    }
+}
+
+enum DistroFamily: String, Codable, CaseIterable, Identifiable, Sendable {
+    case debian
+    case fedora
+    case rhel
+    case suse
+    case opensuse
+    case arch
+
+    var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue.lowercased() {
+        case "centos", "almalinux", "rocky": self = .rhel
+        case "ubuntu", "pop", "mint", "elementary": self = .debian
+        case "manjaro": self = .arch
+        case "sled": self = .suse
+        default:
+            guard let val = DistroFamily(rawValue: rawValue) else {
+                throw DecodingError.dataCorruptedError(
+                    in: container, debugDescription: "Invalid DistroFamily: \(rawValue)")
+            }
+            self = val
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .debian: return "Debian"
+        case .fedora: return "Fedora"
+        case .rhel: return "RHEL"
+        case .suse: return "SUSE"
+        case .opensuse: return "openSUSE"
+        case .arch: return "Arch"
+        }
+    }
+
+    var packageManager: PackageManager {
+        switch self {
+        case .debian:
+            return .apt
+        case .fedora, .rhel:
+            return .dnf
+        case .suse, .opensuse:
+            return .zypper
+        case .arch:
+            return .pacman
+        }
+    }
+
+    var group: DistroGroup {
+        switch self {
+        case .debian:
+            return .debian
+        case .fedora, .rhel:
+            return .redhat
+        case .suse, .opensuse:
+            return .suse
+        case .arch:
+            return .arch
+        }
+    }
+}
+
+enum DistroGroup: String, Sendable {
+    case debian = "Debian-based"
+    case redhat = "Red Hat-based"
+    case suse = "SUSE-based"
+    case arch = "Arch-based"
+}
+
+enum PackageManager: String, Sendable {
+    case apt = "apt"
+    case dnf = "dnf"
+    case zypper = "zypper"
+    case pacman = "pacman"
+
+    var updateCommand: String {
+        switch self {
+        case .apt:
+            return "apt-get update"
+        case .dnf:
+            return "dnf check-update || true"
+        case .zypper:
+            return "zypper refresh"
+        case .pacman:
+            return "pacman -Sy"
+        }
+    }
+}
+
+struct HostConfig: Identifiable, Codable, Equatable, Sendable {
+    var id: UUID
+    var displayName: String
+    var hostname: String
+    var port: Int
+    var username: String
+    var authMethod: AuthMethod = .none
+    var sudoKeychainID: String?  // Optional sudo password stored in keychain
+    var passwordlessSudo: Bool = false
+    var journalUseRoot: Bool = false
+    var pollIntervalSeconds: Int
+    var alertLookbackMinutes: Int
+    var publicIPEnabled: Bool = true
+    var distro: DistroFamily = .debian
+    var capabilities: ServerCapabilities?
+}
+
+struct ServerCapabilities: Codable, Hashable, Sendable {
+    var kernel: String?
+    var hasLsblk: Bool = false
+    var hasLsblkJSON: Bool = false
+    var hasIPJSON: Bool = false
+    var hasSysstat: Bool = false
+    var hasSensors: Bool = false
+
+    var hasNvme: Bool = false
+    var hasEthtool: Bool = false
+    var hasDocker: Bool = false
+    var dockerNeedsSudo: Bool = false
+    var isPodman: Bool = false
+}
+
+// MARK: - Docker Models
+
+enum DockerContainerStatus: String, Sendable, Equatable {
+    case running
+    case exited
+    case paused
+    case restarting
+    case created
+    case dead
+    case removing
+    case unknown
+
+    var isRunning: Bool { self == .running }
+
+    var displayName: String {
+        switch self {
+        case .running: return "Running"
+        case .exited: return "Exited"
+        case .paused: return "Paused"
+        case .restarting: return "Restarting"
+        case .created: return "Created"
+        case .dead: return "Dead"
+        case .removing: return "Removing"
+        case .unknown: return "Unknown"
+        }
+    }
+}
+
+struct DockerContainer: Identifiable, Sendable, Equatable {
+    let id: String
+    let shortID: String
+    let name: String
+    let image: String
+    let imageID: String
+    let status: DockerContainerStatus
+    let statusString: String   // raw "Up 3 days", "Exited (0) 2 hours ago"
+    let ports: [String]
+    let composeProject: String?
+    let composeService: String?
+    let createdAt: String
+    let command: String
+
+    var isRunning: Bool { status.isRunning }
+}
+
+struct DockerContainerStats: Identifiable, Sendable {
+    let id: String
+    let name: String
+    let cpuPercent: Double
+    let memUsageBytes: Int64
+    let memLimitBytes: Int64
+    let memPercent: Double
+    let netRxBytes: Int64
+    let netTxBytes: Int64
+    let blockReadBytes: Int64
+    let blockWriteBytes: Int64
+    let pids: Int
+
+    var memPercent0to100: Double { min(memPercent, 100) }
+}
+
+struct DockerImage: Identifiable, Sendable {
+    let id: String
+    let repository: String
+    let tag: String
+    let digest: String
+    let createdSince: String
+    let size: String
+}
+
+// MARK: - Temperature Models
+
+struct TemperatureReading: Identifiable, Equatable, Sendable {
+    let id: String
+    let sensorName: String
+    let label: String
+    let currentCelsius: Double
+    let highCelsius: Double?
+    let criticalCelsius: Double?
+
+    var temperatureStatus: TemperatureStatus {
+        if let critical = criticalCelsius, currentCelsius >= critical {
+            return .critical
+        }
+        if let high = highCelsius, currentCelsius >= high {
+            return .warning
+        }
+        if currentCelsius >= 80 {
+            return .warning
+        }
+        return .normal
+    }
+}
+
+enum TemperatureStatus: Sendable {
+    case normal
+    case warning
+    case critical
+
+    var color: String {
+        switch self {
+        case .normal: return "green"
+        case .warning: return "orange"
+        case .critical: return "red"
+        }
+    }
+}
+
+struct SystemTemperatures: Equatable, Sendable {
+    var cpu: TemperatureReading?
+    var gpu: TemperatureReading?
+    var all: [TemperatureReading] = []
+
+    var averageCpuTemp: Double? {
+        cpu?.currentCelsius
+    }
+}
+
+struct OverviewMetrics: Equatable, Sendable {
+    var timestamp: Date
+
+    // CPU
+    var cpuUsagePercent: Double
+    var cpuCores: [CpuCoreLoad]
+    var cpuTemperature: TemperatureReading?
+    var load1: Double
+    var load5: Double
+    var load15: Double
+
+    // Memory
+    var memUsedBytes: Int64
+    var memTotalBytes: Int64
+    var memFreeBytes: Int64
+    var memAvailableBytes: Int64?
+    var memBuffersBytes: Int64
+    var memCachedBytes: Int64
+
+    // Swap
+    var swapUsedBytes: Int64
+    var swapTotalBytes: Int64
+
+    // Root filesystem
+    var rootUsedBytes: Int64
+    var rootTotalBytes: Int64
+
+    // Other filesystems
+    var volumes: [DiskVolume]
+
+    // Processes / uptime
+    var processCount: Int
+    var uptimeSeconds: Int64
+}
+
+struct CpuCoreLoad: Identifiable, Equatable, Sendable {
+    var id: Int
+    var usagePercent: Double
+}
+
+enum AlertSeverity: String, Codable, Sendable {
+    case info
+    case warning
+    case critical
+}
+
+enum AlertCategory: String, Codable, Sendable {
+    case cpu
+    case memory
+    case disk
+    case swap
+    case network
+    case service
+    case system
+    case other
+}
+
+struct LogEvent: Identifiable, Equatable, Sendable {
+    var id: UUID
+    var timestamp: Date
+    var category: AlertCategory
+    var severity: AlertSeverity
+    var message: String
+    var sourceService: String?
+    var raw: String? = nil
+}
+
+extension LogEvent {
+    var eventDescription: String {
+        message
+    }
+}
+
+struct AlertItem: Identifiable, Equatable, Sendable {
+    var id: UUID
+    var title: String
+    var serviceName: String?
+    var severity: AlertSeverity
+    var category: AlertCategory
+    var timestamp: Date
+    var message: String
+    var rawLog: String
+    var currentServiceState: ServiceState
+    var firstSeen: Date
+    var lastSeen: Date
+    var occurrenceCount: Int
+    var relatedLogs: [String]
+
+    var isResolved: Bool {
+        switch currentServiceState {
+        case .running, .stopped:
+            return true
+        case .other(let state):
+            let lowered = state.lowercased()
+            return lowered == "active" || lowered == "exited" || lowered == "inactive"
+        case .failed:
+            return false
+        }
+    }
+
+    var statusLabel: String {
+        if currentServiceState == .failed {
+            return "Failed"
+        }
+        return isResolved ? "Resolved" : "Active"
+    }
+}
+
+enum ConnectionState: Equatable, Sendable {
+    case disconnected
+    case connecting
+    case connected
+    case error(message: String)
+}
+
+struct DiskVolume: Identifiable, Equatable, Sendable {
+    var id: String { mountPoint }
+    var mountPoint: String
+    var totalBytes: Int64
+    var usedBytes: Int64
+    var fsType: String?
+
+    var usagePercent: Double {
+        guard totalBytes > 0 else { return 0 }
+        return (Double(usedBytes) / Double(totalBytes)) * 100
+    }
+}
+
+// MARK: - Minimal monitoring models
+
+struct CPUCoreSample: Identifiable, Equatable, Sendable {
+    let id: Int
+    let user: Double
+    let system: Double
+    let idle: Double
+    let iowait: Double
+    let totalUsage: Double
+}
+
+struct CPUSummary: Equatable, Sendable {
+    let totalUsage: Double
+    let perCore: [CPUCoreSample]
+    let load1: Double
+    let load5: Double
+    let load15: Double
+    let uptimeSeconds: TimeInterval
+    var rawTotals: [String: CPUTickSnapshot] = [:]
+}
+
+struct CPUTickSnapshot: Equatable, Sendable {
+    let user: Double
+    let nice: Double
+    let system: Double
+    let idle: Double
+    let iowait: Double
+    let irq: Double
+    let softirq: Double
+    let steal: Double
+
+    var total: Double {
+        user + nice + system + idle + iowait + irq + softirq + steal
+    }
+
+    var idleTotal: Double {
+        idle + iowait
+    }
+}
+
+struct MemoryInfo: Equatable, Sendable {
+    let totalBytes: Int64
+    let usedBytes: Int64
+    let freeBytes: Int64
+    let availableBytes: Int64
+    let cachedBytes: Int64
+    let buffersBytes: Int64
+    let swapTotalBytes: Int64
+    let swapUsedBytes: Int64
+}
+
+struct DiskMount: Identifiable, Equatable, Sendable {
+    let id: String
+    let device: String
+    let mountPoint: String
+    let fsType: String
+    let totalBytes: Int64
+    let usedBytes: Int64
+}
+
+struct DiskDeviceStats: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let readBytesPerSec: Double
+    let writeBytesPerSec: Double
+    let readIOPS: Double
+    let writeIOPS: Double
+    let utilPercent: Double
+}
+
+struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let ipv4: String?
+    let ipv6: String?
+    let rxBytesPerSec: Double
+    let txBytesPerSec: Double
+    let rxTotalBytes: Int64
+    let txTotalBytes: Int64
+    let isUp: Bool
+    let isDefaultRoute: Bool
+    let speed: String?
+    var rxHistory: [Double] = []
+    var txHistory: [Double] = []
+
+    var ipv4Address: String? { ipv4 }
+    var ipv6Address: String? { ipv6 }
+    var rxRate: Double { rxBytesPerSec }
+    var txRate: Double { txBytesPerSec }
+    var rxBytes: Int64 { rxTotalBytes }
+    var txBytes: Int64 { txTotalBytes }
+
+    var displaySpeed: String {
+        guard let speed = speed, let val = Int(speed), val > 0 else { return "Unknown" }
+        if val >= 10000 { return "\(val / 1000) Gbps" }
+        if val >= 1000 { return "\(val / 1000) Gbps" }
+        return "\(val) Mbps"
+    }
+}
+
+typealias NetworkInterface = NetworkInterfaceSample
+typealias ServiceUnit = ServiceInfo
+
+enum ServiceState: Equatable, Sendable {
+    case running
+    case failed
+    case stopped
+    case other(String)
+}
+
+struct ServiceInfo: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let loadState: String
+    let activeState: String
+    let subState: String
+    let state: ServiceState
+}
+
+struct ProcessInfo: Identifiable, Equatable, Sendable {
+    let id: Int
+    let pid: Int
+    let ppid: Int
+    let user: String
+    let cpuPercent: Double
+    let memPercent: Double
+    let command: String
+}
+
+struct PublicIPInfo: Equatable, Sendable {
+    let ipv4: String?
+}
+
+struct SystemSnapshot: Equatable, Sendable {
+    let cpu: CPUSummary
+    let memory: MemoryInfo
+    let mounts: [DiskMount]
+    let disks: [DiskDeviceStats]
+    let interfaces: [NetworkInterfaceSample]
+}
+
+// MARK: - SSH Logging & Connection Quality
+
+struct SSHLogEntry: Identifiable, Equatable, Sendable {
+    let id = UUID()
+    let timestamp: Date
+    let direction: Direction
+    let command: String
+    let content: String
+    let duration: TimeInterval?
+    let error: String?
+
+    enum Direction: String, Equatable {
+        case sent = "TX"
+        case received = "RX"
+        case error = "ERR"
+    }
+}
+
+enum ConnectionQuality: String, Equatable, Sendable {
+    case excellent = "Excellent"
+    case good = "Good"
+    case fair = "Fair"
+    case poor = "Poor"
+    case unknown = "Unknown"
+
+    var color: String {
+        switch self {
+        case .excellent: return "green"
+        case .good: return "green"
+        case .fair: return "orange"
+        case .poor: return "red"
+        case .unknown: return "gray"
+        }
+    }
+}
+
+// MARK: - Action Types
+
+enum QuickActionResult: Sendable {
+    case success(String)
+    case failure(String)
+}
+
+enum ServiceAction: String, CaseIterable, Equatable, Sendable {
+    case start = "start"
+    case stop = "stop"
+    case restart = "restart"
+    case enable = "enable"
+    case disable = "disable"
+    case status = "status"
+
+    var displayName: String { rawValue.capitalized }
+    var icon: String {
+        switch self {
+        case .start: return "play.fill"
+        case .stop: return "stop.fill"
+        case .restart: return "arrow.clockwise"
+        case .enable: return "checkmark.circle"
+        case .disable: return "xmark.circle"
+        case .status: return "info.circle"
+        }
+    }
+
+    var isDestructive: Bool {
+        return self == .stop || self == .disable
+    }
+
+    var requiresSudo: Bool {
+        self != .status
+    }
+
+    var refreshesServices: Bool {
+        self != .status
+    }
+
+    func command(for serviceName: String) -> String {
+        let sanitized = Self.sanitize(serviceName)
+        guard !sanitized.isEmpty else { return "echo 'invalid service name'" }
+        switch self {
+        case .status:
+            return "systemctl is-active \(sanitized)"
+        default:
+            return "systemctl \(rawValue) \(sanitized)"
+        }
+    }
+
+    /// Validates and sanitizes a service name to prevent command injection.
+    /// Only allows alphanumerics, hyphens, underscores, dots, colons, and @ signs.
+    private static func sanitize(_ name: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:"))
+        let sanitized = name.unicodeScalars.filter { allowed.contains($0) }
+        let result = String(String.UnicodeScalarView(sanitized))
+        // Reject empty results or names that were significantly altered
+        guard !result.isEmpty, result.count == name.count else { return "" }
+        return result
+    }
+}
+
+enum ProcessSignal: String, Equatable, Sendable {
+    case term = "SIGTERM"
+    case kill = "SIGKILL"
+    case hup = "SIGHUP"
+    case int = "SIGINT"
+
+    var flag: String {
+        switch self {
+        case .term: return "-15"
+        case .kill: return "-9"
+        case .hup: return "-1"
+        case .int: return "-2"
+        }
+    }
+}
+
+enum ServerPowerAction: String, CaseIterable, Equatable, Sendable {
+    case reboot = "reboot"
+    case shutdown = "shutdown"
+    case poweroff = "poweroff"
+
+    var displayName: String {
+        switch self {
+        case .reboot: return "Reboot"
+        case .shutdown: return "Shutdown"
+        case .poweroff: return "Power Off"
+        }
+    }
+
+    var command: String {
+        switch self {
+        case .reboot: return "shutdown -r now"
+        case .shutdown: return "shutdown -h +1"
+        case .poweroff: return "shutdown -h now"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .reboot: return "arrow.clockwise"
+        case .shutdown: return "power"
+        case .poweroff: return "bolt.slash"
+        }
+    }
+    var isDestructive: Bool { true }
+}

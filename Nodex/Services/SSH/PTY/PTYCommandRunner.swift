@@ -69,7 +69,6 @@ actor PTYCommandRunner {
         collecting = false
         activeOutput = ""
         buffer = ""
-        buffer = ""
         if let session {
             await session.close()
         }
@@ -273,20 +272,16 @@ actor PTYCommandRunner {
         return normalized.replacingOccurrences(of: "\r", with: "\n")
     }
 
+    private let bufferLimit = 65536
+
     private func trimBuffer(_ text: String) -> String {
-        let limit = 4096
-        if text.count <= limit {
-            return text
-        }
-        return String(text.suffix(limit))
+        if text.count <= bufferLimit { return text }
+        return String(text.suffix(bufferLimit))
     }
 
     private func trimBufferKeepingToken(_ text: String, token: String) -> String {
-        let keep = max(0, token.count)
-        let limit = max(keep, 4096)
-        if text.count <= limit {
-            return text
-        }
+        let limit = max(token.count, bufferLimit)
+        if text.count <= limit { return text }
         return String(text.suffix(limit))
     }
 

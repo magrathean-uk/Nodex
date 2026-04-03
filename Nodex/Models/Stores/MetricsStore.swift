@@ -52,6 +52,7 @@ final class MetricsStore {
     static let shared = MetricsStore()
     
     private var recordsByServer: [UUID: [MetricRecord]] = [:]
+    private var loadedServers: Set<UUID> = []
     
     private let storageKey = "com.nodex.metrics.history"
     private let maxRecordsPerServer = 2880 // ~24 hours at 30 second intervals or ~7 days at 5 min intervals
@@ -59,9 +60,7 @@ final class MetricsStore {
     private var modelContext: ModelContext?
     private var latestRecord: MetricRecord?
     
-    private init() {
-        loadRecords()
-    }
+    private init() {}
     
     // MARK: - Add Records
     
@@ -109,16 +108,21 @@ final class MetricsStore {
     // MARK: - Query Records
     
     func records(for serverId: UUID, since date: Date) -> [MetricRecord] {
+        ensureLoaded(serverId)
         guard let bucket = recordsByServer[serverId] else { return [] }
         return bucket.filter { $0.timestamp >= date }
     }
 
     func latestRecord(for serverId: UUID) -> MetricRecord? {
-        recordsByServer[serverId]?.last
+        ensureLoaded(serverId)
+        return recordsByServer[serverId]?.last
     }
 
     func latestRecords(for serverIDs: [UUID]) -> [MetricRecord] {
-        serverIDs.compactMap { recordsByServer[$0]?.last }
+        serverIDs.compactMap { id in
+            ensureLoaded(id)
+            return recordsByServer[id]?.last
+        }
     }
     
     func records(for serverId: UUID, lastHours hours: Int) -> [MetricRecord] {
@@ -192,17 +196,20 @@ final class MetricsStore {
     
     func clearRecords(for serverId: UUID) {
         recordsByServer.removeValue(forKey: serverId)
+        loadedServers.remove(serverId)
         saveRecords()
     }
     
     func clearAllRecords() {
         recordsByServer.removeAll()
+        loadedServers.removeAll()
         saveRecords()
     }
 
     func resetAll() {
         saveTask?.cancel()
         recordsByServer.removeAll()
+        loadedServers.removeAll()
         latestRecord = nil
 
         if let context = modelContext {
@@ -222,7 +229,8 @@ final class MetricsStore {
     
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
-        loadRecords()
+        loadedServers.removeAll()
+        recordsByServer.removeAll()
     }
     
     private func saveRecords() {
@@ -254,48 +262,30 @@ final class MetricsStore {
         try? context.save()
     }
     
-    private func loadRecords() {
+    private func ensureLoaded(_ serverId: UUID) {
+        guard !loadedServers.contains(serverId) else { return }
+        loadedServers.insert(serverId)
+        
         guard let context = modelContext else {
-            // Fallback to UserDefaults
             if let data = UserDefaults.standard.data(forKey: storageKey),
                let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) {
-                var grouped: [UUID: [MetricRecord]] = [:]
-                for record in decoded {
-                    grouped[record.serverId, default: []].append(record)
-                }
-                for (serverId, list) in grouped {
-                    let sorted = list.sorted { $0.timestamp < $1.timestamp }
-                    if sorted.count > maxRecordsPerServer {
-                        grouped[serverId] = Array(sorted.suffix(maxRecordsPerServer))
-                    } else {
-                        grouped[serverId] = sorted
-                    }
-                }
-                recordsByServer = grouped
+                let filtered = decoded.filter { $0.serverId == serverId }
+                    .sorted { $0.timestamp < $1.timestamp }
+                    .suffix(maxRecordsPerServer)
+                recordsByServer[serverId] = Array(filtered)
             }
             return
         }
         
+        let serverIdValue = serverId
         var descriptor = FetchDescriptor<MetricRecordData>(
+            predicate: #Predicate { $0.serverId == serverIdValue },
             sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
         )
-        descriptor.fetchLimit = maxRecordsPerServer * 4
+        descriptor.fetchLimit = maxRecordsPerServer
         
         if let data = try? context.fetch(descriptor) {
-            var grouped: [UUID: [MetricRecord]] = [:]
-            for entry in data {
-                let record = entry.toMetricRecord()
-                grouped[record.serverId, default: []].append(record)
-            }
-            for (serverId, list) in grouped {
-                let sorted = list.sorted { $0.timestamp < $1.timestamp }
-                if sorted.count > maxRecordsPerServer {
-                    grouped[serverId] = Array(sorted.suffix(maxRecordsPerServer))
-                } else {
-                    grouped[serverId] = sorted
-                }
-            }
-            recordsByServer = grouped
+            recordsByServer[serverId] = data.reversed().map { $0.toMetricRecord() }
         }
     }
 }
