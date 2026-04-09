@@ -188,12 +188,21 @@ struct PaywallView: View {
                 }
 
                 if showsDemoAction, let onDemoMode {
-                    Button("Try Demo Instead") {
+                    Divider()
+                        .opacity(0.4)
+                    Button {
                         clearTransientError()
                         onDemoMode()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                                .font(.subheadline)
+                            Text("Try Demo")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(DS.textSecondary)
+                    .buttonStyle(DSSecondaryButtonStyle())
                 }
 
                 if showingError, let errorMessage {

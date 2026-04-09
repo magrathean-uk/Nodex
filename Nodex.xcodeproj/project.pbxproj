@@ -83,6 +83,8 @@
 		B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500062F92000000000001 /* SettingsPollingSection.swift */; };
 		B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500072F92000000000001 /* SettingsServerSection.swift */; };
 		B1C500102F92000000000001 /* SettingsSubscriptionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */; };
+		B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500112F92000000000001 /* SettingsMonitoringSection.swift */; };
+		B1C500192F92000000000001 /* SettingsToolsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500122F92000000000001 /* SettingsToolsSection.swift */; };
 		D0A000112F60000000000001 /* Nodex/Models/Data/PersistentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000012F60000000000001 /* Nodex/Models/Data/PersistentModels.swift */; };
 		D0A000122F60000000000001 /* Nodex/Models/Data/DataContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000022F60000000000001 /* Nodex/Models/Data/DataContainer.swift */; };
 		D0A000132F60000000000001 /* Nodex/Models/Data/DataMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000032F60000000000001 /* Nodex/Models/Data/DataMigration.swift */; };
@@ -187,6 +189,8 @@
 		B1C500062F92000000000001 /* SettingsPollingSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsPollingSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500072F92000000000001 /* SettingsServerSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsServerSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsSubscriptionSection.swift; sourceTree = SOURCE_ROOT; };
+		B1C500112F92000000000001 /* SettingsMonitoringSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsMonitoringSection.swift; sourceTree = SOURCE_ROOT; };
+		B1C500122F92000000000001 /* SettingsToolsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsToolsSection.swift; sourceTree = SOURCE_ROOT; };
 		D0A000012F60000000000001 /* Nodex/Models/Data/PersistentModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/PersistentModels.swift; sourceTree = SOURCE_ROOT; };
 		D0A000022F60000000000001 /* Nodex/Models/Data/DataContainer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataContainer.swift; sourceTree = SOURCE_ROOT; };
 		D0A000032F60000000000001 /* Nodex/Models/Data/DataMigration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataMigration.swift; sourceTree = SOURCE_ROOT; };
@@ -525,6 +529,8 @@
 				B1C500062F92000000000001 /* SettingsPollingSection.swift */,
 				B1C500072F92000000000001 /* SettingsServerSection.swift */,
 				B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */,
+				B1C500112F92000000000001 /* SettingsMonitoringSection.swift */,
+				B1C500122F92000000000001 /* SettingsToolsSection.swift */,
 				70C000032F70000000000001 /* Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift */,
 				E0B000012FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift */,
 			);
@@ -774,6 +780,8 @@
 				B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */,
 				B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */,
 				B1C500102F92000000000001 /* SettingsSubscriptionSection.swift in Sources */,
+				B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */,
+				B1C500192F92000000000001 /* SettingsToolsSection.swift in Sources */,
 				FC784FADF51E4369A7C08AA2 /* Nodex/UI/Screens/Paywall/PaywallView.swift in Sources */,
 				D0A000112F60000000000001 /* Nodex/Models/Data/PersistentModels.swift in Sources */,
 				D0A000122F60000000000001 /* Nodex/Models/Data/DataContainer.swift in Sources */,

@@ -95,4 +95,8 @@ final class SettingsState {
     func resetAppData() {
         viewModel.resetAppData()
     }
+
+    func disableDemoMode() {
+        viewModel.disableDemoMode(removeDemoServer: true)
+    }
 }

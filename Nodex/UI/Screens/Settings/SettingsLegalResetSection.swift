@@ -1,17 +1,12 @@
 import SwiftUI
 
 extension SettingsView {
-    var legalSection: some View {
+    var aboutSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader(
-                "Legal & Support",
-                subtitle: "Policy links and direct help.",
-                icon: "questionmark.circle"
-            )
+            sectionHeader("About")
             Card {
                 CardRow(
                     title: "Privacy Policy",
-                    subtitle: "See how Nodex handles data.",
                     leadingIcon: "hand.raised.fill",
                     leadingIconColor: DS.textSecondary,
                     action: {
@@ -28,7 +23,6 @@ extension SettingsView {
                 CardDivider()
                 CardRow(
                     title: "Terms of Service",
-                    subtitle: "Read the subscription and usage terms.",
                     leadingIcon: "doc.text.fill",
                     leadingIconColor: DS.textSecondary,
                     action: {
@@ -44,8 +38,7 @@ extension SettingsView {
                 )
                 CardDivider()
                 CardRow(
-                    title: "Contact Developer",
-                    subtitle: "Email support for bugs or account help.",
+                    title: "Contact",
                     leadingIcon: "envelope.fill",
                     leadingIconColor: DS.textSecondary,
                     action: {
@@ -64,21 +57,13 @@ extension SettingsView {
     }
 
     var resetSection: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader(
-                "Reset",
-                subtitle: "Erase local app data and start fresh.",
-                icon: "trash"
+        Card {
+            CardRow(
+                title: "Reset App",
+                leadingIcon: "trash.fill",
+                leadingIconColor: DS.destructive,
+                action: { showResetConfirmation = true }
             )
-            Card {
-                CardRow(
-                    title: "Reset App",
-                    subtitle: "Wipes all data and starts fresh.",
-                    leadingIcon: "trash.fill",
-                    leadingIconColor: DS.destructive,
-                    action: { showResetConfirmation = true }
-                )
-            }
         }
     }
 }

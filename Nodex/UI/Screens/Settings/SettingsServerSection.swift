@@ -4,70 +4,41 @@ extension SettingsView {
     var serverSection: some View {
         let listedServers = settings.serversSortedForSwitcher
         return VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader(
-                "Servers",
-                subtitle: "Edit host, auth, and access details.",
-                icon: "server.rack"
-            )
+            sectionHeader("Servers")
             Card {
-                CardRow(
-                    title: "Saved servers",
-                    subtitle: listedServers.isEmpty ? "No servers yet." : "Tap one to edit it.",
-                    value: "\(listedServers.count)",
-                    leadingIcon: "server.rack",
-                    leadingIconColor: DS.textSecondary
-                )
-
-                if !listedServers.isEmpty {
-                    CardDivider()
-                }
-
                 if listedServers.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("No servers configured yet.")
-                            .font(DS.rowTitleFont.weight(.semibold))
-                            .foregroundStyle(DS.textPrimary)
-                        Text("Add one to start monitoring a Linux host from Nodex.")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                    }
-                    .padding(.horizontal, DS.cardPadding)
-                    .padding(.vertical, 14)
+                    CardRow(
+                        title: "No servers yet",
+                        leadingIcon: "server.rack",
+                        leadingIconColor: DS.textSecondary
+                    )
                 } else {
-                    VStack(spacing: 0) {
-                        ForEach(Array(listedServers.enumerated()), id: \.element.id) {
-                            index, server in
-                            CardRow(
-                                title: server.displayName,
-                                subtitle: "\(server.hostname):\(server.port)",
-                                leadingIcon: "server.rack",
-                                leadingIconColor: DS.textSecondary,
-                                action: {
-                                    editingServer = server
-                                },
-                                accessory: {
-                                    if settings.isFavoriteServer(server.id) {
-                                        Image(systemName: "star.fill")
-                                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                            .foregroundStyle(DS.warning)
-                                    }
-                                    statusPill(for: server)
-                                    Image(systemName: "chevron.right")
+                    ForEach(Array(listedServers.enumerated()), id: \.element.id) { index, server in
+                        CardRow(
+                            title: server.displayName,
+                            subtitle: "\(server.hostname):\(server.port)",
+                            leadingIcon: "server.rack",
+                            leadingIconColor: DS.textSecondary,
+                            action: { editingServer = server },
+                            accessory: {
+                                if settings.isFavoriteServer(server.id) {
+                                    Image(systemName: "star.fill")
                                         .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                        .foregroundStyle(DS.textTertiary)
+                                        .foregroundStyle(DS.warning)
                                 }
-                            )
-
-                            if index != listedServers.count - 1 {
-                                CardDivider()
+                                statusPill(for: server)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.textTertiary)
                             }
+                        )
+                        if index != listedServers.count - 1 {
+                            CardDivider()
                         }
                     }
                 }
 
-                if !settings.servers.isEmpty {
-                    CardDivider()
-                }
+                CardDivider()
 
                 if settings.isDemoMode {
                     CardRow(
@@ -81,7 +52,6 @@ extension SettingsView {
                 } else {
                     CardRow(
                         title: "Add Server",
-                        subtitle: "Create a new connection.",
                         leadingIcon: "plus.circle.fill",
                         leadingIconColor: DS.textSecondary,
                         action: { showingOnboarding = true }

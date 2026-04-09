@@ -3,21 +3,15 @@ import SwiftUI
 extension SettingsView {
     var appearanceSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader(
-                "Appearance",
-                subtitle: "Match the device or lock the look.",
-                icon: "paintbrush"
-            )
+            sectionHeader("Appearance")
             Card {
                 VStack(alignment: .leading, spacing: DS.contentSpacing) {
                     CardRow(
                         title: "Theme",
-                        subtitle: "Use the device setting, or pin a fixed look.",
                         value: themeLabel,
                         leadingIcon: "paintpalette",
                         leadingIconColor: DS.textSecondary
                     )
-
                     AppSegmentedControl(
                         selection: themeBinding,
                         options: [0, 1, 2],
@@ -30,10 +24,6 @@ extension SettingsView {
                             }
                         }
                     )
-
-                    Text("Teslatlas-style surfaces stay readable in any mode. Use system unless you need a fixed presentation for testing or demos.")
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
                 }
                 .padding(.horizontal, DS.cardPadding)
                 .padding(.vertical, 14)
