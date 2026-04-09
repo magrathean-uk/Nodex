@@ -7,7 +7,6 @@ import os
 struct OnboardingFlow: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
-    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     var onComplete: (HostConfig, Bool) -> Void
     private let hasExistingServers: Bool
 
@@ -22,7 +21,6 @@ struct OnboardingFlow: View {
     @State private var authTask: Task<Void, Never>?
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
-    @State private var pendingHostConfig: HostConfig?
     @State private var didCompleteOnboarding = false
     @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
     @State private var onboardingPrefetchKey: String?
@@ -32,7 +30,6 @@ struct OnboardingFlow: View {
         case welcome
         case connectionDetails
         case connectionAuth
-        case subscription
     }
 
     init(onComplete: @escaping (HostConfig, Bool) -> Void, hasExistingServers: Bool) {
@@ -122,8 +119,6 @@ Verify the server before trusting the new key.
         switch step {
         case .connectionAuth:
             return .connectionDetails
-        case .subscription:
-            return .connectionAuth
         case .connectionDetails:
             return hasExistingServers ? nil : .welcome
         case .welcome:
@@ -194,14 +189,6 @@ Verify the server before trusting the new key.
                 },
                 onComplete: {
                     finishAndConnect()
-                }
-            )
-        case .subscription:
-            SubscriptionStep(
-                animationTrigger: step.rawValue,
-                onContinue: {
-                    guard let config = pendingHostConfig else { return }
-                    completeOnboarding(with: config)
                 }
             )
         }
@@ -591,7 +578,6 @@ Verify the server before trusting the new key.
 
     private func finishAndConnect() {
         if viewModel.isDemoMode {
-            pendingHostConfig = AppViewModel.demoServerConfig
             completeOnboarding(with: AppViewModel.demoServerConfig)
             return
         }
@@ -677,7 +663,6 @@ Verify the server before trusting the new key.
             alertLookbackMinutes: 60,
             distro: draft.distro
         )
-        pendingHostConfig = hostConfig
         if draft.authChoice != .none && testPassed {
             startPrefetch(for: hostConfig)
         }

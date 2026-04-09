@@ -19,6 +19,11 @@ struct ContentGate: View {
         viewModel.isDemoMode || BuildGate.isDevUnlocked || subscriptionManager.isSubscribed
     }
 
+    private var selectedServerNeedsSetup: Bool {
+        guard hasCompletedOnboarding, viewModel.hasAnyServers else { return false }
+        return viewModel.connectionIssue(for: viewModel.hostConfig) != nil
+    }
+
     var body: some View {
         Group {
             if !hasCompletedOnboarding || !viewModel.hasAnyServers {
@@ -53,6 +58,10 @@ struct ContentGate: View {
             syncPaywallPresentation()
             runPendingConnectIfNeeded()
         }
+        .onChange(of: viewModel.hostConfig) { _, _ in
+            syncPaywallPresentation()
+            runPendingConnectIfNeeded()
+        }
     }
 
     private var onboardingFlow: some View {
@@ -64,6 +73,10 @@ struct ContentGate: View {
                     pendingPostOnboardingConnect = success
                         && !viewModel.autoConnect
                         && viewModel.connectionIssue(for: config) == nil
+
+                    if viewModel.connectionIssue(for: config) != nil {
+                        viewModel.shouldNavigateToSettings = true
+                    }
 
                     await subscriptionManager.bootstrap()
                     syncPaywallPresentation()
@@ -100,26 +113,15 @@ struct ContentGate: View {
     }
 
     private func syncPaywallPresentation() {
-        guard hasCompletedOnboarding, viewModel.hasAnyServers else {
-            showPaywall = false
-            return
-        }
-
-        guard !viewModel.isDemoMode, !BuildGate.isDevUnlocked else {
-            showPaywall = false
-            return
-        }
-
-        guard subscriptionManager.didResolveInitialState else {
-            return
-        }
-
-        switch subscriptionManager.status {
-        case .inactive:
-            showPaywall = true
-        case .active, .trial, .unknown:
-            showPaywall = false
-        }
+        showPaywall = SubscriptionGatePolicy.shouldShowPaywall(
+            hasCompletedOnboarding: hasCompletedOnboarding,
+            hasServers: viewModel.hasAnyServers,
+            isDemoMode: viewModel.isDemoMode,
+            isDevUnlocked: BuildGate.isDevUnlocked,
+            didResolveInitialState: subscriptionManager.didResolveInitialState,
+            status: subscriptionManager.status,
+            selectedServerNeedsSetup: selectedServerNeedsSetup
+        )
     }
 
     private func runPendingConnectIfNeeded() {
@@ -155,6 +157,30 @@ private struct AccessGateLoadingView: View {
             }
             .padding(24)
             .contentColumn(maxWidth: 420)
+        }
+    }
+}
+
+private enum SubscriptionGatePolicy {
+    static func shouldShowPaywall(
+        hasCompletedOnboarding: Bool,
+        hasServers: Bool,
+        isDemoMode: Bool,
+        isDevUnlocked: Bool,
+        didResolveInitialState: Bool,
+        status: SubscriptionManager.Status,
+        selectedServerNeedsSetup: Bool
+    ) -> Bool {
+        guard hasCompletedOnboarding, hasServers else { return false }
+        guard !isDemoMode, !isDevUnlocked else { return false }
+        guard didResolveInitialState else { return false }
+        guard !selectedServerNeedsSetup else { return false }
+
+        switch status {
+        case .inactive:
+            return true
+        case .unknown, .active, .trial:
+            return false
         }
     }
 }
