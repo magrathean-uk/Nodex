@@ -443,9 +443,9 @@ actor SSHClient {
 
     /// Open the .fast and .ops channels in parallel so the first poll has no cold-start delay.
     func prewarmChannels(for server: HostConfig) async {
-        async let _ = try? runner(for: server, channel: .fast)
-        async let _ = try? runner(for: server, channel: .ops)
-        _ = await ((), ())
+        async let fastRunner = try? runner(for: server, channel: .fast)
+        async let opsRunner = try? runner(for: server, channel: .ops)
+        _ = await (fastRunner, opsRunner)
     }
 
     private func resetRunner(for server: HostConfig, channel: CommandChannel) async {
@@ -1047,7 +1047,7 @@ private final class HostKeyVerificationDelegate: NIOSSHClientServerAuthenticatio
     }
 }
 
-private final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate {
+private final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
     let offer: NIOSSHUserAuthenticationOffer
     private let tracker: AuthAttemptTracker?
     private var didOffer = false
@@ -1336,7 +1336,7 @@ private final class SSHAuthPromiseBox: @unchecked Sendable {
 
 /// Listens for `UserAuthSuccessEvent` in the NIO pipeline and fulfils a promise when auth completes.
 /// This lets `performConnect` wait until SSH authentication is fully done before returning the channel.
-private final class SSHAuthCompletionHandler: ChannelInboundHandler {
+private final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = Any
 
     private let promise: EventLoopPromise<Void>
@@ -1353,7 +1353,7 @@ private final class SSHAuthCompletionHandler: ChannelInboundHandler {
             completed = true
             SSHDiagnosticLog.shared.log("SSHAuthCompletionHandler: AUTH SUCCESS — fulfilling promise")
             promise.succeed(())
-            context.pipeline.removeHandler(context: context, promise: nil)
+            _ = context.pipeline.syncOperations.removeHandler(self)
         }
         context.fireUserInboundEventTriggered(event)
     }

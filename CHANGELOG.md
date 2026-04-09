@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.0 — Faster Setup, Safer SSH, Better Daily Use (2026-04-09)
+
+Major product pass for onboarding, connection trust, subscription flow, and day-to-day server management.
+
+### What's New
+
+- **Faster setup** — onboarding is cleaner, more flexible, and better at handling real server details before first connect.
+- **Safer SSH trust flow** — host key handling is more reliable, with better persistence and clearer trust behavior.
+- **Better subscription and paywall flow** — access gating and purchase state handling are more predictable across onboarding and app launch.
+- **Stronger Docker and service workflows** — container and server-management paths are more robust in real-world environments.
+- **Improved reconnect behavior** — connection state, helper logic, and startup flow are more resilient after interruptions.
+- **Settings and auth fixes** — editing existing servers is safer, including legacy key-file setups.
+- **Internal hardening** — release build path, SSH execution, and support logic were cleaned up for a more stable app.
+
 ## v1.5 — Hardening, Performance & Bug Fixes (2026-04-03)
 
 Major reliability and architecture pass. Extracted core subsystems from AppViewModel, hardened SSH execution for cross-shell compatibility, and fixed Docker discovery on zsh servers.
@@ -67,4 +81,3 @@ Wholesale merge of 22 improved Swift files from a comprehensive codebase audit. 
 ## v0.9
 
 - Initial release with SSH monitoring, services, alerts, history, and subscription flow.
-

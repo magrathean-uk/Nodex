@@ -35,4 +35,76 @@ struct ServerDraft {
             sudoPassword: ""
         )
     }
+
+    var normalizedHost: String {
+        ServerInputNormalizer.host(host)
+    }
+
+    var normalizedUsername: String {
+        ServerInputNormalizer.username(username)
+    }
+
+    var normalizedServerName: String {
+        ServerInputNormalizer.displayName(serverName, fallbackHost: normalizedHost)
+    }
+
+    var hasRequiredIdentity: Bool {
+        !normalizedHost.isEmpty && !normalizedUsername.isEmpty
+    }
+
+    var canAttemptAuthenticatedConnection: Bool {
+        guard hasRequiredIdentity else { return false }
+        switch authChoice {
+        case .password:
+            return !password.isEmpty
+        case .sshKey:
+            return keyData != nil
+        case .none:
+            return true
+        }
+    }
+
+    mutating func normalizeConnectionFields() {
+        host = normalizedHost
+        username = normalizedUsername
+        serverName = normalizedServerName
+        port = ServerInputNormalizer.clampedPort(port)
+    }
+}
+
+enum ServerInputNormalizer {
+    private static let whitespace = CharacterSet.whitespacesAndNewlines
+
+    static func host(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: whitespace)
+        if value.lowercased().hasPrefix("ssh://") {
+            value = String(value.dropFirst("ssh://".count))
+        }
+        if let slashIndex = value.firstIndex(of: "/") {
+            value = String(value[..<slashIndex])
+        }
+        return value.trimmingCharacters(in: whitespace)
+    }
+
+    static func username(_ raw: String) -> String {
+        raw.trimmingCharacters(in: whitespace)
+    }
+
+    static func displayName(_ raw: String, fallbackHost: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: whitespace)
+        return trimmed.isEmpty ? fallbackHost : trimmed
+    }
+
+    static func clampedPort(_ value: Int) -> Int {
+        min(max(value, 1), 65_535)
+    }
+
+    static func sanitizedPort(from raw: String, fallback: Int = 22) -> (port: Int, text: String) {
+        let digits = raw.filter(\.isNumber)
+        guard !digits.isEmpty else {
+            return (clampedPort(fallback), "")
+        }
+        let port = clampedPort(Int(digits) ?? fallback)
+        return (port, "\(port)")
+    }
 }

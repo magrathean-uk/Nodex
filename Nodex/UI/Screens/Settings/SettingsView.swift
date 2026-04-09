@@ -94,8 +94,7 @@ struct SettingsView: View {
             Text("This will remove all servers, credentials, history, and preferences. The app will start fresh.")
         }
         .task {
-            await subscriptionManager.loadProduct()
-            await subscriptionManager.refreshStatus()
+            await subscriptionManager.bootstrap()
         }
     }
 }

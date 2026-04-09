@@ -254,6 +254,14 @@ Verify the server before trusting the new key.
             return
         }
 
+        if let issue = draftValidationIssue(requireCredentials: true) {
+            authTestStatus = issue
+            authTestSucceeded = false
+            testPassed = false
+            viewModel.triggerHaptic(.warning)
+            return
+        }
+
         guard let (config, tempID) = authTestConfig() else { return }
 
         do {
@@ -460,9 +468,9 @@ Verify the server before trusting the new key.
     }
 
     private func prefetchKey(for config: HostConfig) -> String {
-        let host = config.hostname.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let user = config.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return "\(host)|\(config.port)|\(user)"
+        let host = ServerInputNormalizer.host(config.hostname).lowercased()
+        let user = ServerInputNormalizer.username(config.username).lowercased()
+        return "\(host)|\(ServerInputNormalizer.clampedPort(config.port))|\(user)"
     }
 
     private func startPrefetch(for config: HostConfig) {
@@ -486,10 +494,33 @@ Verify the server before trusting the new key.
         }
     }
 
+    private func draftValidationIssue(requireCredentials: Bool) -> String? {
+        let host = draft.normalizedHost
+        if host.isEmpty {
+            return "Enter a host before continuing."
+        }
+
+        let username = draft.normalizedUsername
+        if username.isEmpty {
+            return "Enter an SSH username before continuing."
+        }
+
+        if requireCredentials {
+            switch draft.authChoice {
+            case .password where draft.password.isEmpty:
+                return "Enter a password before testing the connection."
+            case .sshKey where draft.keyData == nil:
+                return "Select a private key before testing the connection."
+            default:
+                break
+            }
+        }
+
+        return nil
+    }
+
     private func authTestConfig() -> (HostConfig, String)? {
-        guard !draft.host.isEmpty else { return nil }
-        let username = draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        if draft.authChoice != .none && username.isEmpty { return nil }
+        guard draftValidationIssue(requireCredentials: true) == nil else { return nil }
 
         let tempID = UUID().uuidString
         let auth: AuthMethod =
@@ -501,10 +532,10 @@ Verify the server before trusting the new key.
 
         let config = HostConfig(
             id: UUID(),
-            displayName: draft.serverName.isEmpty ? draft.host : draft.serverName,
-            hostname: draft.host.trimmingCharacters(in: .whitespacesAndNewlines),
-            port: draft.port,
-            username: username,
+            displayName: draft.normalizedServerName,
+            hostname: draft.normalizedHost,
+            port: ServerInputNormalizer.clampedPort(draft.port),
+            username: draft.normalizedUsername,
             authMethod: auth,
             pollIntervalSeconds: 10,
             alertLookbackMinutes: 60,
@@ -564,6 +595,26 @@ Verify the server before trusting the new key.
             completeOnboarding(with: AppViewModel.demoServerConfig)
             return
         }
+
+        draft.normalizeConnectionFields()
+        portText = "\(draft.port)"
+
+        if let issue = draftValidationIssue(requireCredentials: false) {
+            authTestStatus = issue
+            authTestSucceeded = false
+            testPassed = false
+            viewModel.triggerHaptic(.warning)
+            return
+        }
+
+        if draft.authChoice == .password && draft.password.isEmpty {
+            authTestStatus = "Test the connection first, or choose “Later” to save the server without credentials."
+            authTestSucceeded = false
+            testPassed = false
+            viewModel.triggerHaptic(.warning)
+            return
+        }
+
         if draft.authChoice == .sshKey && draft.keyData == nil {
             authTestStatus = "Select a private key before continuing."
             authTestSucceeded = false
@@ -571,6 +622,7 @@ Verify the server before trusting the new key.
             viewModel.triggerHaptic(.warning)
             return
         }
+
         let serverID = UUID()
         let credID = KeychainID.auth(for: serverID)
         let sudoCredID = KeychainID.sudo(for: serverID)
@@ -593,10 +645,10 @@ Verify the server before trusting the new key.
                         KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: credID))
                     }
                 }
-            case .none: break
+            case .none:
+                break
             }
 
-            // Save sudo password if provided
             if !draft.sudoPassword.isEmpty,
                 let sudoData = draft.sudoPassword.data(using: .utf8)
             {
@@ -615,10 +667,10 @@ Verify the server before trusting the new key.
 
         let hostConfig = HostConfig(
             id: serverID,
-            displayName: draft.serverName.isEmpty ? draft.host : draft.serverName,
-            hostname: draft.host.trimmingCharacters(in: .whitespacesAndNewlines),
-            port: draft.port,
-            username: draft.username.trimmingCharacters(in: .whitespacesAndNewlines),
+            displayName: draft.normalizedServerName,
+            hostname: draft.normalizedHost,
+            port: ServerInputNormalizer.clampedPort(draft.port),
+            username: draft.normalizedUsername,
             authMethod: auth,
             sudoKeychainID: draft.sudoPassword.isEmpty ? nil : sudoCredID,
             pollIntervalSeconds: 10,
@@ -626,7 +678,9 @@ Verify the server before trusting the new key.
             distro: draft.distro
         )
         pendingHostConfig = hostConfig
-        startPrefetch(for: hostConfig)
+        if draft.authChoice != .none && testPassed {
+            startPrefetch(for: hostConfig)
+        }
 
         completeOnboarding(with: hostConfig)
     }

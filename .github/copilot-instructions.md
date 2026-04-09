@@ -96,6 +96,7 @@ In `Core/Utils/BuildGate.swift`:
 - Credentials stored via `KeychainHelper` in `Models/Models.swift` (not a separate `KeychainService`)
 - Host keys persisted as `KnownHostKeyRecord`; mismatches trigger `HostKeyPromptCenter.shared.requestTrustDecision()`
 - Sudo passwords cached per session with optional persistent save
+- Local release and signing notes should point at `~/dev/creds/AuthKey_96SRQR4URV.p8` for ASC and `~/dev/creds/git.key` for GitHub auth.
 
 ### StoreKit
 

@@ -31,7 +31,7 @@ extension AppViewModel {
             return
         }
 
-        guard autoConnect else { return }
+        guard autoConnect, canConnectSelectedServer else { return }
         Task { await self.connect(assumeConnected: hasConnectedOnce, preservePrefetch: hasConnectedOnce) }
     }
 
@@ -122,10 +122,25 @@ extension AppViewModel {
             let previous = servers[idx]
             serverStore.update(server)
             servers = serverStore.servers
-            if server.id == selectedServerID, previous.publicIPEnabled != server.publicIPEnabled {
+            guard server.id == selectedServerID else { return }
+
+            if previous.publicIPEnabled != server.publicIPEnabled {
                 publicIP = nil
                 pollingService.lastPublicIPUpdated = nil
                 pollingService.lastSlowPollDate = nil
+            }
+
+            let requiresReconnect =
+                previous.hostname != server.hostname
+                || previous.port != server.port
+                || previous.username != server.username
+                || previous.authMethod != server.authMethod
+
+            if requiresReconnect {
+                disconnect(markManual: false, preservePrefetch: true)
+                if canConnectSelectedServer {
+                    Task { await self.connect(preservePrefetch: true) }
+                }
             }
         }
     }

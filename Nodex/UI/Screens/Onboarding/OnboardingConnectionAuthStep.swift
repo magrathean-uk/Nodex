@@ -157,12 +157,11 @@ struct ConnectionAuthStep: View {
                         .font(DS.metricLabelFont)
                     }
                     OnboardingBottomBar(
-                        primaryTitle: testPassed ? "Finish & Connect" : "Test Connection",
-                        primaryDisabled: authTestRunning || draft.host.isEmpty
-                            || draft.username.isEmpty,
+                        primaryTitle: primaryTitle,
+                        primaryDisabled: primaryDisabled,
                         isLoading: authTestRunning,
                         onPrimary: {
-                            if testPassed {
+                            if shouldCompleteWithoutTesting || testPassed {
                                 onComplete()
                             } else {
                                 onTest()
@@ -173,6 +172,22 @@ struct ConnectionAuthStep: View {
             }
         )
         .animation(.default, value: testPassed)
+    }
+
+
+    private var shouldCompleteWithoutTesting: Bool {
+        draft.authChoice == .none
+    }
+
+    private var primaryTitle: String {
+        if shouldCompleteWithoutTesting {
+            return "Save for Later"
+        }
+        return testPassed ? "Finish & Connect" : "Test Connection"
+    }
+
+    private var primaryDisabled: Bool {
+        authTestRunning || !draft.canAttemptAuthenticatedConnection
     }
 
     @ViewBuilder

@@ -110,6 +110,19 @@ struct ServerDetailView: View {
                                 .foregroundStyle(DS.textSecondary)
                                 .multilineTextAlignment(.trailing)
                                 .padding(.trailing, DS.rowHorizontalPadding)
+                                .onChange(of: workingServer.hostname) { oldValue, newValue in
+                                    let normalizedHost = ServerInputNormalizer.host(newValue)
+                                    if normalizedHost != newValue {
+                                        workingServer.hostname = normalizedHost
+                                    }
+                                    let previousHost = ServerInputNormalizer.host(oldValue)
+                                    if workingServer.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        || workingServer.displayName == oldValue
+                                        || workingServer.displayName == previousHost
+                                    {
+                                        workingServer.displayName = normalizedHost
+                                    }
+                                }
                         }
                     CardDivider()
                     CardRow(title: "Port")
@@ -122,10 +135,15 @@ struct ServerDetailView: View {
                                 .foregroundStyle(DS.textSecondary)
                                 .multilineTextAlignment(.trailing)
                                 .padding(.trailing, DS.rowHorizontalPadding)
-                                .onChange(of: portText) { old, newValue in
-                                    let filtered = newValue.filter(\.isNumber)
-                                    if filtered != newValue { portText = filtered }
-                                    workingServer.port = Int(filtered) ?? workingServer.port
+                                .onChange(of: portText) { _, newValue in
+                                    let sanitized = ServerInputNormalizer.sanitizedPort(
+                                        from: newValue,
+                                        fallback: workingServer.port
+                                    )
+                                    workingServer.port = sanitized.port
+                                    if portText != sanitized.text {
+                                        portText = sanitized.text
+                                    }
                                 }
                         }
                     CardDivider()
@@ -171,6 +189,12 @@ struct ServerDetailView: View {
                             }
                             .multilineTextAlignment(.trailing)
                             .padding(.trailing, DS.rowHorizontalPadding)
+                            .onChange(of: workingServer.username) { _, newValue in
+                                let normalized = ServerInputNormalizer.username(newValue)
+                                if normalized != newValue {
+                                    workingServer.username = normalized
+                                }
+                            }
                         }
                     CardDivider()
                     DSSegmentedControl(
@@ -548,7 +572,27 @@ struct ServerDetailView: View {
     }
 
     private func persist() {
+        let originalServer = settings.servers.first(where: { $0.id == workingServer.id }) ?? workingServer
         var updated = workingServer
+        let sanitizedPort = ServerInputNormalizer.sanitizedPort(from: portText, fallback: originalServer.port)
+        updated.port = sanitizedPort.port
+        portText = sanitizedPort.text.isEmpty ? "\(sanitizedPort.port)" : sanitizedPort.text
+
+        let normalizedHost = ServerInputNormalizer.host(updated.hostname)
+        updated.hostname = normalizedHost.isEmpty
+            ? ServerInputNormalizer.host(originalServer.hostname)
+            : normalizedHost
+
+        let normalizedUsername = ServerInputNormalizer.username(updated.username)
+        updated.username = normalizedUsername.isEmpty
+            ? ServerInputNormalizer.username(originalServer.username)
+            : normalizedUsername
+
+        updated.displayName = ServerInputNormalizer.displayName(
+            updated.displayName,
+            fallbackHost: updated.hostname
+        )
+
         let stableAuthID = KeychainID.auth(for: workingServer.id)
         let previousAuthID: String? = {
             switch workingServer.authMethod {
@@ -615,6 +659,9 @@ struct ServerDetailView: View {
                 if migrated != existingID {
                     updated.authMethod = .keyData(keychainID: migrated)
                 }
+            } else if case .keyFile(let existingPath) = workingServer.authMethod {
+                let trimmedPath = existingPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                updated.authMethod = trimmedPath.isEmpty ? .none : .keyFile(trimmedPath)
             } else {
                 if let previousAuthID {
                     KeychainHelper.delete(id: previousAuthID)

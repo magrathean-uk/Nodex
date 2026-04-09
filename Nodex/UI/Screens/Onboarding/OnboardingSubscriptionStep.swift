@@ -121,8 +121,7 @@ struct SubscriptionStep: View {
             }
         )
         .task {
-            await subscriptionManager.loadProduct()
-            await subscriptionManager.refreshStatus()
+            await subscriptionManager.bootstrap()
         }
     }
 

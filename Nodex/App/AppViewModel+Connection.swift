@@ -14,12 +14,49 @@ extension AppViewModel {
 
     // MARK: - Connection Management
 
+    var canConnectSelectedServer: Bool {
+        connectionIssue(for: hostConfig) == nil
+    }
+
+    func connectionIssue(for config: HostConfig) -> String? {
+        let normalizedHost = ServerInputNormalizer.host(config.hostname)
+        if normalizedHost.isEmpty {
+            return "Server host is missing. Update it in Settings."
+        }
+
+        let normalizedUsername = ServerInputNormalizer.username(config.username)
+        if normalizedUsername.isEmpty {
+            return "Server username is missing. Update it in Settings."
+        }
+
+        let normalizedPort = ServerInputNormalizer.clampedPort(config.port)
+        if normalizedPort != config.port {
+            return "Server port is invalid. Update it in Settings."
+        }
+
+        switch config.authMethod {
+        case .none:
+            return "Add credentials in Settings before connecting."
+        case .password(let keychainID), .keyData(let keychainID):
+            let secretID = keychainID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !secretID.isEmpty, KeychainHelper.read(id: secretID) != nil else {
+                return "Saved credentials are missing. Re-enter them in Settings."
+            }
+        case .keyFile(let path):
+            let keyPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            if keyPath.isEmpty {
+                return "SSH key reference is missing. Re-import it in Settings."
+            }
+        }
+
+        return nil
+    }
+
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
         let target = hostConfig
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         isManuallyDisconnected = false
-        // Restore persisted journalUseRoot from stored config
         journalUseRoot = target.journalUseRoot
         if pollTask != nil {
             if connectionState == .connected {
@@ -37,13 +74,15 @@ extension AppViewModel {
             return
         }
 
+        if let issue = connectionIssue(for: target) {
+            resetConnectionState(preservingPrefetch: preservePrefetch)
+            connectionState = .error(message: issue)
+            return
+        }
+
         resetConnectionState(preservingPrefetch: preservePrefetch)
         servicesError = nil
-        if assumeConnected {
-            connectionState = .connected
-        } else {
-            connectionState = .connecting
-        }
+        connectionState = assumeConnected ? .connected : .connecting
 
         let primeResult = await primeConnection(for: target)
         guard selectedServerID == target.id else { return }
@@ -59,17 +98,14 @@ extension AppViewModel {
             seedPublicIPIfNeeded(for: target)
             pollTask = Task { await self.pollLoop() }
             startHeartbeat()
-            // Pre-warm fast+ops channels in parallel so first poll has no cold-start delay.
             Task { await self.sshClient.prewarmChannels(for: target) }
         case .failure(let error):
             connectionState = .error(message: displayErrorMessage(error))
             if !isManuallyDisconnected {
-                // Determine if this is an error we should retry from (e.g. connection timeout)
-                // or if it's terminal (e.g. wrong password).
                 if let sshError = error as? SSHError {
                     switch sshError {
                     case .authenticationFailed, .hostKeyMismatch, .hostKeyNotTrusted:
-                        break // Terminal/User intervention needed
+                        break
                     default:
                         await reconnectWithBackoff()
                     }
@@ -259,11 +295,23 @@ extension AppViewModel {
         guard !isManuallyDisconnected, reconnectTask == nil else { return }
         let target = hostConfig
 
+        if let issue = connectionIssue(for: target) {
+            connectionState = .error(message: issue)
+            return
+        }
+
         isReconnecting = true
         reconnectTask = Task {
-            while !Task.isCancelled && !isManuallyDisconnected
-                && reconnectAttempt < maxReconnectAttempts
+            while !Task.isCancelled,
+                !isManuallyDisconnected,
+                reconnectAttempt < maxReconnectAttempts,
+                selectedServerID == target.id
             {
+                if let issue = connectionIssue(for: target) {
+                    connectionState = .error(message: issue)
+                    break
+                }
+
                 reconnectAttempt += 1
                 let base = min(pow(2.0, Double(reconnectAttempt)), 60.0)
                 let jitter = Double.random(in: -0.2...0.2) * base
@@ -271,34 +319,43 @@ extension AppViewModel {
                 connectionState = .error(message: "Reconnecting in \(Int(delay))s...")
 
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                if isManuallyDisconnected { break }
+                if isManuallyDisconnected || selectedServerID != target.id { break }
 
                 connectionState = .connecting
 
                 do {
                     await sshClient.disconnect(server: target)
-                    // Test connection
                     _ = try await sshClient.executeDirect(
-                        on: hostConfig, rawCommand: "echo ok", timeout: 10)
-                    // Success
+                        on: target,
+                        rawCommand: "echo ok",
+                        timeout: 10
+                    )
+                    guard selectedServerID == target.id else {
+                        break
+                    }
                     consecutiveFailures = 0
                     reconnectAttempt = 0
                     isReconnecting = false
                     connectionState = .connected
                     reconnectTask = nil
 
+                    seedInitialSnapshotIfNeeded(for: target)
+                    seedServicesIfNeeded(for: target)
+                    seedPublicIPIfNeeded(for: target)
                     if pollTask == nil {
                         pollTask = Task { await self.pollLoop() }
                     }
+                    startHeartbeat()
+                    Task { await self.sshClient.prewarmChannels(for: target) }
                     return
                 } catch {
-                    // Retry
+                    // Retry loop continues.
                 }
             }
 
             isReconnecting = false
             reconnectTask = nil
-            if !isManuallyDisconnected {
+            if !isManuallyDisconnected, selectedServerID == target.id {
                 connectionState = .error(message: "Connection lost. Tap to reconnect.")
             }
         }

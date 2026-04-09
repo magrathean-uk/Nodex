@@ -111,7 +111,10 @@ Verify the server before trusting the new key.
         }
         .task {
             viewModel.loadData()
-            if viewModel.autoConnect, !viewModel.servers.isEmpty {
+            if viewModel.autoConnect,
+                !viewModel.servers.isEmpty,
+                viewModel.canConnectSelectedServer
+            {
                 initialSyncStart = Date()
                 showInitialSync = true
                 try? await Task.sleep(nanoseconds: 100_000_000)
@@ -155,7 +158,9 @@ Verify the server before trusting the new key.
     
     private func handleOnboardingComplete(_ server: HostConfig, shouldConnect: Bool) {
         viewModel.addServer(server)
-        if shouldConnect || viewModel.autoConnect {
+        let shouldAutoConnect = (shouldConnect || viewModel.autoConnect)
+            && viewModel.connectionIssue(for: server) == nil
+        if shouldAutoConnect {
             initialSyncStart = Date()
             showInitialSync = true
             Task { await viewModel.connect(assumeConnected: shouldConnect, preservePrefetch: true) }

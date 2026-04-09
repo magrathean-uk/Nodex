@@ -6,60 +6,155 @@ struct ContentGate: View {
     @Environment(AppViewModel.self) private var viewModel
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @State private var showPaywall = false
+    @State private var pendingPostOnboardingConnect = false
+
+    private var shouldBootstrapSubscription: Bool {
+        hasCompletedOnboarding
+            && viewModel.hasAnyServers
+            && !viewModel.isDemoMode
+            && !BuildGate.isDevUnlocked
+    }
+
+    private var canAccessWithoutPaywall: Bool {
+        viewModel.isDemoMode || BuildGate.isDevUnlocked || subscriptionManager.isSubscribed
+    }
 
     var body: some View {
         Group {
             if !hasCompletedOnboarding || !viewModel.hasAnyServers {
-                OnboardingFlow(
-                    onComplete: { config, success in
-                        Task {
-                            viewModel.addServer(config)
-                            hasCompletedOnboarding = true
-
-                            await subscriptionManager.refreshStatus()
-                            if !subscriptionManager.isSubscribed && !viewModel.isDemoMode
-                                && !BuildGate.isDevUnlocked
-                            {
-                                showPaywall = true
-                            }
-                        }
-                    },
-                    hasExistingServers: viewModel.hasAnyServers
-                )
-                .sheet(isPresented: $showPaywall) {
-                    PaywallView(
-                        onSubscribed: {
-                            showPaywall = false
-                        },
-                        onDemoMode: {
-                            showPaywall = false
-                            viewModel.enableDemoMode()
-                        }
-                    )
-                    .interactiveDismissDisabled()
-                }
+                onboardingFlow
+            } else if shouldBootstrapSubscription && !subscriptionManager.didResolveInitialState {
+                AccessGateLoadingView()
             } else {
-                RootTabView()
-                    .fullScreenCover(isPresented: $showPaywall) {
-                        PaywallView(
-                            onSubscribed: { showPaywall = false },
-                            onDemoMode: {
-                                showPaywall = false
-                                viewModel.enableDemoMode()
-                            }
-                        )
-                        .interactiveDismissDisabled()
-                    }
+                rootContent
             }
         }
         .animation(.easeInOut, value: subscriptionManager.isSubscribed)
         .animation(.easeInOut, value: hasCompletedOnboarding)
-        .onChange(of: subscriptionManager.status) { _, newStatus in
-            if case .inactive = newStatus, !viewModel.isDemoMode, !BuildGate.isDevUnlocked {
-                showPaywall = true
-            } else if subscriptionManager.isSubscribed || viewModel.isDemoMode || BuildGate.isDevUnlocked {
+        .task(id: shouldBootstrapSubscription) {
+            if shouldBootstrapSubscription {
+                await subscriptionManager.bootstrap()
+                syncPaywallPresentation()
+                runPendingConnectIfNeeded()
+            } else {
                 showPaywall = false
+                runPendingConnectIfNeeded()
             }
+        }
+        .onChange(of: subscriptionManager.status) { _, _ in
+            syncPaywallPresentation()
+            runPendingConnectIfNeeded()
+        }
+        .onChange(of: viewModel.isDemoMode) { _, _ in
+            syncPaywallPresentation()
+            runPendingConnectIfNeeded()
+        }
+        .onChange(of: viewModel.selectedServerID) { _, _ in
+            syncPaywallPresentation()
+            runPendingConnectIfNeeded()
+        }
+    }
+
+    private var onboardingFlow: some View {
+        OnboardingFlow(
+            onComplete: { config, success in
+                Task {
+                    viewModel.addServer(config)
+                    hasCompletedOnboarding = true
+                    pendingPostOnboardingConnect = success
+                        && !viewModel.autoConnect
+                        && viewModel.connectionIssue(for: config) == nil
+
+                    await subscriptionManager.bootstrap()
+                    syncPaywallPresentation()
+                    runPendingConnectIfNeeded()
+                }
+            },
+            hasExistingServers: viewModel.hasAnyServers
+        )
+        .sheet(isPresented: $showPaywall) {
+            paywallView
+        }
+    }
+
+    private var rootContent: some View {
+        RootTabView()
+            .fullScreenCover(isPresented: $showPaywall) {
+                paywallView
+            }
+    }
+
+    private var paywallView: some View {
+        PaywallView(
+            onSubscribed: {
+                showPaywall = false
+                runPendingConnectIfNeeded()
+            },
+            onDemoMode: {
+                showPaywall = false
+                viewModel.enableDemoMode()
+                runPendingConnectIfNeeded()
+            }
+        )
+        .interactiveDismissDisabled()
+    }
+
+    private func syncPaywallPresentation() {
+        guard hasCompletedOnboarding, viewModel.hasAnyServers else {
+            showPaywall = false
+            return
+        }
+
+        guard !viewModel.isDemoMode, !BuildGate.isDevUnlocked else {
+            showPaywall = false
+            return
+        }
+
+        guard subscriptionManager.didResolveInitialState else {
+            return
+        }
+
+        switch subscriptionManager.status {
+        case .inactive:
+            showPaywall = true
+        case .active, .trial, .unknown:
+            showPaywall = false
+        }
+    }
+
+    private func runPendingConnectIfNeeded() {
+        guard pendingPostOnboardingConnect else { return }
+        guard hasCompletedOnboarding, viewModel.hasAnyServers else { return }
+        guard viewModel.canConnectSelectedServer else {
+            pendingPostOnboardingConnect = false
+            return
+        }
+        guard !shouldBootstrapSubscription || canAccessWithoutPaywall else { return }
+
+        pendingPostOnboardingConnect = false
+        Task {
+            await viewModel.connect(assumeConnected: true, preservePrefetch: true)
+        }
+    }
+}
+
+private struct AccessGateLoadingView: View {
+    var body: some View {
+        ZStack {
+            AppBackground()
+            VStack(spacing: 14) {
+                ProgressView()
+                    .controlSize(.large)
+                Text("Checking subscription…")
+                    .font(.headline)
+                    .foregroundStyle(DS.textPrimary)
+                Text("Restoring your access state before the app opens.")
+                    .font(.subheadline)
+                    .foregroundStyle(DS.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(24)
+            .contentColumn(maxWidth: 420)
         }
     }
 }

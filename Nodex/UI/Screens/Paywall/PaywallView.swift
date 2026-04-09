@@ -87,7 +87,10 @@ struct PaywallView: View {
                                     .font(.caption)
                                     .foregroundStyle(DS.textSecondary)
                                 Button {
-                                    Task { await subscriptionManager.loadProduct() }
+                                    Task {
+                                        await subscriptionManager.loadProduct()
+                                        await subscriptionManager.refreshStatus()
+                                    }
                                 } label: {
                                     Text("Retry")
                                         .font(.subheadline.weight(.semibold))
@@ -191,6 +194,7 @@ struct PaywallView: View {
                     Button("Restore Purchases") { restore() }
                         .font(.subheadline)
                         .foregroundStyle(DS.textSecondary)
+                        .disabled(subscriptionManager.isLoading)
 
                     if showingError, let errorMessage {
                         Text(errorMessage)
@@ -204,8 +208,13 @@ struct PaywallView: View {
             }
         }
         .task {
-            await subscriptionManager.loadProduct()
-            await subscriptionManager.refreshStatus()
+            await subscriptionManager.bootstrap()
+        }
+        .onChange(of: subscriptionManager.status) { _, _ in
+            if subscriptionManager.isSubscribed {
+                onSubscribed()
+                dismiss()
+            }
         }
     }
 

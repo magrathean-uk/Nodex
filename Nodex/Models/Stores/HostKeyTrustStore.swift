@@ -58,14 +58,16 @@ final class HostKeyPromptCenter {
     var activeMismatch: HostKeyMismatchAlert?
 
     private var continuations: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    private var queuedPrompts: [HostKeyTrustPrompt] = []
 
     func requestTrust(prompt: HostKeyTrustPrompt) async -> Bool {
-        if activePrompt != nil {
-            return false
-        }
-        return await withCheckedContinuation { continuation in
+        await withCheckedContinuation { continuation in
             continuations[prompt.id] = continuation
-            activePrompt = prompt
+            if activePrompt == nil {
+                activePrompt = prompt
+            } else {
+                queuedPrompts.append(prompt)
+            }
         }
     }
 
@@ -73,8 +75,15 @@ final class HostKeyPromptCenter {
         if let continuation = continuations.removeValue(forKey: id) {
             continuation.resume(returning: trust)
         }
+
         if activePrompt?.id == id {
             activePrompt = nil
+            advancePromptQueueIfNeeded()
+            return
+        }
+
+        if let queuedIndex = queuedPrompts.firstIndex(where: { $0.id == id }) {
+            queuedPrompts.remove(at: queuedIndex)
         }
     }
 
@@ -84,6 +93,11 @@ final class HostKeyPromptCenter {
 
     func clearMismatch() {
         activeMismatch = nil
+    }
+
+    private func advancePromptQueueIfNeeded() {
+        guard activePrompt == nil, !queuedPrompts.isEmpty else { return }
+        activePrompt = queuedPrompts.removeFirst()
     }
 }
 

@@ -8,6 +8,37 @@ struct DockerView: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedContainer: DockerContainer? = nil
+    @State private var searchText = ""
+    @State private var filter: DockerContainerFilter = .all
+
+    private var runtimeName: String {
+        viewModel.hostConfig.capabilities?.isPodman == true ? "Podman" : "Docker"
+    }
+
+    private var filteredContainers: [DockerContainer] {
+        viewModel.dockerContainers.filter { container in
+            guard matchesFilter(container) else { return false }
+            guard !searchText.isEmpty else { return true }
+            let terms = [
+                container.name,
+                container.image,
+                container.composeProject ?? "",
+                container.composeService ?? "",
+                container.statusString,
+                container.status.displayName,
+            ]
+            .joined(separator: " ")
+            return terms.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    private var runningCount: Int {
+        viewModel.dockerContainers.filter(\.isRunning).count
+    }
+
+    private var stoppedCount: Int {
+        viewModel.dockerContainers.count - runningCount
+    }
 
     var body: some View {
         ZStack {
@@ -18,8 +49,9 @@ struct DockerView: View {
                 contentView
             }
         }
-        .navigationTitle("Docker")
+        .navigationTitle(runtimeName)
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: "Search containers")
         .onAppear {
             viewModel.dockerTabActive = true
             viewModel.startDockerPolling()
@@ -36,11 +68,22 @@ struct DockerView: View {
         }
     }
 
+    private func matchesFilter(_ container: DockerContainer) -> Bool {
+        switch filter {
+        case .all:
+            return true
+        case .running:
+            return container.isRunning
+        case .stopped:
+            return !container.isRunning
+        }
+    }
+
     private var noDockerView: some View {
         ContentUnavailableView(
-            "Docker Not Detected",
+            "Container Runtime Not Detected",
             systemImage: "shippingbox",
-            description: Text("Docker daemon is not running or not installed on this server.")
+            description: Text("Docker or Podman is not running on this server.")
         )
     }
 
@@ -50,7 +93,11 @@ struct DockerView: View {
                 if let error = viewModel.dockerError {
                     errorBanner(error)
                 }
-                if viewModel.dockerContainers.isEmpty && !viewModel.isRefreshingDocker {
+                if !viewModel.dockerContainers.isEmpty {
+                    summarySection
+                    filterSection
+                }
+                if filteredContainers.isEmpty && !viewModel.isRefreshingDocker {
                     emptyState
                 } else {
                     containerSections
@@ -63,8 +110,39 @@ struct DockerView: View {
         }
     }
 
+    private var summarySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Summary")
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Chip(text: runtimeName, color: DS.accentPrimary, icon: "shippingbox")
+                        Chip(text: "\(viewModel.dockerContainers.count) total", color: DS.textSecondary)
+                    }
+                    HStack(spacing: 8) {
+                        Chip(text: "\(runningCount) running", color: DS.success)
+                        Chip(text: "\(stoppedCount) stopped", color: stoppedCount == 0 ? DS.textSecondary : DS.warning)
+                    }
+                }
+                .padding(DS.cardPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var filterSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "View")
+            DSSegmentedControl(
+                selection: $filter,
+                options: DockerContainerFilter.allCases,
+                label: { $0.title }
+            )
+        }
+    }
+
     private var containerSections: some View {
-        let grouped = Dictionary(grouping: viewModel.dockerContainers) { $0.composeProject }
+        let grouped = Dictionary(grouping: filteredContainers) { $0.composeProject }
         let projects = grouped.keys.compactMap { $0 }.sorted()
         let ungrouped = grouped[nil] ?? []
 
@@ -72,7 +150,7 @@ struct DockerView: View {
             ForEach(Array(projects.enumerated()), id: \.element) { index, project in
                 let containers = grouped[project] ?? []
                 composeStackSection(project: project, containers: containers)
-                    .staggeredReveal(index: index, trigger: viewModel.dockerContainers.count)
+                    .staggeredReveal(index: index, trigger: filteredContainers.count)
             }
             if !ungrouped.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -88,7 +166,7 @@ struct DockerView: View {
                         }
                     }
                 }
-                .staggeredReveal(index: projects.count, trigger: viewModel.dockerContainers.count)
+                .staggeredReveal(index: projects.count, trigger: filteredContainers.count)
             }
         }
     }
@@ -163,8 +241,10 @@ struct DockerView: View {
     private var emptyState: some View {
         Card {
             CardRow(
-                title: "No containers",
-                subtitle: "No Docker containers found on this server.",
+                title: searchText.isEmpty ? "No containers" : "No matching containers",
+                subtitle: searchText.isEmpty
+                    ? "No \(runtimeName) containers found on this server."
+                    : "Try a different search or filter.",
                 leadingIcon: "shippingbox",
                 leadingIconColor: DS.textSecondary
             )
@@ -174,7 +254,7 @@ struct DockerView: View {
     private func errorBanner(_ message: String) -> some View {
         Card {
             CardRow(
-                title: "Docker error",
+                title: "\(runtimeName) error",
                 subtitle: message,
                 leadingIcon: "exclamationmark.triangle",
                 leadingIconColor: DS.destructive
@@ -189,6 +269,20 @@ struct DockerView: View {
         case .paused: return DS.warning
         case .restarting: return DS.accentPrimary
         default: return DS.textTertiary
+        }
+    }
+}
+
+private enum DockerContainerFilter: CaseIterable, Hashable {
+    case all
+    case running
+    case stopped
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .running: return "Running"
+        case .stopped: return "Stopped"
         }
     }
 }
@@ -245,10 +339,9 @@ struct DockerContainerDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     let container: DockerContainer
-    @State private var logs: String = ""
-    @State private var isLoadingLogs = false
     @State private var showingLogs = false
     @State private var actionInProgress: String? = nil
+    @State private var pendingDestructiveAction: DestructiveDockerAction?
     @Environment(\.dismiss) private var dismiss
 
     var stats: DockerContainerStats? {
@@ -280,6 +373,16 @@ struct DockerContainerDetailView: View {
             }
             .sheet(isPresented: $showingLogs) {
                 DockerLogsView(container: container)
+            }
+            .alert(item: $pendingDestructiveAction) { request in
+                Alert(
+                    title: Text(request.title),
+                    message: Text(request.message),
+                    primaryButton: .destructive(Text(request.confirmLabel)) {
+                        Task { await runAction(request.command) }
+                    },
+                    secondaryButton: .cancel()
+                )
             }
         }
     }
@@ -365,7 +468,18 @@ struct DockerContainerDetailView: View {
                     } else {
                         actionRow(title: "Start", icon: "play.fill", color: DS.success, action: "start")
                         CardDivider()
-                        actionRow(title: "Remove", icon: "trash.fill", color: DS.destructive, action: "rm -f")
+                        actionRow(
+                            title: "Remove",
+                            icon: "trash.fill",
+                            color: DS.destructive,
+                            action: "rm -f",
+                            destructiveAction: DestructiveDockerAction(
+                                title: "Remove container?",
+                                message: "This will permanently delete \(container.name).",
+                                confirmLabel: "Remove",
+                                command: "rm -f"
+                            )
+                        )
                     }
                     CardDivider()
                     CardRow(
@@ -381,13 +495,23 @@ struct DockerContainerDetailView: View {
         }
     }
 
-    private func actionRow(title: String, icon: String, color: Color, action: String) -> some View {
+    private func actionRow(
+        title: String,
+        icon: String,
+        color: Color,
+        action: String,
+        destructiveAction: DestructiveDockerAction? = nil
+    ) -> some View {
         CardRow(
-            title: actionInProgress == action ? "\(title)ing…" : title,
+            title: actionInProgress == action ? progressTitle(for: action, fallback: title) : title,
             leadingIcon: icon,
             leadingIconColor: color,
             action: actionInProgress == nil ? {
-                Task { await runAction(action) }
+                if let destructiveAction {
+                    pendingDestructiveAction = destructiveAction
+                } else {
+                    Task { await runAction(action) }
+                }
             } : nil,
             accessory: {
                 if actionInProgress == action {
@@ -395,6 +519,21 @@ struct DockerContainerDetailView: View {
                 }
             }
         )
+    }
+
+    private func progressTitle(for action: String, fallback: String) -> String {
+        switch action {
+        case "start":
+            return "Starting…"
+        case "stop":
+            return "Stopping…"
+        case "restart":
+            return "Restarting…"
+        case "rm -f":
+            return "Removing…"
+        default:
+            return "\(fallback)…"
+        }
     }
 
     private func runAction(_ action: String) async {
@@ -413,6 +552,14 @@ struct DockerContainerDetailView: View {
         if kb >= 1 { return String(format: "%.0f KB", kb) }
         return "\(bytes) B"
     }
+}
+
+private struct DestructiveDockerAction: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let confirmLabel: String
+    let command: String
 }
 
 // MARK: - Logs View

@@ -87,7 +87,18 @@ struct ConnectionDetailsStep: View {
                                                     lineWidth: 1
                                                 )
                                         )
-                                        .onChange(of: draft.host) {
+                                        .onChange(of: draft.host) { oldValue, newValue in
+                                            let normalizedHost = ServerInputNormalizer.host(newValue)
+                                            if normalizedHost != newValue {
+                                                draft.host = normalizedHost
+                                            }
+                                            let previousHost = ServerInputNormalizer.host(oldValue)
+                                            if draft.serverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                                || draft.serverName == oldValue
+                                                || draft.serverName == previousHost
+                                            {
+                                                draft.serverName = normalizedHost
+                                            }
                                             testPassed = false
                                             authTestStatus = nil
                                             authTestSucceeded = false
@@ -122,7 +133,14 @@ struct ConnectionDetailsStep: View {
                                                 )
                                         )
                                         .onChange(of: portText) { _, newValue in
-                                            draft.port = Int(newValue.filter(\.isNumber)) ?? 22
+                                            let sanitized = ServerInputNormalizer.sanitizedPort(
+                                                from: newValue,
+                                                fallback: draft.port
+                                            )
+                                            draft.port = sanitized.port
+                                            if portText != sanitized.text {
+                                                portText = sanitized.text
+                                            }
                                             testPassed = false
                                             authTestStatus = nil
                                             authTestSucceeded = false
@@ -139,9 +157,12 @@ struct ConnectionDetailsStep: View {
             bottomBar: {
                 OnboardingBottomBar(
                     primaryTitle: "Continue",
-                    primaryDisabled: draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .isEmpty,
-                    onPrimary: onContinue
+                    primaryDisabled: draft.normalizedHost.isEmpty,
+                    onPrimary: {
+                        draft.normalizeConnectionFields()
+                        portText = "\(draft.port)"
+                        onContinue()
+                    }
                 )
             }
         )
