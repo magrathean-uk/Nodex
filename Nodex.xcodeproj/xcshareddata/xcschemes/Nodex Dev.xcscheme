@@ -27,7 +27,27 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
+      <MacroExpansion>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "506964FC2ED891C9008B2E9A"
+            BuildableName = "Nodex.app"
+            BlueprintName = "Nodex"
+            ReferencedContainer = "container:Nodex.xcodeproj">
+         </BuildableReference>
+      </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "F10000060000000000000002"
+               BuildableName = "NodexUITests.xctest"
+               BlueprintName = "NodexUITests"
+               ReferencedContainer = "container:Nodex.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <StoreKitConfigurationFileReference
          identifier = "../../Nodex/App/Resources/Products.storekit">

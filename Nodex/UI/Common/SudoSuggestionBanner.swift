@@ -23,7 +23,7 @@ struct SudoSuggestionBanner: View {
 
             Button("Settings", action: onGoToSettings)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(DS.accentPrimary)
+                .foregroundStyle(DS.textSecondary)
                 .buttonStyle(.plain)
         }
         .padding(.horizontal, DS.cardPadding)

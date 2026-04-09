@@ -13,10 +13,7 @@ struct NetworkView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: DS.sectionSpacing) {
-                // Page title row
-                Text("Network")
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(DS.textPrimary)
+                networkHero
 
                 sudoSuggestionBanner
                 statusBanner
@@ -24,10 +21,10 @@ struct NetworkView: View {
                 publicIPCard
                 interfacesSection
             }
+            .contentColumn()
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.sectionSpacing)
-            .contentColumn()
         }
         .background(AppBackground().ignoresSafeArea())
         .coordinateSpace(name: "networkScroll")
@@ -43,6 +40,19 @@ struct NetworkView: View {
 }
 
 private extension NetworkView {
+    var networkHero: some View {
+        ScreenHeroHeader(
+            title: "Network",
+            subtitle: "Live interfaces, public IP, and streaming traffic insight."
+        ) {
+            DSChip(
+                text: viewModel.isNetworkStreaming ? "Streaming" : "Snapshot",
+                style: viewModel.isNetworkStreaming ? .statusSuccess : .statusNeutral,
+                icon: viewModel.isNetworkStreaming ? "waveform.path.ecg" : "network"
+            )
+        }
+    }
+
     // MARK: - Sudo Suggestion Banner
 
     @ViewBuilder
@@ -128,7 +138,7 @@ private extension NetworkView {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Streaming")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DS.accentPrimary)
+                            .foregroundStyle(DS.textSecondary)
                         Text("Live network data")
                             .font(.caption)
                             .foregroundStyle(DS.textSecondary)
@@ -156,7 +166,7 @@ private extension NetworkView {
                         viewModel.startNetworkStreaming()
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(DS.accentPrimary)
+                    .foregroundStyle(DS.textSecondary)
                 }
             }
             .padding(.horizontal, DS.cardPadding)
@@ -171,17 +181,17 @@ private extension NetworkView {
             HStack(spacing: 14) {
                 Image(systemName: "network")
                     .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(DS.accentPrimary)
+                    .foregroundStyle(DS.textSecondary)
                     .frame(width: 36, height: 36)
-                    .background(DS.accentSoft, in: RoundedRectangle(cornerRadius: 10))
+                    .background(.ultraThinMaterial , in: RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Public IP")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(DS.textPrimary)
                     Text(publicIPValue)
-                        .font(.title3.weight(.bold).monospacedDigit())
-                        .foregroundStyle(publicIPIsResolved ? DS.accentPrimary : DS.textTertiary)
+                        .font(DS.heroMetricFont)
+                        .foregroundStyle(publicIPIsResolved ? DS.textPrimary : DS.textTertiary)
                 }
                 Spacer()
             }
@@ -332,7 +342,7 @@ private struct NetworkInterfaceRow: View {
             if interface.name == "lo" {
                 Chip(text: "Loopback", color: DS.textTertiary)
             } else if interface.isDefaultRoute {
-                Chip(text: "Default", color: DS.accentPrimary)
+                Chip(text: "Default", color: DS.textSecondary)
             } else if interface.isUp {
                 Chip(text: "Active", color: DS.textSecondary)
             }
@@ -383,7 +393,7 @@ private struct NetworkInterfaceRow: View {
                         .monospacedDigit()
                 }
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(DS.accentPrimary)
+                .foregroundStyle(DS.textSecondary)
             }
         }
         .padding(.horizontal, DS.cardPadding)
@@ -395,5 +405,3 @@ private struct NetworkInterfaceRow: View {
 private func formatBytesPerSecond(_ value: Int64) -> String {
     ByteFormatter.bytesPerSecond(value)
 }
-
-

@@ -9,23 +9,23 @@ struct HostKeyTrustPromptView: View {
         ZStack {
             AppBackground()
 
-            VStack(spacing: 18) {
-                VStack(spacing: 8) {
+            VStack(spacing: DS.cardSpacingOuter) {
+                VStack(spacing: 12) {
                     Text("Trust Host Key?")
-                        .font(DS.titleFont)
+                        .font(DS.largeTitleFont)
                         .foregroundStyle(DS.textPrimary)
-                    Text("Verify the fingerprint before trusting this server.")
+                    Text("Verify this fingerprint before allowing Nodex to connect.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                         .multilineTextAlignment(.center)
                 }
 
                 Card {
-                    CardRow(title: "Host", value: "\(prompt.host):\(prompt.port)", isMonospaced: true)
+                    CardRow(title: "Host", value: "\(prompt.host):\(prompt.port)", leadingIcon: "server.rack", leadingIconColor: DS.textSecondary, isMonospaced: true)
                     CardDivider()
-                    CardRow(title: "User", value: prompt.username, isMonospaced: true)
+                    CardRow(title: "User", value: prompt.username, leadingIcon: "person.fill", leadingIconColor: DS.textSecondary, isMonospaced: true)
                     CardDivider()
-                    CardRow(title: "Key type", value: prompt.keyType, isMonospaced: true)
+                    CardRow(title: "Key type", value: prompt.keyType, leadingIcon: "key.fill", leadingIconColor: DS.textSecondary, isMonospaced: true)
                     CardDivider()
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Fingerprint")
@@ -45,16 +45,25 @@ struct HostKeyTrustPromptView: View {
                         respond(trust: false)
                     }
                     .buttonStyle(DSSecondaryButtonStyle())
+                    .accessibilityIdentifier("knownHostsPrompt.cancel")
 
                     Button("Trust") {
                         respond(trust: true)
                     }
                     .buttonStyle(DSPrimaryButtonStyle())
+                    .accessibilityIdentifier("knownHostsPrompt.trust")
                 }
+
+                Text("Only trust the new key if you verified it on the server.")
+                    .font(.caption)
+                    .foregroundStyle(DS.textTertiary)
+                    .multilineTextAlignment(.center)
             }
             .padding(DS.screenPadding)
+            .contentColumn(maxWidth: 480)
         }
         .interactiveDismissDisabled(true)
+        .accessibilityIdentifier("knownHostsPrompt.sheet")
     }
 
     private func respond(trust: Bool) {

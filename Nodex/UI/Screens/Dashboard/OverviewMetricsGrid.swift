@@ -50,7 +50,7 @@ extension OverviewView {
     fileprivate var metricTileCPU: some View {
         let cpu = viewModel.overview
         let value = String(format: "%.0f%%", cpu.cpuUsagePercent)
-        return MetricTile(title: "CPU", value: value, accent: DS.accentPrimary)
+        return MetricTile(title: "CPU", value: value, accent: .primary)
     }
 
     fileprivate var metricTileMemory: some View {
@@ -110,7 +110,7 @@ extension OverviewView {
                         title: "Enhanced tools",
                         subtitle: subtitle,
                         leadingIcon: "bolt.horizontal",
-                        leadingIconColor: DS.accent
+                        leadingIconColor: DS.textSecondary
                     )
                 }
             )
@@ -130,7 +130,7 @@ extension OverviewView {
                         HStack(spacing: 14) {
                             Image(systemName: "lock.open.fill")
                                 .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.accentPrimary)
+                                .foregroundStyle(DS.textSecondary)
                                 .frame(width: 28)
 
                             VStack(alignment: .leading, spacing: 3) {

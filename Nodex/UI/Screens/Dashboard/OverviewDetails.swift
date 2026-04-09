@@ -201,7 +201,7 @@ struct MemoryDetailView: View {
                     HStack {
                         ChartRing(
                             value: Double(realUsed), total: Double(snapshot.memTotalBytes),
-                            color: DS.accent
+                            color: DS.textSecondary
                         )
                         .frame(width: 120, height: 120)
 
@@ -213,7 +213,7 @@ struct MemoryDetailView: View {
                                 color: DS.textPrimary)
                             statRow(
                                 label: "Used", value: ByteFormatter.bytes(realUsed),
-                                color: DS.accent)
+                                color: DS.textSecondary)
                             statRow(
                                 label: "Cache", value: ByteFormatter.bytes(cacheBytes),
                                 color: DS.warning)

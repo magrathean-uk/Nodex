@@ -103,6 +103,7 @@ struct ContentGate: View {
                 showPaywall = false
                 runPendingConnectIfNeeded()
             },
+            isAccessGatePresentation: true,
             onDemoMode: {
                 showPaywall = false
                 viewModel.enableDemoMode()
@@ -144,19 +145,27 @@ private struct AccessGateLoadingView: View {
     var body: some View {
         ZStack {
             AppBackground()
-            VStack(spacing: 14) {
-                ProgressView()
-                    .controlSize(.large)
-                Text("Checking subscription…")
-                    .font(.headline)
-                    .foregroundStyle(DS.textPrimary)
-                Text("Restoring your access state before the app opens.")
-                    .font(.subheadline)
-                    .foregroundStyle(DS.textSecondary)
-                    .multilineTextAlignment(.center)
+            VStack(spacing: DS.sectionSpacing) {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.large)
+                    Text("Checking subscription…")
+                        .font(DS.titleFont)
+                        .foregroundStyle(DS.textPrimary)
+                    Text("Restoring your access state before Nodex opens.")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .glassCard(padding: 22)
+
+                Text("This usually takes a moment.")
+                    .font(.caption)
+                    .foregroundStyle(DS.textTertiary)
             }
-            .padding(24)
-            .contentColumn(maxWidth: 420)
+            .contentColumn(maxWidth: 440)
+            .padding(.horizontal, DS.screenPadding)
         }
     }
 }

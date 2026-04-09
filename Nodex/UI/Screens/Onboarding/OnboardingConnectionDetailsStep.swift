@@ -19,7 +19,9 @@ struct ConnectionDetailsStep: View {
     var body: some View {
         OnboardingContainer(
             title: "New Server",
-            subtitle: "Configure your Linux server connection",
+            subtitle: "Configure the server you want Nodex to watch.",
+            progress: (current: 1, total: 2),
+            scrolls: true,
             contentPadding: EdgeInsets(
                 top: 0,
                 leading: DS.screenPadding,
@@ -29,7 +31,7 @@ struct ConnectionDetailsStep: View {
             ignoreKeyboard: true,
             content: {
                 VStack(spacing: DS.sectionSpacing) {
-                    // MARK: Identity card
+                    identityIntroCard
                     VStack(alignment: .leading, spacing: 8) {
                         DSSectionHeader(title: "Identity")
                         Card {
@@ -39,6 +41,7 @@ struct ConnectionDetailsStep: View {
                                     isFocused: focusedField == .name
                                 ) {
                                     TextField("My Server", text: $draft.serverName)
+                                        .accessibilityIdentifier("onboarding.serverName")
                                         .focused($focusedField, equals: .name)
                                         .textContentType(.none)
                                         .autocorrectionDisabled()
@@ -64,6 +67,7 @@ struct ConnectionDetailsStep: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(DS.textSecondary)
                                     TextField("192.168.1.100", text: $draft.host)
+                                        .accessibilityIdentifier("onboarding.host")
                                         .focused($focusedField, equals: .host)
 #if os(iOS)
                                         .textInputAutocapitalization(.never)
@@ -82,7 +86,7 @@ struct ConnectionDetailsStep: View {
                                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                                 .stroke(
                                                     focusedField == .host
-                                                        ? DS.accentPrimary.opacity(0.6)
+                                                        ? Color.primary.opacity(0.6)
                                                         : DS.strokeSubtle,
                                                     lineWidth: 1
                                                 )
@@ -111,6 +115,7 @@ struct ConnectionDetailsStep: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(DS.textSecondary)
                                     TextField("22", text: $portText)
+                                        .accessibilityIdentifier("onboarding.port")
                                         .focused($focusedField, equals: .port)
                                         .keyboardType(.numberPad)
                                         .monospacedDigit()
@@ -127,7 +132,7 @@ struct ConnectionDetailsStep: View {
                                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                                 .stroke(
                                                     focusedField == .port
-                                                        ? DS.accentPrimary.opacity(0.6)
+                                                        ? Color.primary.opacity(0.6)
                                                         : DS.strokeSubtle,
                                                     lineWidth: 1
                                                 )
@@ -174,5 +179,29 @@ struct ConnectionDetailsStep: View {
                 }
             }
         }
+    }
+
+    private var identityIntroCard: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Connection basics")
+                    .font(DS.sectionFont)
+                    .foregroundStyle(DS.textPrimary)
+                Text("Give the server a name, then enter its host and SSH port.")
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+
+            Image(systemName: "server.rack")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(DS.textSecondary)
+                .frame(width: 42, height: 42)
+                .background(Color.primary.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .padding(DS.cardPadding)
+        .glassCard(padding: 0)
     }
 }

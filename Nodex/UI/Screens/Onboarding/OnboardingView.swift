@@ -187,6 +187,9 @@ Verify the server before trusting the new key.
                     authTask?.cancel()
                     authTask = Task { await testAuthentication() }
                 },
+                onImportKey: {
+                    beginKeyImport()
+                },
                 onComplete: {
                     finishAndConnect()
                 }
@@ -531,6 +534,14 @@ Verify the server before trusting the new key.
         return (config, tempID)
     }
 
+    private func beginKeyImport() {
+        if let fixture = UITestBootstrap.keyFixture {
+            importKeyData(Data(fixture.text.utf8), sourceName: fixture.name)
+            return
+        }
+        isDocumentPickerPresented = true
+    }
+
     private func importKey(from url: URL) {
         Task {
             do {
@@ -541,38 +552,45 @@ Verify the server before trusting the new key.
                     }
                     return try Data(contentsOf: url)
                 }.value
-                let passphrase = normalizedSSHKeyPassphrase()
-                do {
-                    try validatePrivateKeyData(data, passphrase: passphrase)
-                    await MainActor.run {
-                        draft.keyData = data
-                        if passphrase == nil {
-                            draft.sshKeyPassphrase = ""
-                        }
-                        keyImportError = nil
-                        testPassed = false
-                        authTestStatus = nil
-                        authTestSucceeded = false
-                    }
-                } catch let sshError as SSHError {
-                    let message = sshError.localizedDescription
-                    if message.localizedCaseInsensitiveContains("encrypted") {
-                        await MainActor.run {
-                            draft.keyData = data
-                            keyImportError = "Encrypted private key imported. Enter its passphrase to continue."
-                            testPassed = false
-                            authTestStatus = nil
-                            authTestSucceeded = false
-                        }
-                    } else {
-                        throw sshError
-                    }
+                await MainActor.run {
+                    importKeyData(data, sourceName: url.lastPathComponent)
                 }
             } catch {
                 await MainActor.run {
                     keyImportError = "Invalid private key: \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    private func importKeyData(_ data: Data, sourceName: String?) {
+        let passphrase = normalizedSSHKeyPassphrase()
+
+        do {
+            try validatePrivateKeyData(data, passphrase: passphrase)
+            draft.keyData = data
+            if passphrase == nil {
+                draft.sshKeyPassphrase = ""
+            }
+            keyImportError = nil
+            testPassed = false
+            authTestStatus = nil
+            authTestSucceeded = false
+        } catch let sshError as SSHError {
+            let message = sshError.localizedDescription
+            if message.localizedCaseInsensitiveContains("encrypted") {
+                draft.keyData = data
+                keyImportError = "Encrypted private key imported. Enter its passphrase to continue."
+                testPassed = false
+                authTestStatus = nil
+                authTestSucceeded = false
+            } else {
+                let prefix = sourceName.map { "\($0): " } ?? ""
+                keyImportError = "Invalid private key: \(prefix)\(message)"
+            }
+        } catch {
+            let prefix = sourceName.map { "\($0): " } ?? ""
+            keyImportError = "Invalid private key: \(prefix)\(error.localizedDescription)"
         }
     }
 

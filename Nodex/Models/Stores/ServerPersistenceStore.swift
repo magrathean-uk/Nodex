@@ -10,7 +10,7 @@ import Foundation
 import SwiftData
 import os
 
-private let logger = Logger(subsystem: "dev.nodex", category: "server-store")
+private let logger = Logger.store
 
 @MainActor
 final class ServerPersistenceStore {

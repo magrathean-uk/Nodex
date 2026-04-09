@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 // MARK: - SSH Key Library View
 
 struct SSHKeyLibraryView: View {
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var keyStore = SSHKeyStore.shared
     @State private var isImporting = false
     @State private var importError: String?
@@ -16,30 +15,21 @@ struct SSHKeyLibraryView: View {
     @State private var deleteConfirmID: UUID?
 
     var body: some View {
-        ZStack {
-            AppBackground()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                    if keyStore.keys.isEmpty {
-                        emptyState
-                    } else {
-                        keyListSection
-                    }
-                    importButton
-                    if let error = importError {
-                        Text(error)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.destructive)
-                            .padding(.horizontal, DS.screenPadding)
-                    }
-                }
-                .padding(.horizontal, DS.screenPadding)
-                .padding(.top, DS.screenPadding)
-                .padding(.bottom, DS.bottomContentInset + DS.screenPadding)
-                .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+        ScreenScaffold(
+            title: "SSH Key Library",
+            subtitle: "Private keys saved securely for reuse across servers.",
+            eyebrow: "Security"
+        ) {
+            if keyStore.keys.isEmpty {
+                emptyState
+            } else {
+                keyListSection
+            }
+            importButton
+            if let error = importError {
+                OnboardingInlineNotice(text: error, kind: .error, isVerbatim: true)
             }
         }
-        .navigationTitle("SSH Key Library")
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
 #endif
@@ -71,81 +61,100 @@ struct SSHKeyLibraryView: View {
     // MARK: - Key List
 
     private var keyListSection: some View {
-        Card {
-            ForEach(Array(keyStore.keys.enumerated()), id: \.element.id) { idx, record in
-                if idx > 0 { CardDivider() }
-                HStack(spacing: 12) {
-                    Image(systemName: keyTypeIcon(record.keyType))
-                        .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                        .foregroundStyle(DS.accentPrimary)
-                        .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(record.name)
-                            .font(DS.rowTitleFont)
-                            .foregroundStyle(DS.textPrimary)
-                        Text(record.fingerprint)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(DS.textTertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            localSectionHeader(title: "Saved Keys", subtitle: "Tap delete to remove a key from the secure store.", icon: "key.horizontal")
+            Card {
+                ForEach(Array(keyStore.keys.enumerated()), id: \.element.id) { idx, record in
+                    if idx > 0 { CardDivider() }
+                    HStack(spacing: 12) {
+                        Image(systemName: keyTypeIcon(record.keyType))
+                            .font(.system(size: DS.leadingIconSize, weight: .semibold))
+                            .foregroundStyle(DS.textSecondary)
+                            .frame(width: 36, height: 36)
+                            .background(Color.primary.opacity(0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(record.name)
+                                .font(DS.rowTitleFont)
+                                .foregroundStyle(DS.textPrimary)
+                            Text(record.fingerprint)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(DS.textTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            deleteConfirmID = record.id
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 14))
+                                .foregroundStyle(DS.destructive)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    Spacer()
-                    Button(role: .destructive) {
-                        deleteConfirmID = record.id
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 14))
-                            .foregroundStyle(DS.destructive)
+                    .padding(.horizontal, DS.rowHorizontalPadding)
+                    .padding(.vertical, 12)
+                    .confirmationDialog(
+                        "Delete \"\(record.name)\"?",
+                        isPresented: Binding(
+                            get: { deleteConfirmID == record.id },
+                            set: { if !$0 { deleteConfirmID = nil } }
+                        ),
+                        titleVisibility: .visible
+                    ) {
+                        Button("Delete Key", role: .destructive) {
+                            keyStore.delete(record)
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This cannot be undone. Servers using this key will lose access.")
                     }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, DS.rowHorizontalPadding)
-                .padding(.vertical, 12)
-                .confirmationDialog(
-                    "Delete \"\(record.name)\"?",
-                    isPresented: Binding(
-                        get: { deleteConfirmID == record.id },
-                        set: { if !$0 { deleteConfirmID = nil } }
-                    ),
-                    titleVisibility: .visible
-                ) {
-                    Button("Delete Key", role: .destructive) {
-                        keyStore.delete(record)
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("This cannot be undone. Servers using this key will lose access.")
                 }
             }
         }
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "key.slash")
-                .font(.system(size: 40))
-                .foregroundStyle(DS.textTertiary)
-            Text("No keys saved")
-                .font(DS.sectionFont)
-                .foregroundStyle(DS.textPrimary)
-            Text("Import private keys here and reuse them across multiple servers.")
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
+        EmptyStateCard(
+            icon: "key.slash",
+            title: "No keys saved",
+            subtitle: "Import private keys here and reuse them across multiple servers."
+        )
     }
 
     private var importButton: some View {
-        Button {
-            importError = nil
-            isImporting = true
-        } label: {
-            Label("Import Private Key", systemImage: "key.badge.plus")
-                .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            localSectionHeader(title: "Import", subtitle: "Load a private key file into the secure key store.", icon: "square.and.arrow.down")
+            Button {
+                importError = nil
+                isImporting = true
+            } label: {
+                Label("Import Private Key", systemImage: "key.badge.plus")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(DSSecondaryButtonStyle())
         }
-        .buttonStyle(DSSecondaryButtonStyle())
+    }
+
+    private func localSectionHeader(title: String, subtitle: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DS.textSecondary)
+                    .frame(width: 18)
+
+                Text(title.uppercased())
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DS.textTertiary)
+                    .tracking(0.7)
+            }
+
+            Text(subtitle)
+                .font(DS.rowSubtitleFont)
+                .foregroundStyle(DS.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func keyTypeIcon(_ type: String) -> String {
@@ -248,7 +257,7 @@ struct KeyLibraryPickerSheet: View {
                                             HStack(spacing: 12) {
                                                 Image(systemName: "key.fill")
                                                     .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                                                    .foregroundStyle(DS.accentPrimary)
+                                                    .foregroundStyle(DS.textSecondary)
                                                 VStack(alignment: .leading, spacing: 2) {
                                                     Text(record.name)
                                                         .font(DS.rowTitleFont)

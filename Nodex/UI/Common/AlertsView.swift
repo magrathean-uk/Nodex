@@ -42,10 +42,10 @@ struct AlertsView: View {
                 // 7. Journal entries
                 serviceJournalSection
             }
+            .contentColumn()
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding)
-            .contentColumn()
         }
         .background(AppBackground().ignoresSafeArea())
         .navigationTitle("Alerts")
@@ -167,7 +167,7 @@ struct AlertsView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "checkmark.shield.fill")
                             .font(.system(size: 40))
-                            .foregroundStyle(DS.accentPrimary)
+                            .foregroundStyle(DS.textSecondary)
                         Text("No Active Alerts")
                             .font(.headline)
                             .foregroundStyle(DS.textPrimary)
@@ -201,7 +201,7 @@ struct AlertsView: View {
                 title: "Journal Access",
                 subtitle: rootAccessSubtitle,
                 leadingIcon: "doc.text.fill",
-                leadingIconColor: DS.accentPrimary,
+                leadingIconColor: DS.textSecondary,
                 accessory: {
                     if isEnablingRoot {
                         ProgressView()
@@ -219,7 +219,7 @@ struct AlertsView: View {
                             attemptEnableRootAccess()
                         }
                         .font(DS.rowSubtitleFont.weight(.semibold))
-                        .foregroundStyle(DS.accent)
+                        .foregroundStyle(DS.textSecondary)
                         .buttonStyle(.plain)
                     }
                 }
@@ -433,7 +433,7 @@ private struct AlertCard: View {
         switch alert.severity {
         case .critical: return DS.destructive
         case .warning: return DS.warning
-        case .info: return DS.accent
+        case .info: return DS.textSecondary
         }
     }
 
@@ -559,7 +559,7 @@ private struct AlertDetailView: View {
                                 }
                             }
                             .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.accent)
+                            .foregroundStyle(DS.textSecondary)
                         }
                     )
                     if showRawLog {

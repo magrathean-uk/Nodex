@@ -91,13 +91,11 @@ extension OverviewView {
             HStack(spacing: 8) {
                 Chip(
                     text: viewModel.hostConfig.distro.displayName,
-                    color: DS.accentPrimary,
+                    color: DS.textSecondary,
                     icon: "desktopcomputer"
                 )
 
                 liveStatusChip
-
-
             }
         }
     }
@@ -113,9 +111,9 @@ extension OverviewView {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(DS.accentPrimary.opacity(0.15), in: Capsule())
-            .foregroundStyle(DS.accentPrimary)
-            .overlay(Capsule().strokeBorder(DS.accentPrimary.opacity(0.3), lineWidth: 0.5))
+            .background(.ultraThinMaterial, in: Capsule())
+            .foregroundStyle(DS.textSecondary)
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
 
         case .connecting:
             Chip(text: "Connecting", color: DS.warning, icon: "bolt.horizontal")
@@ -140,7 +138,7 @@ extension OverviewView {
             }
         case .connecting:
             banner(
-                systemImage: "bolt.horizontal", title: "Connecting…", color: DS.accent,
+                systemImage: "bolt.horizontal", title: "Connecting…", color: DS.textSecondary,
                 showProgress: true)
         case .disconnected:
             banner(

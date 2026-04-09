@@ -61,26 +61,16 @@ struct GlassModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
-        let fillOpacity: CGFloat = colorScheme == .dark ? 0.96 : 0.82
-        let tintOpacity: CGFloat = colorScheme == .dark ? 0.05 : 0.02
         content
             .padding(padding)
-            .background {
-                if colorScheme == .dark {
-                    ZStack {
-                        shape.fill(DS.surfacePrimary.opacity(fillOpacity))
-                        shape.fill(DS.accentSoft.opacity(tintOpacity))
-                    }
-                } else {
-                    ZStack {
-                        shape.fill(.ultraThinMaterial)
-                        shape.fill(DS.surfacePrimary.opacity(fillOpacity))
-                        shape.fill(DS.accentSoft.opacity(tintOpacity))
-                    }
-                }
-            }
-            .overlay(shape.stroke(colorScheme == .dark ? DS.strokeStrong : DS.strokeSubtle, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.07), radius: 12, x: 0, y: 4)
+            .background(.ultraThinMaterial, in: shape)
+            .overlay(
+                shape.strokeBorder(
+                    Color.white.opacity(colorScheme == .dark ? 0.14 : 0.60),
+                    lineWidth: 0.75
+                )
+            )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.08), radius: 16, x: 0, y: 8)
     }
 }
 
@@ -91,44 +81,17 @@ struct LiquidGlassModifier: ViewModifier {
     var cornerRadius: CGFloat = DS.cardRadius
     
     func body(content: Content) -> some View {
-        let fill: AnyShapeStyle = colorScheme == .dark
-            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.94))
-            : AnyShapeStyle(.regularMaterial)
-
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
             .padding(padding)
-            .background {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(fill)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        DS.accentSoft.opacity(colorScheme == .dark ? 0.18 : 0.12),
-                                        Color.white.opacity(colorScheme == .dark ? 0.03 : 0.06)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        DS.strokeStrong.opacity(colorScheme == .dark ? 0.9 : 1.0),
-                                        DS.strokeSubtle.opacity(colorScheme == .dark ? 0.7 : 1.0)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 0.5
-                            )
-                    )
-            }
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.16 : 0.15), radius: 12, x: 0, y: 6)
+            .background(.ultraThinMaterial, in: shape)
+            .overlay(
+                shape.strokeBorder(
+                    Color.white.opacity(colorScheme == .dark ? 0.16 : 0.60),
+                    lineWidth: 0.75
+                )
+            )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.20 : 0.10), radius: 14, x: 0, y: 6)
     }
 }
 
@@ -199,16 +162,12 @@ struct GlassBarModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        let fill: AnyShapeStyle = colorScheme == .dark
-            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.94))
-            : AnyShapeStyle(.ultraThinMaterial)
-
         content
-            .background(fill)
+            .background(.ultraThinMaterial)
             .overlay(
                 Rectangle()
                     .frame(height: 0.5)
-                    .foregroundColor(colorScheme == .dark ? DS.strokeStrong : Color.white.opacity(0.15)),
+                    .foregroundColor(colorScheme == .dark ? DS.strokeStrong : Color.white.opacity(0.24)),
                 alignment: .top
             )
     }
@@ -220,19 +179,19 @@ struct GlassPillModifier: ViewModifier {
     var padding: CGFloat = DS.cardPadding
 
     func body(content: Content) -> some View {
-        let fill: AnyShapeStyle = colorScheme == .dark
-            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.94))
-            : AnyShapeStyle(.regularMaterial)
-
         content
             .padding(padding)
             .background(
                 Capsule(style: .continuous)
-                    .fill(fill)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .fill(colorScheme == .dark ? DS.surfacePrimary.opacity(0.45) : Color.white.opacity(0.26))
+                    )
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(colorScheme == .dark ? DS.strokeStrong : Color.white.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(colorScheme == .dark ? DS.strokeStrong : Color.white.opacity(0.18), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.06), radius: 8, x: 0, y: 4)
     }
@@ -289,16 +248,18 @@ extension View {
 // MARK: - Buttons
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) var isEnabled
-    
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
-            .background(DS.accentPrimary.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
+            .background(
+                Color(white: configuration.isPressed ? 0.18 : 0.10).opacity(isEnabled ? 1 : 0.5),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .animation(.easeInOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -308,13 +269,17 @@ struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(DS.accent)
+            .foregroundStyle(DS.textPrimary)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
-            .background(DS.accentSoft.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .opacity(isEnabled ? 1 : 0.6)
-            .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+            )
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .opacity(isEnabled ? 1 : 0.5)
+            .animation(.easeInOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -423,9 +388,9 @@ struct ServerRowCard<Content: View>: View {
         HStack(spacing: DS.cardPadding) {
             Image(systemName: icon)
                 .font(.title2)
-                .foregroundStyle(DS.accent)
+                .foregroundStyle(DS.textSecondary)
                 .frame(width: 44, height: 44)
-                .background(DS.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)
@@ -479,7 +444,7 @@ struct PrimaryActionCard<Content: View>: View {
                 HStack {
                     Image(systemName: icon)
                         .font(.title)
-                        .foregroundStyle(DS.accent)
+                        .foregroundStyle(DS.textSecondary)
                     Spacer()
                 }
 
@@ -538,7 +503,7 @@ struct CompactToolbarStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(DS.metricLabelFont.weight(.medium))
-            .foregroundStyle(DS.accent.opacity(isEnabled ? 1 : 0.6))
+            .foregroundStyle(DS.textSecondary.opacity(isEnabled ? 1 : 0.5))
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(

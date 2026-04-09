@@ -6,6 +6,18 @@ import os
 extension Logger {
     private static let subsystem = Bundle.main.bundleIdentifier ?? "com.magrathean.nodex"
 
+    /// Connection lifecycle and reconnect decisions
+    static let connection = Logger(subsystem: subsystem, category: "connection")
+
+    /// Poll scheduling and poll-loop execution
+    static let polling = Logger(subsystem: subsystem, category: "polling")
+
+    /// App lifecycle transitions and background handling
+    static let lifecycle = Logger(subsystem: subsystem, category: "lifecycle")
+
+    /// Persistence and store operations
+    static let store = Logger(subsystem: subsystem, category: "store")
+
     /// SSH connection, authentication, and command execution
     static let ssh = Logger(subsystem: subsystem, category: "ssh")
 

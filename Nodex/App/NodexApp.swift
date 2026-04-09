@@ -8,6 +8,8 @@ struct NodexApp: App {
     @State private var viewModel: AppViewModel
 
     init() {
+        UITestBootstrap.prepareProcess()
+
         let viewModel = AppViewModel()
         _viewModel = State(initialValue: viewModel)
 
@@ -17,6 +19,7 @@ struct NodexApp: App {
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
         SSHKeyStore.shared.configure(context: context)
+        UITestBootstrap.resetPersistentStateIfNeeded(using: container)
     }
 
     var body: some Scene {

@@ -11,7 +11,7 @@ import SwiftData
 import SwiftUI
 import os
 
-private let logger = Logger(subsystem: "dev.nodex", category: "polling-service")
+private let logger = Logger.polling
 
 @MainActor
 final class PollingService {

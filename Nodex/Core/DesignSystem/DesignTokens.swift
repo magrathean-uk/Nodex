@@ -1,11 +1,61 @@
 import SwiftUI
 
+enum AppSpacing {
+    static let xs: CGFloat = 6
+    static let s: CGFloat = 10
+    static let m: CGFloat = 14
+    static let l: CGFloat = 18
+    static let xl: CGFloat = 24
+    static let xxl: CGFloat = 32
+
+    static let screenPadding: CGFloat = l
+    static let sectionSpacing: CGFloat = xl
+    static let contentSpacing: CGFloat = m
+    static let compactSpacing: CGFloat = s
+    static let cardPadding: CGFloat = l
+    static let interCardSpacing: CGFloat = m
+}
+
+enum AppCornerRadius {
+    static let card: CGFloat = 16
+    static let control: CGFloat = 12
+    static let button: CGFloat = 14
+    static let pill: CGFloat = 999
+    static let sheet: CGFloat = 24
+}
+
+enum AppLayout {
+    static let pagePadding: CGFloat = 16
+    static let topPadding: CGFloat = 18
+    static let buttonHeight: CGFloat = 48
+    static let tabBarMinHeight: CGFloat = 64
+    static let ctaHorizontalPadding: CGFloat = 18
+    static let ctaVerticalPadding: CGFloat = 8
+    static let contentMaxWidth: CGFloat = 560
+    static let heroMaxWidth: CGFloat = 640
+    static let rowMinHeight: CGFloat = 60
+    static let bottomContentInset: CGFloat = 36
+}
+
+enum AppTypography {
+    static let heroTitle: Font = .system(.largeTitle, design: .rounded, weight: .bold)
+    static let pageTitle: Font = .title2.weight(.bold)
+    static let sectionTitle: Font = .subheadline.weight(.semibold)
+    static let body: Font = .body
+    static let secondary: Font = .footnote
+    static let caption: Font = .caption
+    static let chip: Font = .caption.weight(.semibold)
+    static let metric: Font = .system(.title3, design: .rounded, weight: .bold).monospacedDigit()
+    static let metricHero: Font = .system(.title, design: .rounded, weight: .bold).monospacedDigit()
+    static let code: Font = .footnote.monospaced()
+}
+
 struct DS {
     // MARK: - Background / Surface
     static let appBackground        = Color("AppBackground")
-    // Legacy gradient aliases — now both map to the flat background colour
-    static let backgroundStart      = Color("AppBackground")
-    static let backgroundEnd        = Color("AppBackground")
+    static let backgroundStart      = Color(red: 0.020, green: 0.040, blue: 0.088)
+    static let backgroundMid        = Color(red: 0.032, green: 0.058, blue: 0.122)
+    static let backgroundEnd        = Color(red: 0.016, green: 0.024, blue: 0.050)
 
     static let surfacePrimary       = Color("Surface")
     static let surfaceSecondary     = Color("Surface2")
@@ -39,39 +89,41 @@ struct DS {
     static let textTertiary         = Color("TextTertiary")
 
     // MARK: - Typography
-    static let largeTitleFont       = Font.largeTitle.weight(.bold)
-    static let titleFont            = Font.title2.weight(.semibold)
-    static let sectionFont          = Font.subheadline.weight(.semibold)
-    static let rowTitleFont         = Font.body
-    static let rowSubtitleFont      = Font.footnote
-    static let metricValueFont      = Font.body.weight(.semibold).monospacedDigit()
-    static let metricLabelFont      = Font.caption
-    static let chipFont             = Font.caption.weight(.semibold)
-    static let heroMetricFont       = Font.title.weight(.semibold).monospacedDigit()
-    static let codeFont             = Font.footnote.monospaced()
+    static let largeTitleFont       = AppTypography.heroTitle
+    static let titleFont            = AppTypography.pageTitle
+    static let sectionFont          = AppTypography.sectionTitle
+    static let rowTitleFont         = AppTypography.body
+    static let rowSubtitleFont      = AppTypography.secondary
+    static let metricValueFont      = AppTypography.metric
+    static let metricLabelFont      = AppTypography.caption
+    static let chipFont             = AppTypography.chip
+    static let heroMetricFont       = AppTypography.metricHero
+    static let codeFont             = AppTypography.code
     static let codeEmphasisFont     = Font.footnote.weight(.semibold).monospaced()
     static let monoFont             = Font.system(.body, design: .monospaced).monospacedDigit()
-    static let inputFont            = Font.body
+    static let inputFont            = AppTypography.body
 
     // MARK: - Spacing
-    static let screenPadding: CGFloat       = 20
-    static let cardPadding: CGFloat         = 18
-    static let rowVerticalPadding: CGFloat  = 10
-    static let rowHorizontalPadding: CGFloat = 14
-    static let sectionSpacing: CGFloat      = 14
-    static let cardSpacing: CGFloat         = 12
-    static let cardSpacingOuter: CGFloat    = 16
-    static let dividerInset: CGFloat        = 14
-    static let rowMinHeight: CGFloat        = 64
-    static let bottomContentInset: CGFloat  = 20
-    static let contentMaxWidth: CGFloat     = 560
+    static let screenPadding: CGFloat       = AppSpacing.screenPadding
+    static let cardPadding: CGFloat         = AppSpacing.cardPadding
+    static let rowVerticalPadding: CGFloat  = 12
+    static let rowHorizontalPadding: CGFloat = 16
+    static let sectionSpacing: CGFloat      = AppSpacing.sectionSpacing
+    static let contentSpacing: CGFloat      = AppSpacing.contentSpacing
+    static let cardSpacing: CGFloat         = AppSpacing.interCardSpacing
+    static let cardSpacingOuter: CGFloat    = AppSpacing.xl
+    static let dividerInset: CGFloat        = 16
+    static let rowMinHeight: CGFloat        = AppLayout.rowMinHeight
+    static let bottomContentInset: CGFloat  = AppLayout.bottomContentInset
+    static let contentMaxWidth: CGFloat     = AppLayout.contentMaxWidth
+    static let heroMaxWidth: CGFloat        = AppLayout.heroMaxWidth
 
     // MARK: - Radii
-    static let cardRadius: CGFloat          = 18
-    static let cardRadiusSmall: CGFloat     = 14
-    static let chipRadius: CGFloat          = 12
-    static let segmentedRadius: CGFloat     = 12
-    static let tabPillRadius: CGFloat       = 16
+    static let cardRadius: CGFloat          = AppCornerRadius.card
+    static let cardRadiusSmall: CGFloat     = AppCornerRadius.control
+    static let chipRadius: CGFloat          = AppCornerRadius.pill
+    static let segmentedRadius: CGFloat     = AppCornerRadius.control
+    static let tabPillRadius: CGFloat       = AppCornerRadius.button
 
     // MARK: - Icon sizing
     static let leadingIconSize: CGFloat     = 17
@@ -79,8 +131,10 @@ struct DS {
 
     // MARK: - Glass
     static var glassBackground: some ShapeStyle { .ultraThinMaterial }
-    static let glassFill    = Color(white: 1, opacity: 0.06)
-    static let glassStroke  = Color(white: 1, opacity: 0.12)
+    static let glassFill    = Color.white.opacity(0.07)
+    static let glassStroke  = Color.white.opacity(0.14)
+    static let glowPrimary  = Color(white: 0.60)
+    static let glowSuccess  = Color(white: 0.50)
 
     // MARK: - Spring Animations
     static let springSnappy      = Animation.spring(response: 0.35, dampingFraction: 0.82)

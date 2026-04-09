@@ -8,6 +8,7 @@ import SwiftUI
 struct RootTabView: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
     @Environment(\.scenePhase) private var scenePhase
     @State private var showInitialSync = false
@@ -25,6 +26,9 @@ struct RootTabView: View {
 
     var body: some View {
         ZStack {
+            AppBackground()
+                .ignoresSafeArea()
+
             Group {
                 if viewModel.servers.isEmpty {
                     OnboardingView(
@@ -32,29 +36,11 @@ struct RootTabView: View {
                         onComplete: handleOnboardingComplete
                     )
                 } else {
-                    TabView(selection: $selectedTab) {
-                        Tab("Overview", systemImage: "house.fill", value: RootTab.overview) {
-                            tabRoot(for: .overview) { OverviewView() }
-                        }
-                        Tab("Network", systemImage: "wave.3.right", value: RootTab.network) {
-                            tabRoot(for: .network) { NetworkView() }
-                        }
-                        Tab("Services", systemImage: "gearshape.2.fill", value: RootTab.services) {
-                            tabRoot(for: .services) { ServicesView() }
-                        }
-                        Tab("Docker", systemImage: "shippingbox.fill", value: RootTab.docker) {
-                            tabRoot(for: .docker) { DockerView() }
-                        }
-                        Tab("Settings", systemImage: "gearshape.fill", value: RootTab.settings) {
-                            tabRoot(for: .settings) { SettingsView(viewModel: viewModel) }
-                        }
-                    }
-                    .tint(DS.accentPrimary)
-                    .tabViewStyle(.sidebarAdaptable)
+                    mainTabs
                 }
             }
             
-            if showInitialSync {
+            if showInitialSync && !BuildGate.isDevUnlocked {
                 InitialSyncOverlay(
                     startDate: initialSyncStart,
                     onRetry: {
@@ -110,6 +96,11 @@ Verify the server before trusting the new key.
             )
         }
         .task {
+            if viewModel.shouldNavigateToSettings {
+                selectedTab = .settings
+                viewModel.shouldNavigateToSettings = false
+            }
+
             viewModel.loadData()
             if viewModel.autoConnect,
                 !viewModel.servers.isEmpty,
@@ -178,15 +169,47 @@ Verify the server before trusting the new key.
         }
     }
 
+    private var mainTabs: some View {
+        let tabs = TabView(selection: $selectedTab) {
+            Tab("Overview", systemImage: "house.fill", value: RootTab.overview) {
+                tabRoot(for: .overview) { OverviewView() }
+            }
+            Tab("Network", systemImage: "wave.3.right", value: RootTab.network) {
+                tabRoot(for: .network) { NetworkView() }
+            }
+            Tab("Services", systemImage: "gearshape.2.fill", value: RootTab.services) {
+                tabRoot(for: .services) { ServicesView() }
+            }
+            Tab("Docker", systemImage: "shippingbox.fill", value: RootTab.docker) {
+                tabRoot(for: .docker) { DockerView() }
+            }
+            Tab("Settings", systemImage: "gearshape.fill", value: RootTab.settings) {
+                tabRoot(for: .settings) { SettingsView(viewModel: viewModel) }
+            }
+        }
+        .tint(.primary)
+
+        return Group {
+            if horizontalSizeClass == .regular {
+                tabs.tabViewStyle(.sidebarAdaptable)
+            } else {
+                tabs
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private func tabRoot<Content: View>(for tab: RootTab, @ViewBuilder content: () -> Content)
         -> some View
     {
         NavigationStack {
             content()
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        refreshToolbarButton(for: tab)
-                        serverSwitcherMenu
+                    ToolbarItem(placement: .topBarTrailing) {
+                        HStack(spacing: 8) {
+                            refreshToolbarButton(for: tab)
+                            serverSwitcherMenu
+                        }
                     }
                 }
         }
@@ -248,6 +271,8 @@ Verify the server before trusting the new key.
         } label: {
             Image(systemName: "server.rack")
         }
+        .labelStyle(.iconOnly)
+        .frame(width: 36, height: 36)
         .accessibilityLabel("Switch Server")
     }
 

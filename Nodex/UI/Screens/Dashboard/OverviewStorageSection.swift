@@ -78,7 +78,7 @@ private struct VolumeProgressRow: View {
         let pct = volume.usagePercent
         if pct > 95 { return DS.destructive }
         if pct > 85 { return DS.warning }
-        return DS.accentPrimary
+        return DS.textSecondary
     }
 }
 

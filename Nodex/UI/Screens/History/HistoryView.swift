@@ -42,7 +42,11 @@ struct HistoryView: View {
     }
     
     var body: some View {
-        ScreenScaffold {
+        ScreenScaffold(
+            title: "History",
+            subtitle: "Review metric trends and export captured samples.",
+            eyebrow: "Insights"
+        ) {
             periodPicker
 
             if let agg = aggregated {
@@ -52,7 +56,7 @@ struct HistoryView: View {
             chartSection(
                 title: "CPU Usage",
                 data: filteredRecords.map { ($0.timestamp, $0.cpuUsage) },
-                color: DS.accent,
+                color: DS.textSecondary,
                 unit: "%"
             )
 
@@ -85,7 +89,7 @@ struct HistoryView: View {
 
             dataInfoSection
         }
-        .navigationTitle("History")
+        .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Menu {
@@ -129,7 +133,16 @@ struct HistoryView: View {
     }
 
     private var periodPicker: some View {
-        DSSegmentedControl(selection: $selectedPeriod, options: HistoryPeriod.allCases) { $0.rawValue }
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            ScreenHeroHeader(
+                title: viewModel.hostConfig.displayName,
+                subtitle: "Saved metrics from \(selectedPeriod.rawValue.lowercased()) history."
+            ) {
+                DSChip(text: "\(filteredRecords.count) points", style: .statusNeutral, icon: "chart.xyaxis.line")
+            }
+
+            DSSegmentedControl(selection: $selectedPeriod, options: HistoryPeriod.allCases) { $0.rawValue }
+        }
     }
     
     // MARK: - Summary Section

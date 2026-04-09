@@ -3,12 +3,19 @@ import SwiftUI
 extension SettingsView {
     var pollingSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader("Polling & Alerts")
+            settingsSectionHeader(
+                "Polling & Alerts",
+                subtitle: "Balance refresh speed with server load.",
+                icon: "waveform.path.ecg"
+            )
             Card {
                 if let active = activeServerBinding {
                     CardRow(
                         title: "Poll interval",
+                        subtitle: "How often Nodex refreshes live metrics.",
                         value: "\(active.wrappedValue.pollIntervalSeconds)s",
+                        leadingIcon: "timer",
+                        leadingIconColor: DS.textSecondary,
                         isMonospaced: true,
                         accessory: {
                             StepperControl(
@@ -29,8 +36,11 @@ extension SettingsView {
                         }
                     } label: {
                         CardRow(
-                            title: "Alert lookback",
+                            title: "Alert window",
+                            subtitle: "How far back Nodex should search for issues.",
                             value: "\(active.wrappedValue.alertLookbackMinutes) min",
+                            leadingIcon: "clock.arrow.circlepath",
+                            leadingIconColor: DS.textSecondary,
                             isMonospaced: true,
                             accessory: {
                                 Image(systemName: "chevron.up.chevron.down")
@@ -46,23 +56,44 @@ extension SettingsView {
                     CardRow(
                         title: "Public IP lookup",
                         subtitle: "Queries ifconfig.me from the server",
+                        leadingIcon: "network",
+                        leadingIconColor: DS.textSecondary,
                         accessory: {
                             Toggle("", isOn: active.publicIPEnabled)
                                 .labelsHidden()
-                                .tint(DS.accentPrimary)
+                                .tint(.primary)
                         }
                     )
-                    Text("Intervals below 5s may increase load on your device and server.")
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .padding(.horizontal, DS.rowHorizontalPadding)
-                        .padding(.vertical, 12)
+                    CardDivider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Intervals below 5 seconds may increase load on your device and server.")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                        DSChip(
+                            text: active.wrappedValue.pollIntervalSeconds < 5
+                                ? "Heavy polling"
+                                : "Balanced polling",
+                            style: active.wrappedValue.pollIntervalSeconds < 5
+                                ? .statusWarning
+                                : .statusSuccess,
+                            icon: active.wrappedValue.pollIntervalSeconds < 5
+                                ? "exclamationmark.triangle.fill"
+                                : "checkmark.circle.fill"
+                        )
+                    }
+                    .padding(.horizontal, DS.cardPadding)
+                    .padding(.vertical, 14)
                 } else {
-                    Text("Select a server to adjust polling settings.")
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .padding(.horizontal, DS.rowHorizontalPadding)
-                        .padding(.vertical, 12)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Select a server to adjust polling settings.")
+                            .font(DS.rowTitleFont.weight(.semibold))
+                            .foregroundStyle(DS.textPrimary)
+                        Text("Polling, alert lookback, and public IP lookup are all server-specific.")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                    .padding(.horizontal, DS.cardPadding)
+                    .padding(.vertical, 14)
                 }
             }
         }

@@ -6,7 +6,7 @@ import NIOPosix
 import os.log
 @preconcurrency import NIOSSH
 
-private let sshLog = Logger(subsystem: "com.magrathean.nodexApp", category: "SSH")
+private let sshLog = Logger.ssh
 
 /// Thread-safe collector for SSH diagnostic messages during connection attempts.
 /// Captured messages are included in error output so the user can see exactly where auth failed.

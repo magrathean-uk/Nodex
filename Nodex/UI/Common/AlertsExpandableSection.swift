@@ -96,7 +96,7 @@ struct AlertsExpandableSection: View {
                         CardRow(
                             title: "See all \(alerts.count) alerts",
                             leadingIcon: "arrow.right.circle",
-                            leadingIconColor: DS.accentPrimary
+                            leadingIconColor: DS.textSecondary
                         )
                     }
                 }
@@ -180,7 +180,7 @@ struct AlertsExpandableSection: View {
         switch severity {
         case .critical: return DS.destructive
         case .warning: return DS.warning
-        case .info: return DS.accentPrimary
+        case .info: return DS.textSecondary
         }
     }
 }

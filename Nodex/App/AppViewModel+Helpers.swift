@@ -8,7 +8,7 @@ import SwiftData
 import SwiftUI
 import os
 
-private let logger = Logger(subsystem: "dev.nodex", category: "helpers")
+private let logger = Logger.lifecycle
 
 extension AppViewModel {
     private static let backgroundGraceSeconds: TimeInterval = 45

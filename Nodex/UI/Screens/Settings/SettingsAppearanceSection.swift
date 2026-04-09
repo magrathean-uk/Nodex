@@ -3,28 +3,40 @@ import SwiftUI
 extension SettingsView {
     var appearanceSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader("Appearance")
+            settingsSectionHeader(
+                "Appearance",
+                subtitle: "Match the device or lock the look.",
+                icon: "paintbrush"
+            )
             Card {
-                Menu {
-                    Picker("Theme", selection: $themeSelection) {
-                        Label("Use Device Settings", systemImage: "gear").tag(0)
-                        Label("Light Mode", systemImage: "sun.max").tag(1)
-                        Label("Dark Mode", systemImage: "moon").tag(2)
-                    }
-                } label: {
+                VStack(alignment: .leading, spacing: DS.contentSpacing) {
                     CardRow(
                         title: "Theme",
+                        subtitle: "Use the device setting, or pin a fixed look.",
                         value: themeLabel,
-                        accessory: {
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(DS.textSecondary)
-                                .padding(.leading, 8)
-                                .padding(.vertical, 8)
+                        leadingIcon: "paintpalette",
+                        leadingIconColor: DS.textSecondary
+                    )
+
+                    AppSegmentedControl(
+                        selection: themeBinding,
+                        options: [0, 1, 2],
+                        label: { option in
+                            switch option {
+                            case 0: return "System"
+                            case 1: return "Light"
+                            case 2: return "Dark"
+                            default: return "System"
+                            }
                         }
                     )
+
+                    Text("Teslatlas-style surfaces stay readable in any mode. Use system unless you need a fixed presentation for testing or demos.")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, DS.cardPadding)
+                .padding(.vertical, 14)
             }
         }
     }

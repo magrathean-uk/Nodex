@@ -81,7 +81,7 @@ struct ProcessRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(String(format: "%.1f%%", process.cpuPercent))
                     .font(.body.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(DS.accentPrimary)
+                    .foregroundStyle(DS.textSecondary)
 
                 Text(String(format: "%.1f%% MEM", process.memPercent))
                     .font(.caption.monospacedDigit())

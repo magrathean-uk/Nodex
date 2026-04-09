@@ -15,6 +15,7 @@ struct ConnectionAuthStep: View {
     @Binding var authTask: Task<Void, Never>?
 
     let onTest: () -> Void
+    let onImportKey: () -> Void
     let onComplete: () -> Void
 
     enum AuthField: Hashable {
@@ -26,7 +27,9 @@ struct ConnectionAuthStep: View {
     var body: some View {
         OnboardingContainer(
             title: "Authentication",
-            subtitle: nil,
+            subtitle: "Add credentials and test the connection before first sync.",
+            progress: (current: 2, total: 2),
+            scrolls: true,
             contentPadding: EdgeInsets(
                 top: 0,
                 leading: DS.screenPadding,
@@ -36,6 +39,7 @@ struct ConnectionAuthStep: View {
             ignoreKeyboard: true,
             content: {
                 VStack(spacing: DS.sectionSpacing) {
+                    authIntroCard
                     // MARK: Authentication card
                     VStack(alignment: .leading, spacing: 8) {
                         DSSectionHeader(title: "Credentials")
@@ -52,11 +56,13 @@ struct ConnectionAuthStep: View {
                                         placeholder: "root",
                                         keyboardType: .asciiCapable
                                     )
+                                    .accessibilityIdentifier("onboarding.username")
 #else
                                     NoAutofillTextField(
                                         text: $draft.username,
                                         placeholder: "root"
                                     )
+                                    .accessibilityIdentifier("onboarding.username")
 #endif
                                 }
                                 .onChange(of: draft.username) { _, _ in
@@ -103,6 +109,7 @@ struct ConnectionAuthStep: View {
                                         text: $draft.sudoPassword,
                                         placeholder: "Leave empty to skip"
                                     )
+                                    .accessibilityIdentifier("onboarding.sudoPassword")
                                 }
 
                                 Text(
@@ -123,6 +130,9 @@ struct ConnectionAuthStep: View {
                             kind: authTestSucceeded ? .success : .error,
                             isVerbatim: true
                         )
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("onboarding.authStatus")
+                        .accessibilityLabel(cleanStatusText(status))
                         .staggeredReveal(index: 2, trigger: animationTrigger)
                     }
 
@@ -155,6 +165,7 @@ struct ConnectionAuthStep: View {
                         }
                         .foregroundStyle(DS.textSecondary)
                         .font(DS.metricLabelFont)
+                        .accessibilityIdentifier("onboarding.cancelShowLog")
                     }
                     OnboardingBottomBar(
                         primaryTitle: primaryTitle,
@@ -172,6 +183,30 @@ struct ConnectionAuthStep: View {
             }
         )
         .animation(.default, value: testPassed)
+    }
+
+    private var authIntroCard: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Secure SSH access")
+                    .font(DS.sectionFont)
+                    .foregroundStyle(DS.textPrimary)
+                Text("Use password or private key. You can also save the server now and finish auth later in Settings.")
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(DS.textSecondary)
+                .frame(width: 42, height: 42)
+                .background(Color.primary.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .padding(DS.cardPadding)
+        .glassCard(padding: 0)
     }
 
 
@@ -199,6 +234,7 @@ struct ConnectionAuthStep: View {
                 isFocused: focusedField == .password
             ) {
                 NoAutofillSecureField(text: $draft.password, placeholder: "Password")
+                    .accessibilityIdentifier("onboarding.password")
             }
             .onChange(of: draft.password) {
                 testPassed = false
@@ -210,7 +246,7 @@ struct ConnectionAuthStep: View {
                 if let data = draft.keyData {
                     HStack(spacing: 10) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(DS.accentPrimary)
+                            .foregroundStyle(DS.textSecondary)
                             .font(.body)
                         Text("Key imported (\(data.count) bytes)")
                             .font(.subheadline)
@@ -226,6 +262,7 @@ struct ConnectionAuthStep: View {
                         }
                         .font(.subheadline)
                         .foregroundStyle(DS.textSecondary)
+                        .accessibilityIdentifier("onboarding.removeKey")
                     }
                     .padding(.horizontal, 14)
                     .frame(height: 52)
@@ -235,6 +272,7 @@ struct ConnectionAuthStep: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(DS.strokeSubtle, lineWidth: 1)
                     )
+                    .accessibilityIdentifier("onboarding.importedKey")
                 }
 
                 InputField(label: "Key Passphrase") {
@@ -242,6 +280,7 @@ struct ConnectionAuthStep: View {
                         text: $draft.sshKeyPassphrase,
                         placeholder: "Only for encrypted keys"
                     )
+                    .accessibilityIdentifier("onboarding.keyPassphrase")
                 }
                 .onChange(of: draft.sshKeyPassphrase) {
                     testPassed = false
@@ -250,7 +289,7 @@ struct ConnectionAuthStep: View {
                 }
 
                 Button {
-                    isDocumentPickerPresented = true
+                    onImportKey()
                 } label: {
                     Label(
                         draft.keyData == nil ? "Import Private Key" : "Replace Key",
@@ -258,6 +297,7 @@ struct ConnectionAuthStep: View {
                     )
                 }
                 .buttonStyle(DSSecondaryButtonStyle())
+                .accessibilityIdentifier("onboarding.importKey")
 
                 Button {
                     showKeyLibraryPicker = true
@@ -265,6 +305,7 @@ struct ConnectionAuthStep: View {
                     Label("Choose from Library", systemImage: "key.horizontal")
                 }
                 .buttonStyle(DSSecondaryButtonStyle())
+                .accessibilityIdentifier("onboarding.chooseKeyLibrary")
                 .sheet(isPresented: $showKeyLibraryPicker) {
                     KeyLibraryPickerSheet { record in
                         if let data = SSHKeyStore.shared.keyData(for: record) {
@@ -281,6 +322,9 @@ struct ConnectionAuthStep: View {
 
                 if let error = keyImportError {
                     OnboardingInlineNotice(text: error, kind: .error, isVerbatim: true)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("onboarding.authStatus")
+                        .accessibilityLabel(error)
                 }
             }
         case .none:

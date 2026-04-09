@@ -10,6 +10,7 @@ struct PaywallView: View {
     @Environment(\.openURL) private var openURL
 
     let onSubscribed: () -> Void
+    var isAccessGatePresentation = false
     var onDemoMode: (() -> Void)? = nil
 
     @State private var errorMessage: String?
@@ -20,29 +21,6 @@ struct PaywallView: View {
 
     private var product: Product? { subscriptionManager.product }
 
-    private var hasFreeTrial: Bool {
-        product?.subscription?.introductoryOffer?.paymentMode == .freeTrial
-    }
-
-    private var recurringPriceText: String? {
-        guard let product else { return nil }
-        guard let period = product.subscription?.subscriptionPeriod else { return product.displayPrice }
-        return "\(product.displayPrice) / \(periodDescription(period))"
-    }
-
-    private var freeTrialText: String? {
-        guard hasFreeTrial, let offerPeriod = product?.subscription?.introductoryOffer?.period else {
-            return nil
-        }
-        return "\(periodDescription(offerPeriod)) free trial"
-    }
-
-    private var trialThenPriceText: String? {
-        guard let recurringPriceText else { return nil }
-        guard let freeTrialText else { return recurringPriceText }
-        return "\(freeTrialText), then \(recurringPriceText)"
-    }
-
     private let termsURL = URL(string: "https://magrathean.uk/apps/nodex/terms")!
     private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")!
     private let manageSubscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions")!
@@ -52,9 +30,16 @@ struct PaywallView: View {
             ZStack {
                 BackgroundGradient.animatedDefault
 
-                ViewThatFits(in: .vertical) {
-                    fixedPage(isTight: usesTightLayout(for: proxy.size.height))
-                    scrollingPage(isTight: usesTightLayout(for: proxy.size.height))
+                if prefersScrollableLayout(for: proxy.size.height) {
+                    scrollingPage(
+                        isTight: usesTightLayout(for: proxy.size.height),
+                        availableWidth: proxy.size.width
+                    )
+                } else {
+                    fixedPage(
+                        isTight: usesTightLayout(for: proxy.size.height),
+                        availableWidth: proxy.size.width
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -70,205 +55,194 @@ struct PaywallView: View {
         }
     }
 
-    private func fixedPage(isTight: Bool) -> some View {
+    private func fixedPage(isTight: Bool, availableWidth: CGFloat) -> some View {
         VStack(spacing: isTight ? 10 : 12) {
-            pageContent(isTight: isTight)
+            pageContent(isTight: isTight, availableWidth: availableWidth)
             Spacer(minLength: isTight ? 8 : 12)
-            insetActionBar(isTight: isTight)
+            insetActionBar(isTight: isTight, availableWidth: availableWidth)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, isTight ? 18 : 24)
         .safeAreaPadding(.bottom, isTight ? 12 : DS.screenPadding)
     }
 
-    private func scrollingPage(isTight: Bool) -> some View {
+    private func scrollingPage(isTight: Bool, availableWidth: CGFloat) -> some View {
         ScrollView(showsIndicators: false) {
-            pageContent(isTight: isTight)
+            pageContent(isTight: isTight, availableWidth: availableWidth)
                 .padding(.top, isTight ? 18 : 24)
                 .padding(.bottom, isTight ? 12 : DS.sectionSpacing)
         }
         .safeAreaInset(edge: .bottom) {
-            insetActionBar(isTight: isTight)
+            insetActionBar(isTight: isTight, availableWidth: availableWidth)
         }
     }
 
-    private func pageContent(isTight: Bool) -> some View {
-        VStack(spacing: isTight ? 10 : 12) {
-            heroCard(isTight: isTight)
-            subscriptionCard(isTight: isTight)
-            featuresCard(isTight: isTight)
+    private func pageContent(isTight: Bool, availableWidth: CGFloat) -> some View {
+        let horizontalInset = isTight ? CGFloat(16) : DS.screenPadding
+        let contentWidth = PaywallPresentationPolicy.contentColumnWidth(
+            availableWidth: availableWidth,
+            horizontalInset: horizontalInset,
+            maxRegularWidth: sizeClass == .regular ? DS.contentMaxWidth : nil
+        )
+        let horizontalNudge = PaywallPresentationPolicy.compactHorizontalNudge(
+            availableWidth: availableWidth,
+            isRegularWidth: sizeClass == .regular
+        )
+
+        return VStack(spacing: isTight ? 10 : 12) {
+            centered {
+                heroCard(isTight: isTight, contentWidth: contentWidth)
+            }
+            centered {
+                featuresCard(isTight: isTight, contentWidth: contentWidth)
+            }
         }
-        .padding(.horizontal, isTight ? 16 : DS.screenPadding)
-        .frame(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+        .offset(x: horizontalNudge)
         .frame(maxWidth: .infinity, alignment: .top)
     }
 
-    private func heroCard(isTight: Bool) -> some View {
-        VStack(spacing: isTight ? 10 : 12) {
-            AppIconView(
-                size: isTight ? 60 : 72,
-                cornerRadius: isTight ? 16 : 18,
-                shadowRadius: isTight ? 12 : 14,
-                shadowOffset: CGSize(width: 0, height: 8)
-            )
-            .onTapGesture { handleDevTap() }
+    private func heroCard(isTight: Bool, contentWidth: CGFloat) -> some View {
+        Card {
+            VStack(spacing: isTight ? 10 : 12) {
+                AppIconView(
+                    size: isTight ? 60 : 72,
+                    cornerRadius: isTight ? 16 : 18,
+                    shadowRadius: isTight ? 12 : 14,
+                    shadowOffset: CGSize(width: 0, height: 8)
+                )
+                .onTapGesture { handleDevTap() }
 
-            VStack(spacing: isTight ? 6 : 8) {
-                Text("Unlock Nodex")
-                    .font(isTight ? .title2.weight(.bold) : .title.weight(.bold))
-                    .multilineTextAlignment(.center)
-                    .onTapGesture { handleDevTap() }
+                VStack(spacing: isTight ? 6 : 8) {
+                    Text("Unlock Nodex")
+                        .font(isTight ? .title2.weight(.bold) : .title.weight(.bold))
+                        .multilineTextAlignment(.center)
+                        .onTapGesture { handleDevTap() }
 
-                Text("Premium server monitoring, Docker control, alerts, and logs.")
-                    .font(isTight ? .caption : .footnote)
-                    .foregroundStyle(DS.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                    Text("Premium server monitoring, Docker control, alerts, and logs.")
+                        .font(isTight ? .caption : .footnote)
+                        .foregroundStyle(DS.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
-            if let freeTrialText {
-                Text(freeTrialText.uppercased())
+                Text("7 day free trial for new users")
                     .font(DS.chipFont)
                     .foregroundStyle(DS.textPrimary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .glassPill(padding: 0)
             }
+            .padding(isTight ? 12 : 14)
+            .frame(width: contentWidth)
         }
-        .frame(maxWidth: .infinity)
-        .glassCard(padding: isTight ? 12 : 14)
     }
 
-    private func subscriptionCard(isTight: Bool) -> some View {
-        VStack(alignment: .leading, spacing: isTight ? 10 : DS.sectionSpacing) {
-            Text("Subscription")
-                .font(DS.sectionFont)
-                .foregroundStyle(DS.textPrimary)
+    private func featuresCard(isTight: Bool, contentWidth: CGFloat) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: isTight ? 10 : DS.sectionSpacing) {
+                Text("Included")
+                    .font(DS.sectionFont)
+                    .foregroundStyle(DS.textPrimary)
 
-            Group {
-                if let trialThenPriceText {
-                    Text(trialThenPriceText)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(DS.textPrimary)
-                } else if let recurringPriceText {
-                    Text(recurringPriceText)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(DS.textPrimary)
-                } else if let loadError = subscriptionManager.loadError {
-                    Text(loadError)
-                        .font(.body)
-                        .foregroundStyle(DS.textSecondary)
+                VStack(alignment: .leading, spacing: isTight ? 8 : 10) {
+                    PaywallFeature(icon: "waveform.path.ecg", text: "Live CPU, memory, disk, and network")
+                    PaywallFeature(icon: "shippingbox.fill", text: "Docker containers and quick actions")
+                    PaywallFeature(icon: "power.circle.fill", text: "Service control and log access")
+                    PaywallFeature(icon: "sparkles", text: "Alerts and premium updates")
+                }
+            }
+            .padding(isTight ? 12 : 14)
+            .frame(width: contentWidth, alignment: .leading)
+        }
+    }
+
+    private func actionBar(isTight: Bool, availableWidth: CGFloat) -> some View {
+        Card {
+            VStack(spacing: isTight ? 8 : 10) {
+                Button {
+                    subscribe()
+                } label: {
+                    Group {
+                        if subscriptionManager.isLoading {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("Subscribe")
+                        }
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PaywallPrimaryButtonStyle())
+                .disabled(subscriptionManager.isLoading || product == nil)
+
+                if stacksSecondaryActions(for: availableWidth) {
+                    VStack(spacing: isTight ? 10 : DS.sectionSpacing) {
+                        restoreButton
+                        manageButton
+                    }
                 } else {
                     HStack(spacing: isTight ? 10 : DS.sectionSpacing) {
-                        ProgressView()
-                        Text("Loading App Store pricing…")
-                            .font(.body)
-                            .foregroundStyle(DS.textSecondary)
+                        restoreButton
+                        manageButton
                     }
                 }
-            }
 
-            Text("Shown in your local App Store currency and billing region.")
-                .font(isTight ? .caption : .footnote)
-                .foregroundStyle(DS.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if subscriptionManager.loadError != nil {
-                Button("Retry App Store Load") {
-                    clearTransientError()
-                    Task {
-                        await subscriptionManager.loadProduct()
-                        await subscriptionManager.refreshStatus()
+                if showsDemoAction, let onDemoMode {
+                    Button("Try Demo Instead") {
+                        clearTransientError()
+                        onDemoMode()
                     }
-                }
-                .buttonStyle(PaywallSecondaryButtonStyle())
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(padding: isTight ? 14 : DS.cardPadding)
-    }
-
-    private func featuresCard(isTight: Bool) -> some View {
-        VStack(alignment: .leading, spacing: isTight ? 10 : DS.sectionSpacing) {
-            Text("Included")
-                .font(DS.sectionFont)
-                .foregroundStyle(DS.textPrimary)
-
-            VStack(alignment: .leading, spacing: isTight ? 8 : 10) {
-                PaywallFeature(icon: "waveform.path.ecg", text: "Live CPU, memory, disk, and network")
-                PaywallFeature(icon: "shippingbox.fill", text: "Docker containers and quick actions")
-                PaywallFeature(icon: "power.circle.fill", text: "Service control and log access")
-                PaywallFeature(icon: "sparkles", text: "Alerts and premium updates")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(padding: isTight ? 12 : 14)
-    }
-
-    private func actionBar(isTight: Bool) -> some View {
-        VStack(spacing: isTight ? 8 : 10) {
-            Button {
-                subscribe()
-            } label: {
-                Group {
-                    if subscriptionManager.isLoading {
-                        ProgressView().tint(.white)
-                    } else {
-                        Text(hasFreeTrial ? "Start Free Trial" : "Subscribe")
-                    }
-                }
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(PaywallPrimaryButtonStyle())
-            .disabled(subscriptionManager.isLoading || product == nil)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: isTight ? 10 : DS.sectionSpacing) {
-                    restoreButton
-                    manageButton
-                }
-
-                VStack(spacing: isTight ? 10 : DS.sectionSpacing) {
-                    restoreButton
-                    manageButton
-                }
-            }
-
-            if let onDemoMode {
-                Button("Try Demo Instead") {
-                    clearTransientError()
-                    onDemoMode()
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(DS.textSecondary)
-            }
-
-            if showingError, let errorMessage {
-                Text(verbatim: errorMessage)
-                    .font(.footnote)
-                    .foregroundStyle(DS.destructive)
-                    .multilineTextAlignment(.center)
-            }
-
-            HStack(spacing: 10) {
-                Link("Terms of Use", destination: termsURL)
-                Text("·")
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(DS.textSecondary)
-                Link("Privacy Policy", destination: privacyURL)
+                }
+
+                if showingError, let errorMessage {
+                    Text(verbatim: errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(DS.destructive)
+                        .multilineTextAlignment(.center)
+                }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        Link("Terms of Use", destination: termsURL)
+                        Text("·")
+                            .foregroundStyle(DS.textSecondary)
+                        Link("Privacy Policy", destination: privacyURL)
+                    }
+
+                    VStack(spacing: 4) {
+                        Link("Terms of Use", destination: termsURL)
+                        Link("Privacy Policy", destination: privacyURL)
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(DS.textSecondary)
+                .multilineTextAlignment(.center)
             }
-            .font(.caption2)
-            .foregroundStyle(DS.textSecondary)
+            .padding(isTight ? 10 : 12)
         }
-        .glassCard(padding: isTight ? 10 : 12)
-        .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
     }
 
-    private func insetActionBar(isTight: Bool) -> some View {
-        actionBar(isTight: isTight)
-            .padding(.horizontal, isTight ? 16 : DS.screenPadding)
-            .padding(.top, isTight ? 8 : DS.sectionSpacing)
-            .padding(.bottom, isTight ? 0 : 6)
+    private func insetActionBar(isTight: Bool, availableWidth: CGFloat) -> some View {
+        let horizontalPadding = isTight ? CGFloat(16) : DS.screenPadding
+        let compactGuardRail = sizeClass == .regular ? CGFloat(0) : CGFloat(12)
+        let targetWidth = min(
+            sizeClass == .regular ? DS.contentMaxWidth : .greatestFiniteMagnitude,
+            max(0, availableWidth - (horizontalPadding * 2) - compactGuardRail)
+        )
+        let horizontalNudge = PaywallPresentationPolicy.compactHorizontalNudge(
+            availableWidth: availableWidth,
+            isRegularWidth: sizeClass == .regular
+        )
+
+        return centered {
+            actionBar(isTight: isTight, availableWidth: availableWidth)
+                .frame(width: targetWidth)
+        }
+        .offset(x: horizontalNudge)
+        .padding(.top, isTight ? 8 : DS.sectionSpacing)
+        .padding(.bottom, isTight ? 0 : 6)
     }
 
     private var restoreButton: some View {
@@ -325,24 +299,37 @@ struct PaywallView: View {
 
     // MARK: - Helpers
 
-    private func periodDescription(_ period: Product.SubscriptionPeriod) -> String {
-        let value = period.value
-        switch period.unit {
-        case .day: return value == 1 ? "day" : "\(value) days"
-        case .week: return value == 1 ? "week" : "\(value) weeks"
-        case .month: return value == 1 ? "month" : "\(value) months"
-        case .year: return value == 1 ? "year" : "\(value) years"
-        @unknown default: return "\(value) periods"
-        }
-    }
-
     private func clearTransientError() {
         showingError = false
         errorMessage = nil
     }
 
     private func usesTightLayout(for availableHeight: CGFloat) -> Bool {
-        availableHeight < 860 || dynamicTypeSize >= .xxLarge
+        PaywallPresentationPolicy.usesTightSpacing(
+            availableHeight: availableHeight,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
+    }
+
+    private func prefersScrollableLayout(for availableHeight: CGFloat) -> Bool {
+        PaywallPresentationPolicy.prefersScrollableLayout(
+            availableHeight: availableHeight,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
+    }
+
+    private var showsDemoAction: Bool {
+        PaywallPresentationPolicy.showsDemoAction(
+            hasDemoHandler: onDemoMode != nil,
+            isAccessGate: isAccessGatePresentation
+        )
+    }
+
+    private func stacksSecondaryActions(for availableWidth: CGFloat) -> Bool {
+        PaywallPresentationPolicy.stacksSecondaryActions(
+            availableWidth: availableWidth,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
     }
 
     private func handleDevTap() {
@@ -359,6 +346,62 @@ struct PaywallView: View {
                 }
             }
         #endif
+    }
+
+    private func centered<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            content()
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private enum PaywallPresentationPolicy {
+    static func prefersScrollableLayout(
+        availableHeight: CGFloat,
+        isAccessibilitySize: Bool
+    ) -> Bool {
+        isAccessibilitySize || availableHeight < 760
+    }
+
+    static func usesTightSpacing(
+        availableHeight: CGFloat,
+        isAccessibilitySize: Bool
+    ) -> Bool {
+        isAccessibilitySize || availableHeight < 860
+    }
+
+    static func showsDemoAction(
+        hasDemoHandler: Bool,
+        isAccessGate: Bool
+    ) -> Bool {
+        hasDemoHandler && !isAccessGate
+    }
+
+    static func stacksSecondaryActions(
+        availableWidth: CGFloat,
+        isAccessibilitySize: Bool
+    ) -> Bool {
+        isAccessibilitySize || availableWidth < 405
+    }
+
+    static func contentColumnWidth(
+        availableWidth: CGFloat,
+        horizontalInset: CGFloat,
+        maxRegularWidth: CGFloat?
+    ) -> CGFloat {
+        let cappedWidth = min(maxRegularWidth ?? .greatestFiniteMagnitude, availableWidth)
+        return max(0, cappedWidth - (horizontalInset * 2))
+    }
+
+    static func compactHorizontalNudge(
+        availableWidth: CGFloat,
+        isRegularWidth: Bool
+    ) -> CGFloat {
+        guard !isRegularWidth, availableWidth < 430 else { return 0 }
+        return -28
     }
 }
 
@@ -405,8 +448,12 @@ private struct PaywallSecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.footnote.weight(.semibold))
             .foregroundStyle(DS.textPrimary)
+            .lineLimit(2)
+            .minimumScaleFactor(0.82)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity)
-            .frame(height: 46)
+            .frame(minHeight: 46)
             .background(
                 RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
                     .fill(.thinMaterial)

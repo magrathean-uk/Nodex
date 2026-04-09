@@ -8,7 +8,7 @@ import SwiftData
 import SwiftUI
 import os
 
-private let logger = Logger(subsystem: "dev.nodex", category: "polling")
+private let logger = Logger.polling
 
 extension AppViewModel {
 

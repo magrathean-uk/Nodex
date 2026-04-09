@@ -36,7 +36,7 @@ extension OverviewView {
                                 title: "Servers reporting",
                                 subtitle: "\(reportingCount) of \(totalServers)",
                                 leadingIcon: "server.rack",
-                                leadingIconColor: DS.accent
+                                leadingIconColor: DS.textSecondary
                             )
                             CardDivider()
                             HStack(spacing: 8) {

@@ -37,18 +37,17 @@ struct ServicesView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: DS.sectionSpacing) {
-                titleRow
+                servicesHero
                 sudoSuggestionBanner
                 connectionBanner
-                searchField
-                filterPicker
+                filterControls
                 errorBanner
                 serviceList
             }
+            .contentColumn()
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding)
-            .contentColumn()
         }
         .background(AppBackground().ignoresSafeArea())
         .animation(.default, value: filter)
@@ -81,10 +80,29 @@ struct ServicesView: View {
 
     // MARK: - Title Row
 
-    private var titleRow: some View {
-        Text("Services")
-            .font(.title2.weight(.bold))
-            .foregroundStyle(DS.textPrimary)
+    private var servicesHero: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            ScreenHeroHeader(
+                title: "Services",
+                subtitle: "Inspect systemd units, failures, and quick status."
+            ) {
+                DSChip(
+                    text: serviceStatusChipText,
+                    style: serviceStatusChipStyle,
+                    icon: serviceStatusChipIcon
+                )
+            }
+
+            Card {
+                HStack(spacing: 8) {
+                    Chip(text: "\(viewModel.services.count) total", color: DS.textSecondary)
+                    Chip(text: "\(runningCount) running", color: DS.success)
+                    Chip(text: "\(failedCount) failed", color: failedCount == 0 ? DS.textSecondary : DS.destructive)
+                }
+                .padding(DS.cardPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 
     // MARK: - Search Field
@@ -112,9 +130,13 @@ struct ServicesView: View {
 
     // MARK: - Filter
 
-    private var filterPicker: some View {
-        AppSegmentedControl(selection: $filter, options: Filter.allCases) { option in
-            option.rawValue.capitalized
+    private var filterControls: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            SearchField(placeholder: "Search services", text: $searchText)
+
+            AppSegmentedControl(selection: $filter, options: Filter.allCases) { option in
+                option.rawValue.capitalized
+            }
         }
     }
 
@@ -139,7 +161,8 @@ struct ServicesView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
-            .padding()
+            .padding(DS.cardPadding)
+            .glassCard(padding: 0)
         }
     }
 
@@ -249,6 +272,51 @@ struct ServicesView: View {
         case .running: return "No running services found"
         case .failed:  return "No failed services found"
         case .all:     return "No services available"
+        }
+    }
+
+    private var runningCount: Int {
+        viewModel.services.filter { $0.state == .running }.count
+    }
+
+    private var failedCount: Int {
+        viewModel.services.filter { $0.state == .failed }.count
+    }
+
+    private var serviceStatusChipText: String {
+        switch viewModel.connectionState {
+        case .connected:
+            return failedCount > 0 ? "Needs attention" : "Live"
+        case .connecting:
+            return "Connecting"
+        case .disconnected:
+            return "Offline"
+        case .error:
+            return "Error"
+        }
+    }
+
+    private var serviceStatusChipStyle: DSChipStyle {
+        switch viewModel.connectionState {
+        case .connected:
+            return failedCount > 0 ? .statusDanger : .statusSuccess
+        case .connecting:
+            return .statusWarning
+        case .disconnected, .error:
+            return .statusNeutral
+        }
+    }
+
+    private var serviceStatusChipIcon: String? {
+        switch viewModel.connectionState {
+        case .connected:
+            return failedCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+        case .connecting:
+            return "bolt.horizontal"
+        case .disconnected:
+            return "wifi.slash"
+        case .error:
+            return "xmark.circle.fill"
         }
     }
 

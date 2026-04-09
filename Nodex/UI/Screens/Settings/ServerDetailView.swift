@@ -237,7 +237,7 @@ struct ServerDetailView: View {
                             CardDivider()
                             CardRow(title: "Import Private Key", leadingIcon: "square.and.arrow.down", action: { showingPicker = true })
                             CardDivider()
-                            CardRow(title: "Choose from Library", leadingIcon: "key.horizontal", leadingIconColor: DS.accentPrimary, action: { showKeyLibraryPicker = true })
+                            CardRow(title: "Choose from Library", leadingIcon: "key.horizontal", leadingIconColor: DS.textSecondary, action: { showKeyLibraryPicker = true })
                             CardDivider()
                             CardRow(title: "Key Passphrase")
                                 .overlay(alignment: .trailing) {
@@ -321,7 +321,7 @@ struct ServerDetailView: View {
                         title: "Connected",
                         accessory: {
                             Toggle("", isOn: connectionBinding).labelsHidden()
-                                .tint(DS.accentPrimary)
+                                .tint(.primary)
                         }
                     )
                     CardDivider()
@@ -332,7 +332,7 @@ struct ServerDetailView: View {
                         accessory: {
                             Toggle("", isOn: favoriteBinding)
                                 .labelsHidden()
-                                .tint(DS.accentPrimary)
+                                .tint(.primary)
                         }
                     )
                     if workingServer.id != settings.selectedServerID {

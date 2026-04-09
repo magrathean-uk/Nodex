@@ -24,40 +24,26 @@ struct AppBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: baseColors,
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            Circle()
-                .fill(DS.accentSoft.opacity(colorScheme == .dark ? 0.18 : 0.08))
-                .frame(width: 360, height: 360)
-                .blur(radius: 90)
-                .offset(x: 160, y: -220)
-
-            Circle()
-                .fill(DS.success.opacity(colorScheme == .dark ? 0.10 : 0.05))
-                .frame(width: 280, height: 280)
-                .blur(radius: 110)
-                .offset(x: -180, y: 280)
-        }
+        LinearGradient(
+            colors: baseColors,
+            startPoint: .top,
+            endPoint: .bottom
+        )
         .ignoresSafeArea()
     }
 
     private var baseColors: [Color] {
         if colorScheme == .dark {
             return [
-                Color(red: 0.008, green: 0.012, blue: 0.022),
-                Color(red: 0.020, green: 0.030, blue: 0.058),
-                Color(red: 0.040, green: 0.060, blue: 0.104)
+                Color(white: 0.06),
+                Color(white: 0.04),
+                Color(white: 0.02)
             ]
         }
         return [
-            Color(red: 0.990, green: 0.992, blue: 0.996),
-            Color(red: 0.972, green: 0.978, blue: 0.988),
-            Color(red: 0.945, green: 0.955, blue: 0.975)
+            Color(white: 0.98),
+            Color(white: 0.95),
+            Color(white: 0.92)
         ]
     }
 }
@@ -155,8 +141,25 @@ struct AppShell<Content: View, Footer: View>: View {
                 AppBackground()
             }
             .safeAreaInset(edge: .bottom) {
-                footer
-                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+                if footer is EmptyView {
+                    EmptyView()
+                } else {
+                    footer
+                        .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+                        .padding(.horizontal, AppLayout.ctaHorizontalPadding)
+                        .padding(.top, AppLayout.ctaVerticalPadding)
+                        .padding(.bottom, 8)
+                        .background {
+                            Rectangle()
+                                .fill(.ultraThinMaterial.opacity(0.92))
+                                .overlay(alignment: .top) {
+                                    Rectangle()
+                                        .fill(Color.white.opacity(0.10))
+                                        .frame(height: 0.5)
+                                }
+                                .ignoresSafeArea()
+                        }
+                }
             }
     }
 }
@@ -189,9 +192,16 @@ private struct HapticRefreshableModifier: ViewModifier {
 
 extension View {
     func contentColumn(maxWidth: CGFloat = DS.contentMaxWidth) -> some View {
-        self
-            .frame(maxWidth: maxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
+        Group {
+            if maxWidth.isInfinite {
+                self
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                self
+                    .frame(maxWidth: maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
     }
 
     func onScrollOffset(in space: String, perform: @escaping (CGFloat) -> Void) -> some View {
@@ -291,7 +301,7 @@ struct ToolbarCapsuleItem: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(isActive ? DS.accentPrimary : DS.textSecondary)
+                .foregroundStyle(isActive ? DS.textPrimary : DS.textSecondary)
                 .frame(width: 32, height: 36)
                 .contentShape(Rectangle())
         }
@@ -305,17 +315,17 @@ struct ToolbarCapsuleItem: View {
     }
 }
 
-/// Small animated blue pulsing dot — use alongside live-updating content.
+/// Small animated pulsing dot — use alongside live-updating content.
 struct LiveIndicator: View {
     @State private var pulsing = false
 
     var body: some View {
         Circle()
-            .fill(DS.accentPrimary)
-            .frame(width: 8, height: 8)
-            .opacity(pulsing ? 1.0 : 0.4)
+            .fill(Color.primary)
+            .frame(width: 7, height: 7)
+            .opacity(pulsing ? 1.0 : 0.35)
             .animation(
-                .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
                 value: pulsing
             )
             .onAppear { pulsing = true }

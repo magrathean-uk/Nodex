@@ -4,50 +4,106 @@ import SwiftUI
 extension SettingsView {
     var subscriptionSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader("Subscription")
+            settingsSectionHeader(
+                "Subscription",
+                subtitle: "Localized StoreKit pricing and account recovery.",
+                icon: "creditcard"
+            )
             Card {
                 switch subscriptionManager.status {
                 case .active(let renewalDate):
-                    CardRow(title: "Status", value: "Active")
+                    CardRow(
+                        title: "Status",
+                        subtitle: "Premium access is live.",
+                        value: "Active",
+                        leadingIcon: "checkmark.circle.fill",
+                        leadingIconColor: DS.success
+                    )
                     if let date = renewalDate {
                         CardDivider()
                         CardRow(
                             title: "Renews On",
-                            value: date.formatted(
-                                Date.FormatStyle(date: .abbreviated, time: .omitted))
+                            value: date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted)),
+                            leadingIcon: "calendar",
+                            leadingIconColor: DS.textSecondary
                         )
                     }
 
                 case .trial(let endDate):
-                    CardRow(title: "Status", value: "Trial")
+                    CardRow(
+                        title: "Status",
+                        subtitle: "Trial access is active.",
+                        value: "Trial",
+                        leadingIcon: "sparkles",
+                        leadingIconColor: DS.textSecondary
+                    )
                     CardDivider()
                     CardRow(
                         title: "Ends On",
-                        value: endDate.formatted(
-                            Date.FormatStyle(date: .abbreviated, time: .omitted))
+                        value: endDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted)),
+                        leadingIcon: "calendar",
+                        leadingIconColor: DS.textSecondary
                     )
 
                 case .inactive:
-                    CardRow(title: "Status", value: "Inactive")
+                    CardRow(
+                        title: "Status",
+                        subtitle: {
+                            if let displayPrice = subscriptionManager.product?.displayPrice {
+                                return "Shown for your storefront: \(displayPrice)."
+                            }
+                            return "Loading your App Store price."
+                        }(),
+                        value: "Inactive",
+                        leadingIcon: "creditcard",
+                        leadingIconColor: DS.warning
+                    )
                     CardDivider()
-                    CardRow(title: "Subscribe to Nodex", action: { showPaywall = true })
+                    CardRow(
+                        title: "Subscribe to Nodex",
+                        subtitle: "Open the premium paywall.",
+                        leadingIcon: "arrow.up.right.circle.fill",
+                        leadingIconColor: DS.textSecondary,
+                        action: { showPaywall = true }
+                    )
 
                 case .unknown:
-                    CardRow(title: "Status", value: "Unknown")
+                    CardRow(
+                        title: "Status",
+                        subtitle: "Checking StoreKit and entitlement state.",
+                        value: "Loading",
+                        leadingIcon: "hourglass",
+                        leadingIconColor: DS.textSecondary
+                    )
                     CardDivider()
-                    CardRow(title: "Subscribe to Nodex", action: { showPaywall = true })
+                    CardRow(
+                        title: "Subscribe to Nodex",
+                        subtitle: "Open the premium paywall.",
+                        leadingIcon: "arrow.up.right.circle.fill",
+                        leadingIconColor: DS.textSecondary,
+                        action: { showPaywall = true }
+                    )
                 }
 
                 CardDivider()
                 CardRow(
                     title: "Manage Subscription",
+                    subtitle: "Open the App Store subscription screen.",
+                    leadingIcon: "rectangle.and.pencil.and.ellipsis",
+                    leadingIconColor: DS.textSecondary,
                     action: {
                         if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
                             openURL(url)
                         }
                     })
                 CardDivider()
-                CardRow(title: "Restore Purchases", action: restoreSubscription)
+                CardRow(
+                    title: "Restore Purchases",
+                    subtitle: "Recover access on this device.",
+                    leadingIcon: "arrow.clockwise.circle.fill",
+                    leadingIconColor: DS.textSecondary,
+                    action: restoreSubscription
+                )
 
             }
         }

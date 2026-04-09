@@ -3,10 +3,17 @@ import SwiftUI
 extension SettingsView {
     var legalSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader("Legal & Support")
+            settingsSectionHeader(
+                "Legal & Support",
+                subtitle: "Policy links and direct help.",
+                icon: "questionmark.circle"
+            )
             Card {
                 CardRow(
                     title: "Privacy Policy",
+                    subtitle: "See how Nodex handles data.",
+                    leadingIcon: "hand.raised.fill",
+                    leadingIconColor: DS.textSecondary,
                     action: {
                         if let url = URL(string: "https://magrathean.uk/apps/nodex/privacy") {
                             openURL(url)
@@ -21,6 +28,9 @@ extension SettingsView {
                 CardDivider()
                 CardRow(
                     title: "Terms of Service",
+                    subtitle: "Read the subscription and usage terms.",
+                    leadingIcon: "doc.text.fill",
+                    leadingIconColor: DS.textSecondary,
                     action: {
                         if let url = URL(string: "https://magrathean.uk/apps/nodex/terms") {
                             openURL(url)
@@ -35,6 +45,9 @@ extension SettingsView {
                 CardDivider()
                 CardRow(
                     title: "Contact Developer",
+                    subtitle: "Email support for bugs or account help.",
+                    leadingIcon: "envelope.fill",
+                    leadingIconColor: DS.textSecondary,
                     action: {
                         if let url = URL(string: "mailto:contact+nodex@magrathean.uk") {
                             openURL(url)
@@ -52,7 +65,11 @@ extension SettingsView {
 
     var resetSection: some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            settingsSectionHeader("Reset")
+            settingsSectionHeader(
+                "Reset",
+                subtitle: "Erase local app data and start fresh.",
+                icon: "trash"
+            )
             Card {
                 CardRow(
                     title: "Reset App",

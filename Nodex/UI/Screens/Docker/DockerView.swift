@@ -51,7 +51,6 @@ struct DockerView: View {
         }
         .navigationTitle(runtimeName)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, prompt: "Search containers")
         .onAppear {
             viewModel.dockerTabActive = true
             viewModel.startDockerPolling()
@@ -80,16 +79,29 @@ struct DockerView: View {
     }
 
     private var noDockerView: some View {
-        ContentUnavailableView(
-            "Container Runtime Not Detected",
-            systemImage: "shippingbox",
-            description: Text("Docker or Podman is not running on this server.")
-        )
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            ScreenHeroHeader(
+                title: runtimeName,
+                subtitle: "Containers, stack health, and quick runtime status."
+            ) {
+                DSChip(text: "Unavailable", style: .statusNeutral, icon: "shippingbox")
+            }
+            EmptyStateCard(
+                icon: "shippingbox",
+                title: "Container runtime not detected",
+                subtitle: "Docker or Podman is not running on this server."
+            )
+        }
+        .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+        .padding(.horizontal, DS.screenPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, AppLayout.topPadding)
     }
 
     private var contentView: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                dockerHero
                 if let error = viewModel.dockerError {
                     errorBanner(error)
                 }
@@ -103,10 +115,23 @@ struct DockerView: View {
                     containerSections
                 }
             }
+            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding + 44)
-            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+        }
+    }
+
+    private var dockerHero: some View {
+        ScreenHeroHeader(
+            title: runtimeName,
+            subtitle: "Inspect running containers, grouped stacks, and live stats."
+        ) {
+            DSChip(
+                text: runningCount > 0 ? "\(runningCount) live" : "Idle",
+                style: runningCount > 0 ? .statusSuccess : .statusNeutral,
+                icon: runningCount > 0 ? "checkmark.circle.fill" : "shippingbox"
+            )
         }
     }
 
@@ -116,7 +141,7 @@ struct DockerView: View {
             Card {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
-                        Chip(text: runtimeName, color: DS.accentPrimary, icon: "shippingbox")
+                        Chip(text: runtimeName, color: DS.textSecondary, icon: "shippingbox")
                         Chip(text: "\(viewModel.dockerContainers.count) total", color: DS.textSecondary)
                     }
                     HStack(spacing: 8) {
@@ -133,11 +158,14 @@ struct DockerView: View {
     private var filterSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "View")
-            DSSegmentedControl(
-                selection: $filter,
-                options: DockerContainerFilter.allCases,
-                label: { $0.title }
-            )
+            VStack(spacing: DS.cardSpacing) {
+                SearchField(placeholder: "Search containers", text: $searchText)
+                DSSegmentedControl(
+                    selection: $filter,
+                    options: DockerContainerFilter.allCases,
+                    label: { $0.title }
+                )
+            }
         }
     }
 
@@ -267,7 +295,7 @@ struct DockerView: View {
         case .running: return DS.success
         case .exited, .dead: return DS.textSecondary
         case .paused: return DS.warning
-        case .restarting: return DS.accentPrimary
+        case .restarting: return DS.textSecondary
         default: return DS.textTertiary
         }
     }
@@ -298,7 +326,7 @@ struct StatusPulseDot: View {
         switch status {
         case .running: return DS.success
         case .paused: return DS.warning
-        case .restarting: return DS.accentPrimary
+        case .restarting: return DS.textSecondary
         default: return DS.textTertiary
         }
     }
@@ -359,9 +387,9 @@ struct DockerContainerDetailView: View {
                         if !container.ports.isEmpty { portsCard }
                         actionsCard
                     }
+                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
                     .padding(.horizontal, DS.screenPadding)
                     .padding(.vertical, DS.screenPadding)
-                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
                 }
             }
             .navigationTitle(container.name)
@@ -448,7 +476,7 @@ struct DockerContainerDetailView: View {
             Card {
                 VStack(spacing: 0) {
                     ForEach(Array(container.ports.enumerated()), id: \.offset) { index, port in
-                        CardRow(title: port, leadingIcon: "network", leadingIconColor: DS.accentPrimary)
+                        CardRow(title: port, leadingIcon: "network", leadingIconColor: DS.textSecondary)
                         if index < container.ports.count - 1 { CardDivider() }
                     }
                 }
@@ -464,7 +492,7 @@ struct DockerContainerDetailView: View {
                     if container.isRunning {
                         actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: "stop")
                         CardDivider()
-                        actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.accentPrimary, action: "restart")
+                        actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.textSecondary, action: "restart")
                     } else {
                         actionRow(title: "Start", icon: "play.fill", color: DS.success, action: "start")
                         CardDivider()
