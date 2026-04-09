@@ -382,7 +382,7 @@ struct AppSegmentedControl<T: Hashable>: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(options, id: \.self) { option in
                 Button {
                     withAnimation(.snappy(duration: 0.22)) {
@@ -393,26 +393,25 @@ struct AppSegmentedControl<T: Hashable>: View {
                         .font(DS.chipFont)
                         .foregroundStyle(selection == option ? Color(colorScheme == .dark ? .black : .white) : DS.textSecondary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 42)
+                        .frame(height: 30)
                         .background {
                             if selection == option {
-                                RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
-                                    .fill(Color.primary)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color(white: colorScheme == .dark ? 0.88 : 0.18))
                                     .matchedGeometryEffect(id: "pill", in: pillNS)
-                                    .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 3)
+                                    .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
                             }
                         }
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+        .padding(3)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
         )
-        .frame(height: 50)
     }
 }
 
@@ -462,27 +461,24 @@ struct MetricTile: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DS.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                Spacer()
+        VStack(alignment: .leading, spacing: 6) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DS.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(DS.metricLabelFont)
                     .foregroundStyle(DS.textSecondary)
-                    .lineLimit(2)
+                    .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
                 Text(value)
-                    .font(DS.heroMetricFont)
+                    .font(DS.metricValueFont)
                     .foregroundStyle(DS.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -497,11 +493,9 @@ struct MetricTile: View {
                         .minimumScaleFactor(0.9)
                 }
             }
-
-            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
-        .padding(DS.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
         .glassCard(padding: 0)
         .frame(maxWidth: .infinity)
     }
@@ -602,8 +596,9 @@ struct DSPrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline.weight(.semibold))
-            .frame(minHeight: AppLayout.buttonHeight)
+            .font(DS.rowTitleFont)
+            .padding(.horizontal, DS.cardPadding)
+            .frame(height: 44)
             .frame(maxWidth: .infinity)
             .foregroundStyle(Color.white)
             .background(
@@ -611,7 +606,6 @@ struct DSPrimaryButtonStyle: ButtonStyle {
                 in: RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous)
             )
             .opacity(isEnabled ? 1 : 0.5)
-            .shadow(color: Color.black.opacity(isEnabled ? 0.20 : 0.06), radius: 10, x: 0, y: 5)
             .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: configuration.isPressed)
     }
 
@@ -629,26 +623,18 @@ struct DSSecondaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline.weight(.semibold))
-            .frame(minHeight: AppLayout.buttonHeight)
+            .font(DS.rowTitleFont)
+            .padding(.horizontal, DS.cardPadding)
+            .frame(height: 44)
             .frame(maxWidth: .infinity)
             .foregroundStyle(DS.textPrimary)
-            .background(.ultraThinMaterial)
-            .overlay(
-                RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous)
-                    .fill(backgroundColor(isPressed: configuration.isPressed))
-            )
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous))
             .opacity(isEnabled ? 1 : 0.6)
             .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: configuration.isPressed)
-    }
-
-    private func backgroundColor(isPressed: Bool) -> Color {
-        DS.surfaceSecondary.opacity(isPressed ? 0.55 : 0.32)
     }
 }
 

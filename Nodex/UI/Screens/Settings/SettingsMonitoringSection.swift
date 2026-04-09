@@ -20,7 +20,7 @@ extension SettingsView {
                             )
                         )
                         .labelsHidden()
-                        .tint(.primary)
+                        .tint(Color(white: 0.45))
                     }
                 )
 
@@ -74,7 +74,7 @@ extension SettingsView {
                         accessory: {
                             Toggle("", isOn: active.publicIPEnabled)
                                 .labelsHidden()
-                                .tint(.primary)
+                                .tint(Color(white: 0.45))
                         }
                     )
                 }

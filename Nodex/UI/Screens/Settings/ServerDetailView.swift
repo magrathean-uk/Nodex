@@ -321,7 +321,7 @@ struct ServerDetailView: View {
                         title: "Connected",
                         accessory: {
                             Toggle("", isOn: connectionBinding).labelsHidden()
-                                .tint(.primary)
+                                .tint(Color(white: 0.45))
                         }
                     )
                     CardDivider()
@@ -332,7 +332,7 @@ struct ServerDetailView: View {
                         accessory: {
                             Toggle("", isOn: favoriteBinding)
                                 .labelsHidden()
-                                .tint(.primary)
+                                .tint(Color(white: 0.45))
                         }
                     )
                     if workingServer.id != settings.selectedServerID {

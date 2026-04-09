@@ -97,45 +97,68 @@ struct SettingsView: View {
 extension SettingsView {
     var statusCard: some View {
         Card {
-            if let selectedServer {
-                CardRow(
-                    title: "Selected server",
-                    subtitle: selectedServer.hostname,
-                    value: selectedServer.displayName,
-                    leadingIcon: "server.rack",
-                    leadingIconColor: DS.textSecondary,
-                    accessory: {
-                        DSChip(
-                            text: selectedServerStateLabel,
-                            style: selectedServerStateStyle,
-                            icon: selectedServerStateIcon
-                        )
+            HStack(spacing: 12) {
+                Image(systemName: "server.rack")
+                    .font(.system(size: DS.leadingIconSize, weight: .semibold))
+                    .foregroundStyle(DS.textSecondary)
+                    .frame(width: 22)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    if let server = selectedServer {
+                        Text(server.displayName)
+                            .font(DS.rowTitleFont)
+                            .foregroundStyle(DS.textPrimary)
+                            .lineLimit(1)
+                        Text(server.hostname)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .lineLimit(1)
+                    } else {
+                        Text("No server selected")
+                            .font(DS.rowTitleFont)
+                            .foregroundStyle(DS.textPrimary)
                     }
-                )
-            } else {
-                CardRow(
-                    title: "No server selected",
-                    subtitle: "Add a server to start monitoring.",
-                    leadingIcon: "server.rack",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-
-            CardDivider()
-
-            CardRow(
-                title: "Subscription",
-                value: subscriptionStatusLabel,
-                leadingIcon: "creditcard",
-                leadingIconColor: DS.textSecondary,
-                accessory: {
-                    DSChip(
-                        text: subscriptionChipLabel,
-                        style: subscriptionChipStyle,
-                        icon: subscriptionChipIcon
-                    )
                 }
-            )
+
+                Spacer(minLength: 8)
+
+                connectionStatusBadge
+            }
+            .padding(DS.cardPadding)
+            .frame(minHeight: DS.rowMinHeight)
+        }
+    }
+
+    @ViewBuilder
+    var connectionStatusBadge: some View {
+        switch settings.connectionState {
+        case .connected:
+            HStack(spacing: 5) {
+                LiveIndicator()
+                Text("Live")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DS.textSecondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+        case .connecting:
+            Text("Connecting")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DS.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: Capsule())
+        default:
+            if selectedServer != nil {
+                Text("Offline")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DS.textTertiary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
         }
     }
 
@@ -166,62 +189,6 @@ extension SettingsView {
         return server
     }
 
-    var selectedServerStateLabel: String {
-        if settings.connectionState == .connected { return "Connected" }
-        if settings.selectedServerID != nil { return "Idle" }
-        return "Inactive"
-    }
-
-    var selectedServerStateStyle: DSChipStyle {
-        if settings.connectionState == .connected { return .statusSuccess }
-        if settings.selectedServerID != nil { return .statusWarning }
-        return .statusNeutral
-    }
-
-    var selectedServerStateIcon: String? {
-        if settings.connectionState == .connected { return "checkmark.circle.fill" }
-        if settings.selectedServerID != nil { return "clock" }
-        return "minus.circle.fill"
-    }
-
-    var subscriptionStatusLabel: String {
-        switch subscriptionManager.status {
-        case .active: return "Active"
-        case .trial: return "Trial"
-        case .inactive:
-            if let price = subscriptionManager.product?.displayPrice { return price }
-            return "Inactive"
-        case .unknown: return "–"
-        }
-    }
-
-    var subscriptionChipLabel: String {
-        switch subscriptionManager.status {
-        case .active: return "Live"
-        case .trial: return "Trial"
-        case .inactive: return "Subscribe"
-        case .unknown: return "Loading"
-        }
-    }
-
-    var subscriptionChipStyle: DSChipStyle {
-        switch subscriptionManager.status {
-        case .active: return .statusSuccess
-        case .trial: return .tagAccent
-        case .inactive: return .statusNeutral
-        case .unknown: return .statusNeutral
-        }
-    }
-
-    var subscriptionChipIcon: String? {
-        switch subscriptionManager.status {
-        case .active: return "checkmark.circle.fill"
-        case .trial: return "sparkles"
-        case .inactive: return "tag"
-        case .unknown: return "hourglass"
-        }
-    }
-
     func periodDescription(_ period: Product.SubscriptionPeriod) -> String {
         switch period.unit {
         case .day: return period.value == 1 ? "day" : "\(period.value) days"
@@ -237,10 +204,9 @@ extension SettingsView {
 
 extension SettingsView {
     func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 11, weight: .semibold))
+        Text(title)
+            .font(DS.rowSubtitleFont)
             .foregroundStyle(DS.textTertiary)
-            .tracking(0.7)
             .padding(.horizontal, DS.screenPadding)
             .padding(.bottom, 2)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -18,7 +18,6 @@ extension OverviewView {
                 CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
             } label: {
                 metricTileCPU
-                    .frame(height: 110)
             }
             .buttonStyle(.plain)
             .staggeredReveal(index: 0, trigger: viewModel.connectionState == .connected)
@@ -27,7 +26,6 @@ extension OverviewView {
                 MemoryDetailView(snapshot: viewModel.overview)
             } label: {
                 metricTileMemory
-                    .frame(height: 110)
             }
             .buttonStyle(.plain)
             .staggeredReveal(index: 1, trigger: viewModel.connectionState == .connected)
@@ -36,13 +34,11 @@ extension OverviewView {
                 DiskDetailView(snapshot: viewModel.overview)
             } label: {
                 metricTileDisk
-                    .frame(height: 110)
             }
             .buttonStyle(.plain)
             .staggeredReveal(index: 2, trigger: viewModel.connectionState == .connected)
 
             metricTileSwap
-                .frame(height: 110)
                 .staggeredReveal(index: 3, trigger: viewModel.connectionState == .connected)
         }
     }

@@ -137,35 +137,35 @@ private extension NetworkView {
                     LiveIndicator()
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Streaming")
-                            .font(.subheadline.weight(.semibold))
+                            .font(DS.rowTitleFont)
                             .foregroundStyle(DS.textSecondary)
                         Text("Live network data")
-                            .font(.caption)
+                            .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textSecondary)
                     }
                     Spacer()
                     Button("Stop") {
                         Task { await viewModel.stopNetworkStreaming() }
                     }
-                    .font(.subheadline.weight(.medium))
+                    .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
                 } else {
                     Image(systemName: "play.circle")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: DS.leadingIconSize, weight: .medium))
                         .foregroundStyle(DS.textSecondary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Start streaming")
-                            .font(.subheadline.weight(.semibold))
+                            .font(DS.rowTitleFont)
                             .foregroundStyle(DS.textSecondary)
                         Text("Tap to stream live interface data")
-                            .font(.caption)
+                            .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textTertiary)
                     }
                     Spacer()
                     Button("Start") {
                         viewModel.startNetworkStreaming()
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .font(DS.rowTitleFont)
                     .foregroundStyle(DS.textSecondary)
                 }
             }
@@ -178,25 +178,13 @@ private extension NetworkView {
 
     var publicIPCard: some View {
         Card {
-            HStack(spacing: 14) {
-                Image(systemName: "network")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(DS.textSecondary)
-                    .frame(width: 36, height: 36)
-                    .background(.ultraThinMaterial , in: RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Public IP")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(DS.textPrimary)
-                    Text(publicIPValue)
-                        .font(DS.heroMetricFont)
-                        .foregroundStyle(publicIPIsResolved ? DS.textPrimary : DS.textTertiary)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, DS.cardPadding)
-            .padding(.vertical, 14)
+            CardRow(
+                title: "Public IP",
+                value: publicIPValue,
+                leadingIcon: "network",
+                leadingIconColor: DS.textSecondary,
+                isMonospaced: publicIPIsResolved
+            )
         }
     }
 
@@ -357,33 +345,33 @@ private struct NetworkInterfaceRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(interface.name)
-                        .font(.body.weight(.semibold))
+                        .font(DS.rowTitleFont)
                         .foregroundStyle(DS.textPrimary)
                     roleChip
                 }
 
                 Text(interface.ipv4Address ?? "No IPv4")
-                    .font(.caption.monospacedDigit())
+                    .font(DS.rowSubtitleFont.monospacedDigit())
                     .foregroundStyle(DS.textSecondary)
 
                 Text(interfaceType)
-                    .font(.caption)
+                    .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textTertiary)
             }
 
             Spacer()
 
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: 3) {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 9, weight: .bold))
                     Text(ByteFormatter.bitRate(interface.txRate))
                         .monospacedDigit()
                 }
-                .font(.caption.weight(.semibold))
+                .font(DS.rowSubtitleFont.weight(.semibold))
                 .foregroundStyle(DS.textSecondary)
 
                 HStack(spacing: 4) {
@@ -392,12 +380,12 @@ private struct NetworkInterfaceRow: View {
                     Text(ByteFormatter.bitRate(interface.rxRate))
                         .monospacedDigit()
                 }
-                .font(.caption.weight(.semibold))
+                .font(DS.rowSubtitleFont.weight(.semibold))
                 .foregroundStyle(DS.textSecondary)
             }
         }
         .padding(.horizontal, DS.cardPadding)
-        .frame(minHeight: 72)
+        .frame(minHeight: DS.rowMinHeight)
         .contentShape(Rectangle())
     }
 }

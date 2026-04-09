@@ -41,10 +41,9 @@ enum AppTypography {
     static let heroTitle: Font = .system(.largeTitle, design: .rounded, weight: .bold)
     static let pageTitle: Font = .title2.weight(.bold)
     static let sectionTitle: Font = .subheadline.weight(.semibold)
-    static let body: Font = .body
-    static let secondary: Font = .footnote
-    static let caption: Font = .caption
-    static let chip: Font = .caption.weight(.semibold)
+    // Two-tier text system: title (semibold subheadline) + body (footnote)
+    static let title: Font = .subheadline.weight(.semibold)
+    static let body: Font = .footnote
     static let metric: Font = .system(.title3, design: .rounded, weight: .bold).monospacedDigit()
     static let metricHero: Font = .system(.title, design: .rounded, weight: .bold).monospacedDigit()
     static let code: Font = .footnote.monospaced()
@@ -71,8 +70,7 @@ struct DS {
     static let accentSoft           = Color("AccentSoft")
 
     // MARK: - Status
-    /// Blue-led "online/healthy" signal — intentionally blue, not green
-    static let success              = Color("Success")
+    static let success              = Color(white: 0.50)
     static let warning              = Color("Warning")
     static let destructive          = Color("Danger")
 
@@ -91,17 +89,17 @@ struct DS {
     // MARK: - Typography
     static let largeTitleFont       = AppTypography.heroTitle
     static let titleFont            = AppTypography.pageTitle
-    static let sectionFont          = AppTypography.sectionTitle
-    static let rowTitleFont         = AppTypography.body
-    static let rowSubtitleFont      = AppTypography.secondary
+    static let sectionFont          = AppTypography.title
+    static let rowTitleFont         = AppTypography.title
+    static let rowSubtitleFont      = AppTypography.body
     static let metricValueFont      = AppTypography.metric
-    static let metricLabelFont      = AppTypography.caption
-    static let chipFont             = AppTypography.chip
+    static let metricLabelFont      = AppTypography.body
+    static let chipFont             = AppTypography.body
     static let heroMetricFont       = AppTypography.metricHero
     static let codeFont             = AppTypography.code
     static let codeEmphasisFont     = Font.footnote.weight(.semibold).monospaced()
-    static let monoFont             = Font.system(.body, design: .monospaced).monospacedDigit()
-    static let inputFont            = AppTypography.body
+    static let monoFont             = Font.system(.footnote, design: .monospaced).monospacedDigit()
+    static let inputFont            = AppTypography.title
 
     // MARK: - Spacing
     static let screenPadding: CGFloat       = AppSpacing.screenPadding

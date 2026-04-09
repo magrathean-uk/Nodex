@@ -101,12 +101,10 @@ struct DockerView: View {
     private var contentView: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                dockerHero
                 if let error = viewModel.dockerError {
                     errorBanner(error)
                 }
                 if !viewModel.dockerContainers.isEmpty {
-                    summarySection
                     filterSection
                 }
                 if filteredContainers.isEmpty && !viewModel.isRefreshingDocker {
@@ -119,39 +117,6 @@ struct DockerView: View {
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding + 44)
-        }
-    }
-
-    private var dockerHero: some View {
-        ScreenHeroHeader(
-            title: runtimeName,
-            subtitle: "Inspect running containers, grouped stacks, and live stats."
-        ) {
-            DSChip(
-                text: runningCount > 0 ? "\(runningCount) live" : "Idle",
-                style: runningCount > 0 ? .statusSuccess : .statusNeutral,
-                icon: runningCount > 0 ? "checkmark.circle.fill" : "shippingbox"
-            )
-        }
-    }
-
-    private var summarySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DSSectionHeader(title: "Summary")
-            Card {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Chip(text: runtimeName, color: DS.textSecondary, icon: "shippingbox")
-                        Chip(text: "\(viewModel.dockerContainers.count) total", color: DS.textSecondary)
-                    }
-                    HStack(spacing: 8) {
-                        Chip(text: "\(runningCount) running", color: DS.success)
-                        Chip(text: "\(stoppedCount) stopped", color: stoppedCount == 0 ? DS.textSecondary : DS.warning)
-                    }
-                }
-                .padding(DS.cardPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
     }
 
@@ -233,10 +198,10 @@ struct DockerView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(container.name)
-                        .font(.subheadline.weight(.semibold))
+                        .font(DS.rowTitleFont)
                         .foregroundStyle(DS.textPrimary)
                     Text(container.image)
-                        .font(.caption)
+                        .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                         .lineLimit(1)
                 }
@@ -246,11 +211,11 @@ struct DockerView: View {
                 VStack(alignment: .trailing, spacing: 3) {
                     if let stats = viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID] {
                         Text(String(format: "%.1f%%", stats.cpuPercent))
-                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .font(DS.rowSubtitleFont.weight(.semibold).monospacedDigit())
                             .foregroundStyle(DS.textSecondary)
                     }
                     Text(container.status.displayName)
-                        .font(.caption)
+                        .font(DS.rowSubtitleFont)
                         .foregroundStyle(statusColor(container.status))
                 }
 
