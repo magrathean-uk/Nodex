@@ -22,6 +22,7 @@ extension SettingsView {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("settings.metricsHistory")
 
                 CardDivider()
 

@@ -805,7 +805,13 @@ actor SSHClient {
         case .keyFile(let path):
             SSHDiagnosticLog.shared.log("createAuthDelegate: loading key file")
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
-            return try delegateForKeyData(data, username: host.username, passphrase: nil, tracker: tracker)
+            let passphrase = KeychainHelper.readString(id: KeychainID.authPassphrase(for: host.id))
+            return try delegateForKeyData(
+                data,
+                username: host.username,
+                passphrase: passphrase,
+                tracker: tracker
+            )
         case .keyData(let id):
             guard let keyData = KeychainHelper.read(id: id) else {
                 SSHDiagnosticLog.shared.log("createAuthDelegate: keychain read FAILED")

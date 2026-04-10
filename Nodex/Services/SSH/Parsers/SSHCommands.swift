@@ -2,6 +2,13 @@ import Foundation
 
 /// Commands used on Debian hosts for monitoring.
 enum SSHCommand {
+  private enum DockerAction: String {
+    case start
+    case stop
+    case restart
+    case removeForce = "rm -f"
+  }
+
   case fastPoll  // full metrics (direct/onboarding)
   case fastPollCore  // core metrics every poll
   case staticPoll  // slow-changing metrics
@@ -159,9 +166,18 @@ enum SSHCommand {
     case .dockerImages(let binary):
       return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) images --format '{{json .}}' 2>/dev/null"
     case .dockerAction(let binary, let action, let containerID):
-      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) \(action) \(containerID) 2>&1"
+      guard let validatedAction = Self.validatedDockerAction(action) else {
+        return "printf '%s\\n' 'Invalid Docker action' 1>&2; exit 64"
+      }
+      guard let sanitizedContainerID = Self.sanitizeDockerContainerIdentifier(containerID) else {
+        return "printf '%s\\n' 'Invalid Docker container reference' 1>&2; exit 64"
+      }
+      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) \(validatedAction.rawValue) \(sanitizedContainerID) 2>&1"
     case .dockerLogs(let binary, let containerID, let lines):
-      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) logs --tail \(lines) --timestamps \(containerID) 2>&1"
+      guard let sanitizedContainerID = Self.sanitizeDockerContainerIdentifier(containerID) else {
+        return "printf '%s\\n' 'Invalid Docker container reference' 1>&2; exit 64"
+      }
+      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) logs --tail \(max(1, lines)) --timestamps \(sanitizedContainerID) 2>&1"
     }
   }
 
@@ -170,5 +186,17 @@ enum SSHCommand {
   private static func sanitizeUnit(_ name: String) -> String {
     let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:"))
     return String(name.unicodeScalars.filter { allowed.contains($0) })
+  }
+
+  private static func validatedDockerAction(_ action: String) -> DockerAction? {
+    DockerAction(rawValue: action)
+  }
+
+  private static func sanitizeDockerContainerIdentifier(_ value: String) -> String? {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+    let sanitized = String(trimmed.unicodeScalars.filter { allowed.contains($0) })
+    guard !sanitized.isEmpty, sanitized == trimmed else { return nil }
+    return sanitized
   }
 }

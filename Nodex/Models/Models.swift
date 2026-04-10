@@ -129,16 +129,99 @@ enum KeychainHelper {
 
     private static let simulatorFallbackPrefix = "nodex.keychain.simulator."
 
+    enum SimulatorCredentialFallbackBackend {
+        case inMemory
+        case userDefaults
+    }
+
+    enum SimulatorCredentialFallbackPolicy {
+        static let warningText =
+            "Simulator UserDefaults fallback stores credentials in plaintext. UI tests use in-memory fallback instead."
+
+        static func backend(isUITest: Bool) -> SimulatorCredentialFallbackBackend {
+            isUITest ? .inMemory : .userDefaults
+        }
+    }
+
+    private final class SimulatorCredentialFallbackState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [String: Data] = [:]
+        private var didLogUserDefaultsWarning = false
+
+        func save(_ data: Data, for key: String) {
+            lock.lock()
+            storage[key] = data
+            lock.unlock()
+        }
+
+        func read(_ key: String) -> Data? {
+            lock.lock()
+            let value = storage[key]
+            lock.unlock()
+            return value
+        }
+
+        func delete(_ key: String) {
+            lock.lock()
+            storage.removeValue(forKey: key)
+            lock.unlock()
+        }
+
+        func markUserDefaultsWarningLogged() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if didLogUserDefaultsWarning {
+                return false
+            }
+            didLogUserDefaultsWarning = true
+            return true
+        }
+    }
+
+    private static let simulatorFallbackState = SimulatorCredentialFallbackState()
+
+    private static var isUITestRuntime: Bool {
+        Foundation.ProcessInfo.processInfo.arguments.contains("-NODEX_UI_TESTING")
+    }
+
     private static func saveSimulatorFallback(id: String, data: Data) {
-        UserDefaults.standard.set(data, forKey: simulatorFallbackPrefix + id)
+        let key = simulatorFallbackPrefix + id
+        switch SimulatorCredentialFallbackPolicy.backend(isUITest: isUITestRuntime) {
+        case .inMemory:
+            simulatorFallbackState.save(data, for: key)
+        case .userDefaults:
+            logSimulatorFallbackWarningIfNeeded()
+            UserDefaults.standard.set(data, forKey: key)
+        }
     }
 
     private static func readSimulatorFallback(id: String) -> Data? {
-        UserDefaults.standard.data(forKey: simulatorFallbackPrefix + id)
+        let key = simulatorFallbackPrefix + id
+        switch SimulatorCredentialFallbackPolicy.backend(isUITest: isUITestRuntime) {
+        case .inMemory:
+            return simulatorFallbackState.read(key)
+        case .userDefaults:
+            if let data = UserDefaults.standard.data(forKey: key) {
+                logSimulatorFallbackWarningIfNeeded()
+                return data
+            }
+            return nil
+        }
     }
 
     private static func deleteSimulatorFallback(id: String) {
-        UserDefaults.standard.removeObject(forKey: simulatorFallbackPrefix + id)
+        let key = simulatorFallbackPrefix + id
+        switch SimulatorCredentialFallbackPolicy.backend(isUITest: isUITestRuntime) {
+        case .inMemory:
+            simulatorFallbackState.delete(key)
+        case .userDefaults:
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    private static func logSimulatorFallbackWarningIfNeeded() {
+        guard simulatorFallbackState.markUserDefaultsWarningLogged() else { return }
+        NSLog("%@", SimulatorCredentialFallbackPolicy.warningText)
     }
 }
 

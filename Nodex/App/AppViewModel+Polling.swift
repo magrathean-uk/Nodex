@@ -96,8 +96,9 @@ extension AppViewModel {
         let previousCPUSummary = self.previousCPUSummary
         let previousNetDevRaw = self.pollingService.previousNetDevRaw
         let lastPollInterval = self.lastPollInterval
+        let monitoringService = self.monitoringService
         let res = await Task.detached(priority: .medium) {
-            return await self.monitoringService.parseFastPoll(
+            return await monitoringService.parseFastPoll(
                 raw: fastRaw,
                 host: config,
                 previousCPUSummary: previousCPUSummary,

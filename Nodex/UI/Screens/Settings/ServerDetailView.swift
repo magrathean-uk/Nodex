@@ -661,6 +661,14 @@ struct ServerDetailView: View {
                 }
             } else if case .keyFile(let existingPath) = workingServer.authMethod {
                 let trimmedPath = existingPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let passphrase = normalizedSSHKeyPassphrase() {
+                    try? KeychainHelper.save(
+                        id: KeychainID.authPassphrase(for: workingServer.id),
+                        string: passphrase
+                    )
+                } else {
+                    KeychainHelper.delete(id: KeychainID.authPassphrase(for: workingServer.id))
+                }
                 updated.authMethod = trimmedPath.isEmpty ? .none : .keyFile(trimmedPath)
             } else {
                 if let previousAuthID {
