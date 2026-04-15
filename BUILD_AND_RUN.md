@@ -26,20 +26,26 @@ Recommended simulator:
 Dev scheme:
 
 ```bash
+source ../build-env.sh
 xcodebuild \
   -project Nodex.xcodeproj \
   -scheme 'Nodex Dev' \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -derivedDataPath "$XCODE_DERIVED_DATA_PATH" \
+  -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" \
   build
 ```
 
 Standard scheme:
 
 ```bash
+source ../build-env.sh
 xcodebuild \
   -project Nodex.xcodeproj \
   -scheme Nodex \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -derivedDataPath "$XCODE_DERIVED_DATA_PATH" \
+  -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" \
   build
 ```
 
@@ -59,6 +65,7 @@ There is no app-level Xcode test target in the project yet.
 Run the added standalone SwiftPM logic tests with:
 
 ```bash
+source ../build-env.sh
 cd QA/LogicChecks
 swift test
 ```
