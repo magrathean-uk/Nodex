@@ -16,6 +16,7 @@ enum DataContainer {
             ServerConfigRecord.self,
             MetricRecordData.self,
             KnownHostKeyRecord.self,
+            KnownHostTrustEventRecord.self,
             SSHKeyRecord.self
         ])
         

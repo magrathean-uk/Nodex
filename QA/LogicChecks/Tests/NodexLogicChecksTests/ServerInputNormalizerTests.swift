@@ -2,8 +2,47 @@ import Testing
 @testable import NodexLogicChecks
 
 struct ServerInputNormalizerTests {
-    @Test func hostNormalizationStripsSchemeWhitespaceAndPath() {
-        #expect(ServerInputNormalizerLogic.host("  ssh://example.com/metrics  ") == "example.com")
+    @Test func hostNormalizationStripsSchemeUserPortAndPath() {
+        #expect(
+            ServerInputNormalizerLogic.host("  ssh://alice@example.com:2222/metrics  ")
+                == "example.com"
+        )
+    }
+
+    @Test func hostNormalizationStripsBareUserPrefix() {
+        #expect(ServerInputNormalizerLogic.host("alice@example.com") == "example.com")
+    }
+
+    @Test func hostNormalizationUnwrapsBracketedIPv6() {
+        #expect(
+            ServerInputNormalizerLogic.host("ssh://alice@[2001:db8::1]:2222")
+                == "2001:db8::1"
+        )
+    }
+
+    @Test func pastedSSHURLExtractsHostUsernameAndPort() {
+        let components = ServerInputNormalizerLogic.connectionComponents(
+            from: " ssh://alice@example.com:2222/var/log "
+        )
+        #expect(components.host == "example.com")
+        #expect(components.username == "alice")
+        #expect(components.port == 2222)
+    }
+
+    @Test func bracketedIPv6PreservesAddressAndPort() {
+        let components = ServerInputNormalizerLogic.connectionComponents(
+            from: "ssh://root@[2001:db8::7]:2201"
+        )
+        #expect(components.host == "2001:db8::7")
+        #expect(components.username == "root")
+        #expect(components.port == 2201)
+    }
+
+    @Test func plainUserAtHostWithoutPortParsesUsername() {
+        let components = ServerInputNormalizerLogic.connectionComponents(from: "deploy@node-01.internal")
+        #expect(components.host == "node-01.internal")
+        #expect(components.username == "deploy")
+        #expect(components.port == nil)
     }
 
     @Test func usernameNormalizationTrimsWhitespace() {

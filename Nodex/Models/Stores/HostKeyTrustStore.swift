@@ -49,6 +49,49 @@ struct HostKeyMismatchAlert: Identifiable, Equatable {
     let keyType: String
 }
 
+struct KnownHostTrustedRecordSnapshot: Identifiable, Equatable {
+    var id: String { "\(host)|\(port)" }
+    let host: String
+    let port: Int
+    let username: String
+    let keyType: String
+    let fingerprint: String
+    let trustedAt: Date
+    let lastSeenAt: Date
+}
+
+enum HostKeyTrustAuditAction: String, Codable, CaseIterable {
+    case trusted
+    case rejected
+    case mismatchDetected
+    case forgotten
+
+    var title: String {
+        switch self {
+        case .trusted:
+            return "Trusted"
+        case .rejected:
+            return "Rejected"
+        case .mismatchDetected:
+            return "Mismatch"
+        case .forgotten:
+            return "Forgotten"
+        }
+    }
+}
+
+struct HostKeyTrustAuditEvent: Identifiable, Equatable {
+    let id: UUID
+    let host: String
+    let port: Int
+    let username: String
+    let keyType: String
+    let fingerprint: String
+    let action: HostKeyTrustAuditAction
+    let detail: String?
+    let timestamp: Date
+}
+
 @MainActor
 @Observable
 final class HostKeyPromptCenter {
@@ -61,30 +104,29 @@ final class HostKeyPromptCenter {
     private var queuedPrompts: [HostKeyTrustPrompt] = []
 
     func requestTrust(prompt: HostKeyTrustPrompt) async -> Bool {
-        await withCheckedContinuation { continuation in
-            continuations[prompt.id] = continuation
-            if activePrompt == nil {
-                activePrompt = prompt
-            } else {
-                queuedPrompts.append(prompt)
+        let promptID = prompt.id
+        return await withTaskCancellationHandler(operation: {
+            await withCheckedContinuation { continuation in
+                continuations[promptID] = continuation
+                if Task.isCancelled {
+                    cancelPrompt(id: promptID, trust: false)
+                    return
+                }
+                if activePrompt == nil {
+                    activePrompt = prompt
+                } else {
+                    queuedPrompts.append(prompt)
+                }
             }
-        }
+        }, onCancel: {
+            Task { @MainActor [promptID] in
+                self.cancelPrompt(id: promptID, trust: false)
+            }
+        })
     }
 
     func respondToPrompt(id: UUID, trust: Bool) {
-        if let continuation = continuations.removeValue(forKey: id) {
-            continuation.resume(returning: trust)
-        }
-
-        if activePrompt?.id == id {
-            activePrompt = nil
-            advancePromptQueueIfNeeded()
-            return
-        }
-
-        if let queuedIndex = queuedPrompts.firstIndex(where: { $0.id == id }) {
-            queuedPrompts.remove(at: queuedIndex)
-        }
+        finishPrompt(id: id, trust: trust)
     }
 
     func reportMismatch(_ alert: HostKeyMismatchAlert) {
@@ -95,9 +137,42 @@ final class HostKeyPromptCenter {
         activeMismatch = nil
     }
 
+    func resetForTesting() {
+        if let prompt = activePrompt {
+            cancelPrompt(id: prompt.id, trust: false)
+        }
+        let queuedIDs = queuedPrompts.map(\.id)
+        queuedPrompts.removeAll()
+        for promptID in queuedIDs {
+            continuations.removeValue(forKey: promptID)?.resume(returning: false)
+        }
+        continuations.removeAll()
+        activeMismatch = nil
+    }
+
     private func advancePromptQueueIfNeeded() {
         guard activePrompt == nil, !queuedPrompts.isEmpty else { return }
         activePrompt = queuedPrompts.removeFirst()
+    }
+
+    private func finishPrompt(id: UUID, trust: Bool) {
+        if activePrompt?.id == id {
+            activePrompt = nil
+        }
+
+        if let queuedIndex = queuedPrompts.firstIndex(where: { $0.id == id }) {
+            queuedPrompts.remove(at: queuedIndex)
+        }
+
+        if let continuation = continuations.removeValue(forKey: id) {
+            continuation.resume(returning: trust)
+        }
+
+        advancePromptQueueIfNeeded()
+    }
+
+    private func cancelPrompt(id: UUID, trust: Bool) {
+        finishPrompt(id: id, trust: trust)
     }
 }
 
@@ -109,10 +184,122 @@ enum KnownHostsStoreError: Error {
 final class KnownHostsStore {
     static let shared = KnownHostsStore()
 
+    private let maxAuditEvents = 100
     private var context: ModelContext?
 
     func configure(context: ModelContext) {
         self.context = context
+    }
+
+    func trustedHosts() throws -> [KnownHostTrustedRecordSnapshot] {
+        guard let context else { throw KnownHostsStoreError.notConfigured }
+        var descriptor = FetchDescriptor<KnownHostKeyRecord>(
+            sortBy: [
+                SortDescriptor(\KnownHostKeyRecord.host, order: .forward),
+                SortDescriptor(\KnownHostKeyRecord.port, order: .forward),
+            ]
+        )
+        descriptor.includePendingChanges = true
+        return try context.fetch(descriptor).map {
+            KnownHostTrustedRecordSnapshot(
+                host: $0.host,
+                port: $0.port,
+                username: $0.username,
+                keyType: $0.keyType,
+                fingerprint: normalizeSSHFingerprint($0.fingerprint),
+                trustedAt: $0.trustedAt,
+                lastSeenAt: $0.lastSeenAt
+            )
+        }
+    }
+
+    func recentAuditEvents(limit: Int = 20) throws -> [HostKeyTrustAuditEvent] {
+        guard let context else { throw KnownHostsStoreError.notConfigured }
+        var descriptor = FetchDescriptor<KnownHostTrustEventRecord>(
+            sortBy: [SortDescriptor(\KnownHostTrustEventRecord.timestamp, order: .reverse)]
+        )
+        descriptor.fetchLimit = max(0, limit)
+        descriptor.includePendingChanges = true
+        return try context.fetch(descriptor).map {
+            HostKeyTrustAuditEvent(
+                id: $0.id,
+                host: $0.host,
+                port: $0.port,
+                username: $0.username,
+                keyType: $0.keyType,
+                fingerprint: normalizeSSHFingerprint($0.fingerprint),
+                action: HostKeyTrustAuditAction(rawValue: $0.actionRaw) ?? .trusted,
+                detail: $0.detail,
+                timestamp: $0.timestamp
+            )
+        }
+    }
+
+    func recordMismatch(
+        host: String,
+        port: Int,
+        username: String,
+        keyType: String,
+        oldFingerprint: String,
+        newFingerprint: String
+    ) throws {
+        try appendAuditEvent(
+            host: host,
+            port: port,
+            username: username,
+            keyType: keyType,
+            fingerprint: newFingerprint,
+            action: .mismatchDetected,
+            detail: "Previous fingerprint: \(normalizeSSHFingerprint(oldFingerprint))"
+        )
+    }
+
+    func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws {
+        try appendAuditEvent(
+            host: host,
+            port: port,
+            username: username,
+            keyType: info.keyType,
+            fingerprint: info.fingerprint,
+            action: .rejected,
+            detail: "Trust request was rejected by the user."
+        )
+    }
+
+    private func appendAuditEvent(
+        host: String,
+        port: Int,
+        username: String,
+        keyType: String,
+        fingerprint: String,
+        action: HostKeyTrustAuditAction,
+        detail: String? = nil
+    ) throws {
+        guard let context else { throw KnownHostsStoreError.notConfigured }
+
+        let record = KnownHostTrustEventRecord(
+            host: host,
+            port: port,
+            username: username,
+            keyType: keyType,
+            fingerprint: fingerprint,
+            actionRaw: action.rawValue,
+            detail: detail
+        )
+        context.insert(record)
+
+        var descriptor = FetchDescriptor<KnownHostTrustEventRecord>(
+            sortBy: [SortDescriptor(\KnownHostTrustEventRecord.timestamp, order: .reverse)]
+        )
+        descriptor.includePendingChanges = true
+        let existing = try context.fetch(descriptor)
+        if existing.count > maxAuditEvents {
+            for staleRecord in existing.dropFirst(maxAuditEvents) {
+                context.delete(staleRecord)
+            }
+        }
+
+        try context.save()
     }
 
     private func fetchRecordByKey(_ key: String, context: ModelContext) throws -> KnownHostKeyRecord? {
@@ -230,6 +417,15 @@ final class KnownHostsStore {
             context.insert(record)
         }
         try context.save()
+        try appendAuditEvent(
+            host: normalizedHost,
+            port: port,
+            username: normalizedUser,
+            keyType: info.keyType,
+            fingerprint: info.fingerprint,
+            action: .trusted,
+            detail: "Host key saved to the local trust store."
+        )
     }
 
     func markSeen(host: String, port: Int, username: String) throws {
@@ -253,9 +449,35 @@ final class KnownHostsStore {
         )
         let records = try context.fetch(descriptor)
         for record in records {
+            try appendAuditEvent(
+                host: record.host,
+                port: record.port,
+                username: record.username,
+                keyType: record.keyType,
+                fingerprint: record.fingerprint,
+                action: .forgotten,
+                detail: "Saved host key was removed from the trust store."
+            )
             context.delete(record)
         }
+        if records.isEmpty {
+            try appendAuditEvent(
+                host: normalizedHost,
+                port: port,
+                username: username,
+                keyType: "unknown",
+                fingerprint: "unknown",
+                action: .forgotten,
+                detail: "Saved host key was removed from the trust store."
+            )
+        }
         try context.save()
+    }
+
+    func count() throws -> Int {
+        guard let context else { throw KnownHostsStoreError.notConfigured }
+        let descriptor = FetchDescriptor<KnownHostKeyRecord>()
+        return try context.fetch(descriptor).count
     }
 }
 
@@ -270,7 +492,7 @@ enum HostKeyMigrationHarness {
 
     static func run() -> Report {
         do {
-            let schema = Schema([KnownHostKeyRecord.self])
+            let schema = Schema([KnownHostKeyRecord.self, KnownHostTrustEventRecord.self])
             let config = ModelConfiguration(
                 "HostKeyMigrationHarness",
                 schema: schema,

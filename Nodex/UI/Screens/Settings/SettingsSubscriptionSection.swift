@@ -82,6 +82,13 @@ extension SettingsView {
 
                 CardDivider()
                 CardRow(
+                    title: "Core diagnostics",
+                    subtitle: "Overview, network, service status, and settings stay available without Premium.",
+                    leadingIcon: "checkmark.shield",
+                    leadingIconColor: DS.textSecondary
+                )
+                CardDivider()
+                CardRow(
                     title: "Manage Subscription",
                     leadingIcon: "rectangle.and.pencil.and.ellipsis",
                     leadingIconColor: DS.textSecondary,

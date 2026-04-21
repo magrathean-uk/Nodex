@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// Root-level view that gates app access behind subscription
+/// Root-level view that bootstraps subscription state without blocking core diagnostics.
 struct ContentGate: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(AppViewModel.self) private var viewModel
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @State private var showPaywall = false
     @State private var pendingPostOnboardingConnect = false
 
     private var shouldBootstrapSubscription: Bool {
@@ -15,51 +14,27 @@ struct ContentGate: View {
             && !BuildGate.isDevUnlocked
     }
 
-    private var canAccessWithoutPaywall: Bool {
-        viewModel.isDemoMode || BuildGate.isDevUnlocked || subscriptionManager.isSubscribed
-    }
-
-    private var selectedServerNeedsSetup: Bool {
-        guard hasCompletedOnboarding, viewModel.hasAnyServers else { return false }
-        return viewModel.connectionIssue(for: viewModel.hostConfig) != nil
-    }
-
     var body: some View {
         Group {
             if !hasCompletedOnboarding || !viewModel.hasAnyServers {
                 onboardingFlow
-            } else if shouldBootstrapSubscription && !subscriptionManager.didResolveInitialState {
-                AccessGateLoadingView()
             } else {
-                rootContent
+                RootTabView()
             }
         }
-        .animation(.easeInOut, value: subscriptionManager.isSubscribed)
-        .animation(.easeInOut, value: hasCompletedOnboarding)
         .task(id: shouldBootstrapSubscription) {
             if shouldBootstrapSubscription {
                 await subscriptionManager.bootstrap()
-                syncPaywallPresentation()
-                runPendingConnectIfNeeded()
-            } else {
-                showPaywall = false
-                runPendingConnectIfNeeded()
             }
-        }
-        .onChange(of: subscriptionManager.status) { _, _ in
-            syncPaywallPresentation()
             runPendingConnectIfNeeded()
         }
         .onChange(of: viewModel.isDemoMode) { _, _ in
-            syncPaywallPresentation()
             runPendingConnectIfNeeded()
         }
         .onChange(of: viewModel.selectedServerID) { _, _ in
-            syncPaywallPresentation()
             runPendingConnectIfNeeded()
         }
         .onChange(of: viewModel.hostConfig) { _, _ in
-            syncPaywallPresentation()
             runPendingConnectIfNeeded()
         }
     }
@@ -78,50 +53,13 @@ struct ContentGate: View {
                         viewModel.shouldNavigateToSettings = true
                     }
 
-                    await subscriptionManager.bootstrap()
-                    syncPaywallPresentation()
+                    if shouldBootstrapSubscription {
+                        await subscriptionManager.bootstrap()
+                    }
                     runPendingConnectIfNeeded()
                 }
             },
             hasExistingServers: viewModel.hasAnyServers
-        )
-        .sheet(isPresented: $showPaywall) {
-            paywallView
-        }
-    }
-
-    private var rootContent: some View {
-        RootTabView()
-            .fullScreenCover(isPresented: $showPaywall) {
-                paywallView
-            }
-    }
-
-    private var paywallView: some View {
-        PaywallView(
-            onSubscribed: {
-                showPaywall = false
-                runPendingConnectIfNeeded()
-            },
-            isAccessGatePresentation: true,
-            onDemoMode: {
-                showPaywall = false
-                viewModel.enableDemoMode()
-                runPendingConnectIfNeeded()
-            }
-        )
-        .interactiveDismissDisabled()
-    }
-
-    private func syncPaywallPresentation() {
-        showPaywall = SubscriptionGatePolicy.shouldShowPaywall(
-            hasCompletedOnboarding: hasCompletedOnboarding,
-            hasServers: viewModel.hasAnyServers,
-            isDemoMode: viewModel.isDemoMode,
-            isDevUnlocked: BuildGate.isDevUnlocked,
-            didResolveInitialState: subscriptionManager.didResolveInitialState,
-            status: subscriptionManager.status,
-            selectedServerNeedsSetup: selectedServerNeedsSetup
         )
     }
 
@@ -132,7 +70,6 @@ struct ContentGate: View {
             pendingPostOnboardingConnect = false
             return
         }
-        guard !shouldBootstrapSubscription || canAccessWithoutPaywall else { return }
 
         pendingPostOnboardingConnect = false
         Task {
@@ -141,54 +78,54 @@ struct ContentGate: View {
     }
 }
 
-private struct AccessGateLoadingView: View {
-    var body: some View {
-        ZStack {
-            AppBackground()
-            VStack(spacing: DS.sectionSpacing) {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .controlSize(.large)
-                    Text("Checking subscription…")
-                        .font(DS.titleFont)
-                        .foregroundStyle(DS.textPrimary)
-                    Text("Restoring your access state before Nodex opens.")
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .glassCard(padding: 22)
+enum PremiumFeature: String, CaseIterable {
+    case dockerOverview
+    case dockerActions
+    case serviceActions
+    case historyExport
 
-                Text("This usually takes a moment.")
-                    .font(.caption)
-                    .foregroundStyle(DS.textTertiary)
-            }
-            .contentColumn(maxWidth: 440)
-            .padding(.horizontal, DS.screenPadding)
+    var title: String {
+        switch self {
+        case .dockerOverview:
+            return "Docker & Podman"
+        case .dockerActions:
+            return "Container actions"
+        case .serviceActions:
+            return "Service control"
+        case .historyExport:
+            return "History export"
+        }
+    }
+
+    var lockedMessage: String {
+        switch self {
+        case .dockerOverview:
+            return "Core diagnostics stay available. Premium unlocks the Docker and Podman workspace."
+        case .dockerActions:
+            return "Premium is required to start, stop, restart, or remove containers from Nodex."
+        case .serviceActions:
+            return "Premium is required to run remote service actions. Status and diagnostics remain available."
+        case .historyExport:
+            return "Premium is required to export captured history as CSV. Trend charts remain available."
         }
     }
 }
 
-private enum SubscriptionGatePolicy {
-    static func shouldShowPaywall(
-        hasCompletedOnboarding: Bool,
-        hasServers: Bool,
-        isDemoMode: Bool,
-        isDevUnlocked: Bool,
-        didResolveInitialState: Bool,
+enum PremiumFeatureAccessPolicy {
+    static func isUnlocked(
+        _ feature: PremiumFeature,
         status: SubscriptionManager.Status,
-        selectedServerNeedsSetup: Bool
+        isDemoMode: Bool,
+        isDevUnlocked: Bool
     ) -> Bool {
-        guard hasCompletedOnboarding, hasServers else { return false }
-        guard !isDemoMode, !isDevUnlocked else { return false }
-        guard didResolveInitialState else { return false }
-        guard !selectedServerNeedsSetup else { return false }
+        if isDemoMode || isDevUnlocked {
+            return true
+        }
 
         switch status {
-        case .inactive:
+        case .active, .trial:
             return true
-        case .unknown, .active, .trial:
+        case .unknown, .inactive:
             return false
         }
     }

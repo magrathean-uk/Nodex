@@ -27,6 +27,21 @@ struct SourceHarness {
         repoRoot.appendingPathComponent(relativePath)
     }
 
+    private static func compilerInvocation() -> (url: URL, prefixArguments: [String]) {
+        let fileManager = FileManager.default
+        let xcrun = "/usr/bin/xcrun"
+        if fileManager.isExecutableFile(atPath: xcrun) {
+            return (URL(fileURLWithPath: xcrun), ["swiftc"])
+        }
+
+        let env = "/usr/bin/env"
+        if fileManager.isExecutableFile(atPath: env) {
+            return (URL(fileURLWithPath: env), ["swiftc"])
+        }
+
+        return (URL(fileURLWithPath: "/usr/bin/swiftc"), [])
+    }
+
     static func run(sourceFiles: [String], program: String) throws -> String {
         let tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-\(UUID().uuidString)", isDirectory: true)
@@ -37,10 +52,11 @@ struct SourceHarness {
         try program.write(to: mainURL, atomically: true, encoding: .utf8)
 
         let binaryURL = tempDirectory.appendingPathComponent("program")
+        let compiler = compilerInvocation()
         let compile = Process()
-        compile.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        compile.executableURL = compiler.url
         compile.arguments =
-            ["swiftc"]
+            compiler.prefixArguments
             + sourceFiles.map { repoFile($0).path }
             + [mainURL.path, "-o", binaryURL.path]
 

@@ -193,6 +193,14 @@ final class AppViewModel {
         return caps.hasDocker
     }
 
+    func overviewFreshnessState(now: Date = .now) -> PollingFreshnessState {
+        PollingLifecyclePolicy.freshnessState(
+            lastUpdated: lastUpdated,
+            now: now,
+            pollInterval: configuredPollInterval
+        )
+    }
+
     var shouldNavigateToSettings: Bool = false
 
 }

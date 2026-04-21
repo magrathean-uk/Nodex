@@ -80,10 +80,34 @@ enum ServerInputNormalizer {
         if value.lowercased().hasPrefix("ssh://") {
             value = String(value.dropFirst("ssh://".count))
         }
-        if let slashIndex = value.firstIndex(of: "/") {
-            value = String(value[..<slashIndex])
+
+        if let delimiterIndex = value.firstIndex(where: { ["/", "?", "#"].contains($0) }) {
+            value = String(value[..<delimiterIndex])
         }
-        return value.trimmingCharacters(in: whitespace)
+
+        if let atIndex = value.lastIndex(of: "@") {
+            value = String(value[value.index(after: atIndex)...])
+        }
+
+        value = value.trimmingCharacters(in: whitespace)
+
+        if value.hasPrefix("[") {
+            if let closingBracket = value.firstIndex(of: "]") {
+                return String(value[value.index(after: value.startIndex)..<closingBracket])
+            }
+            return String(value.dropFirst())
+        }
+
+        let colonCount = value.reduce(into: 0) { count, character in
+            if character == ":" {
+                count += 1
+            }
+        }
+        if colonCount == 1, let colonIndex = value.lastIndex(of: ":") {
+            return String(value[..<colonIndex]).trimmingCharacters(in: whitespace)
+        }
+
+        return value
     }
 
     static func username(_ raw: String) -> String {

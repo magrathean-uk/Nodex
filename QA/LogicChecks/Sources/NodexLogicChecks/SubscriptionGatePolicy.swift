@@ -1,4 +1,4 @@
-public enum SubscriptionGateStatus: Equatable {
+public enum SubscriptionGateStatus: Equatable, Sendable {
     case unknown
     case active
     case trial
@@ -6,6 +6,7 @@ public enum SubscriptionGateStatus: Equatable {
 }
 
 public enum SubscriptionGatePolicy {
+    /// Nodex no longer blocks core diagnostics behind a startup paywall.
     public static func shouldShowPaywall(
         hasCompletedOnboarding: Bool,
         hasServers: Bool,
@@ -15,16 +16,6 @@ public enum SubscriptionGatePolicy {
         status: SubscriptionGateStatus,
         selectedServerNeedsSetup: Bool
     ) -> Bool {
-        guard hasCompletedOnboarding, hasServers else { return false }
-        guard !isDemoMode, !isDevUnlocked else { return false }
-        guard didResolveInitialState else { return false }
-        guard !selectedServerNeedsSetup else { return false }
-
-        switch status {
-        case .inactive:
-            return true
-        case .unknown, .active, .trial:
-            return false
-        }
+        false
     }
 }

@@ -23,13 +23,14 @@ final class SSHDiagnosticLog: @unchecked Sendable {
     }
 
     func log(_ msg: String) {
+        let redacted = redactedSSHLogMessage(msg)
         lock.lock()
-        messages.append(msg)
+        messages.append(redacted)
         if messages.count > Self.maxMessages {
             messages.removeFirst(messages.count - Self.maxMessages)
         }
         lock.unlock()
-        sshLog.info("\(msg)")
+        sshLog.info("\(redacted, privacy: .public)")
     }
 
     func dump() -> String {

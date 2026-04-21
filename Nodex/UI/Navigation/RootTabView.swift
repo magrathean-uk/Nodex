@@ -76,12 +76,12 @@ struct RootTabView: View {
             Alert(
                 title: Text("Host key changed"),
                 message: Text("""
-The host key for \(alert.host):\(alert.port) has changed.
+The host key for \(alert.host):\(alert.port) no longer matches what was previously trusted.
 Old: \(alert.oldFingerprint)
 New: \(alert.newFingerprint)
-Verify the server before trusting the new key.
+Verify the server before trusting the new key. Remove saved host key only after confirming the fingerprint out of band.
 """),
-                primaryButton: .destructive(Text("Forget saved key")) {
+                primaryButton: .destructive(Text("Remove saved host key")) {
                     do {
                         try KnownHostsStore.shared.remove(
                             host: alert.host,

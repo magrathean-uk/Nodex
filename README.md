@@ -1,6 +1,6 @@
 # Nodex
 
-Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH: live metrics, service controls, Docker/Podman management, alerts, and history. It uses no server-side agent.
+Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH: live metrics, service status, Docker/Podman operations, alerts, and history. It uses no server-side agent.
 
 ## Canonical docs
 
@@ -11,7 +11,7 @@ Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH: live metrics, 
 ## Project layout
 
 - `Nodex/App/` - app entry point, view model, polling
-- `Nodex/Models/` - SwiftData domain models and stores
+- `Nodex/Models/` - persistence, stores, secrets, host-key trust
 - `Nodex/Services/SSH/` - SSH client, PTY, parsers, encryption
 - `Nodex/Services/Subscription/` - StoreKit purchase and entitlement logic
 - `Nodex/UI/` - screens, navigation, onboarding, paywall, components
@@ -27,7 +27,8 @@ xcodebuild -project Nodex.xcodeproj -scheme Nodex -destination 'platform=iOS Sim
 
 ## Notes
 
-- Keep the SSH key and host-key handling code isolated from UI.
+- Keep SSH transport, credential storage, and host-key trust logic isolated from UI.
 - Do not treat vendored SSH dependencies or generated package state as source docs.
-- App Store Connect signing uses `~/dev/creds/AuthKey_96SRQR4URV.p8`; that key is shared with Termex and Teslatlas.
-- GitHub auth notes should reference `~/dev/creds/git.key`.
+- Core diagnostics stay available without a subscription. Premium unlocks container controls, remote service actions, and history export.
+- SSH trust decisions are reviewable in Settings → Tools → Known Hosts.
+- Do not commit secrets, credential file paths, signing material, runtime logs, or local-only overrides.
