@@ -17,4 +17,24 @@ struct RepositorySecurityChecksTests {
             )
         }
     }
+
+    @Test
+    func docsDoNotReferenceLocalCredentialPaths() throws {
+        let files = ["README.md", "HOW_IT_WORKS.md"]
+        let forbidden = ["~/dev/creds/", "AuthKey_96SRQR4URV.p8", "git.key"]
+
+        for file in files {
+            let text = try String(contentsOf: SourceHarness.repoFile(file), encoding: .utf8)
+            for token in forbidden {
+                #expect(!text.contains(token), "\(file) still references local credential path \(token)")
+            }
+        }
+    }
+
+    @Test
+    func keychainSecretsUseWhenUnlockedDeviceOnlyAccessibility() throws {
+        let text = try String(contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"), encoding: .utf8)
+        #expect(text.contains("kSecAttrAccessibleWhenUnlockedThisDeviceOnly"))
+        #expect(!text.contains("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly"))
+    }
 }

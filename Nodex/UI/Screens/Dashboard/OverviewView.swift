@@ -20,6 +20,7 @@ struct OverviewView: View {
                     serverIdentityHeader
                     sudoSuggestionBanner
                     connectionBanner
+                    freshnessBanner
                     metricsInstructionsSection
                     fleetSnapshotSection
                     metricsGrid
@@ -160,13 +161,32 @@ extension OverviewView {
         }
     }
 
+    @ViewBuilder
+    fileprivate var freshnessBanner: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { context in
+            if viewModel.connectionState == .connected,
+                viewModel.overviewFreshnessState(now: context.date) == .stale
+            {
+                banner(
+                    systemImage: "clock.badge.exclamationmark",
+                    title: "Data is stale",
+                    subtitle: freshnessSubtitle(now: context.date),
+                    color: DS.warning,
+                    action: { Task { await viewModel.refreshMetricsNow() } }
+                )
+            }
+        }
+    }
+
     fileprivate func banner(
-        systemImage: String, title: String, color: Color, showProgress: Bool = false,
+        systemImage: String, title: String, subtitle: String? = nil, color: Color,
+        showProgress: Bool = false,
         action: (() -> Void)? = nil
     ) -> some View {
         Card {
             CardRow(
                 title: title,
+                subtitle: subtitle,
                 leadingIcon: systemImage,
                 leadingIconColor: color,
                 accessory: {
@@ -189,6 +209,30 @@ extension OverviewView {
                     .strokeBorder(DS.destructive.opacity(0.3), lineWidth: 1)
             }
         }
+    }
+
+    fileprivate func freshnessSubtitle(now: Date) -> String {
+        guard let lastUpdated = viewModel.lastUpdated else {
+            return "Waiting for the next snapshot."
+        }
+
+        let age = max(0, now.timeIntervalSince(lastUpdated))
+        if age < 60 {
+            return "Last update \(Int(age))s ago. Pull to refresh."
+        }
+
+        let minutes = Int(age / 60)
+        if minutes < 60 {
+            return "Last update \(minutes)m ago. Pull to refresh."
+        }
+
+        let hours = minutes / 60
+        if hours < 24 {
+            return "Last update \(hours)h ago. Pull to refresh."
+        }
+
+        let days = hours / 24
+        return "Last update \(days)d ago. Pull to refresh."
     }
 }
 

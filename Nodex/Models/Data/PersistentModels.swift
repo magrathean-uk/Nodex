@@ -230,6 +230,41 @@ final class KnownHostKeyRecord {
     }
 }
 
+@Model
+final class KnownHostTrustEventRecord {
+    @Attribute(.unique) var id: UUID
+    var host: String
+    var port: Int
+    var username: String
+    var keyType: String
+    var fingerprint: String
+    var actionRaw: String
+    var detail: String?
+    var timestamp: Date
+
+    init(
+        id: UUID = UUID(),
+        host: String,
+        port: Int,
+        username: String,
+        keyType: String,
+        fingerprint: String,
+        actionRaw: String,
+        detail: String? = nil,
+        timestamp: Date = Date()
+    ) {
+        self.id = id
+        self.host = host.lowercased()
+        self.port = port
+        self.username = username.lowercased()
+        self.keyType = keyType
+        self.fingerprint = normalizeSSHFingerprint(fingerprint)
+        self.actionRaw = actionRaw
+        self.detail = detail
+        self.timestamp = timestamp
+    }
+}
+
 // MARK: - SSH Key Library
 
 @Model

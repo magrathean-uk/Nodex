@@ -3,9 +3,9 @@ import Testing
 
 struct SubscriptionGatePolicyTests {
     @Test
-    func inactiveValidServerShowsPaywall() {
+    func inactiveValidServerDoesNotBlockStartup() {
         #expect(
-            SubscriptionGatePolicy.shouldShowPaywall(
+            !SubscriptionGatePolicy.shouldShowPaywall(
                 hasCompletedOnboarding: true,
                 hasServers: true,
                 isDemoMode: false,
@@ -18,22 +18,7 @@ struct SubscriptionGatePolicyTests {
     }
 
     @Test
-    func inactiveServerNeedingSetupSkipsPaywallForRepair() {
-        #expect(
-            !SubscriptionGatePolicy.shouldShowPaywall(
-                hasCompletedOnboarding: true,
-                hasServers: true,
-                isDemoMode: false,
-                isDevUnlocked: false,
-                didResolveInitialState: true,
-                status: .inactive,
-                selectedServerNeedsSetup: true
-            )
-        )
-    }
-
-    @Test
-    func unresolvedStatusNeverShowsPaywall() {
+    func unresolvedStatusDoesNotBlockStartup() {
         #expect(
             !SubscriptionGatePolicy.shouldShowPaywall(
                 hasCompletedOnboarding: true,
@@ -48,7 +33,22 @@ struct SubscriptionGatePolicyTests {
     }
 
     @Test
-    func activeSubscriptionSkipsPaywall() {
+    func demoModeDoesNotBlockStartup() {
+        #expect(
+            !SubscriptionGatePolicy.shouldShowPaywall(
+                hasCompletedOnboarding: true,
+                hasServers: true,
+                isDemoMode: true,
+                isDevUnlocked: false,
+                didResolveInitialState: true,
+                status: .inactive,
+                selectedServerNeedsSetup: false
+            )
+        )
+    }
+
+    @Test
+    func repairStateDoesNotBlockStartup() {
         #expect(
             !SubscriptionGatePolicy.shouldShowPaywall(
                 hasCompletedOnboarding: true,
@@ -56,8 +56,8 @@ struct SubscriptionGatePolicyTests {
                 isDemoMode: false,
                 isDevUnlocked: false,
                 didResolveInitialState: true,
-                status: .active,
-                selectedServerNeedsSetup: false
+                status: .inactive,
+                selectedServerNeedsSetup: true
             )
         )
     }

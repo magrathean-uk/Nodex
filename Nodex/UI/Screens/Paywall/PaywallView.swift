@@ -113,12 +113,12 @@ struct PaywallView: View {
                 .onTapGesture { handleDevTap() }
 
                 VStack(spacing: isTight ? 6 : 8) {
-                    Text("Unlock Nodex")
+                    Text("Upgrade to Premium")
                         .font(isTight ? .title2.weight(.bold) : .title.weight(.bold))
                         .multilineTextAlignment(.center)
                         .onTapGesture { handleDevTap() }
 
-                    Text("Premium server monitoring, Docker control, alerts, and logs.")
+                    Text("Overview, network, and core diagnostics stay available. Premium unlocks control surfaces and export tools.")
                         .font(isTight ? .caption : .footnote)
                         .foregroundStyle(DS.textSecondary)
                         .multilineTextAlignment(.center)
@@ -140,15 +140,15 @@ struct PaywallView: View {
     private func featuresCard(isTight: Bool, contentWidth: CGFloat) -> some View {
         Card {
             VStack(alignment: .leading, spacing: isTight ? 10 : DS.sectionSpacing) {
-                Text("Included")
+                Text("Premium unlocks")
                     .font(DS.sectionFont)
                     .foregroundStyle(DS.textPrimary)
 
                 VStack(alignment: .leading, spacing: isTight ? 8 : 10) {
-                    PaywallFeature(icon: "waveform.path.ecg", text: "Live CPU, memory, disk, and network")
-                    PaywallFeature(icon: "shippingbox.fill", text: "Docker containers and quick actions")
-                    PaywallFeature(icon: "power.circle.fill", text: "Service control and log access")
-                    PaywallFeature(icon: "sparkles", text: "Alerts and premium updates")
+                    PaywallFeature(icon: "shippingbox.fill", text: "Docker and Podman workspace with container actions")
+                    PaywallFeature(icon: "power.circle.fill", text: "Service start, stop, restart, enable, and disable")
+                    PaywallFeature(icon: "square.and.arrow.up", text: "CSV export for captured history")
+                    PaywallFeature(icon: "sparkles", text: "New premium tools as they ship")
                 }
             }
             .padding(isTight ? 12 : 14)
@@ -414,7 +414,7 @@ private enum PaywallPresentationPolicy {
     }
 }
 
-private struct PaywallFeature: View {
+struct PaywallFeature: View {
     let icon: String
     let text: String
 

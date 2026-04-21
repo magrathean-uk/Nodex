@@ -18,8 +18,9 @@ extension AppViewModel {
             while !Task.isCancelled {
                 guard let self, !Task.isCancelled else { return }
                 await self.refreshDockerNow()
-                let interval = max(10.0, self.configuredPollInterval * 2)
-                try? await Task.sleep(for: .seconds(interval))
+                let base = max(10.0, self.configuredPollInterval * 2)
+                let interval = PollingLifecyclePolicy.jitteredInterval(base: base)
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             }
         }
     }

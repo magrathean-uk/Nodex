@@ -64,7 +64,7 @@ extension AppViewModel {
                 }
             }
 
-            let interval = configuredPollInterval
+            let interval = PollingLifecyclePolicy.jitteredInterval(base: configuredPollInterval)
             try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
         }
     }

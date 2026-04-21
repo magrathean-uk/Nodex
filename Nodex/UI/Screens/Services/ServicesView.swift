@@ -419,14 +419,25 @@ private struct ServiceRow: View {
 
 private struct ServiceDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     let service: ServiceInfo
 
     @State private var showPasswordPrompt = false
+    @State private var showPaywall = false
     @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
     @State private var isPerformingAction = false
     @State private var actionHistory: [ServiceActionLogEntry] = []
     private let maxActionHistory = 12
+
+    private var canRunServiceActions: Bool {
+        PremiumFeatureAccessPolicy.isUnlocked(
+            .serviceActions,
+            status: subscriptionManager.status,
+            isDemoMode: viewModel.isDemoMode,
+            isDevUnlocked: BuildGate.isDevUnlocked
+        )
+    }
     
     var body: some View {
         ScreenScaffold {
@@ -452,6 +463,10 @@ private struct ServiceDetailView: View {
                 }
             )
             .presentationDetents([.height(280)])
+        }
+        .sheet(isPresented: $showPaywall) {
+            PaywallView(onSubscribed: { showPaywall = false })
+                .environmentObject(subscriptionManager)
         }
     }
 
@@ -496,8 +511,25 @@ private struct ServiceDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: "Quick Actions")
             Card {
-                quickActionsGrid
-                    .padding(DS.cardPadding)
+                if canRunServiceActions {
+                    quickActionsGrid
+                        .padding(DS.cardPadding)
+                } else {
+                    CardRow(
+                        title: PremiumFeature.serviceActions.title,
+                        subtitle: PremiumFeature.serviceActions.lockedMessage,
+                        leadingIcon: "lock.fill",
+                        leadingIconColor: DS.warning,
+                        action: {
+                            showPaywall = true
+                        },
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
             }
         }
     }
@@ -615,6 +647,10 @@ private struct ServiceDetailView: View {
     }
     
     private func handleActionTap(_ action: ServiceAction) {
+        guard canRunServiceActions else {
+            showPaywall = true
+            return
+        }
         viewModel.triggerHaptic(.selection)
         selectedAction = action
 
@@ -638,6 +674,10 @@ private struct ServiceDetailView: View {
         sudoPassword: String?,
         allowPromptOnFailure: Bool = false
     ) {
+        guard canRunServiceActions else {
+            showPaywall = true
+            return
+        }
         isPerformingAction = true
         let entryID = appendActionHistory(for: action, sudoPassword: sudoPassword)
 

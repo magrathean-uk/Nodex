@@ -14,10 +14,12 @@ import os
 
 struct HistoryView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     private var metricsStore = MetricsStore.shared
     @State private var selectedPeriod: HistoryPeriod = .day
     @State private var showingExport = false
     @State private var exportURL: URL?
+    @State private var showPaywall = false
     
     enum HistoryPeriod: String, CaseIterable {
         case hour = "1h"
@@ -39,6 +41,15 @@ struct HistoryView: View {
     
     private var aggregated: MetricsStore.AggregatedMetrics? {
         metricsStore.aggregatedMetrics(for: viewModel.hostConfig.id, last: selectedPeriod.hours)
+    }
+
+    private var canExportHistory: Bool {
+        PremiumFeatureAccessPolicy.isUnlocked(
+            .historyExport,
+            status: subscriptionManager.status,
+            isDemoMode: viewModel.isDemoMode,
+            isDevUnlocked: BuildGate.isDevUnlocked
+        )
     }
     
     var body: some View {
@@ -93,10 +104,18 @@ struct HistoryView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Menu {
-                    Button {
-                        exportData()
-                    } label: {
-                        Label("Export CSV", systemImage: "square.and.arrow.up")
+                    if canExportHistory {
+                        Button {
+                            exportData()
+                        } label: {
+                            Label("Export CSV", systemImage: "square.and.arrow.up")
+                        }
+                    } else {
+                        Button {
+                            showPaywall = true
+                        } label: {
+                            Label("Export CSV (Premium)", systemImage: "lock.fill")
+                        }
                     }
                     
                     Button(role: .destructive) {
@@ -129,6 +148,10 @@ struct HistoryView: View {
 #endif
                 }
             }
+        }
+        .sheet(isPresented: $showPaywall) {
+            PaywallView(onSubscribed: { showPaywall = false })
+                .environmentObject(subscriptionManager)
         }
     }
 
@@ -216,15 +239,36 @@ struct HistoryView: View {
     // MARK: - Data Info
     
     private var dataInfoSection: some View {
-        HStack {
-            Text("\(filteredRecords.count) data points")
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
-            Spacer()
-            if let oldest = filteredRecords.first?.timestamp {
-                Text("Since \(oldest.formatted(date: .abbreviated, time: .shortened))")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(filteredRecords.count) data points")
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
+                Spacer()
+                if let oldest = filteredRecords.first?.timestamp {
+                    Text("Since \(oldest.formatted(date: .abbreviated, time: .shortened))")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                }
+            }
+
+            if !canExportHistory {
+                Card {
+                    CardRow(
+                        title: PremiumFeature.historyExport.title,
+                        subtitle: PremiumFeature.historyExport.lockedMessage,
+                        leadingIcon: "lock.fill",
+                        leadingIconColor: DS.warning,
+                        action: {
+                            showPaywall = true
+                        },
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
             }
         }
     }
@@ -232,6 +276,11 @@ struct HistoryView: View {
     // MARK: - Export
     
     private func exportData() {
+        guard canExportHistory else {
+            showPaywall = true
+            return
+        }
+
         let since = Calendar.current.date(byAdding: .hour, value: -selectedPeriod.hours, to: Date()) ?? Date()
         let csv = metricsStore.exportCSV(for: viewModel.hostConfig.id, since: since)
         

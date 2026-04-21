@@ -20,8 +20,9 @@ extension AppViewModel {
             try? await Task.sleep(nanoseconds: 10 * 1_000_000_000)
             while !Task.isCancelled && !isManuallyDisconnected {
                 await refreshServices()
-                try? await Task.sleep(
-                    nanoseconds: UInt64(max(30, hostConfig.pollIntervalSeconds)) * 1_000_000_000)
+                let base = TimeInterval(max(30, hostConfig.pollIntervalSeconds))
+                let interval = PollingLifecyclePolicy.jitteredInterval(base: base)
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             }
         }
     }
@@ -38,9 +39,9 @@ extension AppViewModel {
             try? await Task.sleep(nanoseconds: 25 * 1_000_000_000)
             while !Task.isCancelled && !isManuallyDisconnected {
                 await refreshAlertsNow()
-                try? await Task.sleep(
-                    nanoseconds: UInt64(max(60, hostConfig.pollIntervalSeconds * 2)) * 1_000_000_000
-                )
+                let base = TimeInterval(max(60, hostConfig.pollIntervalSeconds * 2))
+                let interval = PollingLifecyclePolicy.jitteredInterval(base: base)
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             }
         }
     }

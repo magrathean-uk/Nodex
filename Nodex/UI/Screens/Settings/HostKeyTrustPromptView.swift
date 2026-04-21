@@ -11,10 +11,10 @@ struct HostKeyTrustPromptView: View {
 
             VStack(spacing: DS.cardSpacingOuter) {
                 VStack(spacing: 12) {
-                    Text("Trust Host Key?")
+                    Text("Verify Host Key")
                         .font(DS.largeTitleFont)
                         .foregroundStyle(DS.textPrimary)
-                    Text("Verify this fingerprint before allowing Nodex to connect.")
+                    Text("Verify this fingerprint on the server before allowing Nodex to connect.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                         .multilineTextAlignment(.center)
@@ -41,7 +41,7 @@ struct HostKeyTrustPromptView: View {
                 }
 
                 HStack(spacing: 12) {
-                    Button("Cancel") {
+                    Button("Reject") {
                         respond(trust: false)
                     }
                     .buttonStyle(DSSecondaryButtonStyle())
@@ -54,10 +54,16 @@ struct HostKeyTrustPromptView: View {
                     .accessibilityIdentifier("knownHostsPrompt.trust")
                 }
 
-                Text("Only trust the new key if you verified it on the server.")
-                    .font(.caption)
-                    .foregroundStyle(DS.textTertiary)
-                    .multilineTextAlignment(.center)
+                VStack(spacing: 6) {
+                    Text("Only trust the new key if you verified it on the server.")
+                        .font(.caption)
+                        .foregroundStyle(DS.textTertiary)
+                        .multilineTextAlignment(.center)
+                    Text("Decisions are recorded in Settings › Tools › Known Hosts.")
+                        .font(.caption2)
+                        .foregroundStyle(DS.textTertiary)
+                        .multilineTextAlignment(.center)
+                }
             }
             .padding(DS.screenPadding)
             .contentColumn(maxWidth: 480)

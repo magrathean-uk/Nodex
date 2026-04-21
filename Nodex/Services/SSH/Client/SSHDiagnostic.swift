@@ -19,9 +19,9 @@ struct SSHDiagnostic: Sendable {
     init(title: String, summary: String, detail: String = "", suggestion: String, rawMessage: String = "") {
         self.title = title
         self.summary = summary
-        self.detail = detail.isEmpty ? summary : detail
+        self.detail = redactedSSHLogMessage(detail.isEmpty ? summary : detail)
         self.suggestion = suggestion
-        self.rawMessage = rawMessage
+        self.rawMessage = redactedSSHLogMessage(rawMessage)
     }
 
     /// Translate any SSH-related error into a structured diagnostic.

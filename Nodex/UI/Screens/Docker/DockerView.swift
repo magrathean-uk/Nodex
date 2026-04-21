@@ -6,10 +6,12 @@ import SwiftUI
 
 struct DockerView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedContainer: DockerContainer? = nil
     @State private var searchText = ""
     @State private var filter: DockerContainerFilter = .all
+    @State private var showPaywall = false
 
     private var runtimeName: String {
         viewModel.hostConfig.capabilities?.isPodman == true ? "Podman" : "Docker"
@@ -40,11 +42,22 @@ struct DockerView: View {
         viewModel.dockerContainers.count - runningCount
     }
 
+    private var hasDockerFeatureUnlocked: Bool {
+        PremiumFeatureAccessPolicy.isUnlocked(
+            .dockerOverview,
+            status: subscriptionManager.status,
+            isDemoMode: viewModel.isDemoMode,
+            isDevUnlocked: BuildGate.isDevUnlocked
+        )
+    }
+
     var body: some View {
         ZStack {
             AppBackground()
             if !viewModel.hasDockerAccess {
                 noDockerView
+            } else if !hasDockerFeatureUnlocked {
+                lockedDockerView
             } else {
                 contentView
             }
@@ -52,18 +65,39 @@ struct DockerView: View {
         .navigationTitle(runtimeName)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            viewModel.dockerTabActive = true
-            viewModel.startDockerPolling()
+            updateDockerPollingAccess()
         }
         .onDisappear {
             viewModel.dockerTabActive = false
             viewModel.stopDockerPolling()
         }
+        .onChange(of: subscriptionManager.status) { _, _ in
+            updateDockerPollingAccess()
+        }
+        .onChange(of: viewModel.isDemoMode) { _, _ in
+            updateDockerPollingAccess()
+        }
         .hapticRefreshable {
-            await viewModel.refreshDockerNow()
+            if hasDockerFeatureUnlocked {
+                await viewModel.refreshDockerNow()
+            }
         }
         .sheet(item: $selectedContainer) { container in
             DockerContainerDetailView(container: container)
+        }
+        .sheet(isPresented: $showPaywall) {
+            PaywallView(onSubscribed: { showPaywall = false })
+                .environmentObject(subscriptionManager)
+        }
+    }
+
+    private func updateDockerPollingAccess() {
+        let canShowDocker = hasDockerFeatureUnlocked
+        viewModel.dockerTabActive = canShowDocker
+        if canShowDocker {
+            viewModel.startDockerPolling()
+        } else {
+            viewModel.stopDockerPolling()
         }
     }
 
@@ -91,6 +125,42 @@ struct DockerView: View {
                 title: "Container runtime not detected",
                 subtitle: "Docker or Podman is not running on this server."
             )
+        }
+        .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
+        .padding(.horizontal, DS.screenPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, AppLayout.topPadding)
+    }
+
+    private var lockedDockerView: some View {
+        VStack(alignment: .leading, spacing: DS.cardSpacing) {
+            ScreenHeroHeader(
+                title: runtimeName,
+                subtitle: PremiumFeature.dockerOverview.lockedMessage,
+                accessory: {
+                    DSChip(text: "Premium", style: .tagAccent, icon: "lock.fill")
+                }
+            )
+            Card {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Overview, Network, Services, and Settings remain available without a subscription.")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        PaywallFeature(icon: "shippingbox.fill", text: "Container inventory and stack views")
+                        PaywallFeature(icon: "play.circle.fill", text: "Start, stop, restart, and remove actions")
+                        PaywallFeature(icon: "doc.text.magnifyingglass", text: "Container logs from the Docker workspace")
+                    }
+
+                    Button("Unlock Premium") {
+                        showPaywall = true
+                    }
+                    .buttonStyle(DSPrimaryButtonStyle())
+                }
+                .padding(DS.cardPadding)
+            }
         }
         .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
         .padding(.horizontal, DS.screenPadding)
@@ -330,15 +400,26 @@ struct StatusPulseDot: View {
 
 struct DockerContainerDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(\.horizontalSizeClass) private var sizeClass
     let container: DockerContainer
     @State private var showingLogs = false
     @State private var actionInProgress: String? = nil
     @State private var pendingDestructiveAction: DestructiveDockerAction?
+    @State private var showPaywall = false
     @Environment(\.dismiss) private var dismiss
 
     var stats: DockerContainerStats? {
         viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID]
+    }
+
+    private var canManageContainers: Bool {
+        PremiumFeatureAccessPolicy.isUnlocked(
+            .dockerActions,
+            status: subscriptionManager.status,
+            isDemoMode: viewModel.isDemoMode,
+            isDevUnlocked: BuildGate.isDevUnlocked
+        )
     }
 
     var body: some View {
@@ -366,6 +447,10 @@ struct DockerContainerDetailView: View {
             }
             .sheet(isPresented: $showingLogs) {
                 DockerLogsView(container: container)
+            }
+            .sheet(isPresented: $showPaywall) {
+                PaywallView(onSubscribed: { showPaywall = false })
+                    .environmentObject(subscriptionManager)
             }
             .alert(item: $pendingDestructiveAction) { request in
                 Alert(
@@ -454,24 +539,41 @@ struct DockerContainerDetailView: View {
             DSSectionHeader(title: "Actions")
             Card {
                 VStack(spacing: 0) {
-                    if container.isRunning {
-                        actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: "stop")
-                        CardDivider()
-                        actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.textSecondary, action: "restart")
-                    } else {
-                        actionRow(title: "Start", icon: "play.fill", color: DS.success, action: "start")
-                        CardDivider()
-                        actionRow(
-                            title: "Remove",
-                            icon: "trash.fill",
-                            color: DS.destructive,
-                            action: "rm -f",
-                            destructiveAction: DestructiveDockerAction(
-                                title: "Remove container?",
-                                message: "This will permanently delete \(container.name).",
-                                confirmLabel: "Remove",
-                                command: "rm -f"
+                    if canManageContainers {
+                        if container.isRunning {
+                            actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: "stop")
+                            CardDivider()
+                            actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.textSecondary, action: "restart")
+                        } else {
+                            actionRow(title: "Start", icon: "play.fill", color: DS.success, action: "start")
+                            CardDivider()
+                            actionRow(
+                                title: "Remove",
+                                icon: "trash.fill",
+                                color: DS.destructive,
+                                action: "rm -f",
+                                destructiveAction: DestructiveDockerAction(
+                                    title: "Remove container?",
+                                    message: "This will permanently delete \(container.name).",
+                                    confirmLabel: "Remove",
+                                    command: "rm -f"
+                                )
                             )
+                        }
+                    } else {
+                        CardRow(
+                            title: PremiumFeature.dockerActions.title,
+                            subtitle: PremiumFeature.dockerActions.lockedMessage,
+                            leadingIcon: "lock.fill",
+                            leadingIconColor: DS.warning,
+                            action: {
+                                showPaywall = true
+                            },
+                            accessory: {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.textTertiary)
+                            }
                         )
                     }
                     CardDivider()
@@ -500,6 +602,10 @@ struct DockerContainerDetailView: View {
             leadingIcon: icon,
             leadingIconColor: color,
             action: actionInProgress == nil ? {
+                guard canManageContainers else {
+                    showPaywall = true
+                    return
+                }
                 if let destructiveAction {
                     pendingDestructiveAction = destructiveAction
                 } else {

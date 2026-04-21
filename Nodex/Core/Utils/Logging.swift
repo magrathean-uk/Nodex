@@ -36,3 +36,36 @@ extension Logger {
     /// Subscription and paywall
     static let subscription = Logger(subsystem: subsystem, category: "subscription")
 }
+
+func redactedSSHLogMessage(_ message: String) -> String {
+    var value = message
+    value = redactingRegex(
+        pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s,;]+)"#,
+        in: value,
+        template: "$1=[redacted]"
+    )
+    value = redactingRegex(
+        pattern: #"(?i)\b(username|user)\s*[:=]\s*([^\s,;]+)"#,
+        in: value,
+        template: "$1=[redacted]"
+    )
+    value = redactingRegex(
+        pattern: #"(?i)\b(authorization)\s*:\s*bearer\s+[^\s,;]+"#,
+        in: value,
+        template: "Authorization: Bearer [redacted]"
+    )
+    value = redactingRegex(
+        pattern: #"-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----"#,
+        in: value,
+        template: "[redacted private key]"
+    )
+    return value
+}
+
+private func redactingRegex(pattern: String, in value: String, template: String) -> String {
+    guard let regex = try? NSRegularExpression(pattern: pattern) else {
+        return value
+    }
+    let range = NSRange(value.startIndex..<value.endIndex, in: value)
+    return regex.stringByReplacingMatches(in: value, options: [], range: range, withTemplate: template)
+}

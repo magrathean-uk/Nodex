@@ -19,7 +19,7 @@ enum KeychainHelper {
             kSecAttrService as String: service,
             kSecAttrAccount as String: id,
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
         ]
 
@@ -33,7 +33,7 @@ enum KeychainHelper {
             ]
             let attributes: [String: Any] = [
                 kSecValueData as String: data,
-                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
                 kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
             ]
             let updateStatus = SecItemUpdate(updateQuery as CFDictionary, attributes as CFDictionary)
