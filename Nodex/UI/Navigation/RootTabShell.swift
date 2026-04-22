@@ -1,0 +1,148 @@
+import SwiftUI
+
+struct RootTabShell: View {
+    @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Binding var selectedTab: RootTab
+    @Binding var isToolbarRefreshing: Bool
+
+    var body: some View {
+        mainTabs
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var mainTabs: some View {
+        let tabs = TabView(selection: $selectedTab) {
+            Tab(RootTab.overview.title, systemImage: RootTab.overview.systemImage, value: RootTab.overview) {
+                tabRoot(for: .overview) { OverviewView() }
+            }
+            Tab(RootTab.network.title, systemImage: RootTab.network.systemImage, value: RootTab.network) {
+                tabRoot(for: .network) { NetworkView() }
+            }
+            Tab(RootTab.services.title, systemImage: RootTab.services.systemImage, value: RootTab.services) {
+                tabRoot(for: .services) { ServicesView() }
+            }
+            Tab(RootTab.docker.title, systemImage: RootTab.docker.systemImage, value: RootTab.docker) {
+                tabRoot(for: .docker) { DockerView() }
+            }
+            Tab(RootTab.settings.title, systemImage: RootTab.settings.systemImage, value: RootTab.settings) {
+                tabRoot(for: .settings) { SettingsView(viewModel: viewModel) }
+            }
+        }
+        .tint(.primary)
+
+        return Group {
+            if horizontalSizeClass == .regular {
+                tabs.tabViewStyle(.sidebarAdaptable)
+            } else {
+                tabs
+            }
+        }
+    }
+
+    private func tabRoot<Content: View>(
+        for tab: RootTab,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        NavigationStack {
+            content()
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        RootTabToolbar(tab: tab, isRefreshing: $isToolbarRefreshing)
+                    }
+                }
+        }
+    }
+}
+
+private struct RootTabToolbar: View {
+    @Environment(AppViewModel.self) private var viewModel
+    let tab: RootTab
+    @Binding var isRefreshing: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            refreshToolbarButton
+            serverSwitcherMenu
+        }
+    }
+
+    @ViewBuilder
+    private var refreshToolbarButton: some View {
+        Button {
+            guard !isRefreshing else { return }
+            isRefreshing = true
+            Task {
+                if viewModel.connectionState == .connected {
+                    await viewModel.refreshNow(scope: tab.refreshScope)
+                } else {
+                    await viewModel.connect()
+                }
+                isRefreshing = false
+            }
+        } label: {
+            if isRefreshing {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Image(systemName: "arrow.clockwise")
+            }
+        }
+        .disabled(isRefreshing)
+        .accessibilityLabel("Refresh")
+    }
+
+    @ViewBuilder
+    private var serverSwitcherMenu: some View {
+        Menu {
+            if !favoriteServers.isEmpty {
+                Section("Favorites") {
+                    ForEach(favoriteServers) { server in
+                        serverSwitchButton(server)
+                    }
+                }
+            }
+
+            Section("All Servers") {
+                ForEach(viewModel.serversSortedForSwitcher) { server in
+                    serverSwitchButton(server)
+                }
+            }
+
+            if let selectedID = viewModel.selectedServerID {
+                Button {
+                    viewModel.toggleFavoriteServer(selectedID)
+                } label: {
+                    Label(
+                        viewModel.isFavoriteServer(selectedID)
+                            ? "Remove Current from Favorites" : "Favorite Current Server",
+                        systemImage: viewModel.isFavoriteServer(selectedID) ? "star.slash" : "star"
+                    )
+                }
+            }
+        } label: {
+            Image(systemName: "server.rack")
+        }
+        .labelStyle(.iconOnly)
+        .frame(width: 36, height: 36)
+        .accessibilityLabel("Switch Server")
+    }
+
+    private func serverSwitchButton(_ server: HostConfig) -> some View {
+        Button {
+            Task { await viewModel.switchServerAndReconnect(server.id) }
+        } label: {
+            if server.id == viewModel.selectedServerID {
+                Label(server.displayName, systemImage: "checkmark.circle.fill")
+            } else if viewModel.isFavoriteServer(server.id) {
+                Label(server.displayName, systemImage: "star.fill")
+            } else {
+                Label(server.displayName, systemImage: "server.rack")
+            }
+        }
+    }
+
+    private var favoriteServers: [HostConfig] {
+        viewModel.serversSortedForSwitcher.filter { viewModel.isFavoriteServer($0.id) }
+    }
+}

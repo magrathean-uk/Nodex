@@ -54,14 +54,20 @@ enum UITestBootstrap {
         guard shouldResetPersistentState else { return }
 
         let defaults = UserDefaults.standard
+        if let bundleID = Bundle.main.bundleIdentifier {
+            defaults.removePersistentDomain(forName: bundleID)
+        }
         defaults.set(false, forKey: "hasCompletedOnboarding")
         defaults.removeObject(forKey: BuildGate.devUnlockKey)
         defaults.removeObject(forKey: "isDemoMode")
         defaults.removeObject(forKey: "com.nodex.servers")
         defaults.removeObject(forKey: "com.nodex.favoriteServers")
-        defaults.removeObject(forKey: "com.nodex.autoConnect")
+        defaults.removeObject(forKey: "com.nodex.autoconnect")
+        defaults.removeObject(forKey: "com.nodex.metrics.history")
+        defaults.removeObject(forKey: "com.nodex.swiftdata.migrated.v1")
         defaults.removeObject(forKey: "com.magrathean.nodexApp.subscriptionStatus")
         defaults.removeObject(forKey: "com.magrathean.nodex.subscriptionStatus")
+        defaults.synchronize()
     }
 
     @MainActor

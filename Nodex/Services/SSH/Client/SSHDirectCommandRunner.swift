@@ -1,0 +1,201 @@
+import Foundation
+import NIOConcurrencyHelpers
+import NIOCore
+@preconcurrency import NIOSSH
+
+private let maxOutputSize = 10 * 1024 * 1024  // 10 MB
+
+extension SSHClient {
+    func runDirectCommand(
+        _ command: String,
+        using connection: SSHActiveConnection,
+        timeout: TimeInterval
+    ) async throws -> String {
+        guard let channel = connection.channel, channel.isActive else {
+            throw SSHError.connectionFailed("Connection lost")
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let promise = channel.eventLoop.makePromise(of: String.self)
+            let completionGate = PromiseCompletionGate()
+            let childBox = NIOLockedValueBox<Channel?>(nil)
+
+            let timeoutTask = channel.eventLoop.scheduleTask(in: .seconds(Int64(timeout))) {
+                if completionGate.tryComplete() {
+                    promise.fail(SSHError.timeout)
+                    if let child = childBox.withLockedValue({ $0 }) {
+                        child.close(promise: nil)
+                    }
+                }
+            }
+
+            promise.futureResult.whenComplete { result in
+                timeoutTask.cancel()
+                switch result {
+                case .success(let output):
+                    continuation.resume(returning: output)
+                case .failure(let error):
+                    continuation.resume(throwing: error)
+                }
+            }
+
+            channel.pipeline.handler(type: NIOSSHHandler.self).flatMap { sshHandler in
+                let childPromise = channel.eventLoop.makePromise(of: Channel.self)
+                sshHandler.createChannel(childPromise, channelType: .session) {
+                    childChannel, channelType in
+                    guard case .session = channelType else {
+                        return childChannel.eventLoop.makeFailedFuture(
+                            SSHError.commandFailed("Invalid channel type")
+                        )
+                    }
+                    do {
+                        try childChannel.pipeline.syncOperations.addHandlers(
+                            SSHSessionCommandHandler(
+                                command: command,
+                                resultPromise: promise,
+                                completionGate: completionGate
+                            ),
+                            SSHSessionErrorHandler(
+                                resultPromise: promise,
+                                completionGate: completionGate
+                            )
+                        )
+                        return childChannel.eventLoop.makeSucceededVoidFuture()
+                    } catch {
+                        return childChannel.eventLoop.makeFailedFuture(error)
+                    }
+                }
+                return childPromise.futureResult.map { child in
+                    childBox.withLockedValue { $0 = child }
+                    return child
+                }
+            }.whenFailure { error in
+                if completionGate.tryComplete() {
+                    promise.fail(error)
+                }
+            }
+        }
+    }
+
+    func runWithStatusFallback(
+        on server: HostConfig,
+        rawCommand: String,
+        timeout: TimeInterval
+    ) async throws -> PTYCommandResult {
+        let marker = "__NODEX_STATUS__\(UUID().uuidString)__"
+        let wrapped = "\(rawCommand); printf '\n\(marker)%d\n' \"$?\""
+        let output = try await executeDirect(on: server, rawCommand: wrapped, timeout: timeout)
+        if let range = output.range(of: marker, options: .backwards) {
+            let after = output[range.upperBound...]
+            if let newlineIndex = after.firstIndex(of: "\n") {
+                let statusRaw = String(after[..<newlineIndex])
+                let status = Int(statusRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+                let trimmedOutput = String(output[..<range.lowerBound])
+                return PTYCommandResult(output: trimmedOutput, exitCode: status)
+            }
+        }
+        return PTYCommandResult(output: output, exitCode: -1)
+    }
+}
+
+final class PromiseCompletionGate: @unchecked Sendable {
+    private let completed = NIOLockedValueBox(false)
+
+    func tryComplete() -> Bool {
+        completed.withLockedValue { value in
+            if value {
+                return false
+            }
+            value = true
+            return true
+        }
+    }
+}
+
+private final class SSHSessionCommandHandler: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+
+    private let command: String
+    private let resultPromise: EventLoopPromise<String>
+    private let completionGate: PromiseCompletionGate
+    private var output = ""
+    private var exitStatus: Int?
+
+    init(
+        command: String,
+        resultPromise: EventLoopPromise<String>,
+        completionGate: PromiseCompletionGate
+    ) {
+        self.command = command
+        self.resultPromise = resultPromise
+        self.completionGate = completionGate
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        let exec = SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
+        context.triggerUserOutboundEvent(exec, promise: nil)
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let data = self.unwrapInboundIn(data)
+        if case .byteBuffer(let buffer) = data.data {
+            let str = String(buffer: buffer)
+            if output.utf8.count < maxOutputSize {
+                output += str
+            }
+        }
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let event = event as? SSHChannelRequestEvent.ExitStatus {
+            exitStatus = event.exitStatus
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        guard completionGate.tryComplete() else { return }
+        if let status = exitStatus {
+            if status == 0 {
+                resultPromise.succeed(output)
+            } else {
+                resultPromise.fail(SSHError.commandFailed("Exit \(status): \(output)"))
+            }
+        } else {
+            resultPromise.fail(
+                SSHError.connectionFailed("Session closed before receiving exit status")
+            )
+        }
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        guard completionGate.tryComplete() else { return }
+        if let sshError = error as? SSHError {
+            resultPromise.fail(sshError)
+        } else {
+            resultPromise.fail(SSHError.connectionFailed(error.localizedDescription))
+        }
+        context.close(promise: nil)
+    }
+}
+
+private final class SSHSessionErrorHandler: ChannelInboundHandler {
+    typealias InboundIn = NIOAny
+    private let promise: EventLoopPromise<String>
+    private let completionGate: PromiseCompletionGate
+
+    init(resultPromise: EventLoopPromise<String>, completionGate: PromiseCompletionGate) {
+        self.promise = resultPromise
+        self.completionGate = completionGate
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        guard completionGate.tryComplete() else { return }
+        if let sshError = error as? SSHError {
+            promise.fail(sshError)
+        } else {
+            promise.fail(SSHError.connectionFailed(error.localizedDescription))
+        }
+        context.close(promise: nil)
+    }
+}

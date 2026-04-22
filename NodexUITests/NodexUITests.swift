@@ -10,17 +10,56 @@ final class NodexUITests: XCTestCase {
     @MainActor
     func testDemoModeShowsMainTabs() throws {
         let app = configuredApp(directImport: false)
-        app.launch()
-
-        tap(
-            waitForElement(in: app, identifier: "onboarding.tryDemo", fallbackLabel: "Try Demo", timeout: 10)
-        )
+        launchIntoStableOnboarding(app)
+        if !app.tabBars.buttons["Overview"].exists {
+            tap(waitForTryDemo(in: app))
+        }
 
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.tabBars.buttons["Network"].exists)
         XCTAssertTrue(app.tabBars.buttons["Services"].exists)
         XCTAssertTrue(app.tabBars.buttons["Docker"].exists)
         XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
+    }
+
+    @MainActor
+    func testDemoModeSettingsToolsOpen() throws {
+        let app = configuredApp(directImport: false)
+        launchIntoStableOnboarding(app)
+        if !app.tabBars.buttons["Overview"].exists {
+            tap(waitForTryDemo(in: app))
+        }
+
+        openRootTab("Settings", in: app)
+
+        let metricsHistory = waitForElement(
+            in: app,
+            identifier: "settings.metricsHistory",
+            fallbackLabel: "Metrics History",
+            timeout: 10
+        )
+        tap(metricsHistory)
+        XCTAssertTrue(app.navigationBars.staticTexts["History"].waitForExistence(timeout: 10))
+        navigateBack(in: app)
+
+        let knownHosts = waitForElement(
+            in: app,
+            identifier: "settings.knownHosts",
+            fallbackLabel: "Known Hosts",
+            timeout: 10
+        )
+        tap(knownHosts)
+        XCTAssertTrue(app.navigationBars.staticTexts["Known Hosts"].waitForExistence(timeout: 10))
+        navigateBack(in: app)
+
+        let sshKeys = waitForElement(
+            in: app,
+            identifier: "SSH Keys",
+            fallbackLabel: "SSH Keys",
+            timeout: 10
+        )
+        tap(sshKeys)
+        XCTAssertTrue(app.navigationBars.staticTexts["SSH Key Library"].waitForExistence(timeout: 10))
     }
 
     @MainActor
@@ -115,6 +154,26 @@ final class NodexUITests: XCTestCase {
                 || app.buttons["Switch Server"].waitForExistence(timeout: 5)
                 || app.buttons["Refresh"].waitForExistence(timeout: 5)
         )
+
+        openRootTab("Network", in: app)
+        XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Switch Server"].waitForExistence(timeout: 5))
+
+        openRootTab("Services", in: app)
+        XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Switch Server"].waitForExistence(timeout: 5))
+
+        openRootTab("Docker", in: app)
+        XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Switch Server"].waitForExistence(timeout: 5))
+
+        openRootTab("Settings", in: app)
+        XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Switch Server"].waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.staticTexts[live.name].waitForExistence(timeout: 5)
+                || app.staticTexts[live.host].waitForExistence(timeout: 5)
+        )
     }
 
     @MainActor
@@ -142,6 +201,29 @@ final class NodexUITests: XCTestCase {
             throw XCTSkip(message)
         }
         return configuration
+    }
+
+    @MainActor
+    private func launchIntoStableOnboarding(_ app: XCUIApplication) {
+        app.launch()
+        if app.buttons["onboarding.tryDemo"].waitForExistence(timeout: 10)
+            || app.buttons["Overview"].waitForExistence(timeout: 2)
+        {
+            return
+        }
+
+        app.terminate()
+        app.launch()
+    }
+
+    @MainActor
+    private func waitForTryDemo(in app: XCUIApplication) -> XCUIElement {
+        return waitForElement(
+            in: app,
+            identifier: "onboarding.tryDemo",
+            fallbackLabel: "Try Demo",
+            timeout: 10
+        )
     }
 
     private func runtimeConfigurationValue(forKey key: String) -> String? {
@@ -388,6 +470,20 @@ final class NodexUITests: XCTestCase {
         }
 
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    @MainActor
+    private func openRootTab(_ title: String, in app: XCUIApplication) {
+        let tab = app.tabBars.buttons[title]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        tap(tab)
+    }
+
+    @MainActor
+    private func navigateBack(in app: XCUIApplication) {
+        let backButton = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        tap(backButton)
     }
 
     @MainActor

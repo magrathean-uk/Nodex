@@ -36,7 +36,7 @@ struct ConnectionAuthStep: View {
                 bottom: 16,
                 trailing: DS.screenPadding
             ),
-            ignoreKeyboard: true,
+            ignoreKeyboard: false,
             content: {
                 VStack(spacing: DS.sectionSpacing) {
                     authIntroCard

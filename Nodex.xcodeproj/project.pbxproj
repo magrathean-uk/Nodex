@@ -94,6 +94,22 @@
 		F0D000022FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D000012FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift */; };
 		F0D000042FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D000032FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift */; };
 		FC784FADF51E4369A7C08AA2 /* Nodex/UI/Screens/Paywall/PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F030D7DAD244E29407B0B3 /* Nodex/UI/Screens/Paywall/PaywallView.swift */; };
+		F2B000010000000000000001 /* Nodex/Services/SSH/Client/SSHDiagnosticLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000010000000000000001 /* Nodex/Services/SSH/Client/SSHDiagnosticLog.swift */; };
+		F2B000020000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimeTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000020000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimeTypes.swift */; };
+		F2B000030000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000030000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimePolicy.swift */; };
+		F2B000040000000000000001 /* Nodex/Services/SSH/Client/SSHConnectionErrorMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000040000000000000001 /* Nodex/Services/SSH/Client/SSHConnectionErrorMapper.swift */; };
+		F2B000050000000000000001 /* Nodex/Services/SSH/Client/SSHKeyMaterialParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000050000000000000001 /* Nodex/Services/SSH/Client/SSHKeyMaterialParser.swift */; };
+		F2B000060000000000000001 /* Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000060000000000000001 /* Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift */; };
+		F2B000070000000000000001 /* Nodex/Services/SSH/Client/HostKeyVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000070000000000000001 /* Nodex/Services/SSH/Client/HostKeyVerifier.swift */; };
+		F2B000080000000000000001 /* Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000080000000000000001 /* Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift */; };
+		F2B000090000000000000001 /* Nodex/Services/SSH/Client/SSHStreamSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000090000000000000001 /* Nodex/Services/SSH/Client/SSHStreamSession.swift */; };
+		F2B0000A0000000000000001 /* Nodex/Services/SSH/Client/SSHTimeout.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000A0000000000000001 /* Nodex/Services/SSH/Client/SSHTimeout.swift */; };
+		F2B0000B0000000000000001 /* Nodex/UI/Navigation/RootTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000B0000000000000001 /* Nodex/UI/Navigation/RootTab.swift */; };
+		F2B0000C0000000000000001 /* Nodex/UI/Navigation/RootTabShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000C0000000000000001 /* Nodex/UI/Navigation/RootTabShell.swift */; };
+		F2B0000D0000000000000001 /* Nodex/UI/Navigation/HostKeyPromptPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000D0000000000000001 /* Nodex/UI/Navigation/HostKeyPromptPresentation.swift */; };
+		F2B0000E0000000000000001 /* Nodex/UI/Navigation/InitialSyncOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000E0000000000000001 /* Nodex/UI/Navigation/InitialSyncOverlay.swift */; };
+		F2B0000F0000000000000001 /* Nodex/Services/Subscription/SubscriptionProductIDSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000F0000000000000001 /* Nodex/Services/Subscription/SubscriptionProductIDSource.swift */; };
+		F2B000100000000000000001 /* Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000100000000000000001 /* Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -200,6 +216,22 @@
 		E74AC99E51824B46AD14A35E /* Nodex/App/Resources/PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = file.xcprivacy; path = Nodex/App/Resources/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
 		F0D000012FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Docker/DockerView.swift; sourceTree = SOURCE_ROOT; };
 		F0D000032FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/AlertsExpandableSection.swift; sourceTree = SOURCE_ROOT; };
+		F2C000010000000000000001 /* Nodex/Services/SSH/Client/SSHDiagnosticLog.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHDiagnosticLog.swift; sourceTree = SOURCE_ROOT; };
+		F2C000020000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimeTypes.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHRuntimeTypes.swift; sourceTree = SOURCE_ROOT; };
+		F2C000030000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimePolicy.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHRuntimePolicy.swift; sourceTree = SOURCE_ROOT; };
+		F2C000040000000000000001 /* Nodex/Services/SSH/Client/SSHConnectionErrorMapper.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHConnectionErrorMapper.swift; sourceTree = SOURCE_ROOT; };
+		F2C000050000000000000001 /* Nodex/Services/SSH/Client/SSHKeyMaterialParser.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHKeyMaterialParser.swift; sourceTree = SOURCE_ROOT; };
+		F2C000060000000000000001 /* Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift; sourceTree = SOURCE_ROOT; };
+		F2C000070000000000000001 /* Nodex/Services/SSH/Client/HostKeyVerifier.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/HostKeyVerifier.swift; sourceTree = SOURCE_ROOT; };
+		F2C000080000000000000001 /* Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift; sourceTree = SOURCE_ROOT; };
+		F2C000090000000000000001 /* Nodex/Services/SSH/Client/SSHStreamSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHStreamSession.swift; sourceTree = SOURCE_ROOT; };
+		F2C0000A0000000000000001 /* Nodex/Services/SSH/Client/SSHTimeout.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHTimeout.swift; sourceTree = SOURCE_ROOT; };
+		F2C0000B0000000000000001 /* Nodex/UI/Navigation/RootTab.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/RootTab.swift; sourceTree = SOURCE_ROOT; };
+		F2C0000C0000000000000001 /* Nodex/UI/Navigation/RootTabShell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/RootTabShell.swift; sourceTree = SOURCE_ROOT; };
+		F2C0000D0000000000000001 /* Nodex/UI/Navigation/HostKeyPromptPresentation.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/HostKeyPromptPresentation.swift; sourceTree = SOURCE_ROOT; };
+		F2C0000E0000000000000001 /* Nodex/UI/Navigation/InitialSyncOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/InitialSyncOverlay.swift; sourceTree = SOURCE_ROOT; };
+		F2C0000F0000000000000001 /* Nodex/Services/Subscription/SubscriptionProductIDSource.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionProductIDSource.swift; sourceTree = SOURCE_ROOT; };
+		F2C000100000000000000001 /* Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -481,13 +513,15 @@
 			path = Dashboard;
 			sourceTree = "<group>";
 		};
-		BDE04357C1F94ABEB4CED616 /* Subscription */ = {
-			isa = PBXGroup;
-			children = (
-				50A500022F40000000000001 /* Nodex/Services/Subscription/SubscriptionManager.swift */,
-				50A500042F40000000000001 /* Nodex/Services/Subscription/StoreKitHelpers.swift */,
-			);
-			path = Subscription;
+			BDE04357C1F94ABEB4CED616 /* Subscription */ = {
+				isa = PBXGroup;
+				children = (
+					50A500022F40000000000001 /* Nodex/Services/Subscription/SubscriptionManager.swift */,
+					F2C0000F0000000000000001 /* Nodex/Services/Subscription/SubscriptionProductIDSource.swift */,
+					F2C000100000000000000001 /* Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift */,
+					50A500042F40000000000001 /* Nodex/Services/Subscription/StoreKitHelpers.swift */,
+				);
+				path = Subscription;
 			sourceTree = "<group>";
 		};
 		C50556C7DA4B464DB7F79DA1 /* Services */ = {
@@ -537,25 +571,39 @@
 			path = Settings;
 			sourceTree = "<group>";
 		};
-		D9D41F8A1ACC43E1AE2D5C21 /* Client */ = {
-			isa = PBXGroup;
-			children = (
-				50A0000B2F00000000000001 /* Nodex/Services/SSH/Client/SSHAbstractions.swift */,
-				50D000012F00000000000001 /* Nodex/Services/SSH/Client/SSHDiagnostic.swift */,
-				50A0000E2F00000000000001 /* Nodex/Services/SSH/Client/RealSSHExecutor.swift */,
-				506618192F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift */,
-				5066181A2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHShellSession.swift */,
+			D9D41F8A1ACC43E1AE2D5C21 /* Client */ = {
+				isa = PBXGroup;
+				children = (
+					50A0000B2F00000000000001 /* Nodex/Services/SSH/Client/SSHAbstractions.swift */,
+					50D000012F00000000000001 /* Nodex/Services/SSH/Client/SSHDiagnostic.swift */,
+					F2C000010000000000000001 /* Nodex/Services/SSH/Client/SSHDiagnosticLog.swift */,
+					F2C000020000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimeTypes.swift */,
+					F2C000030000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimePolicy.swift */,
+					F2C000040000000000000001 /* Nodex/Services/SSH/Client/SSHConnectionErrorMapper.swift */,
+					F2C000050000000000000001 /* Nodex/Services/SSH/Client/SSHKeyMaterialParser.swift */,
+					F2C000060000000000000001 /* Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift */,
+					F2C000070000000000000001 /* Nodex/Services/SSH/Client/HostKeyVerifier.swift */,
+					F2C000080000000000000001 /* Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift */,
+					F2C000090000000000000001 /* Nodex/Services/SSH/Client/SSHStreamSession.swift */,
+					F2C0000A0000000000000001 /* Nodex/Services/SSH/Client/SSHTimeout.swift */,
+					50A0000E2F00000000000001 /* Nodex/Services/SSH/Client/RealSSHExecutor.swift */,
+					506618192F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHModels.swift */,
+					5066181A2F0E6F5B00DFEB4C /* Nodex/Services/SSH/Client/SSHShellSession.swift */,
 			);
 			path = Client;
 			sourceTree = "<group>";
 		};
-		DA079F9685EF41FA85C95FE7 /* Navigation */ = {
-			isa = PBXGroup;
-			children = (
-				50A000022F00000000000001 /* Nodex/UI/Navigation/RootTabView.swift */,
-				9ECA3755CA4D4B57A307A439 /* Nodex/UI/Navigation/ContentGate.swift */,
-			);
-			path = Navigation;
+			DA079F9685EF41FA85C95FE7 /* Navigation */ = {
+				isa = PBXGroup;
+				children = (
+					50A000022F00000000000001 /* Nodex/UI/Navigation/RootTabView.swift */,
+					F2C0000B0000000000000001 /* Nodex/UI/Navigation/RootTab.swift */,
+					F2C0000C0000000000000001 /* Nodex/UI/Navigation/RootTabShell.swift */,
+					F2C0000D0000000000000001 /* Nodex/UI/Navigation/HostKeyPromptPresentation.swift */,
+					F2C0000E0000000000000001 /* Nodex/UI/Navigation/InitialSyncOverlay.swift */,
+					9ECA3755CA4D4B57A307A439 /* Nodex/UI/Navigation/ContentGate.swift */,
+				);
+				path = Navigation;
 			sourceTree = "<group>";
 		};
 		DD52C004800D451F939FEB4A /* Onboarding */ = {
@@ -788,11 +836,27 @@
 				D0A000132F60000000000001 /* Nodex/Models/Data/DataMigration.swift in Sources */,
 				A1B200012F80000000000001 /* Nodex/UI/Screens/History/HistoryView.swift in Sources */,
 				A1B200052F80000000000002 /* Nodex/Core/Utils/Logging.swift in Sources */,
-				E0A000022FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift in Sources */,
-				E0B000022FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift in Sources */,
-				F0D000022FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift in Sources */,
-				F0D000042FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift in Sources */,
-			);
+					E0A000022FA0000000000001 /* Nodex/Models/Stores/SSHKeyStore.swift in Sources */,
+					E0B000022FA0000000000001 /* Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift in Sources */,
+					F0D000022FB0000000000001 /* Nodex/UI/Screens/Docker/DockerView.swift in Sources */,
+					F0D000042FB0000000000001 /* Nodex/UI/Common/AlertsExpandableSection.swift in Sources */,
+					F2B000010000000000000001 /* Nodex/Services/SSH/Client/SSHDiagnosticLog.swift in Sources */,
+					F2B000020000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimeTypes.swift in Sources */,
+					F2B000030000000000000001 /* Nodex/Services/SSH/Client/SSHRuntimePolicy.swift in Sources */,
+					F2B000040000000000000001 /* Nodex/Services/SSH/Client/SSHConnectionErrorMapper.swift in Sources */,
+					F2B000050000000000000001 /* Nodex/Services/SSH/Client/SSHKeyMaterialParser.swift in Sources */,
+					F2B000060000000000000001 /* Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift in Sources */,
+					F2B000070000000000000001 /* Nodex/Services/SSH/Client/HostKeyVerifier.swift in Sources */,
+					F2B000080000000000000001 /* Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift in Sources */,
+					F2B000090000000000000001 /* Nodex/Services/SSH/Client/SSHStreamSession.swift in Sources */,
+					F2B0000A0000000000000001 /* Nodex/Services/SSH/Client/SSHTimeout.swift in Sources */,
+					F2B0000B0000000000000001 /* Nodex/UI/Navigation/RootTab.swift in Sources */,
+					F2B0000C0000000000000001 /* Nodex/UI/Navigation/RootTabShell.swift in Sources */,
+					F2B0000D0000000000000001 /* Nodex/UI/Navigation/HostKeyPromptPresentation.swift in Sources */,
+					F2B0000E0000000000000001 /* Nodex/UI/Navigation/InitialSyncOverlay.swift in Sources */,
+					F2B0000F0000000000000001 /* Nodex/Services/Subscription/SubscriptionProductIDSource.swift in Sources */,
+					F2B000100000000000000001 /* Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift in Sources */,
+				);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F10000040000000000000002 /* Sources */ = {

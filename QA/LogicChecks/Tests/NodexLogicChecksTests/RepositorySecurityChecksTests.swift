@@ -20,7 +20,7 @@ struct RepositorySecurityChecksTests {
 
     @Test
     func docsDoNotReferenceLocalCredentialPaths() throws {
-        let files = ["README.md", "HOW_IT_WORKS.md"]
+        let files = ["README.md", "ARCHITECTURE.md"]
         let forbidden = ["~/dev/creds/", "AuthKey_96SRQR4URV.p8", "git.key"]
 
         for file in files {

@@ -16,18 +16,12 @@ struct SourceRedactionChecksTests {
 
     @Test
     func redactionHelperScrubsSecretBearingStrings() throws {
-        let output = try SourceHarness.run(
-            sourceFiles: ["Nodex/Core/Utils/Logging.swift"],
-            program: """
-            import Foundation
+        let lines = [
+            RedactionLogic.redactedSSHLogMessage("password=topsecret token=abc123"),
+            RedactionLogic.redactedSSHLogMessage("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"),
+            RedactionLogic.redactedSSHLogMessage("host=alpha.local")
+        ]
 
-            print(redactedSSHLogMessage("password=topsecret token=abc123"))
-            print(redactedSSHLogMessage("-----BEGIN OPENSSH PRIVATE KEY-----\\nabc\\n-----END OPENSSH PRIVATE KEY-----"))
-            print(redactedSSHLogMessage("host=alpha.local"))
-            """
-        )
-
-        let lines = output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         #expect(lines[0] == "password=[redacted] token=[redacted]")
         #expect(lines[1] == "[redacted private key]")
         #expect(lines[2] == "host=alpha.local")
@@ -35,8 +29,8 @@ struct SourceRedactionChecksTests {
 
     @Test
     func sshLoggingRoutesThroughRedaction() throws {
-        let executor = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor.swift"),
+        let diagnosticLog = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHDiagnosticLog.swift"),
             encoding: .utf8
         )
         let diagnostic = try String(
@@ -44,7 +38,7 @@ struct SourceRedactionChecksTests {
             encoding: .utf8
         )
 
-        #expect(executor.contains("redactedSSHLogMessage("))
+        #expect(diagnosticLog.contains("redactedSSHLogMessage("))
         #expect(diagnostic.contains("redactedSSHLogMessage("))
     }
 
@@ -74,8 +68,8 @@ struct SourceRedactionChecksTests {
             contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Onboarding/OnboardingView.swift"),
             encoding: .utf8
         )
-        let rootTabs = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/RootTabView.swift"),
+        let hostKeyPresentation = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/HostKeyPromptPresentation.swift"),
             encoding: .utf8
         )
         let diagnostics = try String(
@@ -89,10 +83,85 @@ struct SourceRedactionChecksTests {
         #expect(settingsTools.contains("Trusted host keys"))
         #expect(onboarding.contains("no longer matches what was previously trusted"))
         #expect(onboarding.contains("Remove saved host key"))
-        #expect(rootTabs.contains("no longer matches what was previously trusted"))
-        #expect(rootTabs.contains("Remove saved host key"))
+        #expect(hostKeyPresentation.contains("no longer matches what was previously trusted"))
+        #expect(hostKeyPresentation.contains("Remove saved host key"))
         #expect(diagnostics.contains("Connection refused — host key not accepted."))
         #expect(diagnostics.contains("Tap the server again and approve the host key when prompted."))
+    }
+
+
+    @Test
+    func sshCoreHasFocusedRuntimeBoundaries() throws {
+        let executor = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor.swift"),
+            encoding: .utf8
+        )
+        let auth = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift"),
+            encoding: .utf8
+        )
+        let hostKey = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/HostKeyVerifier.swift"),
+            encoding: .utf8
+        )
+        let commandRunner = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift"),
+            encoding: .utf8
+        )
+
+        #expect(executor.split(separator: "\n").count < 650)
+        #expect(executor.contains("SSHAuthenticationCoordinator.createDelegate"))
+        #expect(executor.contains("HostKeyVerifier(server:"))
+        #expect(auth.contains("final class AuthAttemptTracker"))
+        #expect(hostKey.contains("final class HostKeyVerifier"))
+        #expect(commandRunner.contains("func runDirectCommand"))
+    }
+
+    @Test
+    func rootNavigationShellHasDedicatedComponents() throws {
+        let root = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/RootTabView.swift"),
+            encoding: .utf8
+        )
+        let shell = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/RootTabShell.swift"),
+            encoding: .utf8
+        )
+        let overlay = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/InitialSyncOverlay.swift"),
+            encoding: .utf8
+        )
+
+        #expect(root.split(separator: "\n").count < 180)
+        #expect(root.contains("RootTabShell("))
+        #expect(root.contains("hostKeyPromptPresentation()"))
+        #expect(shell.contains("struct RootTabShell"))
+        #expect(shell.contains("RootTabToolbar"))
+        #expect(overlay.contains("struct InitialSyncOverlay"))
+    }
+
+    @Test
+    func subscriptionManagerUsesFakeableStoreKitFacade() throws {
+        let manager = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/Subscription/SubscriptionManager.swift"),
+            encoding: .utf8
+        )
+        let facade = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift"),
+            encoding: .utf8
+        )
+        let productIDs = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/Subscription/SubscriptionProductIDSource.swift"),
+            encoding: .utf8
+        )
+
+        #expect(manager.contains("init(\n        productIDs"))
+        #expect(manager.contains("any SubscriptionProductResolving"))
+        #expect(manager.contains("any SubscriptionEntitlementResolving"))
+        #expect(manager.contains("any SubscriptionStoreSyncing"))
+        #expect(facade.contains("protocol SubscriptionProductResolving"))
+        #expect(facade.contains("struct StoreKitSubscriptionEntitlementResolver"))
+        #expect(productIDs.contains("NODEX_SUBSCRIPTION_PRODUCT_IDS"))
     }
 
     @Test

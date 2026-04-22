@@ -19,17 +19,26 @@ final class SubscriptionManager: ObservableObject {
     @Published private(set) var loadError: String?
     @Published private(set) var didResolveInitialState = false
 
-    private static let defaultProductIDs = ["11"]
-
     private let productIDs: [String]
     private let productIDSet: Set<String>
+    private let productResolver: any SubscriptionProductResolving
+    private let entitlementResolver: any SubscriptionEntitlementResolving
+    private let storeSyncer: any SubscriptionStoreSyncing
     private var updatesTask: Task<Void, Never>?
     private var bootstrapTask: Task<Void, Never>?
 
-    private init(productIDs: [String] = SubscriptionManager.resolveProductIDs()) {
-        let resolved = productIDs.isEmpty ? Self.defaultProductIDs : productIDs
+    init(
+        productIDs: [String] = SubscriptionProductIDSource.resolve(),
+        productResolver: any SubscriptionProductResolving = StoreKitSubscriptionProductResolver(),
+        entitlementResolver: any SubscriptionEntitlementResolving = StoreKitSubscriptionEntitlementResolver(),
+        storeSyncer: any SubscriptionStoreSyncing = StoreKitSubscriptionStoreSyncer()
+    ) {
+        let resolved = productIDs.isEmpty ? SubscriptionProductIDSource.defaultProductIDs : productIDs
         self.productIDs = resolved
         self.productIDSet = Set(resolved)
+        self.productResolver = productResolver
+        self.entitlementResolver = entitlementResolver
+        self.storeSyncer = storeSyncer
         updatesTask = observeTransactionUpdates()
     }
 
@@ -67,7 +76,7 @@ final class SubscriptionManager: ObservableObject {
         let maxAttempts = 3
         for attempt in 1...maxAttempts {
             do {
-                let products = try await Product.products(for: productIDs)
+                let products = try await productResolver.products(for: productIDs)
                 if let loaded = preferredProduct(from: products) {
                     product = loaded
                     loadError = nil
@@ -96,29 +105,7 @@ final class SubscriptionManager: ObservableObject {
             return
         }
 
-        var matchingTransactions: [Transaction] = []
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result else { continue }
-            guard productIDSet.contains(transaction.productID) else { continue }
-            guard transaction.revocationDate == nil else { continue }
-            if let expirationDate = transaction.expirationDate, expirationDate < Date() {
-                continue
-            }
-            matchingTransactions.append(transaction)
-        }
-
-        guard let transaction = matchingTransactions.max(by: entitlementSort) else {
-            status = .inactive
-            return
-        }
-
-        if transaction.offer?.type == .introductory,
-            let expirationDate = transaction.expirationDate
-        {
-            status = .trial(endDate: expirationDate)
-        } else {
-            status = .active(renewalDate: transaction.expirationDate)
-        }
+        status = await entitlementResolver.status(forProductIDs: productIDSet)
     }
 
     func purchase() async throws {
@@ -149,7 +136,7 @@ final class SubscriptionManager: ObservableObject {
         isLoading = true
         defer { isLoading = false }
 
-        try await AppStore.sync()
+        try await storeSyncer.sync()
         await refreshStatus()
     }
 
@@ -168,7 +155,7 @@ final class SubscriptionManager: ObservableObject {
             return cached
         }
 
-        let products = try await Product.products(for: productIDs)
+        let products = try await productResolver.products(for: productIDs)
         guard let loaded = preferredProduct(from: products) else {
             throw SubscriptionError.productNotFound
         }
@@ -184,15 +171,6 @@ final class SubscriptionManager: ObservableObject {
             }
         }
         return products.first(where: { $0.type == .autoRenewable }) ?? products.first
-    }
-
-    private func entitlementSort(_ lhs: Transaction, _ rhs: Transaction) -> Bool {
-        let lhsExpiry = lhs.expirationDate ?? .distantFuture
-        let rhsExpiry = rhs.expirationDate ?? .distantFuture
-        if lhsExpiry != rhsExpiry {
-            return lhsExpiry < rhsExpiry
-        }
-        return lhs.purchaseDate < rhs.purchaseDate
     }
 
     private func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {
@@ -216,43 +194,6 @@ final class SubscriptionManager: ObservableObject {
                 await self.refreshStatus()
             }
         }
-    }
-
-    private static func resolveProductIDs() -> [String] {
-        if let environmentIDs = Foundation.ProcessInfo.processInfo.environment["NODEX_SUBSCRIPTION_PRODUCT_IDS"] {
-            let parsed = parseProductIDs(environmentIDs)
-            if !parsed.isEmpty {
-                return parsed
-            }
-        }
-
-        if let override = UserDefaults.standard.array(forKey: "NodexSubscriptionProductIDs") as? [String],
-            !override.isEmpty
-        {
-            return override.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        }
-
-        if let plistIDs = Bundle.main.object(forInfoDictionaryKey: "NodexSubscriptionProductIDs") as? [String],
-            !plistIDs.isEmpty
-        {
-            return plistIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        }
-
-        if let plistCSV = Bundle.main.object(forInfoDictionaryKey: "NodexSubscriptionProductIDs") as? String {
-            let parsed = parseProductIDs(plistCSV)
-            if !parsed.isEmpty {
-                return parsed
-            }
-        }
-
-        return defaultProductIDs
-    }
-
-    private static func parseProductIDs(_ raw: String) -> [String] {
-        raw
-            .split(whereSeparator: { $0 == "," || $0.isWhitespace || $0 == ";" })
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
     }
 }
 

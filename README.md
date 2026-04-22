@@ -1,34 +1,37 @@
 # Nodex
 
-Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH: live metrics, service status, Docker/Podman operations, alerts, and history. It uses no server-side agent.
+Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH. It stays agentless: metrics, services, alerts, history, and container status all come from the target host over SSH.
 
 ## Canonical docs
 
-- [Features](./FEATURES.md)
-- [How it works](./HOW_IT_WORKS.md)
-- [Changelog](./CHANGELOG.md)
+- [Agent guide](./AGENTS.md)
+- [Architecture](./ARCHITECTURE.md)
 
-## Project layout
+## Repo map
 
-- `Nodex/App/` - app entry point, view model, polling
-- `Nodex/Models/` - persistence, stores, secrets, host-key trust
-- `Nodex/Services/SSH/` - SSH client, PTY, parsers, encryption
-- `Nodex/Services/Subscription/` - StoreKit purchase and entitlement logic
-- `Nodex/UI/` - screens, navigation, onboarding, paywall, components
-- `Nodex/Core/` - design system and shared utilities
+- `Nodex/App/` - app entry, scenes, assets, StoreKit config
+- `Nodex/Core/` - shared utilities and design system
+- `Nodex/Models/` - persisted models and local stores
+- `Nodex/Services/SSH/` - SSH transport, PTY, parsers
+- `Nodex/Services/Subscription/` - StoreKit entitlement logic
+- `Nodex/UI/` - onboarding, server screens, settings, navigation
+- `NodexUITests/` - UI flow coverage for the `Nodex Dev` scheme
+- `QA/LogicChecks/` - SwiftPM logic checks
+- `Packages/swift-nio-ssh/` - vendored SSH dependency
 
-## Build
+## Local build
 
 ```bash
 source ../build-env.sh
 xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath "$XCODE_DERIVED_DATA_PATH" -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
 xcodebuild -project Nodex.xcodeproj -scheme Nodex -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath "$XCODE_DERIVED_DATA_PATH" -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
+cd QA/LogicChecks && swift test
 ```
 
 ## Notes
 
-- Keep SSH transport, credential storage, and host-key trust logic isolated from UI.
-- Do not treat vendored SSH dependencies or generated package state as source docs.
-- Core diagnostics stay available without a subscription. Premium unlocks container controls, remote service actions, and history export.
-- SSH trust decisions are reviewable in Settings → Tools → Known Hosts.
-- Do not commit secrets, credential file paths, signing material, runtime logs, or local-only overrides.
+- Shared schemes are `Nodex Dev` and `Nodex`.
+- Both shared schemes point at `Nodex/App/Resources/Products.storekit`.
+- `NODEX_SUBSCRIPTION_PRODUCT_IDS` overrides local StoreKit product IDs.
+- Core diagnostics stay outside the paywall. Premium unlocks container controls, remote actions, and history export.
+- Known host trust decisions stay visible in Settings -> Tools -> Known Hosts.
