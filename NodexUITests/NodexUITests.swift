@@ -1,7 +1,7 @@
 import XCTest
 
 final class NodexUITests: XCTestCase {
-    private let runtimeConfigPath = "/tmp/nodex-ui-test-config.plist"
+    private let runtimeConfiguration = UITestRuntimeConfigurationSource()
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -10,56 +10,63 @@ final class NodexUITests: XCTestCase {
     @MainActor
     func testDemoModeShowsMainTabs() throws {
         let app = configuredApp(directImport: false)
-        launchIntoStableOnboarding(app)
-        if !app.tabBars.buttons["Overview"].exists {
-            tap(waitForTryDemo(in: app))
-        }
+        launchIntoDemoMode(app)
 
-        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.tabBars.buttons["Network"].exists)
-        XCTAssertTrue(app.tabBars.buttons["Services"].exists)
-        XCTAssertTrue(app.tabBars.buttons["Docker"].exists)
-        XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
+        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
+        XCTAssertTrue(waitForRootTab("Network", in: app, timeout: 2).exists)
+        XCTAssertTrue(waitForRootTab("Services", in: app, timeout: 2).exists)
+        XCTAssertTrue(waitForRootTab("Docker", in: app, timeout: 2).exists)
+        XCTAssertTrue(waitForRootTab("Settings", in: app, timeout: 2).exists)
     }
 
     @MainActor
     func testDemoModeSettingsToolsOpen() throws {
         let app = configuredApp(directImport: false)
-        launchIntoStableOnboarding(app)
-        if !app.tabBars.buttons["Overview"].exists {
-            tap(waitForTryDemo(in: app))
-        }
+        launchIntoDemoMode(app)
 
         openRootTab("Settings", in: app)
 
-        let metricsHistory = waitForElement(
+        let metricsHistory = scrollToElement(
             in: app,
             identifier: "settings.metricsHistory",
             fallbackLabel: "Metrics History",
             timeout: 10
         )
         tap(metricsHistory)
-        XCTAssertTrue(app.navigationBars.staticTexts["History"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForScreenTitle("History", in: app, timeout: 10))
         navigateBack(in: app)
 
-        let knownHosts = waitForElement(
+        let knownHosts = scrollToElement(
             in: app,
             identifier: "settings.knownHosts",
             fallbackLabel: "Known Hosts",
             timeout: 10
         )
         tap(knownHosts)
-        XCTAssertTrue(app.navigationBars.staticTexts["Known Hosts"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForScreenTitle("Known Hosts", in: app, timeout: 10))
         navigateBack(in: app)
 
-        let sshKeys = waitForElement(
+        let tmuxWorkspace = scrollToElement(
+            in: app,
+            identifier: "settings.tmuxWorkspace",
+            fallbackLabel: "tmux Workspace",
+            timeout: 10
+        )
+        tap(tmuxWorkspace)
+        XCTAssertTrue(waitForScreenTitle("tmux Workspace", in: app, timeout: 10))
+        XCTAssertTrue(app.buttons["Enable"].waitForExistence(timeout: 5))
+        tap(app.buttons["Enable"])
+        XCTAssertTrue(app.buttons["Disable"].waitForExistence(timeout: 5))
+        navigateBack(in: app)
+
+        let sshKeys = scrollToElement(
             in: app,
             identifier: "SSH Keys",
             fallbackLabel: "SSH Keys",
             timeout: 10
         )
         tap(sshKeys)
-        XCTAssertTrue(app.navigationBars.staticTexts["SSH Key Library"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForScreenTitle("SSH Key Library", in: app, timeout: 10))
     }
 
     @MainActor
@@ -67,14 +74,7 @@ final class NodexUITests: XCTestCase {
         let app = configuredApp(directImport: false)
         app.launch()
 
-        tap(
-            waitForElement(
-                in: app,
-                identifier: "onboarding.primary",
-                fallbackLabel: "Get Started",
-                timeout: 10
-            )
-        )
+        tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
 
         fillConnectionDetails(
             in: app,
@@ -91,8 +91,8 @@ final class NodexUITests: XCTestCase {
 
         tap(waitForPrimaryButton(in: app, title: "Save for Later", timeout: 5))
 
-        let settingsTab = app.tabBars.buttons["Settings"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: 10))
+        let settingsTab = waitForRootTab("Settings", in: app, timeout: 10)
+        XCTAssertTrue(settingsTab.exists)
         let selectedValue = settingsTab.value as? String
         XCTAssertTrue(settingsTab.isSelected || selectedValue?.localizedCaseInsensitiveContains("selected") == true)
     }
@@ -106,14 +106,7 @@ final class NodexUITests: XCTestCase {
         let app = configuredApp()
         app.launch()
 
-        tap(
-            waitForElement(
-                in: app,
-                identifier: "onboarding.primary",
-                fallbackLabel: "Get Started",
-                timeout: 10
-            )
-        )
+        tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
 
         fillConnectionDetails(
             in: app,
@@ -132,7 +125,7 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(importButton.waitForExistence(timeout: 5))
         importButton.tap()
 
-        let importedKey = app.otherElements["onboarding.importedKey"]
+        let importedKey = app.descendants(matching: .any).matching(identifier: "onboarding.importedKey").firstMatch
         let removeKeyButton = app.buttons["onboarding.removeKey"]
         let importStatus = app.otherElements["onboarding.authStatus"]
         let importReady =
@@ -148,7 +141,7 @@ final class NodexUITests: XCTestCase {
 
         tap(waitForConnectedPrimaryButton(in: app, timeout: 50))
 
-        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 30))
+        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 30).exists)
         XCTAssertTrue(
             app.staticTexts[live.name].waitForExistence(timeout: 10)
                 || app.buttons["Switch Server"].waitForExistence(timeout: 5)
@@ -179,16 +172,7 @@ final class NodexUITests: XCTestCase {
     @MainActor
     private func configuredApp(directImport: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
-        var arguments = [
-            "-NODEX_UI_TESTING",
-            "-NODEX_UI_TEST_RESET",
-            "-ApplePersistenceIgnoreState",
-            "YES"
-        ]
-        if directImport {
-            arguments.append("-NODEX_UI_TEST_DIRECT_KEY_IMPORT")
-        }
-        app.launchArguments += arguments
+        app.launchArguments += UITestLaunchConfiguration(directKeyImport: directImport).arguments
         if let fixture = keyFixture() {
             app.launchEnvironment["NODEX_UI_TEST_KEY_NAME"] = fixture.name
             app.launchEnvironment["NODEX_UI_TEST_KEY_TEXT"] = fixture.text
@@ -207,13 +191,22 @@ final class NodexUITests: XCTestCase {
     private func launchIntoStableOnboarding(_ app: XCUIApplication) {
         app.launch()
         if app.buttons["onboarding.tryDemo"].waitForExistence(timeout: 10)
-            || app.buttons["Overview"].waitForExistence(timeout: 2)
+            || waitForRootTab("Overview", in: app, timeout: 2).exists
         {
             return
         }
 
         app.terminate()
         app.launch()
+    }
+
+    @MainActor
+    private func launchIntoDemoMode(_ app: XCUIApplication) {
+        launchIntoStableOnboarding(app)
+        if !waitForRootTab("Overview", in: app, timeout: 1).exists {
+            tap(waitForTryDemo(in: app))
+        }
+        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 12).exists)
     }
 
     @MainActor
@@ -227,56 +220,11 @@ final class NodexUITests: XCTestCase {
     }
 
     private func runtimeConfigurationValue(forKey key: String) -> String? {
-        let environment = ProcessInfo.processInfo.environment
-        if let value = environment[key], !value.isEmpty {
-            return value
-        }
-
-        guard
-            let data = FileManager.default.contents(atPath: runtimeConfigPath),
-            let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-            let dictionary = plist as? [String: String]
-        else {
-            return nil
-        }
-
-        return dictionary[key]
+        runtimeConfiguration.value(forKey: key)
     }
 
-    private func keyFixture() -> (name: String, text: String)? {
-        if let inlineText = normalizedFixtureValue(runtimeConfigurationValue(forKey: "NODEX_UI_TEST_KEY_TEXT")) {
-            return (
-                name: normalizedFixtureValue(runtimeConfigurationValue(forKey: "NODEX_UI_TEST_KEY_NAME"))
-                    ?? "ui-test-key",
-                text: inlineText
-            )
-        }
-
-        guard
-            let rawPath = normalizedFixtureValue(runtimeConfigurationValue(forKey: "NODEX_UI_TEST_KEY_PATH"))
-        else {
-            return nil
-        }
-
-        let url = URL(fileURLWithPath: rawPath)
-        guard
-            let text = try? String(contentsOf: url, encoding: .utf8),
-            let normalizedText = normalizedFixtureValue(text)
-        else {
-            return nil
-        }
-
-        return (
-            name: normalizedFixtureValue(runtimeConfigurationValue(forKey: "NODEX_UI_TEST_KEY_NAME"))
-                ?? url.lastPathComponent,
-            text: normalizedText
-        )
-    }
-
-    private func normalizedFixtureValue(_ value: String?) -> String? {
-        guard let value else { return nil }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    private func keyFixture() -> UITestKeyFixture? {
+        UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
     }
 
     @MainActor
@@ -300,7 +248,7 @@ final class NodexUITests: XCTestCase {
         let portField = app.textFields["onboarding.port"]
         XCTAssertTrue(portField.exists)
         scrollIntoViewIfNeeded(portField, in: app)
-        portField.clearAndTypeText(port)
+        portField.replaceCurrentText(with: port)
         dismissKeyboardIfPresent(in: app)
     }
 
@@ -311,6 +259,12 @@ final class NodexUITests: XCTestCase {
         scrollIntoViewIfNeeded(usernameField, in: app)
         usernameField.clearAndTypeText(username)
         dismissKeyboardIfPresent(in: app)
+    }
+
+    @MainActor
+    private func waitForScreenTitle(_ title: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        app.staticTexts[title].waitForExistence(timeout: timeout)
+            || app.navigationBars.staticTexts[title].waitForExistence(timeout: 1)
     }
 
     @MainActor
@@ -347,6 +301,52 @@ final class NodexUITests: XCTestCase {
 
         XCTFail("Missing UI element '\(identifier)'")
         return identifierMatch
+    }
+
+    @MainActor
+    private func scrollToElement(
+        in app: XCUIApplication,
+        identifier: String,
+        fallbackLabel: String,
+        timeout: TimeInterval
+    ) -> XCUIElement {
+        let deadline = Date().addingTimeInterval(timeout)
+        let scrollCandidates = [
+            app.scrollViews.firstMatch,
+            app.collectionViews.firstMatch,
+            app.tables.firstMatch
+        ]
+
+        repeat {
+            let identified = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+            if identified.exists, identified.isHittable {
+                return identified
+            }
+
+            let labeled = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", fallbackLabel))
+                .firstMatch
+            if labeled.exists, labeled.isHittable {
+                return labeled
+            }
+
+            if let scrollable = scrollCandidates.first(where: { $0.exists }) {
+                scrollable.swipeUp()
+            } else {
+                app.swipeUp()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+
+        XCTContext.runActivity(named: "App hierarchy") { activity in
+            let attachment = XCTAttachment(string: app.debugDescription)
+            attachment.name = "UI Debug Description"
+            attachment.lifetime = .keepAlways
+            activity.add(attachment)
+        }
+
+        XCTFail("Missing visible UI element '\(identifier)'")
+        return app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
     @MainActor
@@ -391,11 +391,17 @@ final class NodexUITests: XCTestCase {
         let identified = app.buttons["onboarding.primary"]
         let titled = app.buttons["Finish & Connect"]
         let trustButton = app.buttons["knownHostsPrompt.trust"]
+        let trustButtonByTitle = app.buttons["Trust"]
         let status = app.otherElements["onboarding.authStatus"]
 
         repeat {
             if trustButton.exists {
                 tap(trustButton)
+                continue
+            }
+
+            if trustButtonByTitle.exists {
+                tap(trustButtonByTitle)
                 continue
             }
 
@@ -474,9 +480,57 @@ final class NodexUITests: XCTestCase {
 
     @MainActor
     private func openRootTab(_ title: String, in app: XCUIApplication) {
-        let tab = app.tabBars.buttons[title]
-        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        let tab = waitForRootTab(title, in: app, timeout: 10)
+        XCTAssertTrue(tab.exists)
         tap(tab)
+    }
+
+    @MainActor
+    private func waitForRootTab(
+        _ title: String,
+        in app: XCUIApplication,
+        timeout: TimeInterval
+    ) -> XCUIElement {
+        let predicate = NSPredicate(format: "label == %@", title)
+        let tabBarButton = app.tabBars.buttons.matching(predicate).firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+
+        repeat {
+            if tabBarButton.exists {
+                return tabBarButton
+            }
+
+            if let bottomCandidate = bottomAlignedElement(matching: predicate, in: app) {
+                return bottomCandidate
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+
+        return tabBarButton
+    }
+
+    @MainActor
+    private func bottomAlignedElement(
+        matching predicate: NSPredicate,
+        in app: XCUIApplication
+    ) -> XCUIElement? {
+        let bottomStart = app.frame.maxY * 0.72
+        let queries = [
+            app.buttons.matching(predicate),
+            app.otherElements.matching(predicate),
+            app.staticTexts.matching(predicate)
+        ]
+
+        for query in queries {
+            for index in 0..<query.count {
+                let candidate = query.element(boundBy: index)
+                if candidate.exists, candidate.frame.minY >= bottomStart {
+                    return candidate
+                }
+            }
+        }
+
+        return nil
     }
 
     @MainActor
@@ -514,8 +568,18 @@ final class NodexUITests: XCTestCase {
     private func scrollIntoViewIfNeeded(_ element: XCUIElement, in app: XCUIApplication) {
         guard !element.isHittable else { return }
 
-        for _ in 0..<3 {
-            app.swipeUp()
+        let scrollCandidates = [
+            app.scrollViews.firstMatch,
+            app.collectionViews.firstMatch,
+            app.tables.firstMatch
+        ]
+
+        for _ in 0..<14 {
+            if let scrollable = scrollCandidates.first(where: { $0.exists }) {
+                scrollable.swipeUp()
+            } else {
+                app.swipeUp()
+            }
             if element.isHittable {
                 return
             }
@@ -541,11 +605,23 @@ private extension XCUIElement {
     func clearAndTypeText(_ text: String) {
         focusForTyping()
 
-        if let stringValue = value as? String, !stringValue.isEmpty {
+        if
+            let stringValue = value as? String,
+            !stringValue.isEmpty,
+            stringValue != placeholderValue
+        {
             let deleteSequence = String(repeating: XCUIKeyboardKey.delete.rawValue, count: stringValue.count)
             typeText(deleteSequence)
         }
 
+        typeText(text)
+    }
+
+    @MainActor
+    func replaceCurrentText(with text: String) {
+        focusForTyping()
+        typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         typeText(text)
     }
 

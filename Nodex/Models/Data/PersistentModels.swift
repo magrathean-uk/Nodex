@@ -46,6 +46,10 @@ final class ServerConfigRecord {
     var hasDocker: Bool = false
     var dockerNeedsSudo: Bool = false
     var isPodman: Bool = false
+    var hasTmux: Bool = false
+    var tmuxWorks: Bool = false
+    var tmuxEnabled: Bool = false
+    var tmuxSessionName: String?
 
     init(
         id: UUID,
@@ -126,11 +130,15 @@ final class ServerConfigRecord {
             self.hasDocker = caps.hasDocker
             self.dockerNeedsSudo = caps.dockerNeedsSudo
             self.isPodman = caps.isPodman
+            self.hasTmux = caps.hasTmux
+            self.tmuxWorks = caps.tmuxWorks
         }
 
         self.sudoKeychainID = config.sudoKeychainID
         self.passwordlessSudo = config.passwordlessSudo
         self.journalUseRoot = config.journalUseRoot
+        self.tmuxEnabled = config.tmuxEnabled
+        self.tmuxSessionName = config.tmuxSessionName
     }
 
     func toHostConfig() -> HostConfig {
@@ -149,7 +157,7 @@ final class ServerConfigRecord {
         let distro = DistroFamily(rawValue: distroRaw) ?? .debian
 
         var capabilities: ServerCapabilities? = nil
-        if kernel != nil || hasLsblk || hasSysstat || hasSensors {
+        if kernel != nil || hasLsblk || hasSysstat || hasSensors || hasNvme || hasEthtool || hasDocker || hasTmux || tmuxWorks {
             capabilities = ServerCapabilities(
                 kernel: kernel,
                 hasLsblk: hasLsblk,
@@ -161,7 +169,9 @@ final class ServerConfigRecord {
                 hasEthtool: hasEthtool,
                 hasDocker: hasDocker,
                 dockerNeedsSudo: dockerNeedsSudo,
-                isPodman: isPodman
+                isPodman: isPodman,
+                hasTmux: hasTmux,
+                tmuxWorks: tmuxWorks
             )
         }
 
@@ -179,7 +189,9 @@ final class ServerConfigRecord {
             alertLookbackMinutes: alertLookbackMinutes,
             publicIPEnabled: publicIPEnabled,
             distro: distro,
-            capabilities: capabilities
+            capabilities: capabilities,
+            tmuxEnabled: tmuxEnabled,
+            tmuxSessionName: tmuxSessionName
         )
     }
 }

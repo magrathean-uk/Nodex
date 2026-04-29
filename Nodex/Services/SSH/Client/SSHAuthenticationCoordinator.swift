@@ -1,6 +1,7 @@
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
+import NodexCore
 @preconcurrency import NIOSSH
 
 enum AuthOfferKind {
@@ -73,11 +74,11 @@ enum SSHAuthenticationCoordinator {
         tracker: AuthAttemptTracker?
     ) throws -> NIOSSHClientUserAuthenticationDelegate {
         SSHDiagnosticLog.shared.log("createAuthDelegate: username=\(host.username) authMethod=\(host.authMethod.diagnosticDescription)")
+        let credentials: any CredentialVault = AppCredentialStore.live
         switch host.authMethod {
         case .password(let id):
-            guard let pwdData = KeychainHelper.read(id: id),
-                let pwd = String(data: pwdData, encoding: .utf8)
-            else {
+            let resolution = credentials.resolution(authSecretID: id, sudoSecretID: nil)
+            guard resolution.hasAuthSecret, let pwd = credentials.readString(id: id) else {
                 throw SSHError.connectionFailed("Password not found in Keychain")
             }
             return SSHAuthDelegate(
@@ -91,7 +92,7 @@ enum SSHAuthenticationCoordinator {
         case .keyFile(let path):
             SSHDiagnosticLog.shared.log("createAuthDelegate: loading key file")
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
-            let passphrase = KeychainHelper.readString(id: KeychainID.authPassphrase(for: host.id))
+            let passphrase = credentials.readString(id: CredentialIdentifiers.authPassphrase(for: host.id))
             return try delegateForKeyData(
                 data,
                 username: host.username,
@@ -99,12 +100,13 @@ enum SSHAuthenticationCoordinator {
                 tracker: tracker
             )
         case .keyData(let id):
-            guard let keyData = KeychainHelper.read(id: id) else {
-                SSHDiagnosticLog.shared.log("createAuthDelegate: keychain read FAILED")
+            let resolution = credentials.resolution(authSecretID: id, sudoSecretID: nil)
+            guard resolution.hasAuthSecret, let keyData = credentials.readData(id: id) else {
+                SSHDiagnosticLog.shared.log("createAuthDelegate: key data read failed")
                 throw SSHError.connectionFailed("SSH Key not found in Keychain")
             }
-            let passphrase = KeychainHelper.readString(id: KeychainID.passphraseCompanion(for: id))
-            SSHDiagnosticLog.shared.log("createAuthDelegate: keychain read OK, keyData=\(keyData.count) bytes")
+            let passphrase = credentials.readString(id: CredentialIdentifiers.passphraseCompanion(for: id))
+            SSHDiagnosticLog.shared.log("createAuthDelegate: key data read OK")
             return try delegateForKeyData(
                 keyData,
                 username: host.username,
@@ -122,7 +124,7 @@ enum SSHAuthenticationCoordinator {
         passphrase: String?,
         tracker: AuthAttemptTracker?
     ) throws -> NIOSSHClientUserAuthenticationDelegate {
-        SSHDiagnosticLog.shared.log("delegateForKeyData: parsing \(data.count) bytes for user=\(username)")
+        SSHDiagnosticLog.shared.log("delegateForKeyData: parsing key material")
         let keys: [NIOSSHPrivateKey]
         do {
             keys = try SSHKeyMaterialParser.parseKeyVariants(data, passphrase: passphrase)
@@ -131,7 +133,7 @@ enum SSHAuthenticationCoordinator {
                 "This private key is encrypted. Enter its passphrase and try again."
             )
         } catch {
-            SSHDiagnosticLog.shared.log("delegateForKeyData: parse FAILED — \(error)")
+            SSHDiagnosticLog.shared.log("delegateForKeyData: parse failed")
             throw SSHError.connectionFailed(
                 "Could not parse SSH key: \(error.localizedDescription)"
             )
@@ -139,10 +141,6 @@ enum SSHAuthenticationCoordinator {
         SSHDiagnosticLog.shared.log("delegateForKeyData: parsed \(keys.count) key variant(s)")
         guard !keys.isEmpty else {
             throw SSHError.connectionFailed("No valid SSH key found in the imported file.")
-        }
-        if let sshRsaKey = keys.last {
-            let fp = SSHKeyMaterialParser.publicKeyFingerprint(sshRsaKey)
-            SSHDiagnosticLog.shared.log("delegateForKeyData: public key fingerprint = \(fp)")
         }
         let offers = keys.map { key in
             NIOSSHUserAuthenticationOffer(

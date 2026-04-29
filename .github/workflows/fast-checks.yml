@@ -1,0 +1,39 @@
+name: Fast Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  logic:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Local release proof parity
+        run: |
+          swift test --package-path Packages/NodexCore
+          swift test --package-path QA/LogicChecks
+      - name: StoreKit scheme guard
+        run: |
+          grep -q "../../Nodex/App/Resources/Products.storekit" "Nodex.xcodeproj/xcshareddata/xcschemes/Nodex Dev.xcscheme"
+          grep -q "../../Nodex/App/Resources/Products.storekit" "Nodex.xcodeproj/xcshareddata/xcschemes/Nodex.xcscheme"
+      - name: Generated state and secret guard
+        run: |
+          ! git ls-files | grep -E '(^|/)(DerivedData|\.build|xcuserdata|.*\.mobileprovision|.*\.p12|.*\.key|.*\.log)$'
+
+  xcode-build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Nodex Dev
+        run: |
+          xcodebuild \
+            -project Nodex.xcodeproj \
+            -scheme "Nodex Dev" \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/NodexDerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SwiftPMCache" \
+            CODE_SIGNING_ALLOWED=NO \
+            build

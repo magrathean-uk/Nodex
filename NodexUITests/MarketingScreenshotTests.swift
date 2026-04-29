@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class MarketingScreenshotTests: XCTestCase {
-    private let runtimeConfigPath = "/tmp/nodex-ui-test-config.plist"
+    private let runtimeConfiguration = UITestRuntimeConfigurationSource()
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -22,15 +22,15 @@ final class MarketingScreenshotTests: XCTestCase {
         guard keyFixture() != nil else { return }
         let app = configuredApp(directImport: true)
         XCUIDevice.shared.orientation = .portrait
-        app.launch()
+        launchIntoStableOnboarding(app)
 
-        waitFor(app.buttons["onboarding.primary"], timeout: 10)
+        _ = waitForPrimaryButton(in: app, title: "Get Started", timeout: 10)
         try? saveScreenshot(named: "01-onboarding-welcome", to: outputDirectory)
 
-        tap(app.buttons["onboarding.primary"])
+        tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
 
         fillConnectionDetails(in: app)
-        tap(app.buttons["onboarding.primary"])
+        tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 10))
 
         waitFor(app.staticTexts["Authentication"], timeout: 10)
         fillAuthenticationDetails(in: app)
@@ -49,13 +49,10 @@ final class MarketingScreenshotTests: XCTestCase {
     private func captureDemoShots(to outputDirectory: URL) {
         let app = configuredApp(directImport: false)
         XCUIDevice.shared.orientation = .portrait
-        app.launch()
-
-        waitFor(app.buttons["onboarding.tryDemo"], timeout: 10)
-        tap(app.buttons["onboarding.tryDemo"])
+        launchIntoDemoMode(app)
 
         waitFor(app.staticTexts["Demo Server"], timeout: 15)
-        waitFor(app.buttons["Overview"], timeout: 10)
+        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
         try? saveScreenshot(named: "04-overview", to: outputDirectory)
 
         tapRootTab("Network", in: app)
@@ -74,7 +71,13 @@ final class MarketingScreenshotTests: XCTestCase {
         settleAfterTabTransition()
         try? saveScreenshot(named: "08-settings", to: outputDirectory)
 
-        tap(app.buttons["settings.metricsHistory"])
+        let metricsHistory = scrollToElement(
+            in: app,
+            identifier: "settings.metricsHistory",
+            fallbackLabel: "Metrics History",
+            timeout: 10
+        )
+        tap(metricsHistory)
         settleAfterTabTransition()
         try? saveScreenshot(named: "09-history", to: outputDirectory)
 
@@ -83,16 +86,7 @@ final class MarketingScreenshotTests: XCTestCase {
 
     private func configuredApp(directImport: Bool) -> XCUIApplication {
         let app = XCUIApplication()
-        var arguments = [
-            "-NODEX_UI_TESTING",
-            "-NODEX_UI_TEST_RESET",
-            "-ApplePersistenceIgnoreState",
-            "YES"
-        ]
-        if directImport {
-            arguments.append("-NODEX_UI_TEST_DIRECT_KEY_IMPORT")
-        }
-        app.launchArguments += arguments
+        app.launchArguments += UITestLaunchConfiguration(directKeyImport: directImport).arguments
         if let fixture = keyFixture() {
             app.launchEnvironment["NODEX_UI_TEST_KEY_NAME"] = fixture.name
             app.launchEnvironment["NODEX_UI_TEST_KEY_TEXT"] = fixture.text
@@ -101,56 +95,11 @@ final class MarketingScreenshotTests: XCTestCase {
     }
 
     private func runtimeConfigurationValue(forKey key: String) -> String? {
-        let environment = ProcessInfo.processInfo.environment
-        if let value = environment[key], !value.isEmpty {
-            return value
-        }
-
-        guard
-            let data = FileManager.default.contents(atPath: runtimeConfigPath),
-            let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-            let dictionary = plist as? [String: String]
-        else {
-            return nil
-        }
-
-        return dictionary[key]
+        runtimeConfiguration.value(forKey: key)
     }
 
-    private func keyFixture() -> (name: String, text: String)? {
-        if let inlineText = normalizedFixtureValue(runtimeConfigurationValue(forKey: "NODEX_UI_TEST_KEY_TEXT")) {
-            return (
-                name: normalizedFixtureValue(runtimeConfigurationValue(forKey: "NODEX_UI_TEST_KEY_NAME"))
-                    ?? "ui-test-key",
-                text: inlineText
-            )
-        }
-
-        guard
-            let rawPath = normalizedFixtureValue(runtimeConfigurationValue(forKey: "NODEX_UI_TEST_KEY_PATH"))
-        else {
-            return nil
-        }
-
-        let url = URL(fileURLWithPath: rawPath)
-        guard
-            let text = try? String(contentsOf: url, encoding: .utf8),
-            let normalizedText = normalizedFixtureValue(text)
-        else {
-            return nil
-        }
-
-        return (
-            name: normalizedFixtureValue(runtimeConfigurationValue(forKey: "NODEX_UI_TEST_KEY_NAME"))
-                ?? url.lastPathComponent,
-            text: normalizedText
-        )
-    }
-
-    private func normalizedFixtureValue(_ value: String?) -> String? {
-        guard let value else { return nil }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    private func keyFixture() -> UITestKeyFixture? {
+        UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
     }
 
     private func fillConnectionDetails(in app: XCUIApplication) {
@@ -166,11 +115,7 @@ final class MarketingScreenshotTests: XCTestCase {
         app.typeText("demo.nodex.app")
         dismissKeyboardIfPresent(in: app)
 
-        let portField = app.textFields["onboarding.port"]
-        scrollIntoViewIfNeeded(portField, in: app)
-        tap(portField)
-        app.typeText("22")
-        dismissKeyboardIfPresent(in: app)
+        scrollIntoViewIfNeeded(app.textFields["onboarding.port"], in: app)
     }
 
     private func fillAuthenticationDetails(in app: XCUIApplication) {
@@ -212,6 +157,29 @@ final class MarketingScreenshotTests: XCTestCase {
 
     private func waitFor(_ element: XCUIElement, timeout: TimeInterval) {
         XCTAssertTrue(element.waitForExistence(timeout: timeout))
+    }
+
+    private func waitForPrimaryButton(
+        in app: XCUIApplication,
+        title: String,
+        timeout: TimeInterval
+    ) -> XCUIElement {
+        let identified = app.descendants(matching: .any).matching(identifier: "onboarding.primary").firstMatch
+        let fallback = app.buttons[title]
+        let deadline = Date().addingTimeInterval(timeout)
+
+        repeat {
+            if identified.exists, identified.isEnabled, element(identified, matchesTitle: title) {
+                return identified
+            }
+            if fallback.exists, fallback.isEnabled {
+                return fallback
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+
+        XCTFail("Missing primary button \(title)")
+        return identified
     }
 
     private func tap(_ element: XCUIElement) {
@@ -257,24 +225,121 @@ final class MarketingScreenshotTests: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 5))
     }
 
-    private func tapRootTab(_ title: String, in app: XCUIApplication) {
-        let predicate = NSPredicate(format: "label == %@", title)
-        let candidates = [
-            app.tabBars.buttons.matching(predicate).firstMatch,
-            app.buttons.matching(predicate).firstMatch,
-            app.staticTexts.matching(predicate).firstMatch
+    private func scrollToElement(
+        in app: XCUIApplication,
+        identifier: String,
+        fallbackLabel: String,
+        timeout: TimeInterval
+    ) -> XCUIElement {
+        let deadline = Date().addingTimeInterval(timeout)
+        let scrollables = [
+            app.tables.firstMatch,
+            app.collectionViews.firstMatch,
+            app.scrollViews.firstMatch
         ]
 
-        for candidate in candidates where candidate.waitForExistence(timeout: 2) {
-            if candidate.isHittable {
-                candidate.tap()
-            } else {
-                candidate.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        repeat {
+            let identified = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+            if identified.exists, identified.isHittable {
+                return identified
             }
+
+            let labeled = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", fallbackLabel))
+                .firstMatch
+            if labeled.exists, labeled.isHittable {
+                return labeled
+            }
+
+            if let scrollable = scrollables.first(where: { $0.exists }) {
+                scrollable.swipeUp()
+            } else {
+                app.swipeUp()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+
+        XCTFail("Missing visible UI element \(identifier)")
+        return app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    private func tapRootTab(_ title: String, in app: XCUIApplication) {
+        let candidate = waitForRootTab(title, in: app, timeout: 10)
+        guard candidate.exists else {
+            XCTFail("Missing root tab \(title)")
+            return
+        }
+        if candidate.isHittable {
+            candidate.tap()
+        } else {
+            candidate.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+    }
+
+    private func waitForRootTab(
+        _ title: String,
+        in app: XCUIApplication,
+        timeout: TimeInterval
+    ) -> XCUIElement {
+        let predicate = NSPredicate(format: "label == %@", title)
+        let tabBarButton = app.tabBars.buttons.matching(predicate).firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+
+        repeat {
+            if tabBarButton.exists {
+                return tabBarButton
+            }
+
+            if let bottomCandidate = bottomAlignedElement(matching: predicate, in: app) {
+                return bottomCandidate
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+
+        return tabBarButton
+    }
+
+    private func bottomAlignedElement(
+        matching predicate: NSPredicate,
+        in app: XCUIApplication
+    ) -> XCUIElement? {
+        let bottomStart = app.frame.maxY * 0.72
+        let queries = [
+            app.buttons.matching(predicate),
+            app.otherElements.matching(predicate),
+            app.staticTexts.matching(predicate)
+        ]
+
+        for query in queries {
+            for index in 0..<query.count {
+                let candidate = query.element(boundBy: index)
+                if candidate.exists, candidate.frame.minY >= bottomStart {
+                    return candidate
+                }
+            }
+        }
+
+        return nil
+    }
+
+    private func launchIntoStableOnboarding(_ app: XCUIApplication) {
+        app.launch()
+        if app.buttons["onboarding.tryDemo"].waitForExistence(timeout: 10)
+            || waitForRootTab("Overview", in: app, timeout: 2).exists
+        {
             return
         }
 
-        XCTFail("Missing root tab \(title)")
+        app.terminate()
+        app.launch()
+    }
+
+    private func launchIntoDemoMode(_ app: XCUIApplication) {
+        launchIntoStableOnboarding(app)
+        if !waitForRootTab("Overview", in: app, timeout: 1).exists {
+            tap(app.buttons["onboarding.tryDemo"])
+        }
+        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 12).exists)
     }
 
     private func settleAfterTabTransition() {
@@ -302,5 +367,17 @@ final class MarketingScreenshotTests: XCTestCase {
 
         XCTFail("Missing choice button \(title)")
         return candidates[0]
+    }
+
+    private func element(_ element: XCUIElement, matchesTitle title: String) -> Bool {
+        if element.label == title {
+            return true
+        }
+
+        if let value = element.value as? String, value == title {
+            return true
+        }
+
+        return false
     }
 }

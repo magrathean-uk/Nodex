@@ -64,7 +64,11 @@ extension AppViewModel {
                 }
             }
 
-            let interval = PollingLifecyclePolicy.jitteredInterval(base: configuredPollInterval)
+            let interval = FeaturePollScheduler().interval(
+                for: .overview,
+                configuredPollInterval: configuredPollInterval,
+                serverPollInterval: hostConfig.pollIntervalSeconds
+            )
             try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
         }
     }
@@ -289,6 +293,7 @@ extension AppViewModel {
         persistMetricSnapshot(fullSnapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage)
         updateWidgetData()
         lastUpdated = fastStart
+        featurePollCoordinator.recordSuccess(.overview, at: fastStart)
     }
 
     func handlePollError(_ error: Error) {
@@ -299,7 +304,9 @@ extension AppViewModel {
             }
             return
         }
-        connectionState = .error(message: displayErrorMessage(error))
+        let message = displayErrorMessage(error)
+        featurePollCoordinator.recordError(.overview, message: message)
+        connectionState = .error(message: message)
         appendSSHLog(
             SSHLogEntry(
                 timestamp: Date(), direction: .error, command: "Poll Loop", content: "",

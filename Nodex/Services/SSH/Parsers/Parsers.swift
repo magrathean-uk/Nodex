@@ -623,6 +623,11 @@ internal enum Parsers {
                 caps.hasNvme = true
             case _ where trimmed.hasPrefix("HAS_ETHTOOL"):
                 caps.hasEthtool = true
+            case _ where trimmed.hasPrefix("HAS_TMUX"):
+                caps.hasTmux = true
+            case _ where trimmed.hasPrefix("TMUX_WORKS"):
+                caps.hasTmux = true
+                caps.tmuxWorks = true
             case _ where trimmed.hasPrefix("HAS_DOCKER"):
                 caps.hasDocker = true
             case _ where trimmed.hasPrefix("DOCKER_NEEDS_SUDO"):

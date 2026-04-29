@@ -50,8 +50,6 @@ struct ServicesView: View {
             .padding(.bottom, DS.screenPadding)
         }
         .background(AppBackground().ignoresSafeArea())
-        .animation(.default, value: filter)
-        .animation(.default, value: searchText)
         .task {
             if viewModel.services.isEmpty && !isRefreshing {
                 await refresh()
@@ -430,13 +428,17 @@ private struct ServiceDetailView: View {
     @State private var actionHistory: [ServiceActionLogEntry] = []
     private let maxActionHistory = 12
 
-    private var canRunServiceActions: Bool {
-        PremiumFeatureAccessPolicy.isUnlocked(
+    private var serviceActionGate: PremiumFeatureGateResult {
+        PremiumFeatureAccessPolicy.evaluate(
             .serviceActions,
             status: subscriptionManager.status,
             isDemoMode: viewModel.isDemoMode,
             isDevUnlocked: BuildGate.isDevUnlocked
         )
+    }
+
+    private var canRunServiceActions: Bool {
+        serviceActionGate.isUnlocked
     }
     
     var body: some View {
@@ -521,7 +523,7 @@ private struct ServiceDetailView: View {
                         leadingIcon: "lock.fill",
                         leadingIconColor: DS.warning,
                         action: {
-                            showPaywall = true
+                            presentPaywall(serviceActionGate.paywallAction)
                         },
                         accessory: {
                             Image(systemName: "chevron.right")
@@ -648,7 +650,7 @@ private struct ServiceDetailView: View {
     
     private func handleActionTap(_ action: ServiceAction) {
         guard canRunServiceActions else {
-            showPaywall = true
+            presentPaywall(serviceActionGate.paywallAction)
             return
         }
         viewModel.triggerHaptic(.selection)
@@ -675,7 +677,7 @@ private struct ServiceDetailView: View {
         allowPromptOnFailure: Bool = false
     ) {
         guard canRunServiceActions else {
-            showPaywall = true
+            presentPaywall(serviceActionGate.paywallAction)
             return
         }
         isPerformingAction = true
@@ -712,6 +714,11 @@ private struct ServiceDetailView: View {
                 }
             }
         }
+    }
+
+    private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
+        guard action != nil else { return }
+        showPaywall = true
     }
 
     private func appendActionHistory(for action: ServiceAction, sudoPassword: String?) -> UUID {

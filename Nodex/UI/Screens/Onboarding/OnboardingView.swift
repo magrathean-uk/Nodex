@@ -7,8 +7,9 @@ import os
 struct OnboardingFlow: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
-    var onComplete: (HostConfig, Bool) -> Void
+    var onComplete: (ServerSetupResult) -> Void
     private let hasExistingServers: Bool
+    private let setup = ServerSetupCoordinator()
 
     @State private var step: Step
     @State private var draft = ServerDraft.prefilled()
@@ -25,6 +26,7 @@ struct OnboardingFlow: View {
     @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
     @State private var onboardingPrefetchKey: String?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
+    @State private var testedCapabilities: ServerCapabilities?
 
     private enum Step: Int, CaseIterable {
         case welcome
@@ -32,7 +34,7 @@ struct OnboardingFlow: View {
         case connectionAuth
     }
 
-    init(onComplete: @escaping (HostConfig, Bool) -> Void, hasExistingServers: Bool) {
+    init(onComplete: @escaping (ServerSetupResult) -> Void, hasExistingServers: Bool) {
         self.onComplete = onComplete
         self.hasExistingServers = hasExistingServers
         self._step = State(initialValue: hasExistingServers ? .connectionDetails : .welcome)
@@ -156,7 +158,12 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 },
                 onDemoMode: {
                     viewModel.enableDemoMode()
-                    completeOnboarding(with: AppViewModel.demoServerConfig)
+                    completeOnboarding(
+                        with: ServerSetupResult(
+                            server: AppViewModel.demoServerConfig,
+                            shouldConnect: false
+                        )
+                    )
                 }
             )
         case .connectionDetails:
@@ -244,7 +251,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
             return
         }
 
-        if let issue = draftValidationIssue(requireCredentials: true) {
+        if let issue = setup.validationIssue(for: draft, requireCredentials: true) {
             authTestStatus = issue
             authTestSucceeded = false
             testPassed = false
@@ -252,33 +259,15 @@ Verify the server before trusting the new key. Remove saved host key only after 
             return
         }
 
-        guard let (config, tempID) = authTestConfig() else { return }
-
+        let testMaterial: ServerSetupAuthenticationTest?
         do {
-            switch draft.authChoice {
-            case .password:
-                if let data = draft.password.data(using: .utf8) {
-                    try KeychainHelper.save(id: tempID, data: data)
-                }
-            case .sshKey:
-                if let data = draft.keyData {
-                    try KeychainHelper.save(id: tempID, data: data)
-                    if let passphrase = normalizedSSHKeyPassphrase() {
-                        try KeychainHelper.save(
-                            id: KeychainID.passphraseCompanion(for: tempID),
-                            string: passphrase
-                        )
-                    } else {
-                        KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: tempID))
-                    }
-                }
-            case .none:
-                break
-            }
+            testMaterial = try setup.prepareAuthenticationTest(from: draft)
         } catch {
             authTestStatus = "✗ Setup failed: \(error.localizedDescription)"
             return
         }
+        guard let testMaterial else { return }
+        let config = testMaterial.config
 
         authTestRunning = true
         authTestStatus = "Connecting…"
@@ -286,8 +275,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
         testPassed = false
 
         defer {
-            KeychainHelper.delete(id: tempID)
-            KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: tempID))
+            setup.clearTemporaryCredentials(testMaterial)
             authTestRunning = false
         }
 
@@ -320,6 +308,22 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 }
             } else {
                 authTestStatus = "Authentication succeeded"
+            }
+
+            if draft.tmuxEnabled {
+                authTestStatus = "Checking tmux…"
+                let caps = try await viewModel.monitoringService.fetchCapabilities(host: config)
+                testedCapabilities = caps
+                guard caps.tmuxWorks else {
+                    authTestStatus = "tmux is not available. Install tmux or turn off tmux workspace."
+                    authTestSucceeded = false
+                    testPassed = false
+                    viewModel.triggerHaptic(.error)
+                    return
+                }
+                authTestStatus = "Authentication and tmux workspace ready"
+            } else {
+                testedCapabilities = nil
             }
 
             testPassed = true
@@ -484,56 +488,6 @@ Verify the server before trusting the new key. Remove saved host key only after 
         }
     }
 
-    private func draftValidationIssue(requireCredentials: Bool) -> String? {
-        let host = draft.normalizedHost
-        if host.isEmpty {
-            return "Enter a host before continuing."
-        }
-
-        let username = draft.normalizedUsername
-        if username.isEmpty {
-            return "Enter an SSH username before continuing."
-        }
-
-        if requireCredentials {
-            switch draft.authChoice {
-            case .password where draft.password.isEmpty:
-                return "Enter a password before testing the connection."
-            case .sshKey where draft.keyData == nil:
-                return "Select a private key before testing the connection."
-            default:
-                break
-            }
-        }
-
-        return nil
-    }
-
-    private func authTestConfig() -> (HostConfig, String)? {
-        guard draftValidationIssue(requireCredentials: true) == nil else { return nil }
-
-        let tempID = UUID().uuidString
-        let auth: AuthMethod =
-            switch draft.authChoice {
-            case .password: .password(keychainID: tempID)
-            case .sshKey: .keyData(keychainID: tempID)
-            case .none: .none
-            }
-
-        let config = HostConfig(
-            id: UUID(),
-            displayName: draft.normalizedServerName,
-            hostname: draft.normalizedHost,
-            port: ServerInputNormalizer.clampedPort(draft.port),
-            username: draft.normalizedUsername,
-            authMethod: auth,
-            pollIntervalSeconds: 10,
-            alertLookbackMinutes: 60,
-            distro: draft.distro
-        )
-        return (config, tempID)
-    }
-
     private func beginKeyImport() {
         if let fixture = UITestBootstrap.keyFixture {
             importKeyData(Data(fixture.text.utf8), sourceName: fixture.name)
@@ -596,104 +550,43 @@ Verify the server before trusting the new key. Remove saved host key only after 
 
     private func finishAndConnect() {
         if viewModel.isDemoMode {
-            completeOnboarding(with: AppViewModel.demoServerConfig)
+            completeOnboarding(
+                with: ServerSetupResult(
+                    server: AppViewModel.demoServerConfig,
+                    shouldConnect: false
+                )
+            )
             return
         }
 
         draft.normalizeConnectionFields()
         portText = "\(draft.port)"
 
-        if let issue = draftValidationIssue(requireCredentials: false) {
-            authTestStatus = issue
-            authTestSucceeded = false
-            testPassed = false
-            viewModel.triggerHaptic(.warning)
-            return
-        }
-
-        if draft.authChoice == .password && draft.password.isEmpty {
-            authTestStatus = "Test the connection first, or choose “Later” to save the server without credentials."
-            authTestSucceeded = false
-            testPassed = false
-            viewModel.triggerHaptic(.warning)
-            return
-        }
-
-        if draft.authChoice == .sshKey && draft.keyData == nil {
-            authTestStatus = "Select a private key before continuing."
-            authTestSucceeded = false
-            testPassed = false
-            viewModel.triggerHaptic(.warning)
-            return
-        }
-
-        let serverID = UUID()
-        let credID = KeychainID.auth(for: serverID)
-        let sudoCredID = KeychainID.sudo(for: serverID)
-
         do {
-            switch draft.authChoice {
-            case .password:
-                if let data = draft.password.data(using: .utf8) {
-                    try KeychainHelper.save(id: credID, data: data)
-                }
-            case .sshKey:
-                if let data = draft.keyData {
-                    try KeychainHelper.save(id: credID, data: data)
-                    if let passphrase = normalizedSSHKeyPassphrase() {
-                        try KeychainHelper.save(
-                            id: KeychainID.passphraseCompanion(for: credID),
-                            string: passphrase
-                        )
-                    } else {
-                        KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: credID))
-                    }
-                }
-            case .none:
-                break
+            let result = try setup.submit(
+                draft: draft,
+                testedCapabilities: testedCapabilities,
+                testPassed: testPassed
+            )
+            if result.shouldConnect {
+                startPrefetch(for: result.server)
             }
-
-            if !draft.sudoPassword.isEmpty,
-                let sudoData = draft.sudoPassword.data(using: .utf8)
-            {
-                try KeychainHelper.save(id: sudoCredID, data: sudoData)
-            }
+            completeOnboarding(with: result)
         } catch {
-            Logger.ui.error("Failed to save credentials: \(error)")
+            Logger.ui.error("Failed to save server setup: \(error)")
+            authTestStatus = error.localizedDescription
+            authTestSucceeded = false
+            testPassed = false
+            viewModel.triggerHaptic(.warning)
         }
-
-        let auth: AuthMethod =
-            switch draft.authChoice {
-            case .password: .password(keychainID: credID)
-            case .sshKey: .keyData(keychainID: credID)
-            case .none: .none
-            }
-
-        let hostConfig = HostConfig(
-            id: serverID,
-            displayName: draft.normalizedServerName,
-            hostname: draft.normalizedHost,
-            port: ServerInputNormalizer.clampedPort(draft.port),
-            username: draft.normalizedUsername,
-            authMethod: auth,
-            sudoKeychainID: draft.sudoPassword.isEmpty ? nil : sudoCredID,
-            pollIntervalSeconds: 10,
-            alertLookbackMinutes: 60,
-            distro: draft.distro
-        )
-        if draft.authChoice != .none && testPassed {
-            startPrefetch(for: hostConfig)
-        }
-
-        completeOnboarding(with: hostConfig)
     }
 
-    private func completeOnboarding(with hostConfig: HostConfig) {
+    private func completeOnboarding(with result: ServerSetupResult) {
         guard !didCompleteOnboarding else { return }
         didCompleteOnboarding = true
-        onComplete(hostConfig, testPassed)
+        onComplete(result)
         if let prefetch = onboardingPrefetch,
-            onboardingPrefetchKey == prefetchKey(for: hostConfig)
+            onboardingPrefetchKey == prefetchKey(for: result.server)
         {
             viewModel.applyOnboardingPrefetch(prefetch)
         }
@@ -705,7 +598,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
 struct OnboardingView: View {
     @Environment(AppViewModel.self) private var viewModel
     let draft: ServerDraft
-    let onComplete: (HostConfig, Bool) -> Void
+    let onComplete: (ServerSetupResult) -> Void
 
     var body: some View {
         OnboardingFlow(onComplete: onComplete, hasExistingServers: !viewModel.servers.isEmpty)

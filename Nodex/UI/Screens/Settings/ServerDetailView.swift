@@ -5,6 +5,7 @@ import os
 
 struct ServerDetailView: View {
     private let settings: SettingsState
+    private let setup = ServerSetupCoordinator()
     @Environment(\.dismiss) private var dismiss
     @State private var workingServer: HostConfig
     @State private var authChoice: ServerDraft.AuthChoice
@@ -40,20 +41,17 @@ struct ServerDetailView: View {
         _portText = State(initialValue: "\(server.port)")
         var initialHasSavedPassword = false
         var initialHasSavedSudoPassword = false
+        let credentialState = ServerSetupCoordinator().savedCredentialState(for: server)
 
         switch server.authMethod {
-        case .password(let id):
+        case .password:
             _authChoice = State(initialValue: .password)
-            initialHasSavedPassword = KeychainHelper.read(id: id) != nil
-        case .keyData(let id):
+            initialHasSavedPassword = credentialState.hasSavedPassword
+        case .keyData:
             _authChoice = State(initialValue: .sshKey)
-            if let data = KeychainHelper.read(id: id) {
+            if let data = credentialState.keyData {
                 _keyData = State(initialValue: data)
-                _sshKeyPassphrase = State(
-                    initialValue: KeychainHelper.readString(
-                        id: KeychainID.passphraseCompanion(for: id)
-                    ) ?? ""
-                )
+                _sshKeyPassphrase = State(initialValue: credentialState.keyPassphrase)
             }
         case .keyFile:
             _authChoice = State(initialValue: .sshKey)
@@ -62,9 +60,7 @@ struct ServerDetailView: View {
             _authChoice = State(initialValue: .none)
         }
 
-        if let sudoID = server.sudoKeychainID, KeychainHelper.read(id: sudoID) != nil {
-            initialHasSavedSudoPassword = true
-        }
+        initialHasSavedSudoPassword = credentialState.hasSavedSudoPassword
 
         _hasSavedPassword = State(initialValue: initialHasSavedPassword)
         _hasSavedSudoPassword = State(initialValue: initialHasSavedSudoPassword)
@@ -573,154 +569,27 @@ struct ServerDetailView: View {
 
     private func persist() {
         let originalServer = settings.servers.first(where: { $0.id == workingServer.id }) ?? workingServer
-        var updated = workingServer
-        let sanitizedPort = ServerInputNormalizer.sanitizedPort(from: portText, fallback: originalServer.port)
-        updated.port = sanitizedPort.port
-        portText = sanitizedPort.text.isEmpty ? "\(sanitizedPort.port)" : sanitizedPort.text
-
-        let normalizedHost = ServerInputNormalizer.host(updated.hostname)
-        updated.hostname = normalizedHost.isEmpty
-            ? ServerInputNormalizer.host(originalServer.hostname)
-            : normalizedHost
-
-        let normalizedUsername = ServerInputNormalizer.username(updated.username)
-        updated.username = normalizedUsername.isEmpty
-            ? ServerInputNormalizer.username(originalServer.username)
-            : normalizedUsername
-
-        updated.displayName = ServerInputNormalizer.displayName(
-            updated.displayName,
-            fallbackHost: updated.hostname
+        let result = setup.saveSettingsEdit(
+            ServerSettingsEdit(
+                workingServer: workingServer,
+                originalServer: originalServer,
+                authChoice: authChoice,
+                password: password,
+                keyData: keyData,
+                sshKeyPassphrase: sshKeyPassphrase,
+                savedSudoPassword: savedSudoPassword,
+                shouldClearSavedSudoPassword: shouldClearSavedSudoPassword,
+                passwordlessSudo: passwordlessSudo,
+                portText: portText
+            )
         )
 
-        let stableAuthID = KeychainID.auth(for: workingServer.id)
-        let previousAuthID: String? = {
-            switch workingServer.authMethod {
-            case .password(let id), .keyData(let id):
-                return id
-            case .keyFile, .none:
-                return nil
-            }
-        }()
-
-        func migrateKeychainIDIfNeeded(from oldID: String, to newID: String) -> String {
-            guard oldID != newID else { return oldID }
-            guard let data = KeychainHelper.read(id: oldID) else { return oldID }
-            do {
-                try KeychainHelper.save(id: newID, data: data)
-                let oldPassphraseID = KeychainID.passphraseCompanion(for: oldID)
-                let newPassphraseID = KeychainID.passphraseCompanion(for: newID)
-                if let passphraseData = KeychainHelper.read(id: oldPassphraseID) {
-                    try? KeychainHelper.save(id: newPassphraseID, data: passphraseData)
-                    KeychainHelper.delete(id: oldPassphraseID)
-                }
-                KeychainHelper.delete(id: oldID)
-                return newID
-            } catch {
-                return oldID
-            }
-        }
-
-        switch authChoice {
-        case .password:
-            if !password.isEmpty {
-                try? KeychainHelper.save(id: stableAuthID, data: Data(password.utf8))
-                KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: stableAuthID))
-                updated.authMethod = .password(keychainID: stableAuthID)
-                hasSavedPassword = true
-                if let previousAuthID, previousAuthID != stableAuthID {
-                    KeychainHelper.delete(id: previousAuthID)
-                    KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: previousAuthID))
-                }
-            } else if case .password(let existingID) = workingServer.authMethod {
-                let migrated = migrateKeychainIDIfNeeded(from: existingID, to: stableAuthID)
-                if migrated != existingID {
-                    updated.authMethod = .password(keychainID: migrated)
-                }
-            }
-        case .sshKey:
-            if let keyData {
-                try? KeychainHelper.save(id: stableAuthID, data: keyData)
-                if let passphrase = normalizedSSHKeyPassphrase() {
-                    try? KeychainHelper.save(
-                        id: KeychainID.passphraseCompanion(for: stableAuthID),
-                        string: passphrase
-                    )
-                } else {
-                    KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: stableAuthID))
-                }
-                updated.authMethod = .keyData(keychainID: stableAuthID)
-                if let previousAuthID, previousAuthID != stableAuthID {
-                    KeychainHelper.delete(id: previousAuthID)
-                    KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: previousAuthID))
-                }
-            } else if case .keyData(let existingID) = workingServer.authMethod {
-                let migrated = migrateKeychainIDIfNeeded(from: existingID, to: stableAuthID)
-                if migrated != existingID {
-                    updated.authMethod = .keyData(keychainID: migrated)
-                }
-            } else if case .keyFile(let existingPath) = workingServer.authMethod {
-                let trimmedPath = existingPath.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let passphrase = normalizedSSHKeyPassphrase() {
-                    try? KeychainHelper.save(
-                        id: KeychainID.authPassphrase(for: workingServer.id),
-                        string: passphrase
-                    )
-                } else {
-                    KeychainHelper.delete(id: KeychainID.authPassphrase(for: workingServer.id))
-                }
-                updated.authMethod = trimmedPath.isEmpty ? .none : .keyFile(trimmedPath)
-            } else {
-                if let previousAuthID {
-                    KeychainHelper.delete(id: previousAuthID)
-                    KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: previousAuthID))
-                }
-                updated.authMethod = .none
-            }
-            hasSavedPassword = false
-        case .none:
-            if let previousAuthID {
-                KeychainHelper.delete(id: previousAuthID)
-                KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: previousAuthID))
-            }
-            KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: stableAuthID))
-            updated.authMethod = .none
-            hasSavedPassword = false
-        }
-
-        // Save sudo password if provided
-        let stableSudoID = KeychainID.sudo(for: workingServer.id)
-        if !savedSudoPassword.isEmpty {
-            try? KeychainHelper.save(id: stableSudoID, data: Data(savedSudoPassword.utf8))
-            if let existingID = workingServer.sudoKeychainID, existingID != stableSudoID {
-                KeychainHelper.delete(id: existingID)
-            }
-            updated.sudoKeychainID = stableSudoID
-            hasSavedSudoPassword = true
-            shouldClearSavedSudoPassword = false
-        } else if shouldClearSavedSudoPassword {
-            if let existingID = workingServer.sudoKeychainID {
-                KeychainHelper.delete(id: existingID)
-            }
-            updated.sudoKeychainID = nil
-            hasSavedSudoPassword = false
-            shouldClearSavedSudoPassword = false
-        } else if let existingID = workingServer.sudoKeychainID, existingID != stableSudoID {
-            let migrated = migrateKeychainIDIfNeeded(from: existingID, to: stableSudoID)
-            if migrated != existingID {
-                updated.sudoKeychainID = migrated
-            }
-        }
-
-        updated.passwordlessSudo = passwordlessSudo
-        if passwordlessSudo {
-            if let existingID = workingServer.sudoKeychainID {
-                KeychainHelper.delete(id: existingID)
-            }
-            updated.sudoKeychainID = nil
-        }
-
-        settings.updateServer(updated)
+        portText = result.portText
+        hasSavedPassword = result.hasSavedPassword
+        hasSavedSudoPassword = result.hasSavedSudoPassword
+        shouldClearSavedSudoPassword = result.shouldClearSavedSudoPassword
+        workingServer = result.server
+        settings.updateServer(result.server)
     }
 
     private func handlePowerActionTap(_ action: ServerPowerAction) {

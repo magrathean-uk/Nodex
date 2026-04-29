@@ -53,13 +53,14 @@ private struct VolumeProgressRow: View {
             }
 
             GeometryReader { geo in
+                let width = geo.size.width.isFinite ? max(0, geo.size.width) : 0
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(DS.surfaceTertiary)
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(progressColor)
                         .frame(
-                            width: max(0, min(geo.size.width * usageFraction, geo.size.width))
+                            width: width * usageFraction
                         )
                 }
             }
@@ -71,7 +72,9 @@ private struct VolumeProgressRow: View {
 
     private var usageFraction: CGFloat {
         guard volume.totalBytes > 0 else { return 0 }
-        return CGFloat(volume.usedBytes) / CGFloat(volume.totalBytes)
+        let fraction = CGFloat(volume.usedBytes) / CGFloat(volume.totalBytes)
+        guard fraction.isFinite else { return 0 }
+        return min(max(fraction, 0), 1)
     }
 
     private var progressColor: Color {
@@ -101,13 +104,14 @@ struct DiskChart: View {
             }
 
             GeometryReader { geo in
+                let width = geo.size.width.isFinite ? max(0, geo.size.width) : 0
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(DS.cardFillElevated)
 
                     Capsule()
                         .fill(tint)
-                        .frame(width: max(0, min(geo.size.width * percent, geo.size.width)))
+                        .frame(width: width * percent)
                 }
             }
             .frame(height: 6)
@@ -116,7 +120,9 @@ struct DiskChart: View {
 
     private var percent: Double {
         guard total > 0 else { return 0 }
-        return Double(used) / Double(total)
+        let value = Double(used) / Double(total)
+        guard value.isFinite else { return 0 }
+        return min(max(value, 0), 1)
     }
 
     private var tint: Color {

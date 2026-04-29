@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import NodexCore
 import SwiftData
 import SwiftUI
 import os
@@ -39,7 +40,7 @@ extension AppViewModel {
             return "Add credentials in Settings before connecting."
         case .password(let keychainID), .keyData(let keychainID):
             let secretID = keychainID.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !secretID.isEmpty, KeychainHelper.read(id: secretID) != nil else {
+            guard AppCredentialStore.live.hasSecret(id: secretID) else {
                 return "Saved credentials are missing. Re-enter them in Settings."
             }
         case .keyFile(let path):
@@ -54,6 +55,7 @@ extension AppViewModel {
 
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
         let target = hostConfig
+        monitorSession.bind(to: target)
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         isManuallyDisconnected = false
@@ -90,6 +92,7 @@ extension AppViewModel {
         switch primeResult {
         case .success:
             connectionState = .connected
+            monitorSession.markConnected()
             if !assumeConnected {
                 hasConnectedOnce = true
             }
@@ -132,6 +135,7 @@ extension AppViewModel {
         }
         resetConnectionState(preservingPrefetch: preservePrefetch)
         connectionState = .disconnected
+        monitorSession.markDisconnected()
 
         Task {
             await stopNetworkStreaming()
@@ -224,12 +228,18 @@ extension AppViewModel {
                     self.services = result
                     self.servicesError = nil
                     self.lastServicesUpdated = Date()
+                    self.featurePollCoordinator.recordSuccess(.services, at: self.lastServicesUpdated ?? .now)
                 }
             } catch {
                 await MainActor.run {
                     guard self.selectedServerID == config.id else { return }
                     self.servicesError = error.localizedDescription
                     self.lastServicesUpdated = Date()
+                    self.featurePollCoordinator.recordError(
+                        .services,
+                        message: error.localizedDescription,
+                        at: self.lastServicesUpdated ?? .now
+                    )
                 }
             }
         }
@@ -272,12 +282,8 @@ extension AppViewModel {
         heartbeatTask = nil
         reconnectTask?.cancel()
         reconnectTask = nil
-        servicesPollTask?.cancel()
-        servicesPollTask = nil
-        alertsPollTask?.cancel()
-        alertsPollTask = nil
-        dockerPollTask?.cancel()
-        dockerPollTask = nil
+        featurePollCoordinator.cancelAll()
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
         seedTask?.cancel()
         seedTask = nil
         servicesSeedTask?.cancel()

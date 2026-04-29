@@ -44,14 +44,16 @@ struct SourceRedactionChecksTests {
 
     @Test
     func trustPromptCleanupUsesCancellationAwareQueue() throws {
-        let trustStore = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/HostKeyTrustStore.swift"),
-            encoding: .utf8
-        )
+        var state = HostKeyPromptQueueState()
+        let active = PromptEnvelope(host: "alpha")
+        let queued = PromptEnvelope(host: "beta")
 
-        #expect(trustStore.contains("withTaskCancellationHandler"))
-        #expect(trustStore.contains("continuations.removeValue(forKey:"))
-        #expect(trustStore.contains("advancePromptQueueIfNeeded()"))
+        state.enqueue(active)
+        state.enqueue(queued)
+        state.respond(to: active.id)
+
+        #expect(state.activePrompt == queued)
+        #expect(state.queuedPrompts.isEmpty)
     }
 
     @Test

@@ -475,13 +475,16 @@ private struct OnboardingProgressPill: View {
             }
 
             GeometryReader { proxy in
+                let availableWidth = proxy.size.width.isFinite ? max(0, proxy.size.width) : 0
+                let fillWidth = availableWidth > 0 ? max(8, availableWidth * fraction) : 0
+
                 ZStack(alignment: .leading) {
                     Capsule(style: .continuous)
                         .fill(DS.strokeSubtle.opacity(0.55))
 
                     Capsule(style: .continuous)
                         .fill(Color.primary)
-                        .frame(width: max(8, proxy.size.width * fraction))
+                        .frame(width: fillWidth)
                 }
             }
             .frame(height: 5)

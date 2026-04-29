@@ -1,3 +1,4 @@
+import NodexCore
 import StoreKit
 import SwiftUI
 
@@ -372,28 +373,40 @@ private enum PaywallPresentationPolicy {
         availableHeight: CGFloat,
         isAccessibilitySize: Bool
     ) -> Bool {
-        isAccessibilitySize || availableHeight < 760
+        NodexCore.PaywallPresentationPolicy.prefersScrollableLayout(
+            availableHeight: Double(availableHeight),
+            isAccessibilitySize: isAccessibilitySize
+        )
     }
 
     static func usesTightSpacing(
         availableHeight: CGFloat,
         isAccessibilitySize: Bool
     ) -> Bool {
-        isAccessibilitySize || availableHeight < 860
+        NodexCore.PaywallPresentationPolicy.usesTightSpacing(
+            availableHeight: Double(availableHeight),
+            isAccessibilitySize: isAccessibilitySize
+        )
     }
 
     static func showsDemoAction(
         hasDemoHandler: Bool,
         isAccessGate: Bool
     ) -> Bool {
-        hasDemoHandler && !isAccessGate
+        NodexCore.PaywallPresentationPolicy.showsDemoAction(
+            hasDemoHandler: hasDemoHandler,
+            isAccessGate: isAccessGate
+        )
     }
 
     static func stacksSecondaryActions(
         availableWidth: CGFloat,
         isAccessibilitySize: Bool
     ) -> Bool {
-        isAccessibilitySize || availableWidth < 405
+        NodexCore.PaywallPresentationPolicy.stacksSecondaryActions(
+            availableWidth: Double(availableWidth),
+            isAccessibilitySize: isAccessibilitySize
+        )
     }
 
     static func contentColumnWidth(
@@ -401,16 +414,25 @@ private enum PaywallPresentationPolicy {
         horizontalInset: CGFloat,
         maxRegularWidth: CGFloat?
     ) -> CGFloat {
-        let cappedWidth = min(maxRegularWidth ?? .greatestFiniteMagnitude, availableWidth)
-        return max(0, cappedWidth - (horizontalInset * 2))
+        CGFloat(
+            NodexCore.PaywallPresentationPolicy.contentColumnWidth(
+                availableWidth: Double(availableWidth),
+                horizontalInset: Double(horizontalInset),
+                maxRegularWidth: maxRegularWidth.map(Double.init)
+            )
+        )
     }
 
     static func compactHorizontalNudge(
         availableWidth: CGFloat,
         isRegularWidth: Bool
     ) -> CGFloat {
-        guard !isRegularWidth, availableWidth < 430 else { return 0 }
-        return -28
+        CGFloat(
+            NodexCore.PaywallPresentationPolicy.compactHorizontalNudge(
+                availableWidth: Double(availableWidth),
+                isRegularWidth: isRegularWidth
+            )
+        )
     }
 }
 

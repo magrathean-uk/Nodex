@@ -156,7 +156,8 @@ private struct CoreUsageRow: View {
     }
 
     private var fraction: Double {
-        max(0, min(core.usagePercent / 100, 1))
+        guard core.usagePercent.isFinite else { return 0 }
+        return max(0, min(core.usagePercent / 100, 1))
     }
 
     private func color(for fraction: Double) -> Color {
@@ -334,6 +335,11 @@ struct ChartRing: View {
     let total: Double
     let color: Color
 
+    private var fraction: Double {
+        guard total > 0, value.isFinite, total.isFinite else { return 0 }
+        return min(max(value / total, 0), 1)
+    }
+
     var body: some View {
         ZStack {
             Circle()
@@ -342,14 +348,14 @@ struct ChartRing: View {
                 .foregroundColor(color)
 
             Circle()
-                .trim(from: 0.0, to: CGFloat(min(value / total, 1.0)))
+                .trim(from: 0.0, to: CGFloat(fraction))
                 .stroke(style: StrokeStyle(lineWidth: 12, lineCap: .round, lineJoin: .round))
                 .foregroundColor(color)
                 .rotationEffect(Angle(degrees: 270.0))
                 .animation(.linear, value: value)
 
             VStack {
-                Text(String(format: "%.0f%%", (value / total) * 100))
+                Text(String(format: "%.0f%%", fraction * 100))
                     .font(DS.metricValueFont)
             }
         }
@@ -362,13 +368,14 @@ struct Sparkline: View {
 
     var body: some View {
         Canvas { context, size in
-            let width = size.width
-            let height = size.height
-            guard data.count > 1 else { return }
-            let maxValue = max(data.max() ?? 1, 1)
+            let width = size.width.isFinite ? max(0, size.width) : 0
+            let height = size.height.isFinite ? max(0, size.height) : 0
+            let finiteData = data.filter(\.isFinite)
+            guard width > 0, height > 0, finiteData.count > 1 else { return }
+            let maxValue = max(finiteData.max() ?? 1, 1)
             var path = Path()
-            for (index, value) in data.enumerated() {
-                let x = width * CGFloat(index) / CGFloat(max(data.count - 1, 1))
+            for (index, value) in finiteData.enumerated() {
+                let x = width * CGFloat(index) / CGFloat(max(finiteData.count - 1, 1))
                 let y = height - CGFloat(value / maxValue) * height
                 if index == 0 {
                     path.move(to: CGPoint(x: x, y: y))

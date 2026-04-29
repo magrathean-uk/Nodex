@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 
 // MARK: - Server Draft Model
 
@@ -13,6 +14,7 @@ struct ServerDraft {
     var sshKeyPassphrase: String
     var serverName: String
     var sudoPassword: String  // Optional sudo password for journal access
+    var tmuxEnabled: Bool
 
     enum AuthChoice: String, CaseIterable, Identifiable, Hashable {
         case password
@@ -32,7 +34,8 @@ struct ServerDraft {
             keyData: nil,
             sshKeyPassphrase: "",
             serverName: "",
-            sudoPassword: ""
+            sudoPassword: "",
+            tmuxEnabled: false
         )
     }
 
@@ -73,62 +76,23 @@ struct ServerDraft {
 }
 
 enum ServerInputNormalizer {
-    private static let whitespace = CharacterSet.whitespacesAndNewlines
-
     static func host(_ raw: String) -> String {
-        var value = raw.trimmingCharacters(in: whitespace)
-        if value.lowercased().hasPrefix("ssh://") {
-            value = String(value.dropFirst("ssh://".count))
-        }
-
-        if let delimiterIndex = value.firstIndex(where: { ["/", "?", "#"].contains($0) }) {
-            value = String(value[..<delimiterIndex])
-        }
-
-        if let atIndex = value.lastIndex(of: "@") {
-            value = String(value[value.index(after: atIndex)...])
-        }
-
-        value = value.trimmingCharacters(in: whitespace)
-
-        if value.hasPrefix("[") {
-            if let closingBracket = value.firstIndex(of: "]") {
-                return String(value[value.index(after: value.startIndex)..<closingBracket])
-            }
-            return String(value.dropFirst())
-        }
-
-        let colonCount = value.reduce(into: 0) { count, character in
-            if character == ":" {
-                count += 1
-            }
-        }
-        if colonCount == 1, let colonIndex = value.lastIndex(of: ":") {
-            return String(value[..<colonIndex]).trimmingCharacters(in: whitespace)
-        }
-
-        return value
+        ServerInputNormalizerLogic.host(raw)
     }
 
     static func username(_ raw: String) -> String {
-        raw.trimmingCharacters(in: whitespace)
+        ServerInputNormalizerLogic.username(raw)
     }
 
     static func displayName(_ raw: String, fallbackHost: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: whitespace)
-        return trimmed.isEmpty ? fallbackHost : trimmed
+        ServerInputNormalizerLogic.displayName(raw, fallbackHost: fallbackHost)
     }
 
     static func clampedPort(_ value: Int) -> Int {
-        min(max(value, 1), 65_535)
+        ServerInputNormalizerLogic.clampedPort(value)
     }
 
     static func sanitizedPort(from raw: String, fallback: Int = 22) -> (port: Int, text: String) {
-        let digits = raw.filter(\.isNumber)
-        guard !digits.isEmpty else {
-            return (clampedPort(fallback), "")
-        }
-        let port = clampedPort(Int(digits) ?? fallback)
-        return (port, "\(port)")
+        ServerInputNormalizerLogic.sanitizedPort(from: raw, fallback: fallback)
     }
 }

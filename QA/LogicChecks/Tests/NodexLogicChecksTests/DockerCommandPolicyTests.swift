@@ -17,11 +17,9 @@ struct DockerCommandPolicyTests {
     }
 
     @Test
-    func stripsShellMetacharactersFromContainerIdentifiers() {
-        #expect(
-            DockerCommandPolicy.sanitizeContainerIdentifier("web;$(whoami)/prod_01")
-                == "webwhoamiprod_01"
-        )
+    func rejectsMutatedContainerIdentifiers() {
+        #expect(DockerCommandPolicy.sanitizeContainerIdentifier("web_01.prod") == "web_01.prod")
+        #expect(DockerCommandPolicy.sanitizeContainerIdentifier("web;$(whoami)/prod_01") == nil)
     }
 
     @Test

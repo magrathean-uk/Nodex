@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import NodexCore
 import SwiftData
 import os
 
@@ -19,8 +20,13 @@ final class ServerPersistenceStore {
     private(set) var favoriteServerIDs: Set<UUID> = []
 
     private var modelContext: ModelContext?
+    private let credentialVault: any CredentialVault
     private let userDefaultsServersKey = "com.nodex.servers"
     private let userDefaultsFavoriteServersKey = "com.nodex.favoriteServers"
+
+    init(credentialVault: any CredentialVault = AppCredentialStore.live) {
+        self.credentialVault = credentialVault
+    }
 
     // MARK: - Context Setup
 
@@ -111,16 +117,11 @@ final class ServerPersistenceStore {
     func delete(_ id: UUID, metricsStore: MetricsStore) {
         guard let server = servers.first(where: { $0.id == id }) else { return }
         
-        // Cleanup Keychain
-        switch server.authMethod {
-        case .password(let kid), .keyData(let kid):
-            KeychainHelper.delete(id: kid)
-            KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: kid))
-        default: break
-        }
-        if let sudoID = server.sudoKeychainID {
-            KeychainHelper.delete(id: sudoID)
-        }
+        credentialVault.clearServerSecrets(
+            serverID: server.id,
+            authSecretID: server.authMethod.keychainSecretID,
+            sudoSecretID: server.sudoKeychainID
+        )
         
         // Cleanup metrics
         metricsStore.clearRecords(for: id)
@@ -242,17 +243,8 @@ final class ServerPersistenceStore {
 
     private func migrateKeychainData(from oldID: String, to newID: String) -> Bool {
         guard oldID != newID else { return false }
-        guard let data = KeychainHelper.read(id: oldID) else { return false }
         do {
-            try KeychainHelper.save(id: newID, data: data)
-            let oldPassphraseID = KeychainID.passphraseCompanion(for: oldID)
-            let newPassphraseID = KeychainID.passphraseCompanion(for: newID)
-            if let passphraseData = KeychainHelper.read(id: oldPassphraseID) {
-                try? KeychainHelper.save(id: newPassphraseID, data: passphraseData)
-                KeychainHelper.delete(id: oldPassphraseID)
-            }
-            KeychainHelper.delete(id: oldID)
-            return true
+            return try credentialVault.migrateSecret(from: oldID, to: newID) == newID
         } catch {
             return false
         }

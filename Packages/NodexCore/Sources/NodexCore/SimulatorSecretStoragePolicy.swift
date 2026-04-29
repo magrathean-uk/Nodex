@@ -1,4 +1,4 @@
-public struct SimulatorSecretStorageContext: Equatable {
+public struct SimulatorSecretStorageContext: Equatable, Sendable {
     public let isUITest: Bool
     public let hasUserDefaultsValue: Bool
 
@@ -8,7 +8,7 @@ public struct SimulatorSecretStorageContext: Equatable {
     }
 }
 
-public enum SimulatorSecretStorageBackend: Equatable {
+public enum SimulatorSecretStorageBackend: Equatable, Sendable {
     case inMemoryFallback
     case userDefaultsFallback
 }

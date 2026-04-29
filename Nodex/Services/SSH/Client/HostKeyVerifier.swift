@@ -4,9 +4,11 @@ import NIOCore
 
 final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
     private let server: HostConfig
+    private let trust: any HostKeyTrusting
 
-    init(server: HostConfig) {
+    init(server: HostConfig, trust: any HostKeyTrusting = KnownHostsTrustAdapter()) {
         self.server = server
+        self.trust = trust
     }
 
     func validateHostKey(
@@ -27,68 +29,11 @@ final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
             return
         }
 
+        let trust = self.trust
         Task { @MainActor in
             do {
-                if let known = try KnownHostsStore.shared.fetch(
-                    host: host,
-                    port: port,
-                    username: username
-                ) {
-                    if known.fingerprint == info.fingerprint && known.keyType == info.keyType {
-                        try KnownHostsStore.shared.markSeen(
-                            host: host,
-                            port: port,
-                            username: username
-                        )
-                        SSHDiagnosticLog.shared.log("HostKeyVerification: known host matched — succeeding")
-                        Self.complete(promise: validationCompletePromise, result: .success(()))
-                        return
-                    }
-
-                    let mismatch = HostKeyMismatchAlert(
-                        id: UUID(),
-                        host: host,
-                        port: port,
-                        username: username,
-                        oldFingerprint: known.fingerprint,
-                        newFingerprint: info.fingerprint,
-                        keyType: info.keyType
-                    )
-                    HostKeyPromptCenter.shared.reportMismatch(mismatch)
-                    let error = SSHError.hostKeyMismatch(
-                        host: host,
-                        oldFingerprint: known.fingerprint,
-                        newFingerprint: info.fingerprint
-                    )
-                    Self.complete(promise: validationCompletePromise, result: .failure(error))
-                    return
-                }
-
-                SSHDiagnosticLog.shared.log("HostKeyVerification: unknown host — requesting user trust")
-                let prompt = HostKeyTrustPrompt(
-                    id: UUID(),
-                    host: host,
-                    port: port,
-                    username: username,
-                    keyType: info.keyType,
-                    fingerprint: info.fingerprint,
-                    publicKey: info.publicKey
-                )
-                let trusted = await HostKeyPromptCenter.shared.requestTrust(prompt: prompt)
-                if trusted {
-                    try KnownHostsStore.shared.upsert(
-                        host: host,
-                        port: port,
-                        username: username,
-                        info: info
-                    )
-                    SSHDiagnosticLog.shared.log("HostKeyVerification: user TRUSTED host key — succeeding")
-                    Self.complete(promise: validationCompletePromise, result: .success(()))
-                } else {
-                    SSHDiagnosticLog.shared.log("HostKeyVerification: user REJECTED host key")
-                    let error = SSHError.hostKeyNotTrusted(host: host)
-                    Self.complete(promise: validationCompletePromise, result: .failure(error))
-                }
+                try await trust.validate(host: host, port: port, username: username, info: info)
+                Self.complete(promise: validationCompletePromise, result: .success(()))
             } catch {
                 SSHDiagnosticLog.shared.log("HostKeyVerification: error — \(error)")
                 let failure = (error as? SSHError) ?? SSHError.connectionFailed(error.localizedDescription)

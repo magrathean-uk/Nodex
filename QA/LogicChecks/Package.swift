@@ -9,9 +9,13 @@ let package = Package(
     products: [
         .library(name: "NodexLogicChecks", targets: ["NodexLogicChecks"])
     ],
+    dependencies: [
+        .package(path: "../../Packages/NodexCore")
+    ],
     targets: [
         .target(
-            name: "NodexLogicChecks"
+            name: "NodexLogicChecks",
+            dependencies: ["NodexCore"]
         ),
         .testTarget(
             name: "NodexLogicChecksTests",

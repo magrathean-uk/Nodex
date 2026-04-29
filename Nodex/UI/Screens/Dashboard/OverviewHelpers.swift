@@ -45,6 +45,7 @@ extension OverviewView {
         if !caps.hasSensors { packages.append("lm-sensors") }
         if !caps.hasNvme { packages.append("nvme-cli") }
         if !caps.hasEthtool { packages.append("ethtool") }
+        if viewModel.hostConfig.tmuxEnabled && !caps.tmuxWorks { packages.append("tmux") }
         return packages
     }
 

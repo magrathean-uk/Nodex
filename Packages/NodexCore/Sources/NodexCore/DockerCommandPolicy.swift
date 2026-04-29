@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DockerCommandAction: String, CaseIterable {
+public enum DockerCommandAction: String, CaseIterable, Sendable {
     case start
     case stop
     case restart
@@ -9,9 +9,11 @@ public enum DockerCommandAction: String, CaseIterable {
 
 public enum DockerCommandPolicy {
     public static func sanitizeContainerIdentifier(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
-        let sanitized = String(value.unicodeScalars.filter { allowed.contains($0) })
-        return sanitized.isEmpty ? nil : sanitized
+        let sanitized = String(trimmed.unicodeScalars.filter { allowed.contains($0) })
+        guard !sanitized.isEmpty, sanitized == trimmed else { return nil }
+        return sanitized
     }
 
     public static func validatedAction(_ value: String) -> DockerCommandAction? {

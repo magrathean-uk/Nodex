@@ -6,32 +6,29 @@ import SwiftUI
 extension AppViewModel {
 
     func startDockerPolling() {
-        guard dockerPollTask == nil else { return }
-        dockerPollTask = Task { [weak self] in
-            // Refresh immediately on start
-            if let self {
-                await self.refreshDockerNow()
-            }
-            
-            // Small initial stagger before regular polling to avoid hammering .ops
-            try? await Task.sleep(for: .seconds(10))
-            while !Task.isCancelled {
-                guard let self, !Task.isCancelled else { return }
-                await self.refreshDockerNow()
-                let base = max(10.0, self.configuredPollInterval * 2)
-                let interval = PollingLifecyclePolicy.jitteredInterval(base: base)
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-            }
-        }
+        featurePollCoordinator.start(
+            feature: .docker,
+            runImmediately: true,
+            configuredPollInterval: { self.configuredPollInterval },
+            serverPollInterval: { self.hostConfig.pollIntervalSeconds },
+            canContinue: { !self.isManuallyDisconnected },
+            poll: { await self.refreshDockerForPolling() }
+        )
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     func stopDockerPolling() {
-        dockerPollTask?.cancel()
-        dockerPollTask = nil
+        featurePollCoordinator.stop(feature: .docker)
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
-    func refreshDockerNow() async {
-        guard connectionState == .connected else { return }
+    func refreshDockerForPolling() async -> FeaturePollCoordinator.PollResult {
+        return await refreshDockerNow()
+    }
+
+    @discardableResult
+    func refreshDockerNow() async -> FeaturePollCoordinator.PollResult {
+        guard connectionState == .connected else { return .skipped }
         if isDemoMode {
             // Demo mode data is handled in pollDemoOnce or seeded here
             if dockerContainers.isEmpty {
@@ -47,10 +44,11 @@ extension AppViewModel {
                     "d2": DockerContainerStats(id: "d2", name: "redis-cache", cpuPercent: 0.1, memUsageBytes: 12 * 1024 * 1024, memLimitBytes: 256 * 1024 * 1024, memPercent: 4.6, netRxBytes: 1024 * 10, netTxBytes: 1024 * 20, blockReadBytes: 0, blockWriteBytes: 0, pids: 1)
                 ]
             }
-            return
+            featurePollCoordinator.recordSuccess(.docker)
+            return .success()
         }
         let host = hostConfig
-        guard host.capabilities?.hasDocker == true else { return }
+        guard host.capabilities?.hasDocker == true else { return .skipped }
         isRefreshingDocker = true
         defer { isRefreshingDocker = false }
         do {
@@ -68,8 +66,12 @@ extension AppViewModel {
                 }
                 self.dockerStats = statsMap
             }
+            featurePollCoordinator.recordSuccess(.docker)
+            return .success()
         } catch {
             self.dockerError = error.localizedDescription
+            featurePollCoordinator.recordError(.docker, message: error.localizedDescription)
+            return .failure(error.localizedDescription)
         }
     }
 

@@ -39,27 +39,7 @@ extension AppViewModel {
         isSceneActive = false
         guard !isManuallyDisconnected, connectionState == .connected else { return }
 
-        pollTask?.cancel()
-        pollTask = nil
-        inFlightPollOnceTask?.cancel()
-        inFlightPollOnceTask = nil
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
-        servicesPollTask?.cancel()
-        servicesPollTask = nil
-        alertsPollTask?.cancel()
-        alertsPollTask = nil
-        dockerPollTask?.cancel()
-        dockerPollTask = nil
-        seedTask?.cancel()
-        seedTask = nil
-        servicesSeedTask?.cancel()
-        servicesSeedTask = nil
-        publicIPTask?.cancel()
-        publicIPTask = nil
-        if networkStreamTask != nil {
-            Task { await self.stopNetworkStreaming() }
-        }
+        cancelAllTasks()
 
         backgroundDisconnectTask?.cancel()
         BackgroundSessionKeeper.shared.begin { [weak self] in
@@ -414,6 +394,147 @@ extension AppViewModel {
             pollIntervalSeconds: 10,
             alertLookbackMinutes: 60
         )
+    }
+
+    func tmuxSessionName(for server: HostConfig) -> String {
+        TmuxWorkspacePolicy.sanitizedSessionName(
+            server.tmuxSessionName ?? "",
+            fallbackID: server.id
+        )
+    }
+
+    func setTmuxWorkspaceEnabled(_ enabled: Bool) async -> QuickActionResult {
+        var server = hostConfig
+        guard !isDemoMode else {
+            server.tmuxEnabled = enabled
+            server.tmuxSessionName = tmuxSessionName(for: server)
+            updateServer(server)
+            return .success(enabled ? "Demo tmux workspace enabled." : "Demo tmux workspace disabled.")
+        }
+        guard connectionState == .connected else {
+            return .failure("Connect to the server before enabling tmux.")
+        }
+        if enabled {
+            do {
+                let caps = try await monitoringService.fetchCapabilities(host: server)
+                capabilities = caps
+                server.capabilities = caps
+                guard caps.tmuxWorks else {
+                    server.tmuxEnabled = false
+                    updateServer(server)
+                    return .failure("tmux is not available. Install tmux, then try again.")
+                }
+                let session = tmuxSessionName(for: server)
+                _ = try await sshClient.execute(
+                    on: server,
+                    rawCommand: TmuxWorkspacePolicy.ensureCommand(sessionName: session),
+                    timeout: 10,
+                    channel: .ops
+                )
+                server.tmuxEnabled = true
+                server.tmuxSessionName = session
+                updateServer(server)
+                return .success("tmux workspace ready.")
+            } catch {
+                return .failure(error.localizedDescription)
+            }
+        } else {
+            server.tmuxEnabled = false
+            updateServer(server)
+            return .success("tmux workspace disabled. Existing remote session was left untouched.")
+        }
+    }
+
+    func captureTmuxWorkspace(lines: Int = 2000) async -> QuickActionResult {
+        let server = hostConfig
+        guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
+        if isDemoMode { return .success("$ echo demo\nDemo tmux workspace") }
+        do {
+            let session = tmuxSessionName(for: server)
+            _ = try await sshClient.execute(
+                on: server,
+                rawCommand: TmuxWorkspacePolicy.ensureCommand(sessionName: session),
+                timeout: 10,
+                channel: .ops
+            )
+            let output = try await sshClient.execute(
+                on: server,
+                rawCommand: TmuxWorkspacePolicy.captureCommand(sessionName: session, lines: lines),
+                timeout: 10,
+                channel: .ops
+            )
+            return .success(output.trimmingCharacters(in: .whitespacesAndNewlines))
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    func sendToTmuxWorkspace(_ text: String, submit: Bool = true) async -> QuickActionResult {
+        let server = hostConfig
+        guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failure("Command is empty.") }
+        if isDemoMode { return .success("Sent to demo workspace.") }
+        do {
+            let session = tmuxSessionName(for: server)
+            _ = try await sshClient.execute(
+                on: server,
+                rawCommand: TmuxWorkspacePolicy.ensureCommand(sessionName: session),
+                timeout: 10,
+                channel: .ops
+            )
+            _ = try await sshClient.execute(
+                on: server,
+                rawCommand: TmuxWorkspacePolicy.sendLiteralCommand(sessionName: session, text: trimmed),
+                timeout: 10,
+                channel: .ops
+            )
+            if submit {
+                _ = try await sshClient.execute(
+                    on: server,
+                    rawCommand: TmuxWorkspacePolicy.sendEnterCommand(sessionName: session),
+                    timeout: 10,
+                    channel: .ops
+                )
+            }
+            return .success("Sent.")
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    func interruptTmuxWorkspace() async -> QuickActionResult {
+        let server = hostConfig
+        guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
+        if isDemoMode { return .success("Interrupted demo workspace.") }
+        do {
+            _ = try await sshClient.execute(
+                on: server,
+                rawCommand: TmuxWorkspacePolicy.interruptCommand(sessionName: tmuxSessionName(for: server)),
+                timeout: 10,
+                channel: .ops
+            )
+            return .success("Interrupt sent.")
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    func killTmuxWorkspace() async -> QuickActionResult {
+        let server = hostConfig
+        guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
+        if isDemoMode { return .success("Killed demo workspace.") }
+        do {
+            _ = try await sshClient.execute(
+                on: server,
+                rawCommand: TmuxWorkspacePolicy.killCommand(sessionName: tmuxSessionName(for: server)),
+                timeout: 10,
+                channel: .ops
+            )
+            return .success("tmux session killed.")
+        } catch {
+            return .failure(error.localizedDescription)
+        }
     }
 
     func overviewFromSnapshot(

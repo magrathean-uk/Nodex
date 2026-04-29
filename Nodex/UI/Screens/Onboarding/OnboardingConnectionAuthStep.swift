@@ -117,6 +117,26 @@ struct ConnectionAuthStep: View {
                                 )
                                 .font(.caption)
                                 .foregroundStyle(DS.textSecondary)
+
+                                CardDivider()
+
+                                Toggle(isOn: $draft.tmuxEnabled) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("Use tmux workspace")
+                                            .font(DS.rowTitleFont)
+                                            .foregroundStyle(DS.textPrimary)
+                                        Text("Keeps a remote session available when Nodex reconnects.")
+                                            .font(DS.rowSubtitleFont)
+                                            .foregroundStyle(DS.textSecondary)
+                                    }
+                                }
+                                .tint(Color(white: 0.45))
+                                .accessibilityIdentifier("onboarding.tmuxWorkspace")
+                                .onChange(of: draft.tmuxEnabled) { _, _ in
+                                    testPassed = false
+                                    authTestStatus = nil
+                                    authTestSucceeded = false
+                                }
                             }
                             .padding(DS.cardPadding)
                         }
@@ -251,6 +271,7 @@ struct ConnectionAuthStep: View {
                         Text("Key imported (\(data.count) bytes)")
                             .font(.subheadline)
                             .foregroundStyle(DS.textPrimary)
+                            .accessibilityIdentifier("onboarding.importedKey")
                         Spacer()
                         Button("Remove") {
                             draft.keyData = nil
@@ -272,7 +293,6 @@ struct ConnectionAuthStep: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(DS.strokeSubtle, lineWidth: 1)
                     )
-                    .accessibilityIdentifier("onboarding.importedKey")
                 }
 
                 InputField(label: "Key Passphrase") {

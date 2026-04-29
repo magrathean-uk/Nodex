@@ -1,14 +1,8 @@
 import Foundation
+import NodexCore
 
 /// Commands used on Debian hosts for monitoring.
 enum SSHCommand {
-  private enum DockerAction: String {
-    case start
-    case stop
-    case restart
-    case removeForce = "rm -f"
-  }
-
   case fastPoll  // full metrics (direct/onboarding)
   case fastPollCore  // core metrics every poll
   case staticPoll  // slow-changing metrics
@@ -118,6 +112,13 @@ enum SSHCommand {
         command -v sensors >/dev/null 2>&1 && echo HAS_SENSORS || true
         command -v nvme >/dev/null 2>&1 && echo HAS_NVME || true
         command -v ethtool >/dev/null 2>&1 && echo HAS_ETHTOOL || true
+        command -v tmux >/dev/null 2>&1 && echo HAS_TMUX || true
+        if command -v tmux >/dev/null 2>&1; then
+          _NODEX_TMUX_PROBE="nodex-probe-$$"
+          tmux new-session -d -s "$_NODEX_TMUX_PROBE" 'printf nodex-tmux-ok; sleep 1' >/dev/null 2>&1
+          tmux capture-pane -pt "$_NODEX_TMUX_PROBE" 2>/dev/null | grep -q nodex-tmux-ok && echo TMUX_WORKS || true
+          tmux kill-session -t "$_NODEX_TMUX_PROBE" >/dev/null 2>&1 || true
+        fi
         
         DOCKER_BIN=""
         if command -v docker >/dev/null 2>&1; then DOCKER_BIN="docker";
@@ -188,15 +189,33 @@ enum SSHCommand {
     return String(name.unicodeScalars.filter { allowed.contains($0) })
   }
 
-  private static func validatedDockerAction(_ action: String) -> DockerAction? {
-    DockerAction(rawValue: action)
+  private static func validatedDockerAction(_ action: String) -> DockerCommandAction? {
+    DockerCommandPolicy.validatedAction(action)
   }
 
   private static func sanitizeDockerContainerIdentifier(_ value: String) -> String? {
-    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
-    let sanitized = String(trimmed.unicodeScalars.filter { allowed.contains($0) })
-    guard !sanitized.isEmpty, sanitized == trimmed else { return nil }
-    return sanitized
+    DockerCommandPolicy.sanitizeContainerIdentifier(value)
+  }
+}
+
+extension SSHCommand {
+  func plan(
+    timeout: TimeInterval,
+    channel: SSHClient.CommandChannel = .ops,
+    privilege: RemoteCommandPrivilege = .user
+  ) -> RemoteCommandPlan {
+    RemoteCommandPlan.shell(
+      raw,
+      timeout: timeout,
+      channel: RemoteCommandChannel(channel),
+      privilege: privilege
+    )
+  }
+
+  func directPlan(
+    timeout: TimeInterval,
+    privilege: RemoteCommandPrivilege = .user
+  ) -> RemoteCommandPlan {
+    RemoteCommandPlan.direct(raw, timeout: timeout, privilege: privilege)
   }
 }

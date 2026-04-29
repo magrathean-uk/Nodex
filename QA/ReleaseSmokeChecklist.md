@@ -2,10 +2,21 @@
 
 Run this lane before TestFlight or App Store submission when SSH, billing, onboarding, or navigation changed.
 
+## Release proof interface
+
+Local fast proof mirrors CI:
+
+- Source `/Users/bolyki/dev/source/build-env.sh`.
+- Run `swift test --package-path Packages/NodexCore`.
+- Run `swift test --package-path QA/LogicChecks`.
+- Build the `Nodex Dev` scheme with `Nodex/App/Resources/Products.storekit`.
+- Keep `DerivedData`, `.build`, runtime logs, keys, provisioning profiles, and local plist overrides untracked.
+
 ## Local build and fast checks
 
 - Build the app target in Xcode for a current iOS simulator.
-- Run `swift test` from `QA/LogicChecks`.
+- Run `swift test --package-path Packages/NodexCore`.
+- Run `swift test --package-path QA/LogicChecks`.
 - Confirm no SSH diagnostic output contains raw password, token, passphrase, or private-key blocks.
 
 ## First-run and onboarding

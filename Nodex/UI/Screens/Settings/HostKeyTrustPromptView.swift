@@ -14,6 +14,7 @@ struct HostKeyTrustPromptView: View {
                     Text("Verify Host Key")
                         .font(DS.largeTitleFont)
                         .foregroundStyle(DS.textPrimary)
+                        .accessibilityIdentifier("knownHostsPrompt.sheet")
                     Text("Verify this fingerprint on the server before allowing Nodex to connect.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
@@ -69,7 +70,6 @@ struct HostKeyTrustPromptView: View {
             .contentColumn(maxWidth: 480)
         }
         .interactiveDismissDisabled(true)
-        .accessibilityIdentifier("knownHostsPrompt.sheet")
     }
 
     private func respond(trust: Bool) {

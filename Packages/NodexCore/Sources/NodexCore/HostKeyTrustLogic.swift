@@ -1,11 +1,55 @@
 import Foundation
 
-public struct KnownHostRecordSnapshot: Equatable {
+public struct PromptEnvelope: Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let host: String
+
+    public init(id: UUID = UUID(), host: String) {
+        self.id = id
+        self.host = host
+    }
+}
+
+public struct HostKeyPromptQueueState: Equatable, Sendable {
+    public private(set) var activePrompt: PromptEnvelope?
+    public private(set) var queuedPrompts: [PromptEnvelope] = []
+
+    public init() {}
+
+    public mutating func enqueue(_ prompt: PromptEnvelope) {
+        if activePrompt == nil {
+            activePrompt = prompt
+        } else {
+            queuedPrompts.append(prompt)
+        }
+    }
+
+    public mutating func respond(to id: UUID) {
+        if activePrompt?.id == id {
+            activePrompt = nil
+            advancePromptQueueIfNeeded()
+            return
+        }
+
+        if let queuedIndex = queuedPrompts.firstIndex(where: { $0.id == id }) {
+            queuedPrompts.remove(at: queuedIndex)
+        }
+    }
+
+    public mutating func advancePromptQueueIfNeeded() {
+        guard activePrompt == nil, !queuedPrompts.isEmpty else { return }
+        activePrompt = queuedPrompts.removeFirst()
+    }
+}
+
+public struct KnownHostRecordSnapshot: Equatable, Sendable {
     public let key: String
     public let host: String
     public let port: Int
     public let username: String
+    public let keyType: String
     public let fingerprint: String
+    public let publicKey: String
     public let lastSeenAt: Date
 
     public init(
@@ -13,16 +57,26 @@ public struct KnownHostRecordSnapshot: Equatable {
         host: String,
         port: Int,
         username: String,
+        keyType: String = "",
         fingerprint: String,
+        publicKey: String = "",
         lastSeenAt: Date
     ) {
         self.key = key
         self.host = host
         self.port = port
         self.username = username
+        self.keyType = keyType
         self.fingerprint = fingerprint
+        self.publicKey = publicKey
         self.lastSeenAt = lastSeenAt
     }
+}
+
+public enum HostKeyTrustEvaluationResult: Equatable, Sendable {
+    case trusted(KnownHostRecordSnapshot)
+    case promptRequired
+    case mismatch(KnownHostRecordSnapshot)
 }
 
 public enum HostKeyTrustLogic {
@@ -54,7 +108,7 @@ public enum HostKeyTrustLogic {
         }
 
         return records
-            .filter { $0.host == normalizedHost && $0.port == port }
+            .filter { $0.host.lowercased() == normalizedHost && $0.port == port }
             .sorted { $0.lastSeenAt > $1.lastSeenAt }
             .first
     }
@@ -75,9 +129,31 @@ public enum HostKeyTrustLogic {
             host: host.lowercased(),
             port: port,
             username: username.lowercased(),
+            keyType: record.keyType,
             fingerprint: normalizeFingerprint(record.fingerprint),
+            publicKey: record.publicKey,
             lastSeenAt: record.lastSeenAt
         )
+    }
+
+    public static func evaluate(
+        host: String,
+        port: Int,
+        username: String,
+        presentedKeyType: String,
+        presentedFingerprint: String,
+        records: [KnownHostRecordSnapshot]
+    ) -> HostKeyTrustEvaluationResult {
+        guard let record = resolveRecord(host: host, port: port, username: username, records: records) else {
+            return .promptRequired
+        }
+
+        let normalizedFingerprint = normalizeFingerprint(presentedFingerprint)
+        if record.fingerprint == normalizedFingerprint && record.keyType == presentedKeyType {
+            return .trusted(record)
+        }
+
+        return .mismatch(record)
     }
 
     public static func makeKey(host: String, port: Int) -> String {

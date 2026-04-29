@@ -17,9 +17,11 @@ struct TrafficChart: View {
                 .bold()
             
             Canvas { context, size in
-                let width = size.width
-                let height = size.height
-                let maxValue = data.max() ?? 1
+                let width = size.width.isFinite ? max(0, size.width) : 0
+                let height = size.height.isFinite ? max(0, size.height) : 0
+                let finiteData = data.filter(\.isFinite)
+                let maxValue = max(finiteData.max() ?? 1, 1)
+                guard width > 0, height > 0 else { return }
                 
                 // Draw background
                 let bgRect = CGRect(x: 0, y: 0, width: width, height: height)
@@ -38,10 +40,10 @@ struct TrafficChart: View {
                 }
                 
                 // Draw data line
-                if data.count > 1 {
+                if finiteData.count > 1 {
                     var linePath = Path()
-                    for (index, value) in data.enumerated() {
-                        let x = (width / CGFloat(max(data.count - 1, 1))) * CGFloat(index)
+                    for (index, value) in finiteData.enumerated() {
+                        let x = (width / CGFloat(max(finiteData.count - 1, 1))) * CGFloat(index)
                         let y = height - (value / maxValue) * height
                         if index == 0 {
                             linePath.move(to: CGPoint(x: x, y: y))
@@ -62,7 +64,7 @@ struct TrafficChart: View {
             .frame(height: 120)
             .background(DS.cardFill, in: RoundedRectangle(cornerRadius: 8))
             
-            if let latest = data.last {
+            if let latest = data.last(where: \.isFinite) {
                 Text("Current: \(formatRate(latest))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -91,11 +93,12 @@ struct StorageBarChart: View {
                 .font(.subheadline)
                 .bold()
             
-            let percent = total > 0 ? Double(used) / Double(total) : 0
+            let rawPercent = total > 0 ? Double(used) / Double(total) : 0
+            let percent = rawPercent.isFinite ? min(max(rawPercent, 0), 1) : 0
             let color: Color = percent > 0.85 ? .red : (percent > 0.7 ? .orange : .green)
             
             GeometryReader { proxy in
-                let width = proxy.size.width
+                let width = proxy.size.width.isFinite ? max(0, proxy.size.width) : 0
                 let barWidth = width * percent
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 8)

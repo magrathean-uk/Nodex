@@ -42,13 +42,17 @@ struct DockerView: View {
         viewModel.dockerContainers.count - runningCount
     }
 
-    private var hasDockerFeatureUnlocked: Bool {
-        PremiumFeatureAccessPolicy.isUnlocked(
+    private var dockerGate: PremiumFeatureGateResult {
+        PremiumFeatureAccessPolicy.evaluate(
             .dockerOverview,
             status: subscriptionManager.status,
             isDemoMode: viewModel.isDemoMode,
             isDevUnlocked: BuildGate.isDevUnlocked
         )
+    }
+
+    private var hasDockerFeatureUnlocked: Bool {
+        dockerGate.isUnlocked
     }
 
     var body: some View {
@@ -155,7 +159,7 @@ struct DockerView: View {
                     }
 
                     Button("Unlock Premium") {
-                        showPaywall = true
+                        presentPaywall(dockerGate.paywallAction)
                     }
                     .buttonStyle(DSPrimaryButtonStyle())
                 }
@@ -188,6 +192,11 @@ struct DockerView: View {
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding + 44)
         }
+    }
+
+    private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
+        guard action != nil else { return }
+        showPaywall = true
     }
 
     private var filterSection: some View {
@@ -356,6 +365,7 @@ struct StatusPulseDot: View {
     let isRunning: Bool
     let status: DockerContainerStatus
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var dotColor: Color {
         switch status {
@@ -370,9 +380,9 @@ struct StatusPulseDot: View {
         ZStack {
             if isRunning {
                 Circle()
-                    .fill(dotColor.opacity(pulse ? 0 : 0.3))
+                    .fill(dotColor.opacity(pulse && !reduceMotion ? 0 : 0.3))
                     .frame(width: 14, height: 14)
-                    .scaleEffect(pulse ? 1.8 : 1.0)
+                    .scaleEffect(pulse && !reduceMotion ? 1.8 : 1.0)
             }
             Circle()
                 .fill(dotColor)
@@ -380,14 +390,14 @@ struct StatusPulseDot: View {
         }
         .frame(width: 16, height: 16)
         .onAppear {
-            guard isRunning else { return }
+            guard isRunning, !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
                 pulse = true
             }
         }
         .onChange(of: isRunning) { _, running in
             pulse = false
-            if running {
+            if running && !reduceMotion {
                 withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
                     pulse = true
                 }
@@ -409,17 +419,21 @@ struct DockerContainerDetailView: View {
     @State private var showPaywall = false
     @Environment(\.dismiss) private var dismiss
 
-    var stats: DockerContainerStats? {
-        viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID]
-    }
-
-    private var canManageContainers: Bool {
-        PremiumFeatureAccessPolicy.isUnlocked(
+    private var dockerActionGate: PremiumFeatureGateResult {
+        PremiumFeatureAccessPolicy.evaluate(
             .dockerActions,
             status: subscriptionManager.status,
             isDemoMode: viewModel.isDemoMode,
             isDevUnlocked: BuildGate.isDevUnlocked
         )
+    }
+
+    var stats: DockerContainerStats? {
+        viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID]
+    }
+
+    private var canManageContainers: Bool {
+        dockerActionGate.isUnlocked
     }
 
     var body: some View {
@@ -567,7 +581,7 @@ struct DockerContainerDetailView: View {
                             leadingIcon: "lock.fill",
                             leadingIconColor: DS.warning,
                             action: {
-                                showPaywall = true
+                                presentPaywall(dockerActionGate.paywallAction)
                             },
                             accessory: {
                                 Image(systemName: "chevron.right")
@@ -603,7 +617,7 @@ struct DockerContainerDetailView: View {
             leadingIconColor: color,
             action: actionInProgress == nil ? {
                 guard canManageContainers else {
-                    showPaywall = true
+                    presentPaywall(dockerActionGate.paywallAction)
                     return
                 }
                 if let destructiveAction {
@@ -640,6 +654,11 @@ struct DockerContainerDetailView: View {
         await viewModel.performDockerAction(action, containerID: container.id)
         actionInProgress = nil
         dismiss()
+    }
+
+    private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
+        guard action != nil else { return }
+        showPaywall = true
     }
 
     private func formatBytes(_ bytes: Int64) -> String {

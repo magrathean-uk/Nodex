@@ -26,6 +26,10 @@ xcuserdata/
 # SPM
 .build/
 Packages/
+!Packages/
+Packages/*
+!Packages/NodexCore/
+!Packages/NodexCore/**
 .swiftpm/
 
 # Logs

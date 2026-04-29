@@ -14,16 +14,17 @@ struct NodexApp: App {
         UITestBootstrap.prepareProcess()
         Self.startSentryIfConfigured()
 
+        let context = container.mainContext
+        DataMigration.migrateIfNeeded(context: context)
+        UITestBootstrap.resetPersistentStateIfNeeded(using: container)
+
         let viewModel = AppViewModel()
         _viewModel = State(initialValue: viewModel)
 
-        let context = container.mainContext
-        DataMigration.migrateIfNeeded(context: context)
         viewModel.setModelContext(context)
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
         SSHKeyStore.shared.configure(context: context)
-        UITestBootstrap.resetPersistentStateIfNeeded(using: container)
     }
 
     var body: some Scene {
@@ -38,14 +39,14 @@ struct NodexApp: App {
 
     private static func startSentryIfConfigured() {
         #if canImport(Sentry)
-        guard ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else {
+        guard Foundation.ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else {
             return
         }
 
         let rawDSN = (Bundle.main.object(forInfoDictionaryKey: "SENTRY_DSN") as? String)
-            ?? ProcessInfo.processInfo.environment["SENTRY_DSN"]
+            ?? Foundation.ProcessInfo.processInfo.environment["SENTRY_DSN"]
             ?? ""
-        let dsn = rawDSN.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dsn = rawDSN.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
         guard dsn.isEmpty == false else {
             return
         }
@@ -55,8 +56,8 @@ struct NodexApp: App {
             options.debug = false
             options.enableSwizzling = false
             options.sendDefaultPii = false
-            options.tracesSampleRate = 0
-            options.profilesSampleRate = 0
+            options.tracesSampleRate = 0.1
+            options.profilesSampleRate = 0.01
         }
         #endif
     }

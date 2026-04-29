@@ -22,6 +22,8 @@ final class AppViewModel {
     let alertEngine = AlertEngine()
     let metricsStore = MetricsStore.shared
     let pollingService = PollingService()
+    let featurePollCoordinator = FeaturePollCoordinator()
+    let monitorSession = ServerMonitorSession()
     let serverStore = ServerPersistenceStore()
     var modelContext: ModelContext?
 
@@ -91,9 +93,6 @@ final class AppViewModel {
     var inFlightPollOnceTask: Task<Void, Error>?
     var heartbeatTask: Task<Void, Never>?
     var reconnectTask: Task<Void, Never>?
-    var servicesPollTask: Task<Void, Never>?
-    var alertsPollTask: Task<Void, Never>?
-    var dockerPollTask: Task<Void, Never>?
     var seedTask: Task<Void, Never>?
     var servicesSeedTask: Task<Void, Never>?
     var publicIPTask: Task<Void, Never>?
@@ -198,6 +197,18 @@ final class AppViewModel {
             lastUpdated: lastUpdated,
             now: now,
             pollInterval: configuredPollInterval
+        )
+    }
+
+    func featureSnapshot(
+        for feature: ServerMonitorFeature,
+        now: Date = .now
+    ) -> FeaturePollSnapshot {
+        featurePollCoordinator.snapshot(
+            for: feature,
+            now: now,
+            configuredPollInterval: configuredPollInterval,
+            serverPollInterval: hostConfig.pollIntervalSeconds
         )
     }
 

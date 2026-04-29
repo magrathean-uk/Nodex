@@ -63,7 +63,228 @@ extension SettingsView {
                     )
                 }
                 .buttonStyle(.plain)
+
+                CardDivider()
+
+                NavigationLink {
+                    TmuxWorkspaceView(settings: settings)
+                } label: {
+                    let server = selectedServer
+                    CardRow(
+                        title: "tmux Workspace",
+                        subtitle: "Remote-only resumable shell session.",
+                        value: server?.tmuxEnabled == true ? "On" : "Off",
+                        leadingIcon: "terminal",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings.tmuxWorkspace")
             }
+        }
+    }
+}
+
+private struct TmuxWorkspaceView: View {
+    let settings: SettingsState
+    @State private var commandText = ""
+    @State private var output = ""
+    @State private var statusMessage: String?
+    @State private var isWorking = false
+    @State private var showKillConfirmation = false
+
+    private var selectedServer: HostConfig? {
+        guard let id = settings.selectedServerID else { return nil }
+        return settings.servers.first(where: { $0.id == id })
+    }
+
+    var body: some View {
+        ScreenScaffold(
+            title: "tmux Workspace",
+            subtitle: "Resume an app-owned remote shell session after reconnect.",
+            eyebrow: "Tools"
+        ) {
+            statusSection
+            commandSection
+            outputSection
+            helpSection
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await refreshCapture() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(isWorking || selectedServer?.tmuxEnabled != true)
+                .accessibilityLabel("Refresh tmux workspace")
+            }
+        }
+        .task {
+            if selectedServer?.tmuxEnabled == true {
+                await refreshCapture()
+            }
+        }
+        .alert("Kill tmux session?", isPresented: $showKillConfirmation) {
+            Button("Kill", role: .destructive) {
+                Task { await runAction { await settings.killTmuxWorkspace() } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This kills only Nodex's tmux session on the selected server.")
+        }
+    }
+
+    private var statusSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Status")
+            Card {
+                if let server = selectedServer {
+                    VStack(spacing: 0) {
+                        CardRow(
+                            title: "Workspace",
+                            subtitle: "Session \(settings.tmuxSessionName(for: server))",
+                            value: server.tmuxEnabled ? "Enabled" : "Disabled",
+                            leadingIcon: "terminal",
+                            leadingIconColor: server.tmuxEnabled ? DS.success : DS.textSecondary,
+                            accessory: {
+                                Button(server.tmuxEnabled ? "Disable" : "Enable") {
+                                    Task { await toggleWorkspace(enabled: !server.tmuxEnabled) }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(isWorking || settings.connectionState != .connected)
+                            }
+                        )
+                        if let statusMessage {
+                            CardDivider()
+                            Text(statusMessage)
+                                .font(DS.rowSubtitleFont)
+                                .foregroundStyle(statusMessage.lowercased().contains("fail") || statusMessage.lowercased().contains("not available") ? DS.destructive : DS.textSecondary)
+                                .padding(.horizontal, DS.rowHorizontalPadding)
+                                .padding(.vertical, 10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                } else {
+                    CardRow(title: "No server selected", leadingIcon: "server.rack", leadingIconColor: DS.textSecondary)
+                }
+            }
+        }
+    }
+
+    private var commandSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Send")
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField("Command", text: $commandText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(DS.codeFont)
+                        .textFieldStyle(.plain)
+                        .padding(12)
+                        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    HStack {
+                        Button("Send") {
+                            Task { await sendCommand() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isWorking || selectedServer?.tmuxEnabled != true || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        Button("Interrupt") {
+                            Task { await runAction { await settings.interruptTmuxWorkspace() } }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isWorking || selectedServer?.tmuxEnabled != true)
+
+                        Spacer()
+
+                        Button("Kill", role: .destructive) {
+                            showKillConfirmation = true
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isWorking || selectedServer?.tmuxEnabled != true)
+                    }
+                }
+                .padding(DS.cardPadding)
+            }
+        }
+    }
+
+    private var outputSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DSSectionHeader(title: "Remote Scrollback")
+            if output.isEmpty {
+                EmptyStateCard(
+                    icon: "terminal",
+                    title: "No output captured",
+                    subtitle: selectedServer?.tmuxEnabled == true ? "Refresh or send a command." : "Enable tmux workspace first."
+                )
+            } else {
+                ScrollView {
+                    Text(output)
+                        .font(DS.codeFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(DS.cardPadding)
+                }
+                .frame(minHeight: 220)
+                .background(DS.cardFill, in: RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+            }
+        }
+    }
+
+    private var helpSection: some View {
+        Card {
+            CardRow(
+                title: "Install tmux",
+                subtitle: "Nodex never installs packages automatically. Install tmux on the server, then enable this again.",
+                leadingIcon: "wrench.and.screwdriver",
+                leadingIconColor: DS.textSecondary
+            )
+        }
+    }
+
+    private func toggleWorkspace(enabled: Bool) async {
+        await runAction {
+            await settings.setTmuxWorkspaceEnabled(enabled)
+        }
+        if enabled, selectedServer?.tmuxEnabled == true {
+            await refreshCapture()
+        }
+    }
+
+    private func sendCommand() async {
+        let command = commandText
+        await runAction { await settings.sendToTmuxWorkspace(command) }
+        commandText = ""
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        await refreshCapture()
+    }
+
+    private func refreshCapture() async {
+        await runAction { await settings.captureTmuxWorkspace(lines: 2000) }
+    }
+
+    private func runAction(_ action: () async -> QuickActionResult) async {
+        isWorking = true
+        defer { isWorking = false }
+        switch await action() {
+        case .success(let message):
+            statusMessage = message.isEmpty ? "Ready." : message
+            if message.contains("\n") || message.hasPrefix("$") || message.count > 80 {
+                output = message
+            }
+        case .failure(let message):
+            statusMessage = message
         }
     }
 }

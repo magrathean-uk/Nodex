@@ -110,14 +110,26 @@ struct RootTabView: View {
         }
     }
 
-    private func handleOnboardingComplete(_ server: HostConfig, shouldConnect: Bool) {
-        viewModel.addServer(server)
-        let shouldAutoConnect = (shouldConnect || viewModel.autoConnect)
-            && viewModel.connectionIssue(for: server) == nil
-        if shouldAutoConnect {
+    private func handleOnboardingComplete(_ result: ServerSetupResult) {
+        viewModel.addServer(result.server)
+        let decision = ServerAddFlowPolicy.decision(
+            for: result,
+            autoConnect: viewModel.autoConnect,
+            connectionIssue: viewModel.connectionIssue(for: result.server),
+            isDemoMode: viewModel.isDemoMode
+        )
+        if decision.shouldOpenSettings {
+            viewModel.shouldNavigateToSettings = true
+        }
+        if decision.shouldConnect {
             initialSyncStart = Date()
             showInitialSync = true
-            Task { await viewModel.connect(assumeConnected: shouldConnect, preservePrefetch: true) }
+            Task {
+                await viewModel.connect(
+                    assumeConnected: result.shouldConnect,
+                    preservePrefetch: true
+                )
+            }
         }
     }
 

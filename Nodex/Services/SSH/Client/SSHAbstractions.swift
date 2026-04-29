@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 
 enum SSHError: Error, LocalizedError, Sendable {
     case notImplemented
@@ -32,16 +33,74 @@ enum SSHError: Error, LocalizedError, Sendable {
     }
 }
 
-protocol SSHExecuting {
-    /// Run a single command on the remote host and return stdout as UTF-8 string.
-    /// - Parameters:
-    ///   - host: Host configuration including credentials.
-    ///   - command: Shell command to execute (assumed safe).
-    func execute(host: HostConfig, command: SSHCommand) async throws -> String
+protocol RemoteCommandExecutor: Sendable {
+    func execute(
+        on server: HostConfig,
+        plan: RemoteCommandPlan,
+        sudoPassword: String?
+    ) async throws -> String
+
+    func execute(
+        on server: HostConfig,
+        command: SSHCommand,
+        timeout: TimeInterval,
+        channel: SSHClient.CommandChannel
+    ) async throws -> String
+
+    func execute(
+        on server: HostConfig,
+        rawCommand: String,
+        timeout: TimeInterval,
+        channel: SSHClient.CommandChannel
+    ) async throws -> String
+
+    func executeDirect(
+        on server: HostConfig,
+        command: SSHCommand,
+        timeout: TimeInterval
+    ) async throws -> String
+
+    func executeWithSudo(
+        on server: HostConfig,
+        rawCommand: String,
+        timeout: TimeInterval,
+        channel: SSHClient.CommandChannel
+    ) async throws -> String
 }
 
-struct UnimplementedSSHExecutor: SSHExecuting {
-    func execute(host: HostConfig, command: SSHCommand) async throws -> String {
-        throw SSHError.notImplemented
+extension SSHClient: RemoteCommandExecutor {}
+
+extension RemoteCommandExecutor {
+    func execute(
+        on server: HostConfig,
+        plan: RemoteCommandPlan
+    ) async throws -> String {
+        try await execute(on: server, plan: plan, sudoPassword: nil)
+    }
+}
+
+extension SSHClient.CommandChannel {
+    init(_ channel: RemoteCommandChannel) {
+        switch channel {
+        case .fast:
+            self = .fast
+        case .ops:
+            self = .ops
+        case .logs:
+            self = .logs
+        }
+    }
+}
+
+extension RemoteCommandChannel {
+    init(_ channel: SSHClient.CommandChannel) {
+        switch channel {
+        case .fast:
+            self = .fast
+        case .ops:
+            self = .ops
+        case .logs:
+            self = .logs
+        }
     }
 }

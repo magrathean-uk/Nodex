@@ -75,7 +75,7 @@ struct AppIconView: View {
 
     @ViewBuilder
     private var iconContent: some View {
-        if let cgImage = Self.loadAppIconCGImage() {
+        if let cgImage = Self.appIconCGImage {
             Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .scaledToFit()
@@ -89,6 +89,8 @@ struct AppIconView: View {
             }
         }
     }
+
+    private static let appIconCGImage: CGImage? = loadAppIconCGImage()
 
     /// Load the primary app icon as a CGImage from the bundle without UIKit.
     private static func loadAppIconCGImage() -> CGImage? {
@@ -318,17 +320,21 @@ struct ToolbarCapsuleItem: View {
 /// Small animated pulsing dot — use alongside live-updating content.
 struct LiveIndicator: View {
     @State private var pulsing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Circle()
             .fill(Color.primary)
             .frame(width: 7, height: 7)
-            .opacity(pulsing ? 1.0 : 0.35)
+            .opacity(pulsing && !reduceMotion ? 1.0 : 0.35)
             .animation(
-                .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
+                reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
                 value: pulsing
             )
-            .onAppear { pulsing = true }
+            .onAppear {
+                guard !reduceMotion else { return }
+                pulsing = true
+            }
     }
 }
 

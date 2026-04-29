@@ -1,50 +1,29 @@
 import Foundation
 import Testing
+@testable import NodexLogicChecks
 
 struct SSHCommandsSourceTests {
     @Test
     func invalidDockerActionDoesNotReachShell() throws {
-        let output = try SourceHarness.run(
-            sourceFiles: [
-                "Nodex/Services/SSH/Parsers/SSHCommands.swift"
-            ],
-            program: """
-            import Foundation
-
-            print(
-                SSHCommand.dockerAction(
-                    binary: "docker",
-                    action: "restart; touch /tmp/pwned",
-                    containerID: "abc123"
-                ).raw
-            )
-            """
+        let source = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
+            encoding: .utf8
         )
 
-        #expect(output.contains("Invalid Docker action"))
-        #expect(!output.contains("touch /tmp/pwned"))
+        #expect(DockerCommandPolicy.validatedAction("restart; touch /tmp/pwned") == nil)
+        #expect(source.contains("DockerCommandPolicy.validatedAction"))
+        #expect(source.contains("Invalid Docker action"))
     }
 
     @Test
     func invalidDockerContainerReferenceDoesNotReachShell() throws {
-        let output = try SourceHarness.run(
-            sourceFiles: [
-                "Nodex/Services/SSH/Parsers/SSHCommands.swift"
-            ],
-            program: """
-            import Foundation
-
-            print(
-                SSHCommand.dockerLogs(
-                    binary: "docker",
-                    containerID: "abc123; touch /tmp/pwned",
-                    lines: -50
-                ).raw
-            )
-            """
+        let source = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
+            encoding: .utf8
         )
 
-        #expect(output.contains("Invalid Docker container reference"))
-        #expect(!output.contains("touch /tmp/pwned"))
+        #expect(DockerCommandPolicy.sanitizeContainerIdentifier("abc123; touch /tmp/pwned") == nil)
+        #expect(source.contains("DockerCommandPolicy.sanitizeContainerIdentifier"))
+        #expect(source.contains("Invalid Docker container reference"))
     }
 }

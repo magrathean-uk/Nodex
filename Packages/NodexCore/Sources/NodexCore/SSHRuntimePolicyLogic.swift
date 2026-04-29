@@ -1,3 +1,5 @@
+import Foundation
+
 public enum SSHRuntimeErrorLogic: Equatable, Sendable {
     case connectionFailed(String)
     case commandFailed(String)

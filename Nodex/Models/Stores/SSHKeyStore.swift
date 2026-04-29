@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import NodexCore
 import SwiftData
 @preconcurrency import NIOSSH
 import os.log
@@ -14,8 +15,11 @@ final class SSHKeyStore {
 
     private(set) var keys: [SSHKeyRecord] = []
     private var context: ModelContext?
+    private let credentialVault: any CredentialVault
 
-    private init() {}
+    private init(credentialVault: any CredentialVault = AppCredentialStore.live) {
+        self.credentialVault = credentialVault
+    }
 
     func configure(context: ModelContext) {
         self.context = context
@@ -39,13 +43,8 @@ final class SSHKeyStore {
 
         let id = UUID()
         let keychainID = KeychainID.sshKey(for: id)
-        try KeychainHelper.save(id: keychainID, data: data)
-        let passphraseID = KeychainID.passphraseCompanion(for: keychainID)
-        if let normalizedPassphrase {
-            try KeychainHelper.save(id: passphraseID, string: normalizedPassphrase)
-        } else {
-            KeychainHelper.delete(id: passphraseID)
-        }
+        try credentialVault.saveData(data, id: keychainID)
+        try credentialVault.savePassphrase(normalizedPassphrase, companionFor: keychainID)
 
         let record = SSHKeyRecord(
             id: id,
@@ -62,19 +61,18 @@ final class SSHKeyStore {
 
     func delete(_ record: SSHKeyRecord) {
         guard let context else { return }
-        KeychainHelper.delete(id: record.keychainID)
-        KeychainHelper.delete(id: KeychainID.passphraseCompanion(for: record.keychainID))
+        credentialVault.clearAuthSecret(id: record.keychainID)
         context.delete(record)
         try? context.save()
         reload()
     }
 
     func keyData(for record: SSHKeyRecord) -> Data? {
-        KeychainHelper.read(id: record.keychainID)
+        credentialVault.readData(id: record.keychainID)
     }
 
     func passphrase(for record: SSHKeyRecord) -> String? {
-        KeychainHelper.readString(id: KeychainID.passphraseCompanion(for: record.keychainID))
+        credentialVault.readString(id: KeychainID.passphraseCompanion(for: record.keychainID))
     }
 
     func record(forKeychainID id: String) -> SSHKeyRecord? {

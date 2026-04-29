@@ -54,11 +54,14 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showingOnboarding) {
-            OnboardingView(draft: ServerDraft.prefilled()) { server, shouldConnect in
-                settings.addServer(server)
-                if shouldConnect || settings.autoConnect {
+            OnboardingView(draft: ServerDraft.prefilled()) { result in
+                let decision = settings.addServer(result)
+                if decision.shouldConnect {
                     Task {
-                        await settings.connect(assumeConnected: shouldConnect, preservePrefetch: true)
+                        await settings.connect(
+                            assumeConnected: result.shouldConnect,
+                            preservePrefetch: true
+                        )
                     }
                 }
                 showingOnboarding = false

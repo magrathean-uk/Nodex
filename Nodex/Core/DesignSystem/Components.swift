@@ -530,7 +530,7 @@ struct FancyProgressBar: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let width = proxy.size.width
+            let width = proxy.size.width.isFinite ? max(0, proxy.size.width) : 0
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -538,15 +538,16 @@ struct FancyProgressBar: View {
 
                 switch style {
                 case .determinate(let value):
-                    let clamped = min(1, max(0, value))
+                    let safeValue = value.isFinite ? value : 0
+                    let clamped = min(1, max(0, safeValue))
                     Capsule()
                         .fill(gradient)
-                        .frame(width: max(2, width * clamped))
+                        .frame(width: width > 0 ? max(2, width * clamped) : 0)
                         .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
                         .animation(.snappy, value: clamped)
 
                 case .indeterminate:
-                    let barWidth = max(18, width * 0.28)
+                    let barWidth = width > 0 ? max(18, width * 0.28) : 0
                     Capsule()
                         .fill(gradient.opacity(0.9))
                         .frame(width: barWidth)
@@ -554,7 +555,7 @@ struct FancyProgressBar: View {
                         .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
 
                 case .pingPong:
-                    let barWidth = max(30, width * 0.12)
+                    let barWidth = width > 0 ? max(30, width * 0.12) : 0
                     Capsule()
                         .fill(gradient.opacity(0.9))
                         .frame(width: barWidth)

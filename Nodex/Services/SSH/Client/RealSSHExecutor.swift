@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 import NIOCore
 import NIOPosix
 @preconcurrency import NIOSSH
@@ -28,18 +29,16 @@ actor SSHClient {
     private var connections: [SSHServerID: SSHActiveConnection] = [:]
     private var authTrackers: [SSHServerID: AuthAttemptTracker] = [:]
     private var shellRunners: [SSHServerID: [CommandChannel: PTYCommandRunner]] = [:]
-    private var sessionSudoPasswords: [SSHServerID: String] = [:]  // Session-cached sudo passwords
+    private let sudoSessions = SudoSessionCache()
 
     // MARK: - Sudo Password Caching
 
-    func cacheSudoPassword(for server: HostConfig, password: String) {
-        let id = SSHServerID(server)
-        sessionSudoPasswords[id] = password
+    func cacheSudoPassword(for server: HostConfig, password: String) async {
+        await sudoSessions.cachePassword(password, for: SSHServerID(server))
     }
 
-    func getCachedSudoPassword(for server: HostConfig) -> String? {
-        let id = SSHServerID(server)
-        return sessionSudoPasswords[id]
+    func getCachedSudoPassword(for server: HostConfig) async -> String? {
+        await sudoSessions.cachedPassword(for: SSHServerID(server))
     }
 
     // MARK: - Public API
@@ -116,6 +115,40 @@ actor SSHClient {
                 await resetRunner(for: server, channel: channel)
             }
             throw error
+        }
+    }
+
+    func execute(
+        on server: HostConfig,
+        plan: RemoteCommandPlan,
+        sudoPassword: String? = nil
+    ) async throws -> String {
+        if plan.privilege == .sudo {
+            let session = sudoSession(for: server)
+            if let sudoPassword {
+                try await session.prime(password: sudoPassword, channel: plan.sudoChannel)
+            }
+            return try await session.run(
+                rawCommand: plan.rawCommand,
+                timeout: plan.timeout,
+                transport: plan.transport
+            )
+        }
+
+        switch plan.transport {
+        case .direct:
+            return try await executeDirect(
+                on: server,
+                rawCommand: plan.rawCommand,
+                timeout: plan.timeout
+            )
+        case .shell(let channel):
+            return try await execute(
+                on: server,
+                rawCommand: plan.rawCommand,
+                timeout: plan.timeout,
+                channel: SSHClient.CommandChannel(channel)
+            )
         }
     }
 
@@ -215,15 +248,10 @@ actor SSHClient {
         timeout: TimeInterval = 10,
         channel: CommandChannel = .ops
     ) async throws -> String {
-        if server.username.lowercased() == "root" {
-            return try await execute(
-                on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
-        }
-        return try await execute(
-            on: server,
-            rawCommand: SSHRuntimePolicy.sudoWrapped(rawCommand),
+        try await sudoSession(for: server).run(
+            rawCommand: rawCommand,
             timeout: timeout,
-            channel: channel
+            transport: .shell(channel: RemoteCommandChannel(channel))
         )
     }
 
@@ -232,39 +260,7 @@ actor SSHClient {
         password: String,
         channel: CommandChannel = .ops
     ) async throws {
-        if server.username.lowercased() == "root" {
-            return
-        }
-        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Reverting optimization: "Optimistic" sudo -S -v caused auth failures.
-        // Restoring the "Check First" pattern which is more robust.
-
-        let check = try await executeWithStatus(
-            on: server,
-            rawCommand: "sudo -n true",
-            timeout: 5,
-            channel: channel
-        )
-        if check.exitCode == 0 {
-            return  // Ticket is valid, no need to re-auth
-        }
-
-        let lower = check.output.lowercased()
-        if lower.contains("command not found") || lower.contains("sudo: not found") {
-            throw SSHError.commandFailed("sudo is not available on this host.")
-        }
-
-        let result = try await executeWithStatus(
-            on: server,
-            rawCommand: "sudo -S -p '' -v",
-            timeout: 10,
-            channel: channel,
-            input: trimmed
-        )
-        guard result.exitCode == 0 else {
-            throw SSHError.commandFailed("sudo -v failed: \(result.output)")
-        }
-        // The validated ticket is cached server-side by sudo. Password material is not retained here.
+        try await sudoSession(for: server).prime(password: password, channel: channel)
     }
 
     func disconnect(server: HostConfig) async {
@@ -275,7 +271,7 @@ actor SSHClient {
             }
         }
         authTrackers.removeValue(forKey: id)
-        sessionSudoPasswords.removeValue(forKey: id)  // Clear cached sudo password
+        await sudoSessions.clear(for: id)
         if let connection = connections.removeValue(forKey: id) {
             await connection.close()
         }
@@ -525,4 +521,113 @@ actor SSHClient {
         }
     }
 
+}
+
+private actor SudoSessionCache {
+    private var passwords: [SSHServerID: String] = [:]
+
+    func cachePassword(_ password: String, for serverID: SSHServerID) {
+        passwords[serverID] = password
+    }
+
+    func cachedPassword(for serverID: SSHServerID) -> String? {
+        passwords[serverID]
+    }
+
+    func clear(for serverID: SSHServerID) {
+        passwords.removeValue(forKey: serverID)
+    }
+}
+
+private struct SudoSession {
+    let server: HostConfig
+    let client: SSHClient
+
+    func run(
+        rawCommand: String,
+        timeout: TimeInterval,
+        transport: RemoteCommandTransport
+    ) async throws -> String {
+        if server.username.lowercased() == "root" {
+            return try await runUser(rawCommand: rawCommand, timeout: timeout, transport: transport)
+        }
+
+        return try await runUser(
+            rawCommand: SSHRuntimePolicy.sudoWrapped(rawCommand),
+            timeout: timeout,
+            transport: transport
+        )
+    }
+
+    func prime(password: String, channel: SSHClient.CommandChannel) async throws {
+        if server.username.lowercased() == "root" {
+            return
+        }
+        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let check = try await client.executeWithStatus(
+            on: server,
+            rawCommand: "sudo -n true",
+            timeout: 5,
+            channel: channel
+        )
+        if check.exitCode == 0 {
+            return
+        }
+
+        let lower = check.output.lowercased()
+        if lower.contains("command not found") || lower.contains("sudo: not found") {
+            throw SSHError.commandFailed("sudo is not available on this host.")
+        }
+
+        let result = try await client.executeWithStatus(
+            on: server,
+            rawCommand: "sudo -S -p '' -v",
+            timeout: 10,
+            channel: channel,
+            input: trimmed
+        )
+        guard result.exitCode == 0 else {
+            throw SSHError.commandFailed("sudo -v failed: \(result.output)")
+        }
+    }
+
+    private func runUser(
+        rawCommand: String,
+        timeout: TimeInterval,
+        transport: RemoteCommandTransport
+    ) async throws -> String {
+        switch transport {
+        case .direct:
+            return try await client.executeDirect(
+                on: server,
+                rawCommand: rawCommand,
+                timeout: timeout
+            )
+        case .shell(let channel):
+            return try await client.execute(
+                on: server,
+                rawCommand: rawCommand,
+                timeout: timeout,
+                channel: SSHClient.CommandChannel(channel)
+            )
+        }
+    }
+}
+
+private extension SSHClient {
+    func sudoSession(for server: HostConfig) -> SudoSession {
+        SudoSession(server: server, client: self)
+    }
+}
+
+private extension RemoteCommandPlan {
+    var sudoChannel: SSHClient.CommandChannel {
+        switch transport {
+        case .direct:
+            return .ops
+        case .shell(let channel):
+            return SSHClient.CommandChannel(channel)
+        }
+    }
 }

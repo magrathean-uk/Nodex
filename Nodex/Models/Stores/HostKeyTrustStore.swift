@@ -1,5 +1,6 @@
 import Crypto
 import Foundation
+import NodexCore
 import SwiftData
 @preconcurrency import NIOSSH
 
@@ -101,22 +102,21 @@ final class HostKeyPromptCenter {
     var activeMismatch: HostKeyMismatchAlert?
 
     private var continuations: [UUID: CheckedContinuation<Bool, Never>] = [:]
-    private var queuedPrompts: [HostKeyTrustPrompt] = []
+    private var promptQueueState = HostKeyPromptQueueState()
+    private var promptValues: [UUID: HostKeyTrustPrompt] = [:]
 
     func requestTrust(prompt: HostKeyTrustPrompt) async -> Bool {
         let promptID = prompt.id
         return await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { continuation in
                 continuations[promptID] = continuation
+                promptValues[promptID] = prompt
                 if Task.isCancelled {
                     cancelPrompt(id: promptID, trust: false)
                     return
                 }
-                if activePrompt == nil {
-                    activePrompt = prompt
-                } else {
-                    queuedPrompts.append(prompt)
-                }
+                promptQueueState.enqueue(PromptEnvelope(id: promptID, host: prompt.host))
+                syncActivePromptFromQueue()
             }
         }, onCancel: {
             Task { @MainActor [promptID] in
@@ -138,37 +138,35 @@ final class HostKeyPromptCenter {
     }
 
     func resetForTesting() {
-        if let prompt = activePrompt {
-            cancelPrompt(id: prompt.id, trust: false)
+        var promptIDs = promptQueueState.queuedPrompts.map(\.id)
+        if let activeID = promptQueueState.activePrompt?.id {
+            promptIDs.insert(activeID, at: 0)
         }
-        let queuedIDs = queuedPrompts.map(\.id)
-        queuedPrompts.removeAll()
-        for promptID in queuedIDs {
+        promptQueueState = HostKeyPromptQueueState()
+        activePrompt = nil
+        promptValues.removeAll()
+        for promptID in promptIDs {
             continuations.removeValue(forKey: promptID)?.resume(returning: false)
         }
         continuations.removeAll()
         activeMismatch = nil
     }
 
-    private func advancePromptQueueIfNeeded() {
-        guard activePrompt == nil, !queuedPrompts.isEmpty else { return }
-        activePrompt = queuedPrompts.removeFirst()
+    private func syncActivePromptFromQueue() {
+        guard let activeID = promptQueueState.activePrompt?.id else {
+            activePrompt = nil
+            return
+        }
+        activePrompt = promptValues[activeID]
     }
 
     private func finishPrompt(id: UUID, trust: Bool) {
-        if activePrompt?.id == id {
-            activePrompt = nil
-        }
-
-        if let queuedIndex = queuedPrompts.firstIndex(where: { $0.id == id }) {
-            queuedPrompts.remove(at: queuedIndex)
-        }
-
+        promptQueueState.respond(to: id)
+        promptValues.removeValue(forKey: id)
         if let continuation = continuations.removeValue(forKey: id) {
             continuation.resume(returning: trust)
         }
-
-        advancePromptQueueIfNeeded()
+        syncActivePromptFromQueue()
     }
 
     private func cancelPrompt(id: UUID, trust: Bool) {
@@ -310,55 +308,119 @@ final class KnownHostsStore {
         return try context.fetch(descriptor).first
     }
 
-    private func fetchRecord(host: String, port: Int, username: String?) throws -> KnownHostKeyRecord? {
-        guard let context else { throw KnownHostsStoreError.notConfigured }
+    private func snapshot(from record: KnownHostKeyRecord) -> KnownHostRecordSnapshot {
+        KnownHostRecordSnapshot(
+            key: record.key,
+            host: record.host,
+            port: record.port,
+            username: record.username,
+            keyType: record.keyType,
+            fingerprint: record.fingerprint,
+            publicKey: record.publicKey,
+            lastSeenAt: record.lastSeenAt
+        )
+    }
+
+    private func fetchCandidateRecords(
+        host: String,
+        port: Int,
+        username: String?,
+        context: ModelContext
+    ) throws -> [KnownHostKeyRecord] {
         let normalizedHost = host.lowercased()
         let normalizedUser = username?.lowercased()
-        let key = KnownHostKeyRecord.makeKey(host: normalizedHost, port: port)
+        let key = HostKeyTrustLogic.makeKey(host: normalizedHost, port: port)
+        var records: [KnownHostKeyRecord] = []
+        var seenKeys = Set<String>()
 
-        if let record = try fetchRecordByKey(key, context: context) {
-            return record
+        func append(_ record: KnownHostKeyRecord?) {
+            guard let record, !seenKeys.contains(record.key) else { return }
+            seenKeys.insert(record.key)
+            records.append(record)
         }
 
+        append(try fetchRecordByKey(key, context: context))
+
         if let normalizedUser {
-            let legacyKey = KnownHostKeyRecord.legacyKey(
+            let legacyKey = HostKeyTrustLogic.makeLegacyKey(
                 host: normalizedHost,
                 port: port,
                 username: normalizedUser
             )
-            if let record = try fetchRecordByKey(legacyKey, context: context) {
-                record.key = key
-                record.host = normalizedHost
-                record.port = port
-                record.username = normalizedUser
-                try context.save()
-                return record
-            }
+            append(try fetchRecordByKey(legacyKey, context: context))
         }
 
         let descriptor = FetchDescriptor<KnownHostKeyRecord>(
             predicate: #Predicate { $0.host == normalizedHost && $0.port == port }
         )
-        let records = try context.fetch(descriptor)
-        guard let primary = records.sorted(by: { $0.lastSeenAt > $1.lastSeenAt }).first else {
-            return nil
+        for record in try context.fetch(descriptor) {
+            append(record)
         }
 
+        return records
+    }
+
+    func candidateSnapshots(host: String, port: Int, username: String) throws -> [KnownHostRecordSnapshot] {
+        guard let context else { throw KnownHostsStoreError.notConfigured }
+        return try fetchCandidateRecords(
+            host: host,
+            port: port,
+            username: username,
+            context: context
+        ).map(snapshot)
+    }
+
+    private func fetchRecord(host: String, port: Int, username: String?) throws -> KnownHostKeyRecord? {
+        guard let context else { throw KnownHostsStoreError.notConfigured }
+        let normalizedHost = host.lowercased()
+        let normalizedUser = username?.lowercased()
+        let records = try fetchCandidateRecords(
+            host: normalizedHost,
+            port: port,
+            username: normalizedUser,
+            context: context
+        )
+        let snapshots = records.map(snapshot)
+        guard let preferred = HostKeyTrustLogic.preferredRecord(
+            host: normalizedHost,
+            port: port,
+            username: normalizedUser ?? "",
+            records: snapshots
+        ) else {
+            return nil
+        }
+        let primary = records.first { snapshot(from: $0) == preferred }
+            ?? records.first { $0.key == preferred.key }
+            ?? records.sorted(by: { $0.lastSeenAt > $1.lastSeenAt }).first
+        guard let primary else { return nil }
+        let resolved = HostKeyTrustLogic.resolveRecord(
+            host: normalizedHost,
+            port: port,
+            username: normalizedUser ?? primary.username,
+            records: snapshots
+        )
+
         var didChange = false
-        if primary.key != key {
-            primary.key = key
+        let resolvedKey = resolved?.key ?? HostKeyTrustLogic.makeKey(host: normalizedHost, port: port)
+        if primary.key != resolvedKey {
+            primary.key = resolvedKey
             didChange = true
         }
-        if primary.host != normalizedHost {
-            primary.host = normalizedHost
+        if let resolved, primary.host != resolved.host {
+            primary.host = resolved.host
             didChange = true
         }
         if primary.port != port {
             primary.port = port
             didChange = true
         }
-        if let normalizedUser, primary.username != normalizedUser {
-            primary.username = normalizedUser
+        let resolvedUser = resolved?.username ?? normalizedUser
+        if let resolvedUser, primary.username != resolvedUser {
+            primary.username = resolvedUser
+            didChange = true
+        }
+        if let resolved, primary.fingerprint != resolved.fingerprint {
+            primary.fingerprint = resolved.fingerprint
             didChange = true
         }
 

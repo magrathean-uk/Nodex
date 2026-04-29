@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 
 enum SubscriptionProductIDSource {
     static let defaultProductIDs = ["11"]
@@ -48,9 +49,6 @@ enum SubscriptionProductIDSource {
     }
 
     static func parse(_ raw: String) -> [String] {
-        raw
-            .split(whereSeparator: { $0 == "," || $0.isWhitespace || $0 == ";" })
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        SubscriptionProductIDParser.parse(raw)
     }
 }

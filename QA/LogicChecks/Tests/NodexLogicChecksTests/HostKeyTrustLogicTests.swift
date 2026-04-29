@@ -70,4 +70,66 @@ struct HostKeyTrustLogicTests {
         #expect(resolved?.username == "carol")
         #expect(resolved?.fingerprint == "SHA256:new")
     }
+
+    @Test
+    func matchingKnownRecordTrustsPresentedKey() {
+        let record = KnownHostRecordSnapshot(
+            key: "example.com|22",
+            host: "example.com",
+            port: 22,
+            username: "alice",
+            keyType: "ssh-ed25519",
+            fingerprint: "SHA256:known",
+            lastSeenAt: Date(timeIntervalSince1970: 10)
+        )
+
+        let result = HostKeyTrustLogic.evaluate(
+            host: "Example.com",
+            port: 22,
+            username: "Alice",
+            presentedKeyType: "ssh-ed25519",
+            presentedFingerprint: "SHA256:known===",
+            records: [record]
+        )
+
+        #expect(result == .trusted(record))
+    }
+
+    @Test
+    func keyTypeChangeIsMismatchEvenWhenFingerprintMatches() {
+        let record = KnownHostRecordSnapshot(
+            key: "example.com|22",
+            host: "example.com",
+            port: 22,
+            username: "alice",
+            keyType: "ssh-ed25519",
+            fingerprint: "SHA256:known",
+            lastSeenAt: Date(timeIntervalSince1970: 10)
+        )
+
+        let result = HostKeyTrustLogic.evaluate(
+            host: "example.com",
+            port: 22,
+            username: "alice",
+            presentedKeyType: "ecdsa-sha2-nistp256",
+            presentedFingerprint: "SHA256:known",
+            records: [record]
+        )
+
+        #expect(result == .mismatch(record))
+    }
+
+    @Test
+    func unknownRecordRequiresPrompt() {
+        let result = HostKeyTrustLogic.evaluate(
+            host: "new.example.com",
+            port: 22,
+            username: "alice",
+            presentedKeyType: "ssh-ed25519",
+            presentedFingerprint: "SHA256:new",
+            records: []
+        )
+
+        #expect(result == .promptRequired)
+    }
 }

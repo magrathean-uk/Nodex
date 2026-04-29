@@ -229,6 +229,8 @@ private struct ToolsChecklistView: View {
             toolRow(name: "lm-sensors", isInstalled: capabilities?.hasSensors == true)
             CardDivider()
             toolRow(name: "ethtool", isInstalled: capabilities?.hasEthtool == true)
+            CardDivider()
+            toolRow(name: "tmux", isInstalled: capabilities?.tmuxWorks == true)
         }
     }
 

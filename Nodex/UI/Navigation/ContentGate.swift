@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 
 /// Root-level view that bootstraps subscription state without blocking core diagnostics.
@@ -41,23 +42,28 @@ struct ContentGate: View {
 
     private var onboardingFlow: some View {
         OnboardingFlow(
-            onComplete: { config, success in
-                Task {
-                    viewModel.addServer(config)
-                    hasCompletedOnboarding = true
-                    pendingPostOnboardingConnect = success
-                        && !viewModel.autoConnect
-                        && viewModel.connectionIssue(for: config) == nil
+            onComplete: { result in
+                viewModel.addServer(result.server)
+                hasCompletedOnboarding = true
+                let connectionIssue = viewModel.connectionIssue(for: result.server)
+                let decision = ServerAddFlowPolicy.decision(
+                    for: result,
+                    autoConnect: viewModel.autoConnect,
+                    connectionIssue: connectionIssue,
+                    isDemoMode: viewModel.isDemoMode
+                )
+                pendingPostOnboardingConnect = result.shouldConnect
+                    && !viewModel.autoConnect
+                    && decision.shouldConnect
 
-                    if viewModel.connectionIssue(for: config) != nil {
-                        viewModel.shouldNavigateToSettings = true
-                    }
-
-                    if shouldBootstrapSubscription {
-                        await subscriptionManager.bootstrap()
-                    }
-                    runPendingConnectIfNeeded()
+                if decision.shouldOpenSettings {
+                    viewModel.shouldNavigateToSettings = true
                 }
+
+                if shouldBootstrapSubscription {
+                    Task { await subscriptionManager.bootstrap() }
+                }
+                runPendingConnectIfNeeded()
             },
             hasExistingServers: viewModel.hasAnyServers
         )
@@ -112,21 +118,85 @@ enum PremiumFeature: String, CaseIterable {
 }
 
 enum PremiumFeatureAccessPolicy {
+    static func evaluate(
+        _ feature: PremiumFeature,
+        status: SubscriptionManager.Status,
+        isDemoMode: Bool,
+        isDevUnlocked: Bool
+    ) -> PremiumFeatureGateResult {
+        let coreResult = PremiumGatePolicy.evaluate(
+            feature.coreFeature,
+            status: status.coreAccessStatus,
+            isDemoMode: isDemoMode,
+            isDevUnlocked: isDevUnlocked
+        )
+        return PremiumFeatureGateResult(feature: feature, coreResult: coreResult)
+    }
+
     static func isUnlocked(
         _ feature: PremiumFeature,
         status: SubscriptionManager.Status,
         isDemoMode: Bool,
         isDevUnlocked: Bool
     ) -> Bool {
-        if isDemoMode || isDevUnlocked {
-            return true
-        }
+        evaluate(
+            feature,
+            status: status,
+            isDemoMode: isDemoMode,
+            isDevUnlocked: isDevUnlocked
+        ).isUnlocked
+    }
+}
 
-        switch status {
-        case .active, .trial:
-            return true
-        case .unknown, .inactive:
-            return false
+struct PremiumFeatureGateResult: Equatable {
+    let feature: PremiumFeature
+    private let coreResult: NodexCore.PremiumGateResult
+
+    init(feature: PremiumFeature, coreResult: NodexCore.PremiumGateResult) {
+        self.feature = feature
+        self.coreResult = coreResult
+    }
+
+    var isUnlocked: Bool {
+        coreResult.isUnlocked
+    }
+
+    var paywallAction: PremiumFeaturePaywallAction? {
+        guard case .presentPaywall = coreResult.paywallAction else { return nil }
+        return .presentPaywall(feature: feature)
+    }
+}
+
+enum PremiumFeaturePaywallAction: Equatable {
+    case presentPaywall(feature: PremiumFeature)
+}
+
+private extension PremiumFeature {
+    var coreFeature: NodexCore.PremiumFeature {
+        switch self {
+        case .dockerOverview:
+            return .dockerOverview
+        case .dockerActions:
+            return .dockerActions
+        case .serviceActions:
+            return .serviceActions
+        case .historyExport:
+            return .historyExport
+        }
+    }
+}
+
+private extension SubscriptionManager.Status {
+    var coreAccessStatus: PremiumAccessStatus {
+        switch self {
+        case .unknown:
+            return .unknown
+        case .active:
+            return .active
+        case .trial:
+            return .trial
+        case .inactive:
+            return .inactive
         }
     }
 }

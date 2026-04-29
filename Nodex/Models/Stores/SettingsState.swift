@@ -56,6 +56,21 @@ final class SettingsState {
         viewModel.addServer(server)
     }
 
+    func addServer(_ result: ServerSetupResult) -> ServerAddFlowDecision {
+        viewModel.addServer(result.server)
+        let connectionIssue = viewModel.connectionIssue(for: result.server)
+        let decision = ServerAddFlowPolicy.decision(
+            for: result,
+            autoConnect: viewModel.autoConnect,
+            connectionIssue: connectionIssue,
+            isDemoMode: viewModel.isDemoMode
+        )
+        if decision.shouldOpenSettings {
+            viewModel.shouldNavigateToSettings = true
+        }
+        return decision
+    }
+
     func updateServer(_ server: HostConfig) {
         viewModel.updateServer(server)
     }
@@ -86,6 +101,30 @@ final class SettingsState {
 
     func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async -> QuickActionResult {
         await viewModel.serverPowerAction(action, sudoPassword: sudoPassword)
+    }
+
+    func tmuxSessionName(for server: HostConfig) -> String {
+        viewModel.tmuxSessionName(for: server)
+    }
+
+    func setTmuxWorkspaceEnabled(_ enabled: Bool) async -> QuickActionResult {
+        await viewModel.setTmuxWorkspaceEnabled(enabled)
+    }
+
+    func captureTmuxWorkspace(lines: Int = 2000) async -> QuickActionResult {
+        await viewModel.captureTmuxWorkspace(lines: lines)
+    }
+
+    func sendToTmuxWorkspace(_ text: String) async -> QuickActionResult {
+        await viewModel.sendToTmuxWorkspace(text)
+    }
+
+    func interruptTmuxWorkspace() async -> QuickActionResult {
+        await viewModel.interruptTmuxWorkspace()
+    }
+
+    func killTmuxWorkspace() async -> QuickActionResult {
+        await viewModel.killTmuxWorkspace()
     }
 
     func getSudoPassword() async -> String? {

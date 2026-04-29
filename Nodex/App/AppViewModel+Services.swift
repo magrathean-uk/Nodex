@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import NodexCore
 import SwiftData
 import SwiftUI
 
@@ -14,46 +15,45 @@ extension AppViewModel {
     // (Network, Services, Docker, etc.)
 
     func startServicesPolling() {
-        guard servicesPollTask == nil else { return }
-        servicesPollTask = Task {
-            // Stagger 10s so services don't fire at same time as first metrics poll.
-            try? await Task.sleep(nanoseconds: 10 * 1_000_000_000)
-            while !Task.isCancelled && !isManuallyDisconnected {
-                await refreshServices()
-                let base = TimeInterval(max(30, hostConfig.pollIntervalSeconds))
-                let interval = PollingLifecyclePolicy.jitteredInterval(base: base)
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-            }
-        }
+        featurePollCoordinator.start(
+            feature: .services,
+            configuredPollInterval: { self.configuredPollInterval },
+            serverPollInterval: { self.hostConfig.pollIntervalSeconds },
+            canContinue: { !self.isManuallyDisconnected },
+            poll: { await self.refreshServicesForPolling() }
+        )
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     func stopServicesPolling() {
-        servicesPollTask?.cancel()
-        servicesPollTask = nil
+        featurePollCoordinator.stop(feature: .services)
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     func startAlertsPolling() {
-        guard alertsPollTask == nil else { return }
-        alertsPollTask = Task {
-            // Stagger 25s so alerts don't fire at same time as services (10s) or metrics.
-            try? await Task.sleep(nanoseconds: 25 * 1_000_000_000)
-            while !Task.isCancelled && !isManuallyDisconnected {
-                await refreshAlertsNow()
-                let base = TimeInterval(max(60, hostConfig.pollIntervalSeconds * 2))
-                let interval = PollingLifecyclePolicy.jitteredInterval(base: base)
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-            }
-        }
+        featurePollCoordinator.start(
+            feature: .alerts,
+            configuredPollInterval: { self.configuredPollInterval },
+            serverPollInterval: { self.hostConfig.pollIntervalSeconds },
+            canContinue: { !self.isManuallyDisconnected },
+            poll: { await self.refreshAlertsForPolling() }
+        )
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     func stopAlertsPolling() {
-        alertsPollTask?.cancel()
-        alertsPollTask = nil
+        featurePollCoordinator.stop(feature: .alerts)
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
-    func refreshAlertsNow() async {
-        if isDemoMode { return }
-        guard connectionState == .connected else { return }
+    func refreshAlertsForPolling() async -> FeaturePollCoordinator.PollResult {
+        return await refreshAlertsNow()
+    }
+
+    @discardableResult
+    func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult {
+        if isDemoMode { return .success() }
+        guard connectionState == .connected else { return .skipped }
         do {
             let now = Date()
             // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
@@ -131,8 +131,11 @@ extension AppViewModel {
 
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
+            featurePollCoordinator.recordSuccess(.alerts)
+            return .success()
         } catch {
-            // log error
+            featurePollCoordinator.recordError(.alerts, message: error.localizedDescription)
+            return .failure(error.localizedDescription)
         }
     }
 
@@ -212,11 +215,8 @@ extension AppViewModel {
             return cached
         }
         // Try loading from Keychain if saved during onboarding
-        if let keychainID = hostConfig.sudoKeychainID,
-            let data = KeychainHelper.read(id: keychainID),
-            let password = String(data: data, encoding: .utf8)
-        {
-            return password
+        if let keychainID = hostConfig.sudoKeychainID {
+            return AppCredentialStore.live.readString(id: keychainID)
         }
         return nil
     }
@@ -245,24 +245,33 @@ extension AppViewModel {
         )
     }
 
-    func refreshServices() async {
-        if isDemoMode { return }
+    @discardableResult
+    func refreshServices() async -> FeaturePollCoordinator.PollResult {
+        if isDemoMode { return .success() }
         if connectionState == .disconnected || connectionState == .connecting {
             servicesError = nil
-            return
+            return .skipped
         }
         servicesError = nil
         do {
             services = try await monitoringService.fetchServices(host: hostConfig)
             servicesError = nil
             lastServicesUpdated = Date()
+            featurePollCoordinator.recordSuccess(.services, at: lastServicesUpdated ?? .now)
             if case .error = connectionState {
                 connectionState = .connected
             }
+            return .success(lastServicesUpdated ?? .now)
         } catch {
             servicesError = error.localizedDescription
             lastServicesUpdated = Date()
+            featurePollCoordinator.recordError(.services, message: error.localizedDescription, at: lastServicesUpdated ?? .now)
+            return .failure(error.localizedDescription, lastServicesUpdated ?? .now)
         }
+    }
+
+    func refreshServicesForPolling() async -> FeaturePollCoordinator.PollResult {
+        return await refreshServices()
     }
 
     func refreshTopProcesses() async {
@@ -297,16 +306,15 @@ extension AppViewModel {
         do {
             let command = action.command(for: serviceName)
             let shouldUseSudo = action.requiresSudo && (hostConfig.passwordlessSudo || sudoPassword?.isEmpty == false)
-            let res: String
-            if shouldUseSudo {
-                try await sshClient.primeSudoTicket(
-                    on: hostConfig, password: sudoPassword ?? "", channel: .ops)
-                res = try await sshClient.executeWithSudo(
-                    on: hostConfig, rawCommand: command, timeout: 30, channel: .ops)
-            } else {
-                res = try await sshClient.execute(
-                    on: hostConfig, rawCommand: command, timeout: 30, channel: .ops)
-            }
+            let res = try await sshClient.execute(
+                on: hostConfig,
+                plan: RemoteCommandPlan.shell(
+                    command,
+                    timeout: 30,
+                    privilege: shouldUseSudo ? .sudo : .user
+                ),
+                sudoPassword: shouldUseSudo ? (sudoPassword ?? "") : nil
+            )
             if action.refreshesServices {
                 Task { await refreshServices() }
             }
@@ -332,15 +340,15 @@ extension AppViewModel {
         do {
             let base = "kill \(signal.flag) \(pid)"
             let hasSudo = hostConfig.passwordlessSudo || !(sudoPassword?.isEmpty ?? true)
-            if hasSudo {
-                try await sshClient.primeSudoTicket(
-                    on: hostConfig, password: sudoPassword ?? "", channel: .ops)
-                _ = try await sshClient.executeWithSudo(
-                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
-            } else {
-                _ = try await sshClient.execute(
-                    on: hostConfig, rawCommand: base, timeout: 15, channel: .ops)
-            }
+            _ = try await sshClient.execute(
+                on: hostConfig,
+                plan: RemoteCommandPlan.shell(
+                    base,
+                    timeout: 15,
+                    privilege: hasSudo ? .sudo : .user
+                ),
+                sudoPassword: hasSudo ? (sudoPassword ?? "") : nil
+            )
             await refreshTopProcesses()
             triggerHaptic(.success)
             return .success("Killed \(pid)")
@@ -359,10 +367,11 @@ extension AppViewModel {
             return .success("\(action.displayName) initiated")
         }
         do {
-            try await sshClient.primeSudoTicket(
-                on: hostConfig, password: sudoPassword, channel: .ops)
-            _ = try await sshClient.executeWithSudo(
-                on: hostConfig, rawCommand: action.command, timeout: 15, channel: .ops)
+            _ = try await sshClient.execute(
+                on: hostConfig,
+                plan: RemoteCommandPlan.shell(action.command, timeout: 15, privilege: .sudo),
+                sudoPassword: sudoPassword
+            )
             triggerHaptic(.success)
             if action == .reboot || action == .shutdown { disconnect() }
             return .success("\(action.displayName) initiated")

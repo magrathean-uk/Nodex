@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 import Security
 
 // MARK: - Keychain Helper
@@ -136,10 +137,20 @@ enum KeychainHelper {
 
     enum SimulatorCredentialFallbackPolicy {
         static let warningText =
-            "Simulator UserDefaults fallback stores credentials in plaintext. UI tests use in-memory fallback instead."
+            SimulatorSecretStoragePolicy.warningText
 
         static func backend(isUITest: Bool) -> SimulatorCredentialFallbackBackend {
-            isUITest ? .inMemory : .userDefaults
+            switch SimulatorSecretStoragePolicy.storage(
+                for: SimulatorSecretStorageContext(
+                    isUITest: isUITest,
+                    hasUserDefaultsValue: false
+                )
+            ) {
+            case .inMemoryFallback:
+                return .inMemory
+            case .userDefaultsFallback:
+                return .userDefaults
+            }
         }
     }
 
@@ -239,36 +250,32 @@ extension KeychainHelper.KeychainError: LocalizedError {
 }
 
 func normalizeSSHFingerprint(_ fingerprint: String) -> String {
-    let trimmed = fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard trimmed.hasPrefix("SHA256:") else { return trimmed }
-    let suffix = String(trimmed.dropFirst("SHA256:".count))
-        .trimmingCharacters(in: CharacterSet(charactersIn: "="))
-    return "SHA256:\(suffix)"
+    HostKeyTrustLogic.normalizeFingerprint(fingerprint)
 }
 
 enum KeychainID {
     static func auth(for serverID: UUID) -> String {
-        "auth-\(serverID.uuidString)"
+        CredentialIdentifiers.auth(for: serverID)
     }
 
     static func sudo(for serverID: UUID) -> String {
-        "sudo-\(serverID.uuidString)"
+        CredentialIdentifiers.sudo(for: serverID)
     }
 
     static func sshKey(for keyID: UUID) -> String {
-        "sshkey-\(keyID.uuidString)"
+        CredentialIdentifiers.sshKey(for: keyID)
     }
 
     static func passphraseCompanion(for secretID: String) -> String {
-        "passphrase-\(secretID)"
+        CredentialIdentifiers.passphraseCompanion(for: secretID)
     }
 
     static func sshKeyPassphrase(for keyID: UUID) -> String {
-        passphraseCompanion(for: sshKey(for: keyID))
+        CredentialIdentifiers.sshKeyPassphrase(for: keyID)
     }
 
     static func authPassphrase(for serverID: UUID) -> String {
-        passphraseCompanion(for: auth(for: serverID))
+        CredentialIdentifiers.authPassphrase(for: serverID)
     }
 }
 
@@ -442,6 +449,70 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     var publicIPEnabled: Bool = true
     var distro: DistroFamily = .debian
     var capabilities: ServerCapabilities?
+    var tmuxEnabled: Bool = false
+    var tmuxSessionName: String?
+
+    init(
+        id: UUID,
+        displayName: String,
+        hostname: String,
+        port: Int,
+        username: String,
+        authMethod: AuthMethod = .none,
+        sudoKeychainID: String? = nil,
+        passwordlessSudo: Bool = false,
+        journalUseRoot: Bool = false,
+        pollIntervalSeconds: Int,
+        alertLookbackMinutes: Int,
+        publicIPEnabled: Bool = true,
+        distro: DistroFamily = .debian,
+        capabilities: ServerCapabilities? = nil,
+        tmuxEnabled: Bool = false,
+        tmuxSessionName: String? = nil
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.hostname = hostname
+        self.port = port
+        self.username = username
+        self.authMethod = authMethod
+        self.sudoKeychainID = sudoKeychainID
+        self.passwordlessSudo = passwordlessSudo
+        self.journalUseRoot = journalUseRoot
+        self.pollIntervalSeconds = pollIntervalSeconds
+        self.alertLookbackMinutes = alertLookbackMinutes
+        self.publicIPEnabled = publicIPEnabled
+        self.distro = distro
+        self.capabilities = capabilities
+        self.tmuxEnabled = tmuxEnabled
+        self.tmuxSessionName = tmuxSessionName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, displayName, hostname, port, username, authMethod, sudoKeychainID
+        case passwordlessSudo, journalUseRoot, pollIntervalSeconds, alertLookbackMinutes
+        case publicIPEnabled, distro, capabilities, tmuxEnabled, tmuxSessionName
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        displayName = try container.decode(String.self, forKey: .displayName)
+        hostname = try container.decode(String.self, forKey: .hostname)
+        port = try container.decode(Int.self, forKey: .port)
+        username = try container.decode(String.self, forKey: .username)
+        authMethod = try container.decodeIfPresent(AuthMethod.self, forKey: .authMethod) ?? .none
+        sudoKeychainID = try container.decodeIfPresent(String.self, forKey: .sudoKeychainID)
+        passwordlessSudo = try container.decodeIfPresent(Bool.self, forKey: .passwordlessSudo) ?? false
+        journalUseRoot = try container.decodeIfPresent(Bool.self, forKey: .journalUseRoot) ?? false
+        pollIntervalSeconds = try container.decode(Int.self, forKey: .pollIntervalSeconds)
+        alertLookbackMinutes = try container.decode(Int.self, forKey: .alertLookbackMinutes)
+        publicIPEnabled = try container.decodeIfPresent(Bool.self, forKey: .publicIPEnabled) ?? true
+        distro = try container.decodeIfPresent(DistroFamily.self, forKey: .distro) ?? .debian
+        capabilities = try container.decodeIfPresent(ServerCapabilities.self, forKey: .capabilities)
+        tmuxEnabled = try container.decodeIfPresent(Bool.self, forKey: .tmuxEnabled) ?? false
+        tmuxSessionName = try container.decodeIfPresent(String.self, forKey: .tmuxSessionName)
+    }
 }
 
 struct ServerCapabilities: Codable, Hashable, Sendable {
@@ -457,6 +528,60 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     var hasDocker: Bool = false
     var dockerNeedsSudo: Bool = false
     var isPodman: Bool = false
+    var hasTmux: Bool = false
+    var tmuxWorks: Bool = false
+
+    init(
+        kernel: String? = nil,
+        hasLsblk: Bool = false,
+        hasLsblkJSON: Bool = false,
+        hasIPJSON: Bool = false,
+        hasSysstat: Bool = false,
+        hasSensors: Bool = false,
+        hasNvme: Bool = false,
+        hasEthtool: Bool = false,
+        hasDocker: Bool = false,
+        dockerNeedsSudo: Bool = false,
+        isPodman: Bool = false,
+        hasTmux: Bool = false,
+        tmuxWorks: Bool = false
+    ) {
+        self.kernel = kernel
+        self.hasLsblk = hasLsblk
+        self.hasLsblkJSON = hasLsblkJSON
+        self.hasIPJSON = hasIPJSON
+        self.hasSysstat = hasSysstat
+        self.hasSensors = hasSensors
+        self.hasNvme = hasNvme
+        self.hasEthtool = hasEthtool
+        self.hasDocker = hasDocker
+        self.dockerNeedsSudo = dockerNeedsSudo
+        self.isPodman = isPodman
+        self.hasTmux = hasTmux
+        self.tmuxWorks = tmuxWorks
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kernel, hasLsblk, hasLsblkJSON, hasIPJSON, hasSysstat, hasSensors
+        case hasNvme, hasEthtool, hasDocker, dockerNeedsSudo, isPodman, hasTmux, tmuxWorks
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kernel = try container.decodeIfPresent(String.self, forKey: .kernel)
+        hasLsblk = try container.decodeIfPresent(Bool.self, forKey: .hasLsblk) ?? false
+        hasLsblkJSON = try container.decodeIfPresent(Bool.self, forKey: .hasLsblkJSON) ?? false
+        hasIPJSON = try container.decodeIfPresent(Bool.self, forKey: .hasIPJSON) ?? false
+        hasSysstat = try container.decodeIfPresent(Bool.self, forKey: .hasSysstat) ?? false
+        hasSensors = try container.decodeIfPresent(Bool.self, forKey: .hasSensors) ?? false
+        hasNvme = try container.decodeIfPresent(Bool.self, forKey: .hasNvme) ?? false
+        hasEthtool = try container.decodeIfPresent(Bool.self, forKey: .hasEthtool) ?? false
+        hasDocker = try container.decodeIfPresent(Bool.self, forKey: .hasDocker) ?? false
+        dockerNeedsSudo = try container.decodeIfPresent(Bool.self, forKey: .dockerNeedsSudo) ?? false
+        isPodman = try container.decodeIfPresent(Bool.self, forKey: .isPodman) ?? false
+        hasTmux = try container.decodeIfPresent(Bool.self, forKey: .hasTmux) ?? false
+        tmuxWorks = try container.decodeIfPresent(Bool.self, forKey: .tmuxWorks) ?? false
+    }
 }
 
 // MARK: - Docker Models

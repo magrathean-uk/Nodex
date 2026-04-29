@@ -1,4 +1,4 @@
-https://github.com/bolyki01/Nodex
+https://github.com/magrathean-uk/Nodex
 
 # Nodex Improvement Plan
 

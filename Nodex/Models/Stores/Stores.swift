@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 import os
 
 struct AlertEngine: Sendable {
@@ -120,22 +121,22 @@ struct AlertEngine: Sendable {
 // MARK: - Monitoring Service
 
 actor MonitoringService {
-    private let sshClient: SSHClient
+    private let sshClient: any RemoteCommandExecutor
 
-    init(sshClient: SSHClient) {
+    init(sshClient: any RemoteCommandExecutor) {
         self.sshClient = sshClient
     }
 
     func fetchFastPollRaw(host: HostConfig) async throws -> String {
-        try await sshClient.execute(on: host, command: .fastPollCore, timeout: 30, channel: .fast)
+        try await sshClient.execute(on: host, plan: SSHCommand.fastPollCore.plan(timeout: 30, channel: .fast))
     }
 
     func fetchFastPollRawDirect(host: HostConfig) async throws -> String {
-        try await sshClient.executeDirect(on: host, command: .fastPoll, timeout: 20)
+        try await sshClient.execute(on: host, plan: SSHCommand.fastPoll.directPlan(timeout: 20))
     }
 
     func fetchStaticPollRaw(host: HostConfig) async throws -> String {
-        try await sshClient.execute(on: host, command: .staticPoll, timeout: 25, channel: .fast)
+        try await sshClient.execute(on: host, plan: SSHCommand.staticPoll.plan(timeout: 25, channel: .fast))
     }
 
     func fetchFastPollDirect(
@@ -211,7 +212,9 @@ actor MonitoringService {
             """
 
         let raw = try await sshClient.execute(
-            on: host, rawCommand: command, timeout: 20, channel: .fast)
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .fast)
+        )
         let sections = Parsers.splitSections(raw: raw)
 
         let defaultRoute = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
@@ -228,23 +231,21 @@ actor MonitoringService {
 
     func fetchPublicIP(host: HostConfig) async throws -> String? {
         // Use .ops channel so the public IP lookup (can take 3–5 sec) never blocks .fast metrics
-        let raw = try await sshClient.execute(
-            on: host, command: .slowPoll, timeout: 12, channel: .ops)
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.slowPoll.plan(timeout: 12))
         let sections = Parsers.splitSections(raw: raw)
         let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
         return ipInfo.ipv4
     }
 
     func fetchPublicIPDirect(host: HostConfig) async throws -> String? {
-        let raw = try await sshClient.executeDirect(on: host, command: .slowPoll, timeout: 20)
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.slowPoll.directPlan(timeout: 20))
         let sections = Parsers.splitSections(raw: raw)
         let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
         return ipInfo.ipv4
     }
 
     func fetchServices(host: HostConfig) async throws -> [ServiceInfo] {
-        let raw = try await sshClient.execute(
-            on: host, command: .services, timeout: 25, channel: .ops)
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.services.plan(timeout: 25))
         let sections = Parsers.splitSections(raw: raw)
         return Parsers.parseServices(
             allRaw: sections["SERVICES"] ?? raw,
@@ -253,7 +254,7 @@ actor MonitoringService {
     }
 
     func fetchServicesDirect(host: HostConfig) async throws -> [ServiceInfo] {
-        let raw = try await sshClient.executeDirect(on: host, command: .services, timeout: 18)
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.services.directPlan(timeout: 18))
         let sections = Parsers.splitSections(raw: raw)
         return Parsers.parseServices(
             allRaw: sections["SERVICES"] ?? raw,
@@ -264,31 +265,30 @@ actor MonitoringService {
     func fetchTopProcesses(host: HostConfig) async throws -> [ProcessInfo] {
         let command = "ps -eo pid,ppid,user,%cpu,%mem,comm --sort=-%cpu | head -n 11"
         let raw = try await sshClient.execute(
-            on: host, rawCommand: command, timeout: 15, channel: .ops)
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 15)
+        )
         return Parsers.parseTopProcesses(psRaw: raw)
     }
 
     func fetchTemperatures(host: HostConfig) async throws -> SystemTemperatures {
-        let raw = try await sshClient.execute(
-            on: host, command: .temperature, timeout: 15, channel: .ops)
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.temperature.plan(timeout: 15))
         return Parsers.parseTemperatures(from: raw)
     }
 
     func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
-        let raw = try await sshClient.execute(
-            on: host, command: .capabilities, timeout: 15, channel: .ops)
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.capabilities.plan(timeout: 15))
         return Parsers.parseCapabilities(from: raw)
     }
 
     func fetchDockerContainers(host: HostConfig) async throws -> [DockerContainer] {
         let binary = host.capabilities?.isPodman == true ? "podman" : "docker"
         let cmd = SSHCommand.dockerList(binary: binary)
-        let raw: String
-        if host.capabilities?.dockerNeedsSudo == true {
-            raw = try await sshClient.executeWithSudo(on: host, rawCommand: cmd.raw, timeout: 15, channel: .ops)
-        } else {
-            raw = try await sshClient.execute(on: host, command: cmd, timeout: 15, channel: .ops)
-        }
+        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: cmd.plan(timeout: 15, privilege: privilege)
+        )
         return await Task.detached(priority: .userInitiated) {
             Parsers.parseDockerContainers(raw: raw)
         }.value
@@ -297,12 +297,11 @@ actor MonitoringService {
     func fetchDockerStats(host: HostConfig) async throws -> [DockerContainerStats] {
         let binary = host.capabilities?.isPodman == true ? "podman" : "docker"
         let cmd = SSHCommand.dockerStats(binary: binary)
-        let raw: String
-        if host.capabilities?.dockerNeedsSudo == true {
-            raw = try await sshClient.executeWithSudo(on: host, rawCommand: cmd.raw, timeout: 15, channel: .ops)
-        } else {
-            raw = try await sshClient.execute(on: host, command: cmd, timeout: 15, channel: .ops)
-        }
+        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: cmd.plan(timeout: 15, privilege: privilege)
+        )
         return await Task.detached(priority: .userInitiated) {
             Parsers.parseDockerStats(raw: raw)
         }.value
@@ -311,21 +310,21 @@ actor MonitoringService {
     func performDockerAction(host: HostConfig, action: String, containerID: String) async throws -> String {
         let binary = host.capabilities?.isPodman == true ? "podman" : "docker"
         let cmd = SSHCommand.dockerAction(binary: binary, action: action, containerID: containerID)
-        if host.capabilities?.dockerNeedsSudo == true {
-            return try await sshClient.executeWithSudo(on: host, rawCommand: cmd.raw, timeout: 20, channel: .ops)
-        } else {
-            return try await sshClient.execute(on: host, command: cmd, timeout: 20, channel: .ops)
-        }
+        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
+        return try await sshClient.execute(
+            on: host,
+            plan: cmd.plan(timeout: 20, privilege: privilege)
+        )
     }
 
     func fetchDockerLogs(host: HostConfig, containerID: String, lines: Int = 100) async throws -> String {
         let binary = host.capabilities?.isPodman == true ? "podman" : "docker"
         let cmd = SSHCommand.dockerLogs(binary: binary, containerID: containerID, lines: lines)
-        if host.capabilities?.dockerNeedsSudo == true {
-            return try await sshClient.executeWithSudo(on: host, rawCommand: cmd.raw, timeout: 15, channel: .ops)
-        } else {
-            return try await sshClient.execute(on: host, command: cmd, timeout: 15, channel: .ops)
-        }
+        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
+        return try await sshClient.execute(
+            on: host,
+            plan: cmd.plan(timeout: 15, privilege: privilege)
+        )
     }
 
     func fetchRecentLogs(host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool) async throws
@@ -333,14 +332,14 @@ actor MonitoringService {
     {
         let baseCommand =
             "journalctl --since='-\(minutesBack) minutes' --output=json --no-pager --lines=\(max(1, lines))"
-        let raw: String
-        if useRoot {
-            raw = try await sshClient.executeWithSudo(
-                on: host, rawCommand: baseCommand, timeout: 30, channel: .ops)
-        } else {
-            raw = try await sshClient.execute(
-                on: host, rawCommand: baseCommand, timeout: 30, channel: .ops)
-        }
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(
+                baseCommand,
+                timeout: 30,
+                privilege: useRoot ? .sudo : .user
+            )
+        )
         return try Parsers.parseJournalEvents(from: raw)
     }
 
@@ -349,14 +348,14 @@ actor MonitoringService {
     {
         let sanitizedUnit = Self.sanitizeUnit(serviceName)
         let baseCommand = "journalctl -xeu '\(sanitizedUnit)' --no-pager --lines=\(max(1, lines))"
-        let raw: String
-        if useRoot {
-            raw = try await sshClient.executeWithSudo(
-                on: host, rawCommand: baseCommand, timeout: 30, channel: .ops)
-        } else {
-            raw = try await sshClient.execute(
-                on: host, rawCommand: baseCommand, timeout: 30, channel: .ops)
-        }
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(
+                baseCommand,
+                timeout: 30,
+                privilege: useRoot ? .sudo : .user
+            )
+        )
         return
             raw
             .split(separator: "\n")
@@ -370,14 +369,15 @@ actor MonitoringService {
         let sanitizedUnit = Self.sanitizeUnit(service)
         let baseCommand =
             "journalctl -u '\(sanitizedUnit)' --output=json --no-pager --lines=\(max(1, lines))"
-        let raw: String
-        if useRoot {
-            raw = try await sshClient.executeWithSudo(
-                on: host, rawCommand: baseCommand, timeout: 30, channel: .logs)
-        } else {
-            raw = try await sshClient.execute(
-                on: host, rawCommand: baseCommand, timeout: 30, channel: .logs)
-        }
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(
+                baseCommand,
+                timeout: 30,
+                channel: .logs,
+                privilege: useRoot ? .sudo : .user
+            )
+        )
         return try Parsers.parseJournalEvents(from: raw)
     }
 

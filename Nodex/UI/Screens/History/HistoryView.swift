@@ -16,6 +16,7 @@ struct HistoryView: View {
     @Environment(AppViewModel.self) private var viewModel
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
     private var metricsStore = MetricsStore.shared
+    private let maxChartPoints = 360
     @State private var selectedPeriod: HistoryPeriod = .day
     @State private var showingExport = false
     @State private var exportURL: URL?
@@ -38,27 +39,37 @@ struct HistoryView: View {
     private var filteredRecords: [MetricRecord] {
         metricsStore.records(for: viewModel.hostConfig.id, lastHours: selectedPeriod.hours)
     }
-    
-    private var aggregated: MetricsStore.AggregatedMetrics? {
-        metricsStore.aggregatedMetrics(for: viewModel.hostConfig.id, last: selectedPeriod.hours)
-    }
 
-    private var canExportHistory: Bool {
-        PremiumFeatureAccessPolicy.isUnlocked(
+    private var historyExportGate: PremiumFeatureGateResult {
+        PremiumFeatureAccessPolicy.evaluate(
             .historyExport,
             status: subscriptionManager.status,
             isDemoMode: viewModel.isDemoMode,
             isDevUnlocked: BuildGate.isDevUnlocked
         )
     }
+
+    private var canExportHistory: Bool {
+        historyExportGate.isUnlocked
+    }
     
     var body: some View {
+        let records = filteredRecords
+        let aggregated = aggregatedMetrics(from: records)
+        let cpuData = records.map { ($0.timestamp, $0.cpuUsage) }
+        let memoryData = records.map { ($0.timestamp, $0.memoryUsage) }
+        let diskData = records.map { ($0.timestamp, $0.diskUsage) }
+        let tempData = records.compactMap { record -> (Date, Double)? in
+            guard let temp = record.cpuTemperature else { return nil }
+            return (record.timestamp, temp)
+        }
+
         ScreenScaffold(
             title: "History",
             subtitle: "Review metric trends and export captured samples.",
             eyebrow: "Insights"
         ) {
-            periodPicker
+            periodPicker(recordCount: records.count)
 
             if let agg = aggregated {
                 summarySection(agg)
@@ -66,29 +77,25 @@ struct HistoryView: View {
 
             chartSection(
                 title: "CPU Usage",
-                data: filteredRecords.map { ($0.timestamp, $0.cpuUsage) },
+                data: cpuData,
                 color: DS.textSecondary,
                 unit: "%"
             )
 
             chartSection(
                 title: "Memory Usage",
-                data: filteredRecords.map { ($0.timestamp, $0.memoryUsage) },
+                data: memoryData,
                 color: DS.success,
                 unit: "%"
             )
 
             chartSection(
                 title: "Disk Usage",
-                data: filteredRecords.map { ($0.timestamp, $0.diskUsage) },
+                data: diskData,
                 color: DS.warning,
                 unit: "%"
             )
 
-            let tempData = filteredRecords.compactMap { r -> (Date, Double)? in
-                guard let temp = r.cpuTemperature else { return nil }
-                return (r.timestamp, temp)
-            }
             if !tempData.isEmpty {
                 chartSection(
                     title: "Temperature",
@@ -98,7 +105,7 @@ struct HistoryView: View {
                 )
             }
 
-            dataInfoSection
+            dataInfoSection(records: records)
         }
         .navigationTitle("")
         .toolbar {
@@ -112,7 +119,7 @@ struct HistoryView: View {
                         }
                     } else {
                         Button {
-                            showPaywall = true
+                            presentPaywall(historyExportGate.paywallAction)
                         } label: {
                             Label("Export CSV (Premium)", systemImage: "lock.fill")
                         }
@@ -155,17 +162,40 @@ struct HistoryView: View {
         }
     }
 
-    private var periodPicker: some View {
+    private func periodPicker(recordCount: Int) -> some View {
         VStack(alignment: .leading, spacing: DS.cardSpacing) {
             ScreenHeroHeader(
                 title: viewModel.hostConfig.displayName,
                 subtitle: "Saved metrics from \(selectedPeriod.rawValue.lowercased()) history."
             ) {
-                DSChip(text: "\(filteredRecords.count) points", style: .statusNeutral, icon: "chart.xyaxis.line")
+                DSChip(text: "\(recordCount) points", style: .statusNeutral, icon: "chart.xyaxis.line")
             }
 
             DSSegmentedControl(selection: $selectedPeriod, options: HistoryPeriod.allCases) { $0.rawValue }
         }
+    }
+
+    private func aggregatedMetrics(from data: [MetricRecord]) -> MetricsStore.AggregatedMetrics? {
+        guard !data.isEmpty else { return nil }
+
+        let avgCpu = data.map(\.cpuUsage).reduce(0, +) / Double(data.count)
+        let maxCpu = data.map(\.cpuUsage).max() ?? 0
+        let avgMemory = data.map(\.memoryUsage).reduce(0, +) / Double(data.count)
+        let maxMemory = data.map(\.memoryUsage).max() ?? 0
+        let avgDisk = data.map(\.diskUsage).reduce(0, +) / Double(data.count)
+
+        let temps = data.compactMap(\.cpuTemperature)
+        let avgTemp = temps.isEmpty ? nil : temps.reduce(0, +) / Double(temps.count)
+
+        return MetricsStore.AggregatedMetrics(
+            period: "\(selectedPeriod.hours)h",
+            avgCpu: avgCpu,
+            maxCpu: maxCpu,
+            avgMemory: avgMemory,
+            maxMemory: maxMemory,
+            avgDisk: avgDisk,
+            avgTemperature: avgTemp
+        )
     }
     
     // MARK: - Summary Section
@@ -204,7 +234,9 @@ struct HistoryView: View {
     // MARK: - Chart Section
     
     private func chartSection(title: String, data: [(Date, Double)], color: Color, unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let chartData = chartDisplayData(from: data)
+
+        return VStack(alignment: .leading, spacing: 8) {
             DSSectionHeader(title: title)
             Card {
                 VStack(alignment: .leading, spacing: 12) {
@@ -213,21 +245,21 @@ struct HistoryView: View {
                             .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textSecondary)
                         Spacer()
-                        if let last = data.last {
+                        if let last = data.last(where: { $0.1.isFinite }) {
                             Text(String(format: "%.1f%@", last.1, unit))
                                 .font(DS.metricValueFont)
                                 .foregroundStyle(DS.textSecondary)
                         }
                     }
 
-                    if data.isEmpty {
+                    if chartData.isEmpty {
                         Text("No data available")
                             .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textSecondary)
                             .frame(height: 120)
                             .frame(maxWidth: .infinity)
                     } else {
-                        HistoryChart(data: data, color: color, unit: unit, title: title)
+                        HistoryChart(data: chartData, color: color, unit: unit, title: title)
                             .frame(height: 120)
                     }
                 }
@@ -235,17 +267,37 @@ struct HistoryView: View {
             }
         }
     }
+
+    private func chartDisplayData(from data: [(Date, Double)]) -> [(Date, Double)] {
+        let finiteData = data.filter { $0.1.isFinite }
+        guard finiteData.count > maxChartPoints, maxChartPoints > 1 else { return finiteData }
+
+        let step = Double(finiteData.count - 1) / Double(maxChartPoints - 1)
+        var sampled: [(Date, Double)] = []
+        sampled.reserveCapacity(maxChartPoints)
+        var lastIndex = -1
+
+        for point in 0..<maxChartPoints {
+            let index = min(finiteData.count - 1, Int((Double(point) * step).rounded()))
+            if index != lastIndex {
+                sampled.append(finiteData[index])
+                lastIndex = index
+            }
+        }
+
+        return sampled
+    }
     
     // MARK: - Data Info
     
-    private var dataInfoSection: some View {
+    private func dataInfoSection(records: [MetricRecord]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("\(filteredRecords.count) data points")
+                Text("\(records.count) data points")
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
                 Spacer()
-                if let oldest = filteredRecords.first?.timestamp {
+                if let oldest = records.first?.timestamp {
                     Text("Since \(oldest.formatted(date: .abbreviated, time: .shortened))")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
@@ -260,7 +312,7 @@ struct HistoryView: View {
                         leadingIcon: "lock.fill",
                         leadingIconColor: DS.warning,
                         action: {
-                            showPaywall = true
+                            presentPaywall(historyExportGate.paywallAction)
                         },
                         accessory: {
                             Image(systemName: "chevron.right")
@@ -277,7 +329,7 @@ struct HistoryView: View {
     
     private func exportData() {
         guard canExportHistory else {
-            showPaywall = true
+            presentPaywall(historyExportGate.paywallAction)
             return
         }
 
@@ -311,6 +363,11 @@ struct HistoryView: View {
             }
         }
     }
+
+    private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
+        guard action != nil else { return }
+        showPaywall = true
+    }
 }
 
 // MARK: - History Chart (Swift Charts)
@@ -328,7 +385,10 @@ struct HistoryChart: View {
     }
 
     private var chartData: [ChartDataPoint] {
-        data.enumerated().map { ChartDataPoint(id: $0.offset, date: $0.element.0, value: $0.element.1) }
+        data.enumerated().compactMap {
+            guard $0.element.1.isFinite else { return nil }
+            return ChartDataPoint(id: $0.offset, date: $0.element.0, value: $0.element.1)
+        }
     }
 
     var body: some View {

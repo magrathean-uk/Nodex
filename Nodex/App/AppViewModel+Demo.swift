@@ -13,12 +13,9 @@ extension AppViewModel {
 
     func enableDemoMode() {
         isDemoMode = true
-        // Add demo server if not present
-        if !servers.contains(where: { $0.id == Self.demoServerConfig.id }) {
-            servers.append(Self.demoServerConfig)
-            saveServers()
-        }
-        selectedServerID = Self.demoServerConfig.id
+        serverStore.add(Self.demoServerConfig)
+        servers = serverStore.servers
+        selectServer(Self.demoServerConfig.id)
         Task { await connect(assumeConnected: true) }
     }
 
