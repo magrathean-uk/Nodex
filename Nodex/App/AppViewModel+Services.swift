@@ -303,6 +303,14 @@ extension AppViewModel {
             triggerHaptic(.success)
             return .success("simulated success")
         }
+        if action != .status {
+            do {
+                try requireAuthorizedRemoteAction(.serviceMutate)
+            } catch {
+                triggerHaptic(.warning)
+                return .failure(error.localizedDescription)
+            }
+        }
         do {
             let command = action.command(for: serviceName)
             let shouldUseSudo = action.requiresSudo && (hostConfig.passwordlessSudo || sudoPassword?.isEmpty == false)
@@ -338,6 +346,12 @@ extension AppViewModel {
              return .success("Killed \(pid)")
         }
         do {
+            try requireAuthorizedRemoteAction(.processKill)
+        } catch {
+            triggerHaptic(.warning)
+            return .failure(error.localizedDescription)
+        }
+        do {
             let base = "kill \(signal.flag) \(pid)"
             let hasSudo = hostConfig.passwordlessSudo || !(sudoPassword?.isEmpty ?? true)
             _ = try await sshClient.execute(
@@ -367,6 +381,12 @@ extension AppViewModel {
             return .success("\(action.displayName) initiated")
         }
         do {
+            try requireAuthorizedRemoteAction(.serverPower)
+        } catch {
+            triggerHaptic(.warning)
+            return .failure(error.localizedDescription)
+        }
+        do {
             _ = try await sshClient.execute(
                 on: hostConfig,
                 plan: RemoteCommandPlan.shell(action.command, timeout: 15, privilege: .sudo),
@@ -385,4 +405,16 @@ extension AppViewModel {
         }
     }
 
+}
+
+extension AppViewModel {
+    var premiumActionEntitlement: EntitlementSnapshot {
+        let premiumUnlocked = isDemoMode || BuildGate.isDevUnlocked || SubscriptionManager.shared.isSubscribed
+        return EntitlementSnapshot(premiumUnlocked: premiumUnlocked)
+    }
+
+    func requireAuthorizedRemoteAction(_ action: RemoteAction) throws {
+        let guardPolicy = ActionAuthorizationGuard(entitlement: premiumActionEntitlement)
+        try guardPolicy.require(action)
+    }
 }

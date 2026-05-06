@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import NodexCore
 import SwiftData
 import SwiftUI
 import os
@@ -229,7 +230,7 @@ extension AppViewModel {
             avg < 0.2 ? .excellent : (avg < 0.5 ? .good : (avg < 1.0 ? .fair : .poor))
     }
 
-    func persistMetricSnapshot(fullSnapshot: SystemSnapshot, cpuUsage: Double) {
+    func persistMetricSnapshot(fullSnapshot: SystemSnapshot, cpuUsage: Double, now: Date = Date()) {
         guard !isDemoMode else { return }
 
         let memPercent =
@@ -248,6 +249,20 @@ extension AppViewModel {
             partial + iface.txTotalBytes
         }
 
+        let currentSnapshot = MetricPersistenceSnapshot(
+            cpuUsage: cpuUsage,
+            memoryUsage: memPercent,
+            diskUsage: diskPercent,
+            networkRxBytes: totalRx,
+            networkTxBytes: totalTx
+        )
+        guard MetricPersistencePolicy.shouldPersist(
+            now: now,
+            lastPersistedAt: lastMetricPersistedAt,
+            current: currentSnapshot,
+            previous: lastMetricPersistenceSnapshot
+        ) else { return }
+
         metricsStore.addRecord(
             serverId: hostConfig.id,
             cpu: cpuUsage,
@@ -257,6 +272,8 @@ extension AppViewModel {
             networkRx: totalRx,
             networkTx: totalTx
         )
+        lastMetricPersistedAt = now
+        lastMetricPersistenceSnapshot = currentSnapshot
     }
 
     func updateWidgetData() {
@@ -301,6 +318,8 @@ extension AppViewModel {
         lastUpdated = nil
         lastServicesUpdated = nil
         pollingService.lastPublicIPUpdated = nil
+        lastMetricPersistedAt = nil
+        lastMetricPersistenceSnapshot = nil
         cpuHistory = []
         dockerContainers = []
         dockerStats = [:]
@@ -476,6 +495,12 @@ extension AppViewModel {
         guard !trimmed.isEmpty else { return .failure("Command is empty.") }
         if isDemoMode { return .success("Sent to demo workspace.") }
         do {
+            try requireAuthorizedRemoteAction(.tmuxSend)
+        } catch {
+            triggerHaptic(.warning)
+            return .failure(error.localizedDescription)
+        }
+        do {
             let session = tmuxSessionName(for: server)
             _ = try await sshClient.execute(
                 on: server,
@@ -508,6 +533,12 @@ extension AppViewModel {
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         if isDemoMode { return .success("Interrupted demo workspace.") }
         do {
+            try requireAuthorizedRemoteAction(.tmuxSend)
+        } catch {
+            triggerHaptic(.warning)
+            return .failure(error.localizedDescription)
+        }
+        do {
             _ = try await sshClient.execute(
                 on: server,
                 rawCommand: TmuxWorkspacePolicy.interruptCommand(sessionName: tmuxSessionName(for: server)),
@@ -524,6 +555,12 @@ extension AppViewModel {
         let server = hostConfig
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         if isDemoMode { return .success("Killed demo workspace.") }
+        do {
+            try requireAuthorizedRemoteAction(.tmuxSend)
+        } catch {
+            triggerHaptic(.warning)
+            return .failure(error.localizedDescription)
+        }
         do {
             _ = try await sshClient.execute(
                 on: server,

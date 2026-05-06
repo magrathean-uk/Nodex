@@ -18,6 +18,7 @@ struct OverviewView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
                     serverIdentityHeader
+                    connectionHealthStrip
                     sudoSuggestionBanner
                     connectionBanner
                     freshnessBanner
@@ -71,6 +72,94 @@ struct OverviewView: View {
 // MARK: - Header
 
 extension OverviewView {
+    fileprivate var connectionHealthStrip: some View {
+        let latencyText = viewModel.lastPingLatency.map { String(format: "%.0f ms", $0 * 1_000) }
+        let updatedText = viewModel.lastUpdated.map {
+            $0.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        }
+        let summary = connectionSummaryText
+        let icon = connectionSummaryIcon
+        let tint = connectionSummaryTint
+
+        return Card {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 24, height: 24)
+                    .background(tint.opacity(0.12), in: Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary.title)
+                        .font(DS.rowTitleFont)
+                        .foregroundStyle(DS.textPrimary)
+                    Text(summary.subtitle)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 8)
+
+                VStack(alignment: .trailing, spacing: 4) {
+                    if let latencyText {
+                        Text(latencyText)
+                            .font(DS.monoFont)
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                    if let updatedText {
+                        Text(updatedText)
+                            .font(.caption)
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                }
+            }
+            .padding(DS.cardPadding)
+        }
+    }
+
+    private var connectionSummaryText: (title: String, subtitle: String) {
+        switch viewModel.connectionState {
+        case .connected:
+            if viewModel.overviewFreshnessState() == .stale {
+                return ("Stale", "Connection up, data needs refresh.")
+            }
+            return ("Live", "Connected and receiving updates.")
+        case .connecting:
+            return ("Connecting", "Negotiating SSH session.")
+        case .disconnected:
+            return ("Offline", "Not connected to selected server.")
+        case .error(let message):
+            return ("Error", message)
+        }
+    }
+
+    private var connectionSummaryIcon: String {
+        switch viewModel.connectionState {
+        case .connected:
+            return viewModel.overviewFreshnessState() == .stale ? "clock.badge.exclamationmark" : "checkmark.circle.fill"
+        case .connecting:
+            return "bolt.horizontal"
+        case .disconnected:
+            return "wifi.slash"
+        case .error:
+            return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var connectionSummaryTint: Color {
+        switch viewModel.connectionState {
+        case .connected:
+            return viewModel.overviewFreshnessState() == .stale ? DS.warning : DS.success
+        case .connecting:
+            return DS.warning
+        case .disconnected:
+            return DS.textSecondary
+        case .error:
+            return DS.destructive
+        }
+    }
+
     @ViewBuilder
     fileprivate var sudoSuggestionBanner: some View {
         if viewModel.connectionState == .connected

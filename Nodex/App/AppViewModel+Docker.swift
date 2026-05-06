@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 import SwiftUI
 
 // MARK: - Docker Management
@@ -75,8 +76,14 @@ extension AppViewModel {
         }
     }
 
-    func performDockerAction(_ action: String, containerID: String) async {
+    func performDockerAction(_ action: DockerCommandAction, containerID: String) async {
         guard connectionState == .connected else { return }
+        do {
+            try requireAuthorizedRemoteAction(.dockerMutate)
+        } catch {
+            triggerHaptic(.warning)
+            return
+        }
         let host = hostConfig
         do {
             _ = try await monitoringService.performDockerAction(host: host, action: action, containerID: containerID)

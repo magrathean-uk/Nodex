@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 import NIOConcurrencyHelpers
 import NIOCore
 @preconcurrency import NIOSSH
@@ -118,7 +119,7 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
     private let command: String
     private let resultPromise: EventLoopPromise<String>
     private let completionGate: PromiseCompletionGate
-    private var output = ""
+    private var outputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
     private var exitStatus: Int?
 
     init(
@@ -138,11 +139,10 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let data = self.unwrapInboundIn(data)
-        if case .byteBuffer(let buffer) = data.data {
-            let str = String(buffer: buffer)
-            if output.utf8.count < maxOutputSize {
-                output += str
-            }
+        if case .byteBuffer(var buffer) = data.data,
+            let bytes = buffer.readBytes(length: buffer.readableBytes)
+        {
+            outputBuffer.append(bytes)
         }
     }
 
@@ -155,6 +155,7 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
 
     func channelInactive(context: ChannelHandlerContext) {
         guard completionGate.tryComplete() else { return }
+        let output = outputBuffer.result().text
         if let status = exitStatus {
             if status == 0 {
                 resultPromise.succeed(output)

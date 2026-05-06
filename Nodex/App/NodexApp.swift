@@ -1,9 +1,5 @@
 import SwiftData
 import SwiftUI
-#if canImport(Sentry)
-import Sentry
-#endif
-
 @main
 @MainActor
 struct NodexApp: App {
@@ -12,8 +8,6 @@ struct NodexApp: App {
 
     init() {
         UITestBootstrap.prepareProcess()
-        Self.startSentryIfConfigured()
-
         let context = container.mainContext
         DataMigration.migrateIfNeeded(context: context)
         UITestBootstrap.resetPersistentStateIfNeeded(using: container)
@@ -35,30 +29,4 @@ struct NodexApp: App {
                 .environment(HostKeyPromptCenter.shared)
                 .modelContainer(container)
         }
-    }
-
-    private static func startSentryIfConfigured() {
-        #if canImport(Sentry)
-        guard Foundation.ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else {
-            return
-        }
-
-        let rawDSN = (Bundle.main.object(forInfoDictionaryKey: "SENTRY_DSN") as? String)
-            ?? Foundation.ProcessInfo.processInfo.environment["SENTRY_DSN"]
-            ?? ""
-        let dsn = rawDSN.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
-        guard dsn.isEmpty == false else {
-            return
-        }
-
-        SentrySDK.start { options in
-            options.dsn = dsn
-            options.debug = false
-            options.enableSwizzling = false
-            options.sendDefaultPii = false
-            options.tracesSampleRate = 0.1
-            options.profilesSampleRate = 0.01
-        }
-        #endif
-    }
-}
+    }}

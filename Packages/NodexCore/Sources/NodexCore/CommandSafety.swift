@@ -1,0 +1,230 @@
+import Foundation
+
+public enum CommandSafetyError: Error, Equatable, LocalizedError, Sendable {
+    case emptyValue(String)
+    case tooLong(String, max: Int)
+    case containsNUL(String)
+    case invalidValue(String)
+    case outOfRange(String, min: Int, max: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .emptyValue(let field):
+            return "Missing required \(field)."
+        case .tooLong(let field, let max):
+            return "\(field) is too long. Maximum length is \(max)."
+        case .containsNUL(let field):
+            return "\(field) contains unsupported control characters."
+        case .invalidValue(let field):
+            return "\(field) contains unsupported characters."
+        case .outOfRange(let field, let min, let max):
+            return "\(field) must be between \(min) and \(max)."
+        }
+    }
+}
+
+public enum ShellArgument: Sendable {
+    public static func quote(_ raw: String, field: String = "value") throws -> String {
+        guard !raw.isEmpty else { return "''" }
+        guard !raw.unicodeScalars.contains(where: { $0.value == 0 }) else {
+            throw CommandSafetyError.containsNUL(field)
+        }
+        return "'" + raw.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+    }
+}
+
+public struct BoundedRemoteInt: Equatable, Sendable {
+    public let value: Int
+
+    public init(_ value: Int, field: String, min: Int, max: Int) throws {
+        guard value >= min, value <= max else {
+            throw CommandSafetyError.outOfRange(field, min: min, max: max)
+        }
+        self.value = value
+    }
+
+    public static func clamped(_ value: Int, min: Int, max: Int) -> BoundedRemoteInt {
+        try! BoundedRemoteInt(Swift.min(Swift.max(value, min), max), field: "value", min: min, max: max)
+    }
+
+    public static func journalLookbackMinutes(_ value: Int) throws -> BoundedRemoteInt {
+        try BoundedRemoteInt(value, field: "Journal lookback", min: 1, max: 1_440)
+    }
+
+    public static func recentJournalLines(_ value: Int) throws -> BoundedRemoteInt {
+        try BoundedRemoteInt(value, field: "Journal lines", min: 1, max: 1_000)
+    }
+
+    public static func serviceLogLines(_ value: Int) throws -> BoundedRemoteInt {
+        try BoundedRemoteInt(value, field: "Service log lines", min: 1, max: 500)
+    }
+
+    public static func dockerLogLines(_ value: Int) throws -> BoundedRemoteInt {
+        try BoundedRemoteInt(value, field: "Container log lines", min: 1, max: 2_000)
+    }
+
+    public static func tmuxCaptureLines(_ value: Int) throws -> BoundedRemoteInt {
+        try BoundedRemoteInt(value, field: "tmux capture lines", min: 1, max: 5_000)
+    }
+}
+
+public struct SystemdUnitName: Equatable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+    public var description: String { rawValue }
+
+    private static let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:\\"))
+    private static let allowedSuffixes: Set<String> = [
+        ".service", ".socket", ".timer", ".target", ".path", ".mount", ".automount", ".slice",
+        ".scope", ".device", ".swap",
+    ]
+
+    public init(_ raw: String, requireService: Bool = false) throws {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { throw CommandSafetyError.emptyValue("systemd unit") }
+        guard value.count <= 256 else { throw CommandSafetyError.tooLong("systemd unit", max: 256) }
+        guard !value.hasPrefix("-") else { throw CommandSafetyError.invalidValue("systemd unit") }
+        guard !value.unicodeScalars.contains(where: { $0.value == 0 }) else {
+            throw CommandSafetyError.containsNUL("systemd unit")
+        }
+        guard value.unicodeScalars.allSatisfy({ Self.allowed.contains($0) }) else {
+            throw CommandSafetyError.invalidValue("systemd unit")
+        }
+        if requireService {
+            guard value.hasSuffix(".service") else {
+                throw CommandSafetyError.invalidValue("systemd service")
+            }
+        } else {
+            guard Self.allowedSuffixes.contains(where: { value.hasSuffix($0) }) else {
+                throw CommandSafetyError.invalidValue("systemd unit")
+            }
+        }
+        self.rawValue = value
+    }
+}
+
+public struct DockerObjectReference: Equatable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+    public var description: String { rawValue }
+
+    private static let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+
+    public init(_ raw: String) throws {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { throw CommandSafetyError.emptyValue("container reference") }
+        guard value.count <= 128 else {
+            throw CommandSafetyError.tooLong("container reference", max: 128)
+        }
+        guard !value.hasPrefix("-") else { throw CommandSafetyError.invalidValue("container reference") }
+        guard !value.unicodeScalars.contains(where: { $0.value == 0 }) else {
+            throw CommandSafetyError.containsNUL("container reference")
+        }
+        guard value.unicodeScalars.allSatisfy({ Self.allowed.contains($0) }) else {
+            throw CommandSafetyError.invalidValue("container reference")
+        }
+        self.rawValue = value
+    }
+}
+
+public enum ContainerRuntimeBinary: String, CaseIterable, Sendable {
+    case docker = "docker"
+    case podman = "podman"
+    case snapDocker = "/snap/bin/docker"
+    case usrBinDocker = "/usr/bin/docker"
+    case usrLocalBinDocker = "/usr/local/bin/docker"
+
+    public init(discovered raw: String) throws {
+        guard let value = ContainerRuntimeBinary(rawValue: raw) else {
+            throw CommandSafetyError.invalidValue("container runtime")
+        }
+        self = value
+    }
+
+    public var shellToken: String { rawValue }
+}
+
+public struct TmuxSessionName: Equatable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+    public var description: String { rawValue }
+
+    private static let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+
+    public init(_ raw: String) throws {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { throw CommandSafetyError.emptyValue("tmux session") }
+        guard value.count <= 64 else { throw CommandSafetyError.tooLong("tmux session", max: 64) }
+        guard !value.hasPrefix("-") else { throw CommandSafetyError.invalidValue("tmux session") }
+        guard value.unicodeScalars.allSatisfy({ Self.allowed.contains($0) }) else {
+            throw CommandSafetyError.invalidValue("tmux session")
+        }
+        self.rawValue = value
+    }
+
+    public static func defaultName(serverIDPrefix: String) -> TmuxSessionName {
+        let cleaned = serverIDPrefix.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(8)
+        return try! TmuxSessionName("nodex_\(cleaned.isEmpty ? "server" : String(cleaned))")
+    }
+}
+
+public enum HardenedCommandBuilder {
+    public static func recentJournal(minutesBack: Int, lines: Int, useRoot: Bool) throws -> String {
+        let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
+        let count = try BoundedRemoteInt.recentJournalLines(lines).value
+        let base = "journalctl --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
+        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
+    }
+
+    public static func serviceJournal(unit: String, lines: Int, useRoot: Bool) throws -> String {
+        let validated = try SystemdUnitName(unit, requireService: true)
+        let count = try BoundedRemoteInt.serviceLogLines(lines).value
+        let base = "journalctl -xeu \(try ShellArgument.quote(validated.rawValue)) --no-pager --lines=\(count)"
+        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
+    }
+
+    public static func dockerList(binary: ContainerRuntimeBinary) -> String {
+        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) ps -a --format '{{json .}}' 2>/dev/null"
+    }
+
+    public static func dockerStats(binary: ContainerRuntimeBinary) -> String {
+        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) stats --no-stream --format '{{json .}}' 2>/dev/null"
+    }
+
+    public static func dockerImages(binary: ContainerRuntimeBinary) -> String {
+        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) images --format '{{json .}}' 2>/dev/null"
+    }
+
+    public static func dockerAction(
+        binary: ContainerRuntimeBinary,
+        action: DockerCommandAction,
+        container: String
+    ) throws -> String {
+        let ref = try DockerObjectReference(container)
+        return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) \(action.rawValue) \(try ShellArgument.quote(ref.rawValue)) 2>&1"
+    }
+
+    public static func dockerLogs(
+        binary: ContainerRuntimeBinary,
+        container: String,
+        lines: Int
+    ) throws -> String {
+        let ref = try DockerObjectReference(container)
+        let count = try BoundedRemoteInt.dockerLogLines(lines).value
+        return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) logs --tail \(count) --timestamps \(try ShellArgument.quote(ref.rawValue)) 2>&1"
+    }
+
+    public static func tmuxCapture(session: String, lines: Int) throws -> String {
+        let name = try TmuxSessionName(session)
+        let count = try BoundedRemoteInt.tmuxCaptureLines(lines).value
+        return "tmux capture-pane -pt \(try ShellArgument.quote(name.rawValue)) -S -\(count) 2>/dev/null"
+    }
+
+    public static func tmuxSendLiteral(session: String, text: String) throws -> String {
+        let name = try TmuxSessionName(session)
+        guard !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
+            throw CommandSafetyError.containsNUL("tmux command text")
+        }
+        guard text.utf8.count <= 4_096 else {
+            throw CommandSafetyError.tooLong("tmux command text", max: 4_096)
+        }
+        return "tmux send-keys -t \(try ShellArgument.quote(name.rawValue)) -l \(try ShellArgument.quote(text))"
+    }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 
 private let maxOutputSize = 10 * 1024 * 1024  // 10 MB
 
@@ -29,7 +30,7 @@ actor PTYCommandRunner {
 
     private var buffer = ""
     private var collecting = false
-    private var activeOutput = ""
+    private var activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
 
     init(openSession: @escaping () async throws -> PTYShellSession) {
         self.openSession = openSession
@@ -69,7 +70,7 @@ actor PTYCommandRunner {
         queue.removeAll()
         active = nil
         collecting = false
-        activeOutput = ""
+        activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
         if let session {
             await session.close()
@@ -135,7 +136,7 @@ actor PTYCommandRunner {
         let next = queue.removeFirst()
         active = next
         collecting = false
-        activeOutput = ""
+        activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
 
         let wrapped = wrap(command: next.command, id: next.id)
@@ -182,7 +183,7 @@ actor PTYCommandRunner {
         outputTask = nil
         collecting = false
         active = nil
-        activeOutput = ""
+        activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
         needsSetup = true
         if let session {
@@ -228,15 +229,14 @@ actor PTYCommandRunner {
         if collecting {
             if let range = buffer.range(of: endToken) {
                 let outputPart = String(buffer[..<range.lowerBound])
-                if activeOutput.utf8.count < maxOutputSize {
-                    activeOutput += outputPart
-                }
+                activeOutputBuffer.append(Array(outputPart.utf8))
                 let afterToken = buffer[range.upperBound...]
                 if let newlineRange = afterToken.range(of: "\n") {
                     let statusRaw = String(afterToken[..<newlineRange.lowerBound])
                     let status = parseExitStatus(statusRaw)
                     buffer = String(afterToken[newlineRange.upperBound...])
-                    finishActive(result: .success(PTYCommandResult(output: activeOutput, exitCode: status)))
+                    let output = activeOutputBuffer.result().text
+                    finishActive(result: .success(PTYCommandResult(output: output, exitCode: status)))
                 } else {
                     buffer = String(buffer[range.lowerBound...])
                 }
@@ -293,9 +293,7 @@ actor PTYCommandRunner {
         let keep = max(1, token.count)
         guard text.count > keep else { return text }
         let cutIndex = text.index(text.endIndex, offsetBy: -keep)
-        if activeOutput.utf8.count < maxOutputSize {
-            activeOutput += String(text[..<cutIndex])
-        }
+        activeOutputBuffer.append(Array(String(text[..<cutIndex]).utf8))
         return String(text[cutIndex...])
     }
 

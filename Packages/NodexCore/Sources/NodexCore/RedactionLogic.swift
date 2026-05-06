@@ -23,6 +23,16 @@ public enum RedactionLogic {
             in: value,
             template: "[redacted private key]"
         )
+        value = redactingRegex(
+            pattern: #"(?i)(ssh-rsa|ssh-ed25519|ecdsa-[^\s]+)\s+[A-Za-z0-9+/=]{40,}"#,
+            in: value,
+            template: "[redacted public key]"
+        )
+        value = redactingRegex(
+            pattern: #"SHA256:[A-Za-z0-9+/=]{20,}"#,
+            in: value,
+            template: "SHA256:[redacted]"
+        )
         return value
     }
 

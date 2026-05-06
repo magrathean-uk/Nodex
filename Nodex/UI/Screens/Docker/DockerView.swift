@@ -3,6 +3,7 @@
 //  Nodex
 
 import SwiftUI
+import NodexCore
 
 struct DockerView: View {
     @Environment(AppViewModel.self) private var viewModel
@@ -414,7 +415,7 @@ struct DockerContainerDetailView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     let container: DockerContainer
     @State private var showingLogs = false
-    @State private var actionInProgress: String? = nil
+    @State private var actionInProgress: DockerCommandAction? = nil
     @State private var pendingDestructiveAction: DestructiveDockerAction?
     @State private var showPaywall = false
     @Environment(\.dismiss) private var dismiss
@@ -471,7 +472,7 @@ struct DockerContainerDetailView: View {
                     title: Text(request.title),
                     message: Text(request.message),
                     primaryButton: .destructive(Text(request.confirmLabel)) {
-                        Task { await runAction(request.command) }
+                        Task { await runAction(request.action) }
                     },
                     secondaryButton: .cancel()
                 )
@@ -555,22 +556,22 @@ struct DockerContainerDetailView: View {
                 VStack(spacing: 0) {
                     if canManageContainers {
                         if container.isRunning {
-                            actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: "stop")
+                            actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: .stop)
                             CardDivider()
-                            actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.textSecondary, action: "restart")
+                            actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.textSecondary, action: .restart)
                         } else {
-                            actionRow(title: "Start", icon: "play.fill", color: DS.success, action: "start")
+                            actionRow(title: "Start", icon: "play.fill", color: DS.success, action: .start)
                             CardDivider()
                             actionRow(
                                 title: "Remove",
                                 icon: "trash.fill",
                                 color: DS.destructive,
-                                action: "rm -f",
+                                action: .removeForce,
                                 destructiveAction: DestructiveDockerAction(
                                     title: "Remove container?",
                                     message: "This will permanently delete \(container.name).",
                                     confirmLabel: "Remove",
-                                    command: "rm -f"
+                                    action: .removeForce
                                 )
                             )
                         }
@@ -608,7 +609,7 @@ struct DockerContainerDetailView: View {
         title: String,
         icon: String,
         color: Color,
-        action: String,
+        action: DockerCommandAction,
         destructiveAction: DestructiveDockerAction? = nil
     ) -> some View {
         CardRow(
@@ -634,22 +635,22 @@ struct DockerContainerDetailView: View {
         )
     }
 
-    private func progressTitle(for action: String, fallback: String) -> String {
+    private func progressTitle(for action: DockerCommandAction, fallback: String) -> String {
         switch action {
-        case "start":
+        case .start:
             return "Starting…"
-        case "stop":
+        case .stop:
             return "Stopping…"
-        case "restart":
+        case .restart:
             return "Restarting…"
-        case "rm -f":
+        case .removeForce:
             return "Removing…"
-        default:
+        @unknown default:
             return "\(fallback)…"
         }
     }
 
-    private func runAction(_ action: String) async {
+    private func runAction(_ action: DockerCommandAction) async {
         actionInProgress = action
         await viewModel.performDockerAction(action, containerID: container.id)
         actionInProgress = nil
@@ -677,7 +678,7 @@ private struct DestructiveDockerAction: Identifiable {
     let title: String
     let message: String
     let confirmLabel: String
-    let command: String
+    let action: DockerCommandAction
 }
 
 // MARK: - Logs View

@@ -92,14 +92,15 @@ enum SSHCommand {
         systemctl --failed --type=service --no-legend --no-pager || true;
         """
     case .recentJournal(let minutesBack):
-      return """
-        journalctl --since='-\(minutesBack) minutes' --output=json --no-pager --lines=400
-        """
+      guard let lookback = try? BoundedRemoteInt.journalLookbackMinutes(minutesBack).value else {
+        return "printf '%s\\n' 'Invalid journal lookback' 1>&2; exit 64"
+      }
+      return "journalctl --since='-\(lookback) minutes' --output=json --no-pager --lines=400"
     case .serviceJournal(let unit, let lines):
-      let sanitized = Self.sanitizeUnit(unit)
-      return """
-        journalctl -xeu '\(sanitized)' --no-pager --lines=\(max(1, lines))
-        """
+      guard let command = try? HardenedCommandBuilder.serviceJournal(unit: unit, lines: lines, useRoot: false) else {
+        return "printf '%s\\n' 'Unsupported service name' 1>&2; exit 64"
+      }
+      return command
     case .capabilities:
       return """
         export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
@@ -161,32 +162,54 @@ enum SSHCommand {
     case .keepAlive:
       return "echo ok"
     case .dockerList(let binary):
-      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) ps -a --format '{{json .}}' 2>/dev/null"
+      guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
+        return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
+      }
+      return HardenedCommandBuilder.dockerList(binary: runtime)
     case .dockerStats(let binary):
-      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) stats --no-stream --format '{{json .}}' 2>/dev/null"
+      guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
+        return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
+      }
+      return HardenedCommandBuilder.dockerStats(binary: runtime)
     case .dockerImages(let binary):
-      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) images --format '{{json .}}' 2>/dev/null"
+      guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
+        return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
+      }
+      return HardenedCommandBuilder.dockerImages(binary: runtime)
     case .dockerAction(let binary, let action, let containerID):
+      guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
+        return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
+      }
       guard let validatedAction = Self.validatedDockerAction(action) else {
         return "printf '%s\\n' 'Invalid Docker action' 1>&2; exit 64"
       }
-      guard let sanitizedContainerID = Self.sanitizeDockerContainerIdentifier(containerID) else {
+      guard Self.sanitizeDockerContainerIdentifier(containerID) != nil else {
         return "printf '%s\\n' 'Invalid Docker container reference' 1>&2; exit 64"
       }
-      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) \(validatedAction.rawValue) \(sanitizedContainerID) 2>&1"
+      guard let command = try? HardenedCommandBuilder.dockerAction(
+        binary: runtime,
+        action: validatedAction,
+        container: containerID
+      ) else {
+        return "printf '%s\\n' 'Invalid Docker container reference' 1>&2; exit 64"
+      }
+      return command
     case .dockerLogs(let binary, let containerID, let lines):
-      guard let sanitizedContainerID = Self.sanitizeDockerContainerIdentifier(containerID) else {
+      guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
+        return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
+      }
+      guard Self.sanitizeDockerContainerIdentifier(containerID) != nil else {
         return "printf '%s\\n' 'Invalid Docker container reference' 1>&2; exit 64"
       }
-      return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary) logs --tail \(max(1, lines)) --timestamps \(sanitizedContainerID) 2>&1"
+      guard let command = try? HardenedCommandBuilder.dockerLogs(
+        binary: runtime,
+        container: containerID,
+        lines: lines
+      ) else {
+        return "printf '%s\\n' 'Invalid Docker log request' 1>&2; exit 64"
+      }
+      return command
     }
-  }
-
-  /// Sanitizes a systemd unit name to prevent shell injection.
-  /// Only allows alphanumerics, hyphens, underscores, dots, colons, and @ signs.
-  private static func sanitizeUnit(_ name: String) -> String {
-    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:"))
-    return String(name.unicodeScalars.filter { allowed.contains($0) })
   }
 
   private static func validatedDockerAction(_ action: String) -> DockerCommandAction? {

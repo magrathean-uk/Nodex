@@ -127,6 +127,12 @@ actor MonitoringService {
         self.sshClient = sshClient
     }
 
+    private func runtimeBinary(for host: HostConfig) -> ContainerRuntimeBinary {
+        // Capabilities currently expose docker vs podman. Keep path variants allowlisted in core policy.
+        let raw = host.capabilities?.isPodman == true ? "podman" : "docker"
+        return (try? ContainerRuntimeBinary(discovered: raw)) ?? .docker
+    }
+
     func fetchFastPollRaw(host: HostConfig) async throws -> String {
         try await sshClient.execute(on: host, plan: SSHCommand.fastPollCore.plan(timeout: 30, channel: .fast))
     }
@@ -282,8 +288,7 @@ actor MonitoringService {
     }
 
     func fetchDockerContainers(host: HostConfig) async throws -> [DockerContainer] {
-        let binary = host.capabilities?.isPodman == true ? "podman" : "docker"
-        let cmd = SSHCommand.dockerList(binary: binary)
+        let cmd = SSHCommand.dockerList(binary: runtimeBinary(for: host).rawValue)
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         let raw = try await sshClient.execute(
             on: host,
@@ -295,8 +300,7 @@ actor MonitoringService {
     }
 
     func fetchDockerStats(host: HostConfig) async throws -> [DockerContainerStats] {
-        let binary = host.capabilities?.isPodman == true ? "podman" : "docker"
-        let cmd = SSHCommand.dockerStats(binary: binary)
+        let cmd = SSHCommand.dockerStats(binary: runtimeBinary(for: host).rawValue)
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         let raw = try await sshClient.execute(
             on: host,
@@ -307,9 +311,16 @@ actor MonitoringService {
         }.value
     }
 
-    func performDockerAction(host: HostConfig, action: String, containerID: String) async throws -> String {
-        let binary = host.capabilities?.isPodman == true ? "podman" : "docker"
-        let cmd = SSHCommand.dockerAction(binary: binary, action: action, containerID: containerID)
+    func performDockerAction(
+        host: HostConfig,
+        action: DockerCommandAction,
+        containerID: String
+    ) async throws -> String {
+        let cmd = SSHCommand.dockerAction(
+            binary: runtimeBinary(for: host).rawValue,
+            action: action.rawValue,
+            containerID: containerID
+        )
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         return try await sshClient.execute(
             on: host,
@@ -318,8 +329,11 @@ actor MonitoringService {
     }
 
     func fetchDockerLogs(host: HostConfig, containerID: String, lines: Int = 100) async throws -> String {
-        let binary = host.capabilities?.isPodman == true ? "podman" : "docker"
-        let cmd = SSHCommand.dockerLogs(binary: binary, containerID: containerID, lines: lines)
+        let cmd = SSHCommand.dockerLogs(
+            binary: runtimeBinary(for: host).rawValue,
+            containerID: containerID,
+            lines: lines
+        )
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         return try await sshClient.execute(
             on: host,
@@ -330,14 +344,17 @@ actor MonitoringService {
     func fetchRecentLogs(host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool) async throws
         -> [LogEvent]
     {
-        let baseCommand =
-            "journalctl --since='-\(minutesBack) minutes' --output=json --no-pager --lines=\(max(1, lines))"
+        let baseCommand = try HardenedCommandBuilder.recentJournal(
+            minutesBack: minutesBack,
+            lines: lines,
+            useRoot: useRoot
+        )
         let raw = try await sshClient.execute(
             on: host,
             plan: RemoteCommandPlan.shell(
                 baseCommand,
                 timeout: 30,
-                privilege: useRoot ? .sudo : .user
+                privilege: .user
             )
         )
         return try Parsers.parseJournalEvents(from: raw)
@@ -346,14 +363,17 @@ actor MonitoringService {
     func fetchServiceJournal(host: HostConfig, serviceName: String, lines: Int, useRoot: Bool)
         async throws -> [String]
     {
-        let sanitizedUnit = Self.sanitizeUnit(serviceName)
-        let baseCommand = "journalctl -xeu '\(sanitizedUnit)' --no-pager --lines=\(max(1, lines))"
+        let baseCommand = try HardenedCommandBuilder.serviceJournal(
+            unit: serviceName,
+            lines: lines,
+            useRoot: useRoot
+        )
         let raw = try await sshClient.execute(
             on: host,
             plan: RemoteCommandPlan.shell(
                 baseCommand,
                 timeout: 30,
-                privilege: useRoot ? .sudo : .user
+                privilege: .user
             )
         )
         return
@@ -366,25 +386,21 @@ actor MonitoringService {
     func fetchServiceLogs(host: HostConfig, service: String, lines: Int, useRoot: Bool) async throws
         -> [LogEvent]
     {
-        let sanitizedUnit = Self.sanitizeUnit(service)
+        let validatedUnit = try SystemdUnitName(service, requireService: true).rawValue
+        let safeLines = try BoundedRemoteInt.serviceLogLines(lines).value
         let baseCommand =
-            "journalctl -u '\(sanitizedUnit)' --output=json --no-pager --lines=\(max(1, lines))"
+            "journalctl -u \(try ShellArgument.quote(validatedUnit)) --output=json --no-pager --lines=\(safeLines)"
+        let command = useRoot ? "sudo -n sh -c \(try ShellArgument.quote(baseCommand))" : baseCommand
         let raw = try await sshClient.execute(
             on: host,
             plan: RemoteCommandPlan.shell(
-                baseCommand,
+                command,
                 timeout: 30,
                 channel: .logs,
-                privilege: useRoot ? .sudo : .user
+                privilege: .user
             )
         )
         return try Parsers.parseJournalEvents(from: raw)
-    }
-
-    /// Sanitizes a systemd unit name to prevent shell injection.
-    private static func sanitizeUnit(_ name: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:"))
-        return String(name.unicodeScalars.filter { allowed.contains($0) })
     }
 
 }

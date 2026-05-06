@@ -16,3 +16,7 @@ Rules:
 - Use `QA/LogicChecks/` for logic-only regressions and `NodexUITests/` when a UI flow changes.
 - Keep secrets, signing material, runtime logs, and local overrides out of the repo.
 - Preserve the `Nodex Dev` StoreKit setup unless the product contract changes.
+
+## Telemetry
+
+- Do not add Sentry or external crash telemetry. Keep diagnostics local unless a repo runbook says otherwise.

@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import NodexCore
 import SwiftData
 import SwiftUI
 import os
@@ -17,24 +18,26 @@ extension AppViewModel {
     // MARK: - Polling Loop
 
     var configuredPollInterval: TimeInterval {
-        var base = max(minimumPollInterval, TimeInterval(hostConfig.pollIntervalSeconds))
-
-        // Thermal / low-power back-off — reduce polling when the device is under pressure.
-        let thermalState = Foundation.ProcessInfo.processInfo.thermalState
-        if thermalState == .critical {
-            base = max(base, 10.0)
-        } else if thermalState == .serious {
-            base = max(base, 6.0)
+        let thermalState: NodexThermalState
+        switch Foundation.ProcessInfo.processInfo.thermalState {
+        case .critical:
+            thermalState = .critical
+        case .serious:
+            thermalState = .serious
+        case .fair:
+            thermalState = .fair
+        default:
+            thermalState = .nominal
         }
-        if Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled {
-            base = max(base, 5.0)
-        }
-
-        // Back off when the connection is struggling: poor latency means the server is busy or
-        // the link is congested — polling harder would make it worse.
-        guard let latency = lastPingLatency, latency > 0.4 else { return base }
-        let factor: TimeInterval = latency > 1.0 ? 2.0 : 1.5
-        return min(base * factor, 12.0)
+        let input = PollingPolicyInput(
+            serverPollIntervalSeconds: hostConfig.pollIntervalSeconds,
+            minimumInterval: minimumPollInterval,
+            lastPingLatency: lastPingLatency,
+            thermalState: thermalState,
+            lowPowerMode: Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled,
+            sceneActive: isSceneActive
+        )
+        return PollingCadencePolicy.coreInterval(input)
     }
 
     func pollLoop() async {
@@ -137,7 +140,13 @@ extension AppViewModel {
 
             // Public IP uses a slow external HTTP call — fire-and-forget so it never
             // blocks the fast-metrics loop. It lands whenever curl finishes.
-            if config.publicIPEnabled {
+            let lowPowerMode = Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled
+            let publicIPAge = pollingService.lastPublicIPUpdated.map { fastStart.timeIntervalSince($0) }
+            let shouldFetchPublicIP = config.publicIPEnabled
+                && isSceneActive
+                && !lowPowerMode
+                && (publicIPAge ?? .infinity) >= 300
+            if shouldFetchPublicIP {
                 publicIPTask?.cancel()
                 publicIPTask = Task { [weak self] in
                     guard let self else { return }
@@ -290,7 +299,7 @@ extension AppViewModel {
             newOverview.rootTotalBytes = overview.rootTotalBytes
         }
         overview = newOverview
-        persistMetricSnapshot(fullSnapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage)
+        persistMetricSnapshot(fullSnapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage, now: fastStart)
         updateWidgetData()
         lastUpdated = fastStart
         featurePollCoordinator.recordSuccess(.overview, at: fastStart)

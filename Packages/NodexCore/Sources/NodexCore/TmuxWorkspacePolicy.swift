@@ -2,7 +2,7 @@ import Foundation
 
 public enum TmuxWorkspacePolicyLogic {
     public static func defaultSessionName(for serverID: UUID) -> String {
-        "nodex_\(serverID.uuidString.prefix(8).lowercased())"
+        TmuxSessionName.defaultName(serverIDPrefix: String(serverID.uuidString.prefix(8))).rawValue
     }
 
     public static func sanitizedSessionName(_ raw: String, fallbackID: UUID) -> String {
@@ -33,7 +33,8 @@ public enum TmuxWorkspacePolicyLogic {
     }
 
     public static func captureCommand(sessionName: String, lines: Int) -> String {
-        "tmux capture-pane -pt \(shellQuoted(sessionName)) -S -\(max(1, lines)) 2>/dev/null"
+        let clampedLines = BoundedRemoteInt.clamped(lines, min: 1, max: 5_000).value
+        return "tmux capture-pane -pt \(shellQuoted(sessionName)) -S -\(clampedLines) 2>/dev/null"
     }
 
     public static func killCommand(sessionName: String) -> String {

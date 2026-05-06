@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import NodexCore
 import SwiftData
 import SwiftUI
 
@@ -118,6 +119,8 @@ final class AppViewModel {
     var previousCPUSummary: CPUSummary?
     var lastFastPollDate: Date?
     var lastJournalTimestamp: Date?
+    var lastMetricPersistedAt: Date?
+    var lastMetricPersistenceSnapshot: MetricPersistenceSnapshot?
     var latencyHistory: [TimeInterval] = []
     var lastPollInterval: TimeInterval = 2.0
     let minimumPollInterval: TimeInterval = 2.0

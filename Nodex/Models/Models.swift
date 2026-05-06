@@ -1048,25 +1048,15 @@ enum ServiceAction: String, CaseIterable, Equatable, Sendable {
     }
 
     func command(for serviceName: String) -> String {
-        let sanitized = Self.sanitize(serviceName)
-        guard !sanitized.isEmpty else { return "echo 'invalid service name'" }
+        guard let validated = try? SystemdUnitName(serviceName, requireService: true).rawValue,
+              let quoted = try? ShellArgument.quote(validated)
+        else { return "echo 'invalid service name'" }
         switch self {
         case .status:
-            return "systemctl is-active \(sanitized)"
+            return "systemctl is-active \(quoted)"
         default:
-            return "systemctl \(rawValue) \(sanitized)"
+            return "systemctl \(rawValue) \(quoted)"
         }
-    }
-
-    /// Validates and sanitizes a service name to prevent command injection.
-    /// Only allows alphanumerics, hyphens, underscores, dots, colons, and @ signs.
-    private static func sanitize(_ name: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:"))
-        let sanitized = name.unicodeScalars.filter { allowed.contains($0) }
-        let result = String(String.UnicodeScalarView(sanitized))
-        // Reject empty results or names that were significantly altered
-        guard !result.isEmpty, result.count == name.count else { return "" }
-        return result
     }
 }
 
