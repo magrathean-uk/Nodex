@@ -35,3 +35,5 @@ cd QA/LogicChecks && swift test
 - `NODEX_SUBSCRIPTION_PRODUCT_IDS` overrides local StoreKit product IDs.
 - Core diagnostics stay outside the paywall. Premium unlocks container controls, remote actions, and history export.
 - Known host trust decisions stay visible in Settings -> Tools -> Known Hosts.
+
+Built by [Magrathean UK](https://magrathean.uk).
