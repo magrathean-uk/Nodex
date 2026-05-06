@@ -2,6 +2,8 @@
 
 Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH. It stays agentless: metrics, services, alerts, history, and container status all come from the target host over SSH.
 
+Built by [Magrathean UK](https://magrathean.uk).
+
 ## Canonical docs
 
 - [Agent guide](./AGENTS.md)
@@ -36,4 +38,3 @@ cd QA/LogicChecks && swift test
 - Core diagnostics stay outside the paywall. Premium unlocks container controls, remote actions, and history export.
 - Known host trust decisions stay visible in Settings -> Tools -> Known Hosts.
 
-Built by [Magrathean UK](https://magrathean.uk).
