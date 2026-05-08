@@ -11,25 +11,25 @@ struct TrafficChart: View {
     let color: Color
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             Text(title)
-                .font(.subheadline)
-                .bold()
-            
+                .font(DS.sectionFont)
+                .foregroundStyle(DS.textPrimary)
+
             Canvas { context, size in
                 let width = size.width.isFinite ? max(0, size.width) : 0
                 let height = size.height.isFinite ? max(0, size.height) : 0
                 let finiteData = data.filter(\.isFinite)
                 let maxValue = max(finiteData.max() ?? 1, 1)
                 guard width > 0, height > 0 else { return }
-                
+
                 // Draw background
                 let bgRect = CGRect(x: 0, y: 0, width: width, height: height)
                 context.fill(
-                    Path(roundedRect: bgRect, cornerRadius: 8),
+                    Path(roundedRect: bgRect, cornerRadius: AppCornerRadius.small),
                     with: .color(color.opacity(0.05))
                 )
-                
+
                 // Draw grid lines
                 for i in 0..<5 {
                     let y = height / 4 * CGFloat(i)
@@ -38,7 +38,7 @@ struct TrafficChart: View {
                     path.addLine(to: CGPoint(x: width, y: y))
                     context.stroke(path, with: .color(.gray.opacity(0.1)), lineWidth: 0.5)
                 }
-                
+
                 // Draw data line
                 if finiteData.count > 1 {
                     var linePath = Path()
@@ -52,7 +52,7 @@ struct TrafficChart: View {
                         }
                     }
                     context.stroke(linePath, with: .color(color), lineWidth: 2)
-                    
+
                     // Draw area under curve
                     var areaPath = linePath
                     areaPath.addLine(to: CGPoint(x: width, y: height))
@@ -62,12 +62,18 @@ struct TrafficChart: View {
                 }
             }
             .frame(height: 120)
-            .background(DS.cardFill, in: RoundedRectangle(cornerRadius: 8))
-            
+            .background(
+                DS.cardFill,
+                in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+            )
+            .animation(DS.valueChange, value: data)
+
             if let latest = data.last(where: \.isFinite) {
                 Text("Current: \(formatRate(latest))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.captionWeakFont)
+                    .foregroundStyle(DS.textTertiary)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: latest)
             }
         }
     }
@@ -88,51 +94,55 @@ struct StorageBarChart: View {
     let title: String
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: AppSpacing.m) {
             Text(title)
-                .font(.subheadline)
-                .bold()
-            
+                .font(DS.sectionFont)
+                .foregroundStyle(DS.textPrimary)
+
             let rawPercent = total > 0 ? Double(used) / Double(total) : 0
             let percent = rawPercent.isFinite ? min(max(rawPercent, 0), 1) : 0
-            let color: Color = percent > 0.85 ? .red : (percent > 0.7 ? .orange : .green)
-            
+            let color: Color = percent > 0.85 ? DS.destructive : (percent > 0.7 ? DS.warning : DS.success)
+
             GeometryReader { proxy in
                 let width = proxy.size.width.isFinite ? max(0, proxy.size.width) : 0
                 let barWidth = width * percent
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
                         .fill(DS.cardFillElevated)
-                    
-                    RoundedRectangle(cornerRadius: 8)
+
+                    RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
                         .fill(color.opacity(0.3))
                         .frame(width: barWidth)
+                        .animation(DS.springResponsive, value: barWidth)
                 }
             }
             .frame(height: 24)
-            
+
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: AppSpacing.xs) {
                     Text("Used")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(DS.captionWeakFont)
+                        .foregroundStyle(DS.textTertiary)
                     Text(formatBytes(used))
-                        .font(.subheadline)
-                        .bold()
+                        .font(DS.metricCompactFont)
+                        .foregroundStyle(DS.textPrimary)
                 }
                 Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .trailing, spacing: AppSpacing.xs) {
                     Text(String(format: "%.1f%%", percent * 100))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(DS.captionWeakFont)
+                        .foregroundStyle(DS.textTertiary)
                     Text(formatBytes(total))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
                 }
             }
         }
-        .padding()
-        .background(DS.cardFill, in: RoundedRectangle(cornerRadius: 12))
+        .padding(AppSpacing.l)
+        .background(
+            DS.cardFill,
+            in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+        )
     }
     
     private func formatBytes(_ bytes: Int64) -> String {

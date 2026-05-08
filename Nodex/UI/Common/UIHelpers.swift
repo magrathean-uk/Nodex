@@ -24,27 +24,27 @@ struct AppBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        LinearGradient(
-            colors: baseColors,
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .ignoresSafeArea()
-    }
+        ZStack {
+            LinearGradient(
+                colors: [DS.backgroundStart, DS.appBackground, DS.backgroundEnd],
+                startPoint: .top,
+                endPoint: .bottom
+            )
 
-    private var baseColors: [Color] {
-        if colorScheme == .dark {
-            return [
-                Color(white: 0.06),
-                Color(white: 0.04),
-                Color(white: 0.02)
-            ]
+            // Ambient accent glow — subtle in light, more present in dark
+            Circle()
+                .fill(DS.accentPrimary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+                .frame(width: 320, height: 320)
+                .blur(radius: 80)
+                .offset(x: -120, y: -240)
+
+            Circle()
+                .fill(DS.accentPrimary.opacity(colorScheme == .dark ? 0.05 : 0.03))
+                .frame(width: 280, height: 280)
+                .blur(radius: 70)
+                .offset(x: 160, y: 320)
         }
-        return [
-            Color(white: 0.98),
-            Color(white: 0.95),
-            Color(white: 0.92)
-        ]
+        .ignoresSafeArea()
     }
 }
 

@@ -33,7 +33,7 @@ struct ConnectionAuthStep: View {
             contentPadding: EdgeInsets(
                 top: 0,
                 leading: DS.screenPadding,
-                bottom: 16,
+                bottom: AppSpacing.l,
                 trailing: DS.screenPadding
             ),
             ignoreKeyboard: false,
@@ -41,7 +41,7 @@ struct ConnectionAuthStep: View {
                 VStack(spacing: DS.sectionSpacing) {
                     authIntroCard
                     // MARK: Authentication card
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: AppSpacing.s) {
                         DSSectionHeader(title: "Credentials")
                         Card {
                             VStack(alignment: .leading, spacing: DS.sectionSpacing) {
@@ -97,7 +97,7 @@ struct ConnectionAuthStep: View {
                     .staggeredReveal(index: 0, trigger: animationTrigger)
 
                     // MARK: Advanced (Optional) card
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: AppSpacing.s) {
                         DSSectionHeader(title: "Advanced (Optional)")
                         Card {
                             VStack(alignment: .leading, spacing: DS.sectionSpacing) {
@@ -115,13 +115,13 @@ struct ConnectionAuthStep: View {
                                 Text(
                                     "Provide your sudo password to enable journal access, service management, and other privileged commands."
                                 )
-                                .font(.caption)
+                                .font(DS.rowSubtitleFont)
                                 .foregroundStyle(DS.textSecondary)
 
                                 CardDivider()
 
                                 Toggle(isOn: $draft.tmuxEnabled) {
-                                    VStack(alignment: .leading, spacing: 3) {
+                                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                                         Text("Use tmux workspace")
                                             .font(DS.rowTitleFont)
                                             .foregroundStyle(DS.textPrimary)
@@ -130,7 +130,7 @@ struct ConnectionAuthStep: View {
                                             .foregroundStyle(DS.textSecondary)
                                     }
                                 }
-                                .tint(Color(white: 0.45))
+                                .tint(DS.accentPrimary)
                                 .accessibilityIdentifier("onboarding.tmuxWorkspace")
                                 .onChange(of: draft.tmuxEnabled) { _, _ in
                                     testPassed = false
@@ -166,14 +166,17 @@ struct ConnectionAuthStep: View {
                                 .padding(DS.cardPadding)
                         }
                         .frame(maxHeight: 220)
-                        .background(DS.cardFill)
-                        .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius))
+                        .background(DS.cardFill, in: RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                                .strokeBorder(DS.strokeSubtle, lineWidth: 0.75)
+                        )
                         .staggeredReveal(index: 3, trigger: animationTrigger)
                     }
                 }
             },
             bottomBar: {
-                VStack(spacing: 8) {
+                VStack(spacing: AppSpacing.s) {
                     if authTestRunning {
                         Button("Cancel & Show Log") {
                             authTask?.cancel()
@@ -202,12 +205,12 @@ struct ConnectionAuthStep: View {
                 }
             }
         )
-        .animation(.default, value: testPassed)
+        .animation(DS.springSnappy, value: testPassed)
     }
 
     private var authIntroCard: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: AppSpacing.l) {
+            VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
                 Text("Secure SSH access")
                     .font(DS.sectionFont)
                     .foregroundStyle(DS.textPrimary)
@@ -221,9 +224,12 @@ struct ConnectionAuthStep: View {
 
             Image(systemName: "lock.shield.fill")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(DS.textSecondary)
+                .foregroundStyle(DS.accentPrimary)
                 .frame(width: 42, height: 42)
-                .background(Color.primary.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(
+                    DS.accentPrimary.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                )
         }
         .padding(DS.cardPadding)
         .glassCard(padding: 0)
@@ -262,14 +268,14 @@ struct ConnectionAuthStep: View {
                 authTestSucceeded = false
             }
         case .sshKey:
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: AppSpacing.m) {
                 if let data = draft.keyData {
-                    HStack(spacing: 10) {
+                    HStack(spacing: AppSpacing.s + 2) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(DS.textSecondary)
-                            .font(.body)
+                            .foregroundStyle(DS.success)
+                            .font(DS.rowTitleFont)
                         Text("Key imported (\(data.count) bytes)")
-                            .font(.subheadline)
+                            .font(DS.rowTitleFont)
                             .foregroundStyle(DS.textPrimary)
                             .accessibilityIdentifier("onboarding.importedKey")
                         Spacer()
@@ -281,18 +287,21 @@ struct ConnectionAuthStep: View {
                             authTestStatus = nil
                             authTestSucceeded = false
                         }
-                        .font(.subheadline)
-                        .foregroundStyle(DS.textSecondary)
+                        .font(DS.rowTitleFont)
+                        .foregroundStyle(DS.destructive)
                         .accessibilityIdentifier("onboarding.removeKey")
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: 52)
-                    .background(DS.surfaceSecondary,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, AppSpacing.l)
+                    .frame(height: AppLayout.buttonHeight)
+                    .background(
+                        DS.surfaceSecondary,
+                        in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                    )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                             .stroke(DS.strokeSubtle, lineWidth: 1)
                     )
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 InputField(label: "Key Passphrase") {
@@ -349,7 +358,7 @@ struct ConnectionAuthStep: View {
             }
         case .none:
             Text("Credentials can be added later in Settings.")
-                .font(.subheadline)
+                .font(DS.rowSubtitleFont)
                 .foregroundStyle(DS.textSecondary)
         }
     }

@@ -33,6 +33,8 @@ struct OverviewView: View {
                 .padding(.top, DS.screenPadding)
                 .padding(.bottom, DS.bottomContentInset + DS.screenPadding)
                 .contentColumn()
+                .animation(DS.springSnappy, value: viewModel.connectionState)
+                .animation(DS.springSnappy, value: viewModel.hasSudoAccess)
             }
             .coordinateSpace(name: "overviewScroll")
             .onScrollOffset(in: "overviewScroll", perform: onScroll)
@@ -82,40 +84,45 @@ extension OverviewView {
         let tint = connectionSummaryTint
 
         return Card {
-            HStack(spacing: 12) {
+            HStack(spacing: AppSpacing.m) {
                 Image(systemName: icon)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 24, height: 24)
+                    .frame(width: AppSpacing.xxl, height: AppSpacing.xxl)
                     .background(tint.opacity(0.12), in: Circle())
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                     Text(summary.title)
                         .font(DS.rowTitleFont)
                         .foregroundStyle(DS.textPrimary)
+                        .contentTransition(.opacity)
+                        .animation(DS.valueChange, value: summary.title)
                     Text(summary.subtitle)
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                         .lineLimit(2)
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: AppSpacing.s)
 
-                VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .trailing, spacing: AppSpacing.xs) {
                     if let latencyText {
                         Text(latencyText)
                             .font(DS.monoFont)
                             .foregroundStyle(DS.textSecondary)
+                            .contentTransition(.numericText())
+                            .animation(DS.valueChange, value: latencyText)
                     }
                     if let updatedText {
                         Text(updatedText)
-                            .font(.caption)
+                            .font(DS.captionFont)
                             .foregroundStyle(DS.textTertiary)
                     }
                 }
             }
             .padding(DS.cardPadding)
         }
+        .animation(DS.springSnappy, value: viewModel.connectionState)
     }
 
     private var connectionSummaryText: (title: String, subtitle: String) {
@@ -169,16 +176,17 @@ extension OverviewView {
             SudoSuggestionBanner {
                 viewModel.shouldNavigateToSettings = true
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.95)))
         }
     }
 
     fileprivate var serverIdentityHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             Text(viewModel.hostConfig.displayName)
-                .font(.title2.weight(.bold))
+                .font(DS.titleFont)
                 .foregroundStyle(DS.textPrimary)
 
-            HStack(spacing: 8) {
+            HStack(spacing: AppSpacing.s) {
                 Chip(
                     text: viewModel.hostConfig.distro.displayName,
                     color: DS.textSecondary,
@@ -194,16 +202,16 @@ extension OverviewView {
     fileprivate var liveStatusChip: some View {
         switch viewModel.connectionState {
         case .connected:
-            HStack(spacing: 5) {
+            HStack(spacing: AppSpacing.xs + 1) {
                 LiveIndicator()
                 Text("Live")
-                    .font(.caption.weight(.semibold))
+                    .font(DS.captionFont)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, AppSpacing.s + 2)
+            .padding(.vertical, AppSpacing.xs + 1)
             .background(.ultraThinMaterial, in: Capsule())
             .foregroundStyle(DS.textSecondary)
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+            .overlay(Capsule().strokeBorder(DS.textPrimary.opacity(0.12), lineWidth: 0.5))
 
         case .connecting:
             Chip(text: "Connecting", color: DS.warning, icon: "bolt.horizontal")
@@ -224,12 +232,14 @@ extension OverviewView {
             if viewModel.isReconnecting {
                 banner(
                     systemImage: "arrow.triangle.2.circlepath", title: "Reconnecting...",
-                    color: .orange, showProgress: true)
+                    color: DS.warning, showProgress: true)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         case .connecting:
             banner(
                 systemImage: "bolt.horizontal", title: "Connecting…", color: DS.textSecondary,
                 showProgress: true)
+                .transition(.move(edge: .top).combined(with: .opacity))
         case .disconnected:
             banner(
                 systemImage: "wifi.slash",
@@ -238,6 +248,7 @@ extension OverviewView {
                 showProgress: false,
                 action: { Task { await viewModel.connect() } }
             )
+            .transition(.move(edge: .top).combined(with: .opacity))
         case .error(let message):
             banner(
                 systemImage: "exclamationmark.triangle.fill",
@@ -247,6 +258,7 @@ extension OverviewView {
                 action: viewModel.isReconnecting
                     ? nil : { Task { await viewModel.retryConnection() } }
             )
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 
@@ -263,6 +275,7 @@ extension OverviewView {
                     color: DS.warning,
                     action: { Task { await viewModel.refreshMetricsNow() } }
                 )
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
         }
     }
@@ -329,11 +342,13 @@ extension OverviewView {
 
 extension OverviewView {
     fileprivate var lastUpdatedFooter: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: AppSpacing.xs + 2) {
             Image(systemName: "clock")
                 .font(.system(size: 11, weight: .semibold))
             Text("Updated: \(lastUpdatedText)")
                 .font(DS.rowSubtitleFont)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: lastUpdatedText)
             Spacer()
         }
         .foregroundStyle(DS.textSecondary)

@@ -18,14 +18,14 @@ struct AlertsExpandableSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             headerRow
             if isExpanded {
                 alertsList
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: isExpanded)
+        .animation(DS.springSnappy, value: isExpanded)
         .onChange(of: isExpanded) { _, expanded in
             viewModel.alertsExpanded = expanded
         }
@@ -33,26 +33,27 @@ struct AlertsExpandableSection: View {
 
     private var headerRow: some View {
         Button {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+            withAnimation(DS.springSnappy) {
                 isExpanded.toggle()
             }
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: AppSpacing.m) {
                 Image(systemName: alerts.isEmpty ? "bell" : "bell.badge.fill")
                     .font(.system(size: DS.leadingIconSize, weight: .semibold))
                     .foregroundStyle(alerts.isEmpty ? DS.textSecondary : badgeColor)
 
                 Text("Alerts")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DS.rowTitleFont)
                     .foregroundStyle(DS.textPrimary)
 
                 Spacer()
 
                 if !alerts.isEmpty {
                     Chip(text: "\(alerts.count)", color: badgeColor)
+                        .transition(.scale.combined(with: .opacity))
                 } else {
                     Text("None")
-                        .font(.caption)
+                        .font(DS.captionFont)
                         .foregroundStyle(DS.textTertiary)
                 }
 
@@ -60,15 +61,19 @@ struct AlertsExpandableSection: View {
                     .font(.system(size: DS.trailingIconSize, weight: .semibold))
                     .foregroundStyle(DS.textSecondary)
                     .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                    .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isExpanded)
+                    .animation(DS.springSnappy, value: isExpanded)
             }
-            .padding(.horizontal, DS.cardPadding)
-            .padding(.vertical, DS.rowVerticalPadding + 2)
-            .frame(minHeight: DS.rowMinHeight)
+            .padding(.horizontal, AppSpacing.l)
+            .padding(.vertical, AppSpacing.l - 2)
+            .frame(minHeight: AppLayout.rowMinHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(DS.cardFill, in: RoundedRectangle(cornerRadius: DS.cardRadius))
+        .background(
+            DS.cardFill,
+            in: RoundedRectangle(cornerRadius: AppCornerRadius.card, style: .continuous)
+        )
+        .animation(DS.valueChange, value: alerts.count)
     }
 
     @ViewBuilder
@@ -108,23 +113,23 @@ struct AlertsExpandableSection: View {
         let isThisExpanded = expandedAlertID == alert.id
         return VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                withAnimation(DS.springSnappy) {
                     expandedAlertID = isThisExpanded ? nil : alert.id
                 }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: AppSpacing.m) {
                     Image(systemName: severityIcon(alert.severity))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(severityColor(alert.severity))
                         .frame(width: 20)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                         Text(alert.title)
-                            .font(.subheadline.weight(.medium))
+                            .font(DS.rowTitleFont)
                             .foregroundStyle(DS.textPrimary)
                             .lineLimit(1)
                         Text(alert.timestamp.formatted(.relative(presentation: .named)))
-                            .font(.caption)
+                            .font(DS.captionFont)
                             .foregroundStyle(DS.textTertiary)
                     }
 
@@ -134,37 +139,38 @@ struct AlertsExpandableSection: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(DS.textSecondary)
                         .rotationEffect(.degrees(isThisExpanded ? 180 : 0))
-                        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isThisExpanded)
+                        .animation(DS.springSnappy, value: isThisExpanded)
                 }
-                .padding(.horizontal, DS.cardPadding)
-                .padding(.vertical, DS.rowVerticalPadding)
-                .frame(minHeight: DS.rowMinHeight)
+                .padding(.horizontal, AppSpacing.l)
+                .padding(.vertical, AppSpacing.m)
+                .frame(minHeight: AppLayout.rowMinHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if isThisExpanded {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: AppSpacing.s) {
                     Text(alert.message)
                         .font(DS.codeFont)
                         .foregroundStyle(DS.textSecondary)
                         .textSelection(.enabled)
                         .lineLimit(nil)
                     if let service = alert.serviceName {
-                        HStack(spacing: 6) {
+                        HStack(spacing: AppSpacing.xs + 2) {
                             Image(systemName: "gearshape")
-                                .font(.caption)
+                                .font(DS.captionFont)
                             Text(service)
-                                .font(.caption.weight(.medium))
+                                .font(DS.captionFont)
                         }
                         .foregroundStyle(DS.textTertiary)
                     }
                 }
-                .padding(.horizontal, DS.cardPadding)
-                .padding(.bottom, DS.cardPadding)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .padding(.horizontal, AppSpacing.l)
+                .padding(.bottom, AppSpacing.l)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .animation(DS.springSnappy, value: isThisExpanded)
         .staggeredReveal(index: index, trigger: alerts.count)
     }
 

@@ -18,36 +18,44 @@ struct InitialSyncOverlay: View {
     var body: some View {
         ZStack {
             AppBackground()
-            VStack(spacing: 20) {
+            VStack(spacing: AppSpacing.xl) {
                 AppIconView(
                     size: 88,
-                    cornerRadius: 20,
+                    cornerRadius: AppCornerRadius.card + 2,
                     shadowRadius: 10,
                     shadowOffset: CGSize(width: 0, height: 6)
                 )
+                .transition(.scale.combined(with: .opacity))
 
-                VStack(spacing: 12) {
+                VStack(spacing: AppSpacing.m) {
                     FancyProgressBar(style: .determinate(progress))
                         .frame(height: 10)
+                        .animation(DS.springResponsive, value: progress)
 
                     Text(status)
-                        .font(.headline)
+                        .font(DS.titleFont)
                         .foregroundStyle(DS.textPrimary)
                         .multilineTextAlignment(.center)
+                        .contentTransition(.opacity)
+                        .animation(DS.microFade, value: status)
 
                     Text(helperMessage)
-                        .font(.subheadline)
+                        .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                         .multilineTextAlignment(.center)
+                        .contentTransition(.opacity)
+                        .animation(DS.microFade, value: helperMessage)
 
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: AppSpacing.s + 2) {
                         ForEach(syncSteps) { step in
                             SyncStepRow(step: step)
+                                .transition(.opacity.combined(with: .move(edge: .leading)))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .animation(DS.springSnappy, value: syncSteps.map(\.isDone))
                 }
-                .glassCard(padding: 18)
+                .glassCard(padding: AppSpacing.l + 2)
 
                 if hasError {
                     Button("Retry") {
@@ -56,9 +64,11 @@ struct InitialSyncOverlay: View {
                     }
                     .buttonStyle(DSPrimaryButtonStyle())
                     .frame(maxWidth: 220)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
-            .padding(.horizontal, DS.screenPadding)
+            .padding(.horizontal, AppSpacing.screenPadding)
+            .animation(DS.springSnappy, value: hasError)
         }
         .ignoresSafeArea()
         .onAppear {
@@ -150,7 +160,7 @@ struct InitialSyncOverlay: View {
     }
 
     private func setProgress(_ value: Double) {
-        withAnimation(.snappy(duration: 0.35)) {
+        withAnimation(DS.springResponsive) {
             progress = min(1, max(0, value))
         }
     }
@@ -226,14 +236,17 @@ private struct SyncStepRow: View {
     let step: SyncStep
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: AppSpacing.s + 2) {
             Image(systemName: step.isDone ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(step.isDone ? DS.success : DS.textTertiary)
                 .font(.system(size: 14, weight: .semibold))
+                .symbolEffect(.bounce, value: step.isDone)
+                .animation(DS.springBouncy, value: step.isDone)
             Text(step.title)
-                .font(.subheadline)
+                .font(DS.rowSubtitleFont)
                 .foregroundStyle(step.isDone ? DS.textPrimary : DS.textSecondary)
             Spacer()
         }
+        .animation(DS.springSnappy, value: step.isDone)
     }
 }

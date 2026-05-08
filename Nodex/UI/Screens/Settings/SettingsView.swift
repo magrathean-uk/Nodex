@@ -100,13 +100,17 @@ struct SettingsView: View {
 extension SettingsView {
     var statusCard: some View {
         Card {
-            HStack(spacing: 12) {
+            HStack(spacing: AppSpacing.m) {
                 Image(systemName: "server.rack")
                     .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                    .foregroundStyle(DS.textSecondary)
-                    .frame(width: 22)
+                    .foregroundStyle(DS.accentPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(
+                        DS.accentPrimary.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+                    )
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                     if let server = selectedServer {
                         Text(server.displayName)
                             .font(DS.rowTitleFont)
@@ -123,9 +127,10 @@ extension SettingsView {
                     }
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: AppSpacing.s)
 
                 connectionStatusBadge
+                    .animation(DS.springSnappy, value: settings.connectionState)
             }
             .padding(DS.cardPadding)
             .frame(minHeight: DS.rowMinHeight)
@@ -136,31 +141,39 @@ extension SettingsView {
     var connectionStatusBadge: some View {
         switch settings.connectionState {
         case .connected:
-            HStack(spacing: 5) {
+            HStack(spacing: AppSpacing.xs + 2) {
                 LiveIndicator()
                 Text("Live")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(DS.textSecondary)
+                    .font(DS.captionFont)
+                    .foregroundStyle(DS.success)
+                    .tracking(AppTracking.eyebrow)
+                    .textCase(.uppercase)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+            .padding(.horizontal, AppSpacing.s + 2)
+            .padding(.vertical, AppSpacing.xs + 2)
+            .background(DS.success.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(DS.success.opacity(0.22), lineWidth: 0.75))
         case .connecting:
             Text("Connecting")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DS.textSecondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(.ultraThinMaterial, in: Capsule())
+                .font(DS.captionFont)
+                .foregroundStyle(DS.warning)
+                .tracking(AppTracking.eyebrow)
+                .textCase(.uppercase)
+                .padding(.horizontal, AppSpacing.s + 2)
+                .padding(.vertical, AppSpacing.xs + 2)
+                .background(DS.warning.opacity(0.14), in: Capsule())
+                .overlay(Capsule().strokeBorder(DS.warning.opacity(0.22), lineWidth: 0.75))
         default:
             if selectedServer != nil {
                 Text("Offline")
-                    .font(.caption.weight(.semibold))
+                    .font(DS.captionFont)
                     .foregroundStyle(DS.textTertiary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .tracking(AppTracking.eyebrow)
+                    .textCase(.uppercase)
+                    .padding(.horizontal, AppSpacing.s + 2)
+                    .padding(.vertical, AppSpacing.xs + 2)
+                    .background(DS.textTertiary.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(DS.textTertiary.opacity(0.18), lineWidth: 0.75))
             }
         }
     }
@@ -178,7 +191,7 @@ extension SettingsView {
                         settings.disableDemoMode()
                         hasCompletedOnboarding = false
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .font(DS.rowTitleFont)
                     .foregroundStyle(DS.destructive)
                 }
             )
@@ -207,11 +220,12 @@ extension SettingsView {
 
 extension SettingsView {
     func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(DS.rowSubtitleFont)
+        Text(title.uppercased())
+            .font(DS.eyebrowFont)
             .foregroundStyle(DS.textTertiary)
+            .tracking(AppTracking.eyebrow)
             .padding(.horizontal, DS.screenPadding)
-            .padding(.bottom, 2)
+            .padding(.bottom, AppSpacing.xxs)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

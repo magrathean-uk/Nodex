@@ -64,6 +64,7 @@ private extension NetworkView {
             SudoSuggestionBanner {
                 viewModel.shouldNavigateToSettings = true
             }
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
@@ -101,6 +102,8 @@ private extension NetworkView {
                 EmptyView()
             }
         }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+        .animation(DS.springSnappy, value: viewModel.connectionState)
     }
 
     func connectionBanner(title: String, subtitle: String, color: Color, icon: String, showRetry: Bool = false, showProgress: Bool = false) -> some View {
@@ -132,10 +135,10 @@ private extension NetworkView {
 
     var streamingCard: some View {
         Card {
-            HStack(spacing: 12) {
+            HStack(spacing: AppSpacing.m) {
                 if viewModel.isNetworkStreaming {
                     LiveIndicator()
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                         Text("Streaming")
                             .font(DS.rowTitleFont)
                             .foregroundStyle(DS.textSecondary)
@@ -153,7 +156,7 @@ private extension NetworkView {
                     Image(systemName: "play.circle")
                         .font(.system(size: DS.leadingIconSize, weight: .medium))
                         .foregroundStyle(DS.textSecondary)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                         Text("Start streaming")
                             .font(DS.rowTitleFont)
                             .foregroundStyle(DS.textSecondary)
@@ -170,7 +173,8 @@ private extension NetworkView {
                 }
             }
             .padding(.horizontal, DS.cardPadding)
-            .padding(.vertical, 14)
+            .padding(.vertical, AppSpacing.l)
+            .animation(DS.springSnappy, value: viewModel.isNetworkStreaming)
         }
     }
 
@@ -204,7 +208,7 @@ private extension NetworkView {
     // MARK: - Interfaces section
 
     var interfacesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Interfaces")
 
             if viewModel.network.isEmpty {
@@ -256,7 +260,7 @@ private struct InterfaceDetail: View {
     }
 
     private var linkStatusSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Link Status")
             Card {
                 VStack(spacing: 0) {
@@ -281,7 +285,7 @@ private struct InterfaceDetail: View {
     }
 
     private var addressSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Addresses")
             Card {
                 VStack(spacing: 0) {
@@ -294,7 +298,7 @@ private struct InterfaceDetail: View {
     }
 
     private var currentTrafficSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Current Traffic")
             Card {
                 VStack(spacing: 0) {
@@ -307,7 +311,7 @@ private struct InterfaceDetail: View {
     }
 
     private var totalTrafficSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Total Traffic")
             Card {
                 VStack(spacing: 0) {
@@ -344,9 +348,9 @@ private struct NetworkInterfaceRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+        HStack(spacing: AppSpacing.m) {
+            VStack(alignment: .leading, spacing: AppSpacing.xxs + 1) {
+                HStack(spacing: AppSpacing.xs + 2) {
                     Text(interface.name)
                         .font(DS.rowTitleFont)
                         .foregroundStyle(DS.textPrimary)
@@ -364,21 +368,25 @@ private struct NetworkInterfaceRow: View {
 
             Spacer()
 
-            VStack(alignment: .trailing, spacing: 3) {
-                HStack(spacing: 4) {
+            VStack(alignment: .trailing, spacing: AppSpacing.xxs + 1) {
+                HStack(spacing: AppSpacing.xs) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 9, weight: .bold))
                     Text(ByteFormatter.bitRate(interface.txRate))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: interface.txRate)
                 }
                 .font(DS.rowSubtitleFont.weight(.semibold))
                 .foregroundStyle(DS.textSecondary)
 
-                HStack(spacing: 4) {
+                HStack(spacing: AppSpacing.xs) {
                     Image(systemName: "arrow.down")
                         .font(.system(size: 9, weight: .bold))
                     Text(ByteFormatter.bitRate(interface.rxRate))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: interface.rxRate)
                 }
                 .font(DS.rowSubtitleFont.weight(.semibold))
                 .foregroundStyle(DS.textSecondary)

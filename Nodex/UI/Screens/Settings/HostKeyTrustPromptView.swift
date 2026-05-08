@@ -10,7 +10,7 @@ struct HostKeyTrustPromptView: View {
             AppBackground()
 
             VStack(spacing: DS.cardSpacingOuter) {
-                VStack(spacing: 12) {
+                VStack(spacing: AppSpacing.m) {
                     Text("Verify Host Key")
                         .font(DS.largeTitleFont)
                         .foregroundStyle(DS.textPrimary)
@@ -28,12 +28,12 @@ struct HostKeyTrustPromptView: View {
                     CardDivider()
                     CardRow(title: "Key type", value: prompt.keyType, leadingIcon: "key.fill", leadingIconColor: DS.textSecondary, isMonospaced: true)
                     CardDivider()
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
                         Text("Fingerprint")
                             .font(DS.rowTitleFont)
                             .foregroundStyle(DS.textPrimary)
                         Text(prompt.fingerprint)
-                            .font(DS.metricValueFont)
+                            .font(DS.codeEmphasisFont)
                             .foregroundStyle(DS.textSecondary)
                             .textSelection(.enabled)
                     }
@@ -41,7 +41,7 @@ struct HostKeyTrustPromptView: View {
                     .padding(.vertical, DS.rowVerticalPadding)
                 }
 
-                HStack(spacing: 12) {
+                HStack(spacing: AppSpacing.m) {
                     Button("Reject") {
                         respond(trust: false)
                     }
@@ -55,13 +55,13 @@ struct HostKeyTrustPromptView: View {
                     .accessibilityIdentifier("knownHostsPrompt.trust")
                 }
 
-                VStack(spacing: 6) {
+                VStack(spacing: AppSpacing.xs + 2) {
                     Text("Only trust the new key if you verified it on the server.")
-                        .font(.caption)
+                        .font(DS.captionFont)
                         .foregroundStyle(DS.textTertiary)
                         .multilineTextAlignment(.center)
                     Text("Decisions are recorded in Settings › Tools › Known Hosts.")
-                        .font(.caption2)
+                        .font(DS.captionWeakFont)
                         .foregroundStyle(DS.textTertiary)
                         .multilineTextAlignment(.center)
                 }

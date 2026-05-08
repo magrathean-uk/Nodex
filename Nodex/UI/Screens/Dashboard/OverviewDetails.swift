@@ -26,17 +26,21 @@ struct CpuDetailView: View {
     }
 
     private var summarySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Summary")
             Card {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
                     Text("Total Usage")
-                        .font(DS.rowSubtitleFont)
+                        .font(DS.eyebrowFont)
+                        .tracking(AppTracking.eyebrow)
+                        .textCase(.uppercase)
                         .foregroundStyle(DS.textSecondary)
-                    HStack(alignment: .center, spacing: 12) {
+                    HStack(alignment: .center, spacing: AppSpacing.m) {
                         Text(String(format: "%.1f%%", snapshot.cpuUsagePercent))
                             .font(DS.heroMetricFont)
                             .foregroundStyle(tint(for: snapshot.cpuUsagePercent))
+                            .contentTransition(.numericText())
+                            .animation(DS.valueChange, value: snapshot.cpuUsagePercent)
                         Spacer()
                         if !history.isEmpty {
                             Sparkline(data: history, color: tint(for: snapshot.cpuUsagePercent))
@@ -44,7 +48,7 @@ struct CpuDetailView: View {
                         }
                     }
                     CardDivider()
-                    HStack(spacing: 24) {
+                    HStack(spacing: AppSpacing.xxl) {
                         loadStat(label: "1m", value: snapshot.load1)
                         loadStat(label: "5m", value: snapshot.load5)
                         loadStat(label: "15m", value: snapshot.load15)
@@ -56,7 +60,7 @@ struct CpuDetailView: View {
     }
 
     private var temperatureSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Temperature")
             Card {
                 let temp = snapshot.cpuTemperature
@@ -64,11 +68,13 @@ struct CpuDetailView: View {
                 CardRow(
                     title: "CPU Temperature",
                     leadingIcon: "thermometer.medium",
-                    leadingIconColor: current.map(tempColor) ?? DS.textSecondary,
+                    leadingIconColor: current.map(tempColor) ?? DS.accentPrimary,
                     accessory: {
                         Text(current.map { String(format: "%.1f°C", $0) } ?? "—")
                             .font(DS.metricValueFont)
                             .foregroundStyle(current.map(tempColor) ?? DS.textSecondary)
+                            .contentTransition(.numericText())
+                            .animation(DS.valueChange, value: current ?? 0)
                     }
                 )
             }
@@ -76,7 +82,7 @@ struct CpuDetailView: View {
     }
 
     private var coreSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Per Core")
             Card {
                 VStack(spacing: 0) {
@@ -99,13 +105,15 @@ struct CpuDetailView: View {
     }
 
     private func loadStat(label: String, value: Double) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
             Text(label)
                 .font(DS.rowSubtitleFont)
                 .foregroundStyle(DS.textSecondary)
             Text(String(format: "%.2f", value))
                 .font(DS.metricValueFont)
                 .foregroundStyle(DS.textPrimary)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: value)
         }
     }
 
@@ -128,7 +136,7 @@ private struct CoreUsageRow: View {
     let core: CpuCoreLoad
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AppSpacing.m) {
             Text("Core \(core.id)")
                 .font(DS.rowSubtitleFont.monospacedDigit())
                 .foregroundStyle(DS.textSecondary)
@@ -141,6 +149,7 @@ private struct CoreUsageRow: View {
                     Capsule()
                         .fill(color(for: fraction))
                         .frame(width: max(0, min(geo.size.width * fraction, geo.size.width)))
+                        .animation(DS.valueChange, value: fraction)
                 }
             }
             .frame(height: 6)
@@ -149,6 +158,8 @@ private struct CoreUsageRow: View {
                 .font(DS.rowSubtitleFont.monospacedDigit())
                 .foregroundStyle(DS.textSecondary)
                 .frame(width: 48, alignment: .trailing)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: core.usagePercent)
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
         .padding(.vertical, DS.rowVerticalPadding)
@@ -195,20 +206,20 @@ struct MemoryDetailView: View {
     }
 
     private var memorySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Memory Usage")
             Card {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: AppSpacing.l) {
                     HStack {
                         ChartRing(
                             value: Double(realUsed), total: Double(snapshot.memTotalBytes),
-                            color: DS.textSecondary
+                            color: DS.accentPrimary
                         )
                         .frame(width: 120, height: 120)
 
                         Spacer()
 
-                        VStack(alignment: .trailing, spacing: 8) {
+                        VStack(alignment: .trailing, spacing: AppSpacing.s) {
                             statRow(
                                 label: "Total", value: ByteFormatter.bytes(snapshot.memTotalBytes),
                                 color: DS.textPrimary)
@@ -230,13 +241,15 @@ struct MemoryDetailView: View {
     }
 
     private func statRow(label: String, value: String, color: Color) -> some View {
-        VStack(alignment: .trailing, spacing: 2) {
+        VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
             Text(label)
                 .font(DS.rowSubtitleFont)
                 .foregroundStyle(color.opacity(0.8))
             Text(value)
                 .font(DS.metricValueFont)
                 .foregroundStyle(color)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: value)
         }
     }
 }
@@ -258,7 +271,7 @@ struct DiskDetailView: View {
 
     @ViewBuilder
     private var volumesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Volumes")
             Card {
                 VStack(spacing: 0) {
@@ -278,7 +291,7 @@ private struct VolumeRow: View {
     let volume: DiskVolume
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             HStack {
                 Text(volume.mountPoint)
                     .font(DS.rowTitleFont.weight(.semibold))
@@ -289,6 +302,8 @@ private struct VolumeRow: View {
                 Text(String(format: "%.0f%%", volume.usagePercent))
                     .font(DS.metricValueFont)
                     .foregroundStyle(tint)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: volume.usagePercent)
             }
 
             GeometryReader { geo in
@@ -301,6 +316,7 @@ private struct VolumeRow: View {
                             width: max(
                                 0, min(geo.size.width * (volume.usagePercent / 100), geo.size.width)
                             ))
+                        .animation(DS.valueChange, value: volume.usagePercent)
                 }
             }
             .frame(height: 6)
@@ -315,6 +331,8 @@ private struct VolumeRow: View {
                 )
                 .font(DS.rowSubtitleFont.monospacedDigit())
                 .foregroundStyle(DS.textSecondary)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: volume.usedBytes)
             }
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
@@ -352,11 +370,13 @@ struct ChartRing: View {
                 .stroke(style: StrokeStyle(lineWidth: 12, lineCap: .round, lineJoin: .round))
                 .foregroundColor(color)
                 .rotationEffect(Angle(degrees: 270.0))
-                .animation(.linear, value: value)
+                .animation(DS.valueChange, value: value)
 
             VStack {
                 Text(String(format: "%.0f%%", fraction * 100))
                     .font(DS.metricValueFont)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: fraction)
             }
         }
     }

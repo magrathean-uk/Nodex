@@ -66,13 +66,13 @@ struct SSHKeyLibraryView: View {
             Card {
                 ForEach(Array(keyStore.keys.enumerated()), id: \.element.id) { idx, record in
                     if idx > 0 { CardDivider() }
-                    HStack(spacing: 12) {
+                    HStack(spacing: AppSpacing.m) {
                         Image(systemName: keyTypeIcon(record.keyType))
                             .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                            .foregroundStyle(DS.textSecondary)
-                            .frame(width: 36, height: 36)
-                            .background(Color.primary.opacity(0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
+                            .foregroundStyle(DS.accentPrimary)
+                            .frame(width: DS.iconChipSize, height: DS.iconChipSize)
+                            .background(DS.accentPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
+                        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                             Text(record.name)
                                 .font(DS.rowTitleFont)
                                 .foregroundStyle(DS.textPrimary)
@@ -93,7 +93,7 @@ struct SSHKeyLibraryView: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, DS.rowHorizontalPadding)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, AppSpacing.m)
                     .confirmationDialog(
                         "Delete \"\(record.name)\"?",
                         isPresented: Binding(
@@ -137,17 +137,18 @@ struct SSHKeyLibraryView: View {
     }
 
     private func localSectionHeader(title: String, subtitle: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
+            HStack(spacing: AppSpacing.s) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(DS.textSecondary)
+                    .font(DS.eyebrowFont)
+                    .foregroundStyle(DS.accentPrimary)
                     .frame(width: 18)
 
-                Text(title.uppercased())
-                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(DS.eyebrowFont)
+                    .tracking(AppTracking.eyebrow)
+                    .textCase(.uppercase)
                     .foregroundStyle(DS.textTertiary)
-                    .tracking(0.7)
             }
 
             Text(subtitle)
@@ -231,7 +232,7 @@ struct KeyLibraryPickerSheet: View {
                 AppBackground()
                 Group {
                     if keyStore.keys.isEmpty {
-                        VStack(spacing: 16) {
+                        VStack(spacing: AppSpacing.l) {
                             Image(systemName: "key.slash")
                                 .font(.system(size: 40))
                                 .foregroundStyle(DS.textTertiary)
@@ -242,7 +243,7 @@ struct KeyLibraryPickerSheet: View {
                                 .font(DS.rowSubtitleFont)
                                 .foregroundStyle(DS.textSecondary)
                                 .multilineTextAlignment(.center)
-                                .padding(.horizontal, 32)
+                                .padding(.horizontal, AppSpacing.xxxl)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -254,11 +255,13 @@ struct KeyLibraryPickerSheet: View {
                                         Button {
                                             onSelect(record)
                                         } label: {
-                                            HStack(spacing: 12) {
+                                            HStack(spacing: AppSpacing.m) {
                                                 Image(systemName: "key.fill")
                                                     .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                                                    .foregroundStyle(DS.textSecondary)
-                                                VStack(alignment: .leading, spacing: 2) {
+                                                    .foregroundStyle(DS.accentPrimary)
+                                                    .frame(width: DS.iconChipSize, height: DS.iconChipSize)
+                                                    .background(DS.accentPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
+                                                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                                                     Text(record.name)
                                                         .font(DS.rowTitleFont)
                                                         .foregroundStyle(DS.textPrimary)
@@ -270,11 +273,11 @@ struct KeyLibraryPickerSheet: View {
                                                 }
                                                 Spacer()
                                                 Image(systemName: "chevron.right")
-                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
                                                     .foregroundStyle(DS.textTertiary)
                                             }
                                             .padding(.horizontal, DS.rowHorizontalPadding)
-                                            .padding(.vertical, 12)
+                                            .padding(.vertical, AppSpacing.m)
                                         }
                                         .buttonStyle(.plain)
                                     }

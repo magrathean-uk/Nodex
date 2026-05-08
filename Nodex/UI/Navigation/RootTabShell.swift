@@ -29,7 +29,8 @@ struct RootTabShell: View {
                 tabRoot(for: .settings) { SettingsView(viewModel: viewModel) }
             }
         }
-        .tint(.primary)
+        .tint(DS.accentPrimary)
+        .animation(DS.springSnappy, value: selectedTab)
 
         return Group {
             if horizontalSizeClass == .regular {
@@ -61,7 +62,7 @@ private struct RootTabToolbar: View {
     @Binding var isRefreshing: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AppSpacing.s) {
             refreshToolbarButton
             serverSwitcherMenu
         }

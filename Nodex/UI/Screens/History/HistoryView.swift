@@ -107,6 +107,7 @@ struct HistoryView: View {
 
             dataInfoSection(records: records)
         }
+        .animation(DS.springSnappy, value: selectedPeriod)
         .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -138,7 +139,7 @@ struct HistoryView: View {
         .sheet(isPresented: $showingExport) {
             if let url = exportURL {
                 NavigationStack {
-                    VStack(spacing: 16) {
+                    VStack(spacing: AppSpacing.l) {
                         ShareLink(item: url) {
                             Label("Share CSV", systemImage: "square.and.arrow.up")
                         }
@@ -169,6 +170,8 @@ struct HistoryView: View {
                 subtitle: "Saved metrics from \(selectedPeriod.rawValue.lowercased()) history."
             ) {
                 DSChip(text: "\(recordCount) points", style: .statusNeutral, icon: "chart.xyaxis.line")
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: recordCount)
             }
 
             DSSegmentedControl(selection: $selectedPeriod, options: HistoryPeriod.allCases) { $0.rawValue }
@@ -201,10 +204,10 @@ struct HistoryView: View {
     // MARK: - Summary Section
     
     private func summarySection(_ agg: MetricsStore.AggregatedMetrics) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Summary (\(agg.period))")
             Card {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: AppSpacing.m) {
                     summaryTile(title: "Avg CPU", value: String(format: "%.1f%%", agg.avgCpu))
                     summaryTile(title: "Max CPU", value: String(format: "%.1f%%", agg.maxCpu))
                     summaryTile(title: "Avg Memory", value: String(format: "%.1f%%", agg.avgMemory))
@@ -214,19 +217,21 @@ struct HistoryView: View {
             }
         }
     }
-    
+
     private func summaryTile(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: AppSpacing.xs) {
             Text(title)
                 .font(DS.rowSubtitleFont)
                 .foregroundStyle(DS.textSecondary)
             Text(value)
                 .font(DS.metricValueFont)
                 .foregroundStyle(DS.textPrimary)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: value)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(AppSpacing.s + 2)
+        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title): \(value)")
     }
@@ -236,10 +241,10 @@ struct HistoryView: View {
     private func chartSection(title: String, data: [(Date, Double)], color: Color, unit: String) -> some View {
         let chartData = chartDisplayData(from: data)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: title)
             Card {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
                     HStack {
                         Text("Latest")
                             .font(DS.rowSubtitleFont)
@@ -249,6 +254,8 @@ struct HistoryView: View {
                             Text(String(format: "%.1f%@", last.1, unit))
                                 .font(DS.metricValueFont)
                                 .foregroundStyle(DS.textSecondary)
+                                .contentTransition(.numericText())
+                                .animation(DS.valueChange, value: last.1)
                         }
                     }
 
@@ -291,11 +298,13 @@ struct HistoryView: View {
     // MARK: - Data Info
     
     private func dataInfoSection(records: [MetricRecord]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             HStack {
                 Text("\(records.count) data points")
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: records.count)
                 Spacer()
                 if let oldest = records.first?.timestamp {
                     Text("Since \(oldest.formatted(date: .abbreviated, time: .shortened))")
@@ -321,6 +330,7 @@ struct HistoryView: View {
                         }
                     )
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }
@@ -417,7 +427,7 @@ struct HistoryChart: View {
                     }
                 }
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [4]))
-                    .foregroundStyle(DS.divider)
+                    .foregroundStyle(DS.strokeSubtle)
             }
         }
         .chartXAxis {

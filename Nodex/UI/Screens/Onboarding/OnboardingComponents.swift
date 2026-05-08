@@ -101,6 +101,8 @@ struct OnboardingHeader: View {
             if !title.isEmpty {
                 Text(title)
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .tracking(AppTracking.tightTitle)
+                    .foregroundStyle(DS.textPrimary)
                     .lineLimit(2)
                     .minimumScaleFactor(0.82)
                     .fixedSize(horizontal: false, vertical: true)
@@ -110,7 +112,7 @@ struct OnboardingHeader: View {
 
             if let subtitle {
                 Text(subtitle)
-                    .font(.subheadline)
+                    .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -217,23 +219,30 @@ struct OnboardingPrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline.weight(.semibold))
+            .font(DS.rowTitleFont)
             .frame(minHeight: AppLayout.buttonHeight)
             .frame(maxWidth: .infinity)
             .foregroundStyle(Color.white)
-            .background(backgroundColor(isPressed: configuration.isPressed))
-            .clipShape(RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous))
-            .opacity(isEnabled ? 1 : 0.58)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
-            .animation(
-                reduceMotion ? nil : .snappy(duration: 0.2), value: configuration.isPressed)
+            .background(
+                buttonFill(isPressed: configuration.isPressed),
+                in: RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+            )
+            .shadow(color: DS.glowAccent.opacity(isEnabled ? 0.8 : 0), radius: 12, x: 0, y: 4)
+            .opacity(isEnabled ? 1 : 0.55)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 
-    private func backgroundColor(isPressed: Bool) -> some ShapeStyle {
+    private func buttonFill(isPressed: Bool) -> some ShapeStyle {
         if !isEnabled {
-            return AnyShapeStyle(Color(white: 0.25).opacity(0.5))
+            return AnyShapeStyle(DS.surfaceTertiary)
         }
-        return AnyShapeStyle(Color(white: isPressed ? 0.18 : 0.10))
+        let base = DS.accentPrimary
+        return AnyShapeStyle(isPressed ? base.opacity(0.82) : base)
     }
 }
 
@@ -243,35 +252,19 @@ struct OnboardingSecondaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        let fill: AnyShapeStyle = colorScheme == .dark
-            ? AnyShapeStyle(DS.surfacePrimary.opacity(0.94))
-            : AnyShapeStyle(.regularMaterial)
-
         configuration.label
-            .font(.headline.weight(.semibold))
+            .font(DS.rowTitleFont)
             .frame(minHeight: AppLayout.buttonHeight)
             .frame(maxWidth: .infinity)
             .foregroundStyle(DS.textPrimary)
-            .background(
-                RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous)
-                    .fill(fill)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous)
-                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03))
-                    )
-            )
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
+                    .strokeBorder(DS.strokeStrong, lineWidth: 1)
             )
             .opacity(isEnabled ? 1 : 0.5)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
-            .animation(
-                reduceMotion ? nil : .snappy(duration: 0.2), value: configuration.isPressed)
-    }
-
-    private var borderColor: Color {
-        colorScheme == .dark ? DS.strokeStrong : Color.black.opacity(0.09)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 }
 
@@ -324,26 +317,26 @@ struct OnboardingLabeledField<Field: View>: View {
 
         VStack(alignment: .leading, spacing: spacing) {
             Text(label)
-                .font(.subheadline.weight(.semibold))
+                .font(DS.sectionFont)
                 .foregroundStyle(DS.textPrimary)
 
             if let hint {
                 Text(hint)
-                    .font(.caption)
+                    .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
             }
 
             field
                 .textFieldStyle(.plain)
-                .font(.body)
+                .font(DS.inputFont)
                 .foregroundStyle(DS.textPrimary)
                 .padding(fieldPadding)
                 .background(
-                    fieldBackground, in: RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
+                    fieldBackground, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
-                        .stroke(fieldBorder, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                        .stroke(DS.strokeStrong, lineWidth: 1)
                 )
         }
     }
@@ -352,10 +345,6 @@ struct OnboardingLabeledField<Field: View>: View {
         colorScheme == .dark
             ? AnyShapeStyle(DS.surfacePrimary.opacity(0.96))
             : AnyShapeStyle(.thinMaterial)
-    }
-
-    private var fieldBorder: Color {
-        colorScheme == .dark ? DS.strokeStrong : Color.black.opacity(0.12)
     }
 }
 
@@ -370,7 +359,7 @@ struct OnboardingInlineNotice: View {
     var body: some View {
         HStack(alignment: .top, spacing: AppSpacing.s) {
             Image(systemName: iconName)
-                .font(.subheadline.weight(.semibold))
+                .font(DS.rowTitleFont)
 
             Group {
                 if isVerbatim {
@@ -379,7 +368,7 @@ struct OnboardingInlineNotice: View {
                     Text(text)
                 }
             }
-            .font(.subheadline)
+            .font(DS.rowSubtitleFont)
             .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 0)
@@ -387,13 +376,14 @@ struct OnboardingInlineNotice: View {
         .foregroundStyle(foregroundColor)
         .padding(AppSpacing.m)
         .background(
-            backgroundColor.opacity(0.12),
-            in: RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
+            tintColor.opacity(0.14),
+            in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
-                .strokeBorder(backgroundColor.opacity(0.16), lineWidth: 1)
+            RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                .strokeBorder(tintColor.opacity(0.20), lineWidth: 1)
         )
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private var iconName: String {
@@ -408,15 +398,15 @@ struct OnboardingInlineNotice: View {
         switch kind {
         case .error: return DS.destructive
         case .success: return DS.success
-        case .info: return DS.textSecondary
+        case .info: return DS.accentPrimary
         }
     }
 
-    private var backgroundColor: Color {
+    private var tintColor: Color {
         switch kind {
         case .error: return DS.destructive
         case .success: return DS.success
-        case .info: return DS.textSecondary
+        case .info: return DS.accentPrimary
         }
     }
 }
@@ -431,7 +421,7 @@ struct InputField<F: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AppSpacing.s) {
             Text(label)
-                .font(.subheadline.weight(.semibold))
+                .font(DS.sectionFont)
                 .foregroundStyle(DS.textSecondary)
 
             field()
@@ -441,15 +431,16 @@ struct InputField<F: View>: View {
                 .padding(.horizontal, AppSpacing.m)
                 .background(
                     DS.surfaceSecondary,
-                    in: RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
+                    RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                         .stroke(
-                            isFocused ? Color.primary.opacity(0.6) : DS.strokeSubtle,
-                            lineWidth: 1
+                            isFocused ? DS.accentPrimary : DS.strokeSubtle,
+                            lineWidth: isFocused ? 1.5 : 1
                         )
                 )
+                .animation(DS.microFade, value: isFocused)
         }
     }
 }
@@ -469,8 +460,10 @@ private struct OnboardingProgressPill: View {
         VStack(alignment: .leading, spacing: AppSpacing.xs) {
             HStack(spacing: AppSpacing.s) {
                 Text("Step \(current) of \(total)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(DS.textSecondary)
+                    .font(DS.captionFont)
+                    .foregroundStyle(DS.accentPrimary)
+                    .tracking(AppTracking.eyebrow)
+                    .textCase(.uppercase)
                 Spacer(minLength: 0)
             }
 
@@ -483,21 +476,28 @@ private struct OnboardingProgressPill: View {
                         .fill(DS.strokeSubtle.opacity(0.55))
 
                     Capsule(style: .continuous)
-                        .fill(Color.primary)
+                        .fill(
+                            LinearGradient(
+                                colors: [DS.accentPrimary, DS.accentPrimary.opacity(0.78)],
+                                startPoint: .leading, endPoint: .trailing
+                            )
+                        )
                         .frame(width: fillWidth)
+                        .shadow(color: DS.glowAccent, radius: 4, x: 0, y: 2)
+                        .animation(DS.springSnappy, value: fillWidth)
                 }
             }
-            .frame(height: 5)
+            .frame(height: 6)
         }
         .padding(.horizontal, AppSpacing.m)
         .padding(.vertical, AppSpacing.s)
         .background(
-            RoundedRectangle(cornerRadius: AppCornerRadius.pill, style: .continuous)
-                .fill(Color.primary.opacity(0.10))
+            RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                .fill(DS.accentPrimary.opacity(0.08))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: AppCornerRadius.pill, style: .continuous)
-                .strokeBorder(DS.strokeSubtle.opacity(0.8), lineWidth: 1)
+            RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                .strokeBorder(DS.accentPrimary.opacity(0.16), lineWidth: 1)
         )
     }
 }

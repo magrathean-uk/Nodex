@@ -1,3 +1,5 @@
+import Foundation
+import NodexCore
 import SwiftUI
 
 // MARK: - Tools Section (history + security combined)
@@ -85,6 +87,144 @@ extension SettingsView {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings.tmuxWorkspace")
+
+                CardDivider()
+
+                NavigationLink {
+                    DiagnosticsToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "Diagnostics",
+                        subtitle: "Local report with SSH logs and command timing.",
+                        leadingIcon: "stethoscope",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+
+                CardDivider()
+
+                NavigationLink {
+                    SSHConfigImportToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "SSH Config Import",
+                        subtitle: "Parse aliases, identity files, ProxyJump, and local forwards.",
+                        leadingIcon: "square.and.arrow.down",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+
+                CardDivider()
+
+                NavigationLink {
+                    HealthRulesToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "Health Rules",
+                        subtitle: "Thresholds for CPU, disk, services, ports, HTTP, and GPU.",
+                        leadingIcon: "heart.text.square",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+
+                CardDivider()
+
+                NavigationLink {
+                    AppLockSettingsToolView()
+                } label: {
+                    CardRow(
+                        title: "App Lock",
+                        subtitle: "Require Face ID, Touch ID, or passcode after backgrounding.",
+                        leadingIcon: "lock.shield",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+
+                CardDivider()
+
+                NavigationLink {
+                    SupportBundleToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "Support Bundle",
+                        subtitle: "Download a bounded server support archive.",
+                        leadingIcon: "shippingbox",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+
+                CardDivider()
+
+                NavigationLink {
+                    SnippetsToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "Snippets",
+                        subtitle: "Saved safe commands for the tmux workspace.",
+                        leadingIcon: "text.badge.plus",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                .foregroundStyle(DS.textTertiary)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+
+                CardDivider()
+
+                ForEach(Array(MonitorToolKind.allCases.enumerated()), id: \.element) { index, kind in
+                    NavigationLink {
+                        MonitorToolView(kind: kind, settings: settings)
+                    } label: {
+                        CardRow(
+                            title: kind.title,
+                            subtitle: kind.subtitle,
+                            leadingIcon: kind.icon,
+                            leadingIconColor: DS.textSecondary,
+                            accessory: {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.textTertiary)
+                            }
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    if index < MonitorToolKind.allCases.count - 1 {
+                        CardDivider()
+                    }
+                }
             }
         }
     }
@@ -141,7 +281,7 @@ private struct TmuxWorkspaceView: View {
     }
 
     private var statusSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Status")
             Card {
                 if let server = selectedServer {
@@ -167,8 +307,9 @@ private struct TmuxWorkspaceView: View {
                                 .font(DS.rowSubtitleFont)
                                 .foregroundStyle(statusMessage.lowercased().contains("fail") || statusMessage.lowercased().contains("not available") ? DS.destructive : DS.textSecondary)
                                 .padding(.horizontal, DS.rowHorizontalPadding)
-                                .padding(.vertical, 10)
+                                .padding(.vertical, AppSpacing.s + 2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
                 } else {
@@ -179,17 +320,17 @@ private struct TmuxWorkspaceView: View {
     }
 
     private var commandSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Send")
             Card {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
                     TextField("Command", text: $commandText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(DS.codeFont)
                         .textFieldStyle(.plain)
-                        .padding(12)
-                        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(AppSpacing.m)
+                        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
 
                     HStack {
                         Button("Send") {
@@ -219,7 +360,7 @@ private struct TmuxWorkspaceView: View {
     }
 
     private var outputSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Remote Scrollback")
             if output.isEmpty {
                 EmptyStateCard(
@@ -289,6 +430,755 @@ private struct TmuxWorkspaceView: View {
     }
 }
 
+private struct DiagnosticsToolView: View {
+    let settings: SettingsState
+    @State private var report = ""
+    @State private var reportURL: URL?
+    @State private var isWorking = false
+
+    var body: some View {
+        ScreenScaffold(
+            title: "Diagnostics",
+            subtitle: "Local-only report. No external telemetry.",
+            eyebrow: "Tools"
+        ) {
+            Card {
+                CardRow(
+                    title: "Generate Report",
+                    subtitle: "Includes SSH diagnostics, command latency, current state, and redacted logs.",
+                    leadingIcon: "doc.text.magnifyingglass",
+                    leadingIconColor: DS.textSecondary,
+                    action: { Task { await generate() } },
+                    accessory: {
+                        if isWorking { ProgressView().controlSize(.small) }
+                    }
+                )
+                if let reportURL {
+                    CardDivider()
+                    ShareLink(item: reportURL) {
+                        CardRow(
+                            title: "Share Diagnostics",
+                            value: "TXT",
+                            leadingIcon: "square.and.arrow.up",
+                            leadingIconColor: DS.textSecondary
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !report.isEmpty {
+                Card {
+                    ScrollView {
+                        Text(report)
+                            .font(DS.codeFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(DS.cardPadding)
+                    }
+                    .frame(minHeight: 260)
+                }
+            }
+        }
+    }
+
+    private func generate() async {
+        isWorking = true
+        defer { isWorking = false }
+        let output = await settings.localDiagnosticsReport()
+        report = output
+        do {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nodex-diagnostics.txt")
+            try output.write(to: url, atomically: true, encoding: .utf8)
+            reportURL = url
+        } catch {
+            reportURL = nil
+        }
+    }
+}
+
+private struct SSHConfigImportToolView: View {
+    let settings: SettingsState
+    @State private var rawConfig = ""
+    @State private var candidates: [SSHConfigHostCandidate] = []
+    @State private var statusMessage: String?
+
+    var body: some View {
+        ScreenScaffold(
+            title: "SSH Config Import",
+            subtitle: "Paste host blocks from ssh_config.",
+            eyebrow: "Tools"
+        ) {
+            Card {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
+                    TextEditor(text: $rawConfig)
+                        .font(DS.codeFont)
+                        .frame(minHeight: 180)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(AppSpacing.s)
+                        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous))
+
+                    HStack {
+                        Button("Parse") {
+                            parse()
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button("Import") {
+                            let imported = settings.importSSHConfigHosts(candidates)
+                            statusMessage = "Imported \(imported) host\(imported == 1 ? "" : "s")."
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(candidates.isEmpty)
+                    }
+
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                }
+                .padding(DS.cardPadding)
+            }
+
+            if !candidates.isEmpty {
+                Card {
+                    ForEach(Array(candidates.enumerated()), id: \.element.id) { index, host in
+                        CardRow(
+                            title: host.alias,
+                            subtitle: sshConfigSubtitle(host),
+                            value: host.proxyJump == nil ? nil : "Jump",
+                            leadingIcon: "server.rack",
+                            leadingIconColor: DS.textSecondary
+                        )
+                        if index < candidates.count - 1 { CardDivider() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func parse() {
+        candidates = SSHConfigImportPolicy.parse(rawConfig)
+        statusMessage = candidates.isEmpty ? "No importable Host blocks found." : "Found \(candidates.count) host\(candidates.count == 1 ? "" : "s")."
+    }
+
+    private func sshConfigSubtitle(_ host: SSHConfigHostCandidate) -> String {
+        var parts = ["\(host.username ?? "user")@\(host.hostname):\(host.port)"]
+        if let identity = host.identityFile { parts.append(identity) }
+        if let jump = host.proxyJump { parts.append("ProxyJump \(jump)") }
+        if !host.localForwards.isEmpty { parts.append("\(host.localForwards.count) forward\(host.localForwards.count == 1 ? "" : "s")") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct HealthRulesToolView: View {
+    let settings: SettingsState
+    @State private var rules: [HealthRule] = HealthRuleStorage.load()
+    @State private var findings: [HealthFinding] = []
+    @State private var isEvaluating = false
+
+    var body: some View {
+        ScreenScaffold(
+            title: "Health Rules",
+            subtitle: "Local thresholds plus optional remote probes.",
+            eyebrow: "Tools"
+        ) {
+            Card {
+                CardRow(
+                    title: "Evaluate Now",
+                    subtitle: "Checks current metrics, failed services, ports, HTTP, and GPU when connected.",
+                    leadingIcon: "play.circle",
+                    leadingIconColor: DS.textSecondary,
+                    action: { Task { await evaluate() } },
+                    accessory: { if isEvaluating { ProgressView().controlSize(.small) } }
+                )
+                CardDivider()
+                CardRow(
+                    title: "Add Probe Defaults",
+                    subtitle: "Adds HTTPS port, HTTP health, and GPU rules.",
+                    leadingIcon: "plus.circle",
+                    leadingIconColor: DS.textSecondary,
+                    action: addProbeDefaults
+                )
+                CardDivider()
+                CardRow(
+                    title: "Reset Rules",
+                    leadingIcon: "arrow.counterclockwise",
+                    leadingIconColor: DS.textSecondary,
+                    action: resetRules
+                )
+            }
+
+            Card {
+                ForEach(Array(rules.enumerated()), id: \.element.id) { index, rule in
+                    CardRow(
+                        title: title(for: rule),
+                        subtitle: subtitle(for: rule),
+                        value: rule.enabled ? "On" : "Off",
+                        leadingIcon: "checklist",
+                        leadingIconColor: rule.enabled ? DS.success : DS.textTertiary
+                    )
+                    if index < rules.count - 1 { CardDivider() }
+                }
+            }
+
+            if !findings.isEmpty {
+                Card {
+                    ForEach(Array(findings.enumerated()), id: \.element.id) { index, finding in
+                        CardRow(
+                            title: finding.title,
+                            subtitle: finding.message,
+                            value: finding.severity.rawValue.capitalized,
+                            leadingIcon: "exclamationmark.triangle",
+                            leadingIconColor: color(for: finding.severity)
+                        )
+                        if index < findings.count - 1 { CardDivider() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func evaluate() async {
+        isEvaluating = true
+        defer { isEvaluating = false }
+        findings = await settings.evaluateHealthRules(rules)
+    }
+
+    private func addProbeDefaults() {
+        rules.append(contentsOf: HealthRuleStorage.probeDefaults())
+        HealthRuleStorage.save(rules)
+    }
+
+    private func resetRules() {
+        rules = HealthRuleStorage.defaultRules()
+        findings = []
+        HealthRuleStorage.save(rules)
+    }
+
+    private func title(for rule: HealthRule) -> String {
+        switch rule {
+        case .threshold(_, let metric, _, _, _): return "\(metric.rawValue.uppercased()) threshold"
+        case .serviceFailed(_, let serviceName, _, _): return "Service \(serviceName)"
+        case .portClosed(_, let port, _, _): return "Port \(port)"
+        case .httpCheck(_, let name, _, _, _): return "HTTP \(name)"
+        case .gpuThreshold: return "GPU threshold"
+        }
+    }
+
+    private func subtitle(for rule: HealthRule) -> String {
+        switch rule {
+        case .threshold(_, _, let warning, let critical, _):
+            return "Warn \(Int(warning))%, critical \(Int(critical))%"
+        case .serviceFailed(_, _, let severity, _),
+             .portClosed(_, _, let severity, _),
+             .httpCheck(_, _, _, let severity, _):
+            return "Raises \(severity.rawValue)"
+        case .gpuThreshold(_, let warning, let critical, _):
+            return "Warn \(Int(warning))%, critical \(Int(critical))%"
+        }
+    }
+
+    private func color(for severity: HealthRuleSeverity) -> Color {
+        switch severity {
+        case .info: return DS.textSecondary
+        case .warning: return DS.warning
+        case .critical: return DS.destructive
+        }
+    }
+}
+
+private enum HealthRuleStorage {
+    private static let key = "com.nodex.healthRules"
+
+    static func defaultRules() -> [HealthRule] {
+        [
+            .threshold(id: UUID(), metric: .cpu, warning: 80, critical: 95, enabled: true),
+            .threshold(id: UUID(), metric: .memory, warning: 85, critical: 95, enabled: true),
+            .threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+        ]
+    }
+
+    static func probeDefaults() -> [HealthRule] {
+        [
+            .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true),
+            .httpCheck(id: UUID(), name: "HTTPS health", url: "https://127.0.0.1/", severity: .critical, enabled: true),
+            .gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)
+        ]
+    }
+
+    static func load() -> [HealthRule] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([HealthRule].self, from: data),
+              !decoded.isEmpty
+        else { return defaultRules() }
+        return decoded
+    }
+
+    static func save(_ rules: [HealthRule]) {
+        if let data = try? JSONEncoder().encode(rules) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
+private struct AppLockSettingsToolView: View {
+    @AppStorage("com.nodex.appLock.enabled") private var enabled = false
+
+    var body: some View {
+        ScreenScaffold(
+            title: "App Lock",
+            subtitle: "Protect hosts, keys, logs, and screenshots on return.",
+            eyebrow: "Security"
+        ) {
+            Card {
+                CardRow(
+                    title: "Require device authentication",
+                    subtitle: "Uses Face ID, Touch ID, or passcode. Diagnostics stay local.",
+                    leadingIcon: "lock.shield",
+                    leadingIconColor: enabled ? DS.success : DS.textSecondary,
+                    accessory: {
+                        Toggle("", isOn: $enabled)
+                            .labelsHidden()
+                            .tint(DS.accentPrimary)
+                    }
+                )
+            }
+        }
+    }
+}
+
+private struct SupportBundleToolView: View {
+    let settings: SettingsState
+    @State private var includeDocker = true
+    @State private var bundleURL: URL?
+    @State private var statusMessage: String?
+    @State private var isWorking = false
+
+    var body: some View {
+        ScreenScaffold(
+            title: "Support Bundle",
+            subtitle: "Bounded remote archive for logs, failed services, disk, memory, and containers.",
+            eyebrow: "Tools"
+        ) {
+            Card {
+                CardRow(
+                    title: "Include Docker or Podman",
+                    subtitle: "Adds container list and one-shot stats when available.",
+                    leadingIcon: "shippingbox",
+                    leadingIconColor: DS.textSecondary,
+                    accessory: {
+                        Toggle("", isOn: $includeDocker).labelsHidden()
+                    }
+                )
+                CardDivider()
+                CardRow(
+                    title: "Create Bundle",
+                    subtitle: "Downloads a compressed archive over the existing SSH session.",
+                    leadingIcon: "arrow.down.doc",
+                    leadingIconColor: DS.textSecondary,
+                    action: { Task { await createBundle() } },
+                    accessory: { if isWorking { ProgressView().controlSize(.small) } }
+                )
+                if let bundleURL {
+                    CardDivider()
+                    ShareLink(item: bundleURL) {
+                        CardRow(
+                            title: "Share Bundle",
+                            value: "TGZ",
+                            leadingIcon: "square.and.arrow.up",
+                            leadingIconColor: DS.textSecondary
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                if let statusMessage {
+                    CardDivider()
+                    Text(statusMessage)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(statusMessage.lowercased().contains("fail") ? DS.destructive : DS.textSecondary)
+                        .padding(.horizontal, DS.rowHorizontalPadding)
+                        .padding(.vertical, AppSpacing.s + 2)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        }
+    }
+
+    private func createBundle() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            bundleURL = try await settings.createSupportBundle(includeDocker: includeDocker)
+            statusMessage = "Bundle ready."
+        } catch {
+            statusMessage = "Failed: \(error.localizedDescription)"
+        }
+    }
+}
+
+private struct SnippetsToolView: View {
+    let settings: SettingsState
+    @State private var snippets = SnippetStorage.load()
+    @State private var title = ""
+    @State private var command = ""
+    @State private var statusMessage: String?
+    @State private var isRunning = false
+
+    var body: some View {
+        ScreenScaffold(
+            title: "Snippets",
+            subtitle: "Reusable commands for the app-owned tmux workspace.",
+            eyebrow: "Tools"
+        ) {
+            Card {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
+                    TextField("Title", text: $title)
+                        .dsInputField()
+                    TextField("Command", text: $command)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .dsInputField()
+                    HStack(spacing: AppSpacing.s) {
+                        Button("Add") { addSnippet() }
+                            .buttonStyle(DSPrimaryButtonStyle())
+                            .disabled(title.isEmpty || command.isEmpty)
+                        Button("Defaults") { resetDefaults() }
+                            .buttonStyle(DSSecondaryButtonStyle())
+                    }
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(statusMessage.lowercased().contains("fail") ? DS.destructive : DS.success)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .padding(DS.cardPadding)
+                .animation(DS.springSnappy, value: statusMessage)
+            }
+
+            Card {
+                ForEach(Array(snippets.enumerated()), id: \.element.id) { index, snippet in
+                    CardRow(
+                        title: snippet.title,
+                        subtitle: snippet.command,
+                        value: snippet.mode == .insertOnly ? "Insert" : "Confirm",
+                        leadingIcon: "terminal",
+                        leadingIconColor: DS.textSecondary,
+                        action: { Task { await run(snippet) } },
+                        accessory: { if isRunning { ProgressView().controlSize(.small) } }
+                    )
+                    if index < snippets.count - 1 { CardDivider() }
+                }
+            }
+        }
+    }
+
+    private func addSnippet() {
+        let snippet = QuickCommandSnippet(
+            title: title,
+            command: command,
+            mode: .sendWithConfirmation
+        )
+        if let error = QuickCommandSnippetPolicy.validate(snippet) {
+            statusMessage = error
+            return
+        }
+        snippets.append(QuickCommandSnippetPolicy.normalized(snippet))
+        SnippetStorage.save(snippets)
+        title = ""
+        command = ""
+        statusMessage = "Snippet added."
+    }
+
+    private func resetDefaults() {
+        snippets = SnippetStorage.defaultSnippets()
+        SnippetStorage.save(snippets)
+        statusMessage = "Defaults restored."
+    }
+
+    private func run(_ snippet: QuickCommandSnippet) async {
+        isRunning = true
+        defer { isRunning = false }
+        switch await settings.runSnippet(snippet) {
+        case .success(let message):
+            statusMessage = message.isEmpty ? "Sent." : message
+        case .failure(let message):
+            statusMessage = "Failed: \(message)"
+        }
+    }
+}
+
+private enum SnippetStorage {
+    private static let key = "com.nodex.snippets"
+
+    static func defaultSnippets() -> [QuickCommandSnippet] {
+        [
+            QuickCommandSnippet(title: "Uptime", command: "uptime", mode: .insertOnly),
+            QuickCommandSnippet(title: "Disk", command: "df -hPT", mode: .insertOnly),
+            QuickCommandSnippet(title: "Failed services", command: "systemctl --failed --type=service", mode: .insertOnly)
+        ]
+    }
+
+    static func load() -> [QuickCommandSnippet] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([QuickCommandSnippet].self, from: data),
+              !decoded.isEmpty
+        else { return defaultSnippets() }
+        return decoded
+    }
+
+    static func save(_ snippets: [QuickCommandSnippet]) {
+        if let data = try? JSONEncoder().encode(snippets) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
+private enum MonitorToolKind: CaseIterable, Hashable {
+    case logs
+    case processes
+    case storage
+    case security
+    case discovery
+    case anomalies
+    case uptime
+    case dockerLogs
+    case integrations
+    case widgets
+
+    var title: String {
+        switch self {
+        case .logs: return "Log Explorer"
+        case .processes: return "Processes"
+        case .storage: return "Storage Health"
+        case .security: return "Security & Updates"
+        case .discovery: return "Discovery"
+        case .anomalies: return "Anomalies"
+        case .uptime: return "Uptime Checks"
+        case .dockerLogs: return "Docker Logs"
+        case .integrations: return "Integrations"
+        case .widgets: return "Widgets & Shortcuts"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .logs: return "Search journal output by service, level, and text."
+        case .processes: return "Inspect CPU and memory-heavy processes."
+        case .storage: return "Check disk space, inodes, SMART, RAID, and filesystem errors."
+        case .security: return "Review updates, reboot state, open ports, and SSH failures."
+        case .discovery: return "Find common services, containers, databases, and caches."
+        case .anomalies: return "Compare current metrics with local history."
+        case .uptime: return "Run HTTP, TCP, DNS, and ping checks."
+        case .dockerLogs: return "Search container logs by ID or name."
+        case .integrations: return "Read local Prometheus, Glances, or Netdata endpoints."
+        case .widgets: return "Refresh local widget snapshot and shortcut catalog."
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .logs: return "doc.text.magnifyingglass"
+        case .processes: return "cpu"
+        case .storage: return "internaldrive"
+        case .security: return "shield.lefthalf.filled"
+        case .discovery: return "scope"
+        case .anomalies: return "waveform.path.ecg"
+        case .uptime: return "network"
+        case .dockerLogs: return "shippingbox"
+        case .integrations: return "point.3.connected.trianglepath.dotted"
+        case .widgets: return "square.grid.2x2"
+        }
+    }
+}
+
+private struct MonitorToolView: View {
+    let kind: MonitorToolKind
+    let settings: SettingsState
+    @State private var output = ""
+    @State private var isWorking = false
+    @State private var service = ""
+    @State private var search = ""
+    @State private var containerID = ""
+    @State private var processSort: NodexCore.ProcessSort = .cpu
+    @State private var limit = 40.0
+
+    var body: some View {
+        ScreenScaffold(title: kind.title, subtitle: kind.subtitle, eyebrow: "Monitor") {
+            controls
+            if !output.isEmpty {
+                Card {
+                    ScrollView {
+                        Text(output)
+                            .font(DS.codeFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(DS.cardPadding)
+                    }
+                    .frame(minHeight: 280)
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await run() }
+                } label: {
+                    if isWorking {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "play.circle")
+                    }
+                }
+                .disabled(isWorking || (kind == .dockerLogs && containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                .accessibilityLabel("Run \(kind.title)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        switch kind {
+        case .logs:
+            Card {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
+                    TextField("Service", text: $service)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .dsInputField()
+                    TextField("Search", text: $search)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .dsInputField()
+                    runButton
+                }
+                .padding(DS.cardPadding)
+            }
+        case .processes:
+            Card {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
+                    AppSegmentedControl(
+                        selection: $processSort,
+                        options: [.cpu, .memory, .pid]
+                    ) { option in
+                        switch option {
+                        case .cpu:    return "CPU"
+                        case .memory: return "Memory"
+                        case .pid:    return "PID"
+                        }
+                    }
+                    Stepper("Limit \(Int(limit))", value: $limit, in: 10...120, step: 10)
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: limit)
+                    runButton
+                }
+                .padding(DS.cardPadding)
+            }
+        case .dockerLogs:
+            Card {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
+                    TextField("Container", text: $containerID)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .dsInputField()
+                    TextField("Search", text: $search)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .dsInputField()
+                    runButton
+                        .disabled(containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(DS.cardPadding)
+            }
+        default:
+            Card {
+                CardRow(
+                    title: "Run",
+                    subtitle: kind.subtitle,
+                    leadingIcon: kind.icon,
+                    leadingIconColor: DS.accentPrimary,
+                    action: { Task { await run() } },
+                    accessory: { if isWorking { ProgressView().controlSize(.small) } }
+                )
+            }
+        }
+    }
+
+    private var runButton: some View {
+        Button {
+            Task { await run() }
+        } label: {
+            HStack(spacing: AppSpacing.s) {
+                if isWorking {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(.white)
+                        .scaleEffect(0.85)
+                }
+                Text(isWorking ? "Running…" : "Run")
+            }
+        }
+        .buttonStyle(DSPrimaryButtonStyle())
+        .disabled(isWorking)
+        .animation(DS.microFade, value: isWorking)
+    }
+
+    private func run() async {
+        isWorking = true
+        defer { isWorking = false }
+        switch kind {
+        case .logs:
+            output = await settings.fetchLogExplorer(
+                LogExplorerRequest(
+                    minutesBack: 120,
+                    lines: 1_000,
+                    severity: nil,
+                    service: service.isEmpty ? nil : service,
+                    search: search.isEmpty ? nil : search
+                )
+            )
+        case .processes:
+            output = await settings.fetchProcessInspector(sort: processSort, limit: Int(limit))
+        case .storage:
+            output = await settings.fetchStorageHealth()
+        case .security:
+            output = await settings.fetchSecurityUpdateReport()
+        case .discovery:
+            output = await settings.fetchAutoDiscoveryReport()
+        case .anomalies:
+            output = settings.anomalyReport()
+        case .uptime:
+            output = await settings.runUptimeChecks(defaultUptimeChecks())
+        case .dockerLogs:
+            output = await settings.fetchDockerLogExplorer(
+                containerID: containerID,
+                lines: 1_000,
+                sinceMinutes: 180,
+                search: search.isEmpty ? nil : search
+            )
+        case .integrations:
+            output = await settings.fetchIntegrationMetrics()
+        case .widgets:
+            output = settings.widgetShortcutReport()
+        }
+    }
+
+    private func defaultUptimeChecks() -> [UptimeCheck] {
+        [
+            .tcp(id: UUID(), name: "SSH", host: "127.0.0.1", port: 22, enabled: true),
+            .http(id: UUID(), name: "Local HTTP", url: "http://127.0.0.1/", expectedStatus: 200, enabled: true),
+            .dns(id: UUID(), name: "DNS", host: "example.com", resolver: nil, enabled: true),
+            .ping(id: UUID(), name: "Gateway", host: "1.1.1.1", enabled: true)
+        ]
+    }
+}
+
 private struct KnownHostsAuditView: View {
     @State private var trustedHosts: [KnownHostTrustedRecordSnapshot] = []
     @State private var auditEvents: [HostKeyTrustAuditEvent] = []
@@ -340,7 +1230,7 @@ private struct KnownHostsAuditView: View {
     }
 
     private var trustedHostsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Trusted host keys")
             if trustedHosts.isEmpty {
                 EmptyStateCard(
@@ -364,7 +1254,7 @@ private struct KnownHostsAuditView: View {
     }
 
     private var auditEventsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Recent trust decisions")
             if auditEvents.isEmpty {
                 EmptyStateCard(
@@ -388,13 +1278,14 @@ private struct KnownHostsAuditView: View {
     }
 
     private func trustedHostRow(_ host: KnownHostTrustedRecordSnapshot) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: AppSpacing.m) {
             Image(systemName: "server.rack")
                 .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                .foregroundStyle(DS.textSecondary)
-                .padding(.top, 2)
+                .foregroundStyle(DS.accentPrimary)
+                .frame(width: DS.iconChipSize, height: DS.iconChipSize)
+                .background(DS.accentPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
                 Text("\(host.host):\(host.port)")
                     .font(DS.rowTitleFont)
                     .foregroundStyle(DS.textPrimary)
@@ -407,16 +1298,16 @@ private struct KnownHostsAuditView: View {
                     .textSelection(.enabled)
                     .lineLimit(2)
                 Text("Trusted \(timestampText(host.trustedAt)) • Seen \(timestampText(host.lastSeenAt))")
-                    .font(.caption)
+                    .font(DS.captionWeakFont)
                     .foregroundStyle(DS.textTertiary)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: AppSpacing.s)
 
             Button("Remove") {
                 pendingForgetHost = host
             }
-            .font(.subheadline.weight(.semibold))
+            .font(DS.rowTitleFont)
             .foregroundStyle(DS.destructive)
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
@@ -424,9 +1315,9 @@ private struct KnownHostsAuditView: View {
     }
 
     private func auditEventRow(_ event: HostKeyTrustAuditEvent) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: AppSpacing.m) {
+            VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
+                HStack(spacing: AppSpacing.s) {
                     Text("\(event.host):\(event.port)")
                         .font(DS.rowTitleFont)
                         .foregroundStyle(DS.textPrimary)
@@ -442,16 +1333,16 @@ private struct KnownHostsAuditView: View {
                     .lineLimit(2)
                 if let detail = event.detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.caption)
+                        .font(DS.captionWeakFont)
                         .foregroundStyle(DS.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: AppSpacing.s)
 
             Text(timestampText(event.timestamp))
-                .font(.caption)
+                .font(DS.captionWeakFont)
                 .foregroundStyle(DS.textTertiary)
                 .multilineTextAlignment(.trailing)
         }

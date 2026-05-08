@@ -20,7 +20,7 @@ extension SettingsView {
                             )
                         )
                         .labelsHidden()
-                        .tint(Color(white: 0.45))
+                        .tint(DS.accentPrimary)
                     }
                 )
 
@@ -41,6 +41,8 @@ extension SettingsView {
                             )
                         }
                     )
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: active.wrappedValue.pollIntervalSeconds)
                     CardDivider()
                     Menu {
                         Picker("", selection: active.alertLookbackMinutes) {
@@ -60,12 +62,14 @@ extension SettingsView {
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(DS.textSecondary)
-                                    .padding(.leading, 8)
-                                    .padding(.vertical, 8)
+                                    .padding(.leading, AppSpacing.s)
+                                    .padding(.vertical, AppSpacing.s)
                             }
                         )
                     }
                     .buttonStyle(.plain)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: active.wrappedValue.alertLookbackMinutes)
                     CardDivider()
                     CardRow(
                         title: "Public IP lookup",
@@ -74,7 +78,7 @@ extension SettingsView {
                         accessory: {
                             Toggle("", isOn: active.publicIPEnabled)
                                 .labelsHidden()
-                                .tint(Color(white: 0.45))
+                                .tint(DS.accentPrimary)
                         }
                     )
                 }

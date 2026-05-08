@@ -87,16 +87,17 @@ struct ScreenHeroHeader<Accessory: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: AppSpacing.l) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: AppSpacing.s) {
                 if let eyebrow {
                     Text(eyebrow.uppercased())
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(0.8)
+                        .font(DS.eyebrowFont)
+                        .tracking(AppTracking.eyebrow)
                         .foregroundStyle(DS.textTertiary)
                 }
 
                 Text(title)
                     .font(DS.largeTitleFont)
+                    .tracking(AppTracking.tightTitle)
                     .foregroundStyle(DS.textPrimary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -124,9 +125,9 @@ struct DSSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 11, weight: .semibold))
+            .font(DS.eyebrowFont)
             .foregroundStyle(DS.textTertiary)
-            .tracking(0.7)
+            .tracking(AppTracking.eyebrow)
             .textCase(.uppercase)
     }
 }
@@ -147,14 +148,14 @@ struct Card<Content: View>: View {
         VStack(spacing: 0) {
             content
         }
-        .background(.ultraThinMaterial, in: shape)
+        .background(DS.surfacePrimary, in: shape)
         .overlay(
-            shape.strokeBorder(
-                Color.white.opacity(colorScheme == .dark ? 0.14 : 0.60),
-                lineWidth: 0.75
-            )
+            shape.strokeBorder(DS.strokeSubtle, lineWidth: 0.75)
         )
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 18, x: 0, y: 8)
+        .shadow(
+            color: colorScheme == .dark ? DS.cardShadowDark : DS.cardShadowLight,
+            radius: 14, x: 0, y: 6
+        )
     }
 }
 
@@ -181,27 +182,37 @@ struct StatusCapsule: View {
     let statusColor: Color
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AppSpacing.m) {
             Image(systemName: icon)
                 .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                .foregroundStyle(DS.textSecondary)
-                .frame(width: 36, height: 36)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
+                .foregroundStyle(statusColor)
+                .frame(width: DS.iconChipSize, height: DS.iconChipSize)
+                .background(
+                    statusColor.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                        .strokeBorder(statusColor.opacity(0.18), lineWidth: 0.75)
+                )
+            VStack(alignment: .leading, spacing: AppSpacing.xs) {
                 Text(title)
-                    .font(DS.rowTitleFont.weight(.semibold))
+                    .font(DS.rowTitleFont)
                     .foregroundStyle(DS.textPrimary)
                 Text(subtitle)
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
+                    .lineLimit(2)
             }
-            Spacer()
+            Spacer(minLength: 0)
             Image(systemName: statusIcon)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(statusColor)
+                .transition(.scale.combined(with: .opacity))
+                .animation(DS.valueChange, value: statusIcon)
         }
         .padding(.horizontal, DS.cardPadding)
-        .padding(.vertical, 14)
+        .padding(.vertical, AppSpacing.m)
         .glassCard(padding: 0)
     }
 }
@@ -239,14 +250,15 @@ struct CardRow<Accessory: View>: View {
     }
 
     var body: some View {
-        let rowContent = HStack(alignment: .center, spacing: 12) {
+        let rowContent = HStack(alignment: .center, spacing: AppSpacing.m) {
             if let leadingIcon {
                 Image(systemName: leadingIcon)
                     .font(.system(size: DS.leadingIconSize, weight: .semibold))
                     .foregroundStyle(leadingIconColor)
+                    .frame(width: 22)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: AppSpacing.xs) {
                 Text(title)
                     .font(DS.rowTitleFont)
                     .foregroundStyle(DS.textPrimary)
@@ -258,7 +270,7 @@ struct CardRow<Accessory: View>: View {
                 }
             }
 
-            Spacer(minLength: 10)
+            Spacer(minLength: AppSpacing.s)
 
             if let value {
                 Text(value)
@@ -267,6 +279,8 @@ struct CardRow<Accessory: View>: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .multilineTextAlignment(.trailing)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: value)
             }
 
             accessory
@@ -287,10 +301,13 @@ struct CardRow<Accessory: View>: View {
 }
 
 struct CardRowButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? DS.surfaceSecondary.opacity(0.75) : Color.clear)
-            .animation(.easeInOut(duration: 0.15), value: configuration.isPressed)
+            .background(configuration.isPressed ? DS.surfaceSecondary.opacity(0.85) : Color.clear)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 }
 
@@ -302,7 +319,7 @@ struct Chip: View {
     var icon: String? = nil
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: AppSpacing.xs) {
             if let icon {
                 Image(systemName: icon)
                     .font(.caption2.bold())
@@ -310,12 +327,11 @@ struct Chip: View {
             Text(text)
                 .font(.caption.weight(.semibold))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().fill(color.opacity(0.12)))
+        .padding(.horizontal, AppSpacing.s + 2)
+        .padding(.vertical, AppSpacing.xs + 2)
+        .background(color.opacity(0.14), in: Capsule())
         .foregroundStyle(color)
-        .overlay(Capsule().strokeBorder(color.opacity(0.20), lineWidth: 0.75))
+        .overlay(Capsule().strokeBorder(color.opacity(0.22), lineWidth: 0.75))
     }
 }
 
@@ -345,15 +361,15 @@ struct DSChip: View {
         switch style {
         case .statusSuccess: return DS.success
         case .statusWarning: return DS.warning
-        case .statusDanger: return DS.destructive
+        case .statusDanger:  return DS.destructive
         case .statusNeutral: return DS.textSecondary
-        case .tagAccent: return DS.textSecondary
-        case .tagSecondary: return DS.textSecondary
+        case .tagAccent:     return DS.accentPrimary
+        case .tagSecondary:  return DS.textSecondary
         }
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: AppSpacing.xs + 2) {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 11, weight: .semibold))
@@ -361,13 +377,11 @@ struct DSChip: View {
             Text(text)
                 .font(DS.chipFont)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().fill(tint.opacity(0.14)))
+        .padding(.horizontal, AppSpacing.s + 3)
+        .padding(.vertical, AppSpacing.xs + 2)
+        .background(tint.opacity(0.14), in: Capsule())
         .foregroundStyle(tint)
-        .clipShape(Capsule())
-        .overlay(Capsule().strokeBorder(tint.opacity(0.18), lineWidth: 0.75))
+        .overlay(Capsule().strokeBorder(tint.opacity(0.22), lineWidth: 0.75))
     }
 }
 
@@ -380,37 +394,45 @@ struct AppSegmentedControl<T: Hashable>: View {
 
     @Namespace private var pillNS
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: AppSpacing.xs) {
             ForEach(options, id: \.self) { option in
                 Button {
-                    withAnimation(.snappy(duration: 0.22)) {
+                    let animation = reduceMotion ? nil : DS.springSnappy
+                    if let animation {
+                        withAnimation(animation) { selection = option }
+                    } else {
                         selection = option
                     }
                 } label: {
                     Text(label(option))
                         .font(DS.chipFont)
-                        .foregroundStyle(selection == option ? Color(colorScheme == .dark ? .black : .white) : DS.textSecondary)
+                        .foregroundStyle(selection == option ? DS.textPrimary : DS.textSecondary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 30)
+                        .frame(height: 32)
                         .background {
                             if selection == option {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color(white: colorScheme == .dark ? 0.88 : 0.18))
+                                RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+                                    .fill(DS.surfaceSecondary)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+                                            .strokeBorder(DS.strokeStrong, lineWidth: 0.75)
+                                    )
                                     .matchedGeometryEffect(id: "pill", in: pillNS)
-                                    .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
+                                    .shadow(color: Color.black.opacity(0.18), radius: 4, x: 0, y: 2)
                             }
                         }
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(3)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .padding(AppSpacing.xs)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                .strokeBorder(DS.strokeSubtle, lineWidth: 0.5)
         )
     }
 }
@@ -438,14 +460,13 @@ struct MetricTile: View {
     var subtitleIsVerbatim: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     init(
         title: LocalizedStringKey,
         value: String,
         subtitle: String? = nil,
         icon: String? = nil,
-        accent: Color = .primary,
+        accent: Color = DS.accentPrimary,
         subtitleIsVerbatim: Bool = false
     ) {
         self.title = title
@@ -461,16 +482,19 @@ struct MetricTile: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DS.textSecondary)
-                    .frame(width: 26, height: 26)
-                    .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .foregroundStyle(accent)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        accent.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                        in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+                    )
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                 Text(title)
                     .font(DS.metricLabelFont)
                     .foregroundStyle(DS.textSecondary)
@@ -483,7 +507,7 @@ struct MetricTile: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .contentTransition(.numericText(value: Double(value.filter("0123456789.".contains)) ?? 0))
-                    .animation(.snappy, value: value)
+                    .animation(DS.valueChange, value: value)
 
                 if let subtitle {
                     subtitleText(subtitle)
@@ -495,9 +519,13 @@ struct MetricTile: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .glassCard(padding: 0)
-        .frame(maxWidth: .infinity)
+        .frame(minHeight: AppLayout.metricTileMinHeight, alignment: .topLeading)
+        .padding(AppSpacing.m)
+        .background(DS.surfacePrimary, in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                .strokeBorder(DS.strokeSubtle, lineWidth: 0.5)
+        )
     }
 }
 
@@ -513,12 +541,13 @@ struct FancyProgressBar: View {
     let style: Style
     var height: CGFloat = 10
     var gradient: LinearGradient = LinearGradient(
-        colors: [Color(white: 0.55), Color(white: 0.30)],
+        colors: [DS.accentPrimary, DS.accentPrimary.opacity(0.78)],
         startPoint: .leading,
         endPoint: .trailing
     )
 
     @State private var shimmerPhase: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var styleKey: Int {
         switch style {
@@ -534,7 +563,7 @@ struct FancyProgressBar: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(DS.surfaceSecondary.opacity(0.72))
+                    .fill(DS.surfaceSecondary.opacity(0.78))
 
                 switch style {
                 case .determinate(let value):
@@ -543,24 +572,24 @@ struct FancyProgressBar: View {
                     Capsule()
                         .fill(gradient)
                         .frame(width: width > 0 ? max(2, width * clamped) : 0)
-                        .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
-                        .animation(.snappy, value: clamped)
+                        .shadow(color: DS.glowAccent, radius: 4, x: 0, y: 2)
+                        .animation(DS.valueChange, value: clamped)
 
                 case .indeterminate:
                     let barWidth = width > 0 ? max(18, width * 0.28) : 0
                     Capsule()
-                        .fill(gradient.opacity(0.9))
+                        .fill(gradient.opacity(0.92))
                         .frame(width: barWidth)
                         .offset(x: (width - barWidth) * shimmerPhase)
-                        .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
+                        .shadow(color: DS.glowAccent, radius: 4, x: 0, y: 2)
 
                 case .pingPong:
                     let barWidth = width > 0 ? max(30, width * 0.12) : 0
                     Capsule()
-                        .fill(gradient.opacity(0.9))
+                        .fill(gradient.opacity(0.92))
                         .frame(width: barWidth)
                         .offset(x: (width - barWidth) * shimmerPhase)
-                        .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
+                        .shadow(color: DS.glowAccent, radius: 4, x: 0, y: 2)
                 }
             }
         }
@@ -572,6 +601,10 @@ struct FancyProgressBar: View {
     }
 
     private func startAnimation() {
+        guard !reduceMotion else {
+            shimmerPhase = 0
+            return
+        }
         switch style {
         case .determinate:
             shimmerPhase = 0
@@ -599,20 +632,29 @@ struct DSPrimaryButtonStyle: ButtonStyle {
         configuration.label
             .font(DS.rowTitleFont)
             .padding(.horizontal, DS.cardPadding)
-            .frame(height: 44)
+            .frame(height: AppLayout.buttonHeight)
             .frame(maxWidth: .infinity)
             .foregroundStyle(Color.white)
             .background(
-                buttonColor(isPressed: configuration.isPressed),
-                in: RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous)
+                buttonFill(isPressed: configuration.isPressed),
+                in: RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+            )
+            .shadow(color: DS.glowAccent.opacity(isEnabled ? 0.6 : 0), radius: 10, x: 0, y: 4)
             .opacity(isEnabled ? 1 : 0.5)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 
-    private func buttonColor(isPressed: Bool) -> Color {
-        if !isEnabled { return Color(white: 0.25) }
-        return Color(white: isPressed ? 0.18 : 0.10)
+    private func buttonFill(isPressed: Bool) -> some ShapeStyle {
+        if !isEnabled {
+            return AnyShapeStyle(DS.surfaceTertiary)
+        }
+        let base = DS.accentPrimary
+        return AnyShapeStyle(isPressed ? base.opacity(0.82) : base)
     }
 }
 
@@ -620,22 +662,24 @@ struct DSPrimaryButtonStyle: ButtonStyle {
 
 struct DSSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(DS.rowTitleFont)
             .padding(.horizontal, DS.cardPadding)
-            .frame(height: 44)
+            .frame(height: AppLayout.buttonHeight)
             .frame(maxWidth: .infinity)
             .foregroundStyle(DS.textPrimary)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: AppCornerRadius.button, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
+                    .strokeBorder(DS.strokeStrong, lineWidth: 1)
             )
             .opacity(isEnabled ? 1 : 0.6)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 }
 
@@ -648,36 +692,38 @@ struct StepperControl: View {
     let unitSuffix: String
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: AppSpacing.s) {
             Button {
                 value = max(range.lowerBound, value - step)
             } label: {
                 Image(systemName: "minus")
                     .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 26, height: 26)
             }
             .disabled(value <= range.lowerBound)
 
             Text("\(value)\(unitSuffix)")
-                .font(DS.metricValueFont)
-                .foregroundStyle(DS.textSecondary)
-                .frame(minWidth: 48)
+                .font(DS.metricCompactFont)
+                .foregroundStyle(DS.textPrimary)
+                .frame(minWidth: 52)
+                .contentTransition(.numericText(value: Double(value)))
+                .animation(DS.valueChange, value: value)
 
             Button {
                 value = min(range.upperBound, value + step)
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 26, height: 26)
             }
             .disabled(value >= range.upperBound)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, AppSpacing.s)
+        .padding(.vertical, AppSpacing.xs + 2)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+                .strokeBorder(DS.strokeSubtle, lineWidth: 0.5)
         )
     }
 }
@@ -695,7 +741,7 @@ struct MetricGridCard<Content: View>: View {
 
     var body: some View {
         Card {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: AppSpacing.s) {
                 if let title {
                     Text(title)
                         .font(DS.sectionFont)
@@ -719,12 +765,15 @@ struct EmptyStateCard: View {
 
     var body: some View {
         Card {
-            VStack(spacing: 12) {
+            VStack(spacing: AppSpacing.m) {
                 Image(systemName: icon)
                     .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(DS.textSecondary)
-                    .frame(width: 52, height: 52)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(DS.accentPrimary)
+                    .frame(width: 56, height: 56)
+                    .background(
+                        DS.accentPrimary.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                    )
                 Text(title)
                     .font(DS.sectionFont)
                     .foregroundStyle(DS.textPrimary)
@@ -734,9 +783,37 @@ struct EmptyStateCard: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(DS.cardPadding + 2)
+            .padding(DS.cardPadding + AppSpacing.xs)
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+// MARK: - DSInputField modifier
+
+private struct DSInputFieldModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(DS.inputFont)
+            .foregroundStyle(DS.textPrimary)
+            .padding(.horizontal, DS.rowHorizontalPadding)
+            .frame(height: AppLayout.buttonHeight - 6)
+            .background(
+                DS.surfaceSecondary,
+                in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                    .strokeBorder(DS.strokeSubtle, lineWidth: 1)
+            )
+    }
+}
+
+extension View {
+    /// Apply the design system's text-input chrome to a `TextField` (or similar).
+    /// Use for inline fields without a separate label; pair with `InputField` when a label is needed.
+    func dsInputField() -> some View {
+        modifier(DSInputFieldModifier())
     }
 }
 
@@ -747,7 +824,7 @@ struct SearchField: View {
     @Binding var text: String
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AppSpacing.s) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(DS.textSecondary)
@@ -755,14 +832,26 @@ struct SearchField: View {
                 .textFieldStyle(.plain)
                 .font(DS.rowTitleFont)
                 .foregroundStyle(DS.textPrimary)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(DS.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+            }
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, 12)
+        .padding(.vertical, AppSpacing.m)
         .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: AppCornerRadius.card, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: AppCornerRadius.card, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+            RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                .strokeBorder(DS.strokeSubtle, lineWidth: 0.75)
         )
+        .animation(DS.microFade, value: text.isEmpty)
     }
 }

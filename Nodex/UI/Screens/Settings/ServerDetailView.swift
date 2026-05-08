@@ -68,13 +68,14 @@ struct ServerDetailView: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 12, weight: .semibold))
+        Text(title)
+            .font(DS.eyebrowFont)
+            .tracking(AppTracking.eyebrow)
+            .textCase(.uppercase)
             .foregroundStyle(DS.textTertiary)
-            .tracking(0.5)
             .padding(.horizontal, DS.screenPadding)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
+            .padding(.top, AppSpacing.s)
+            .padding(.bottom, AppSpacing.xxs)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -148,7 +149,7 @@ struct ServerDetailView: View {
                         value: workingServer.distro.displayName,
                         accessory: {
                             Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(DS.eyebrowFont)
                                 .foregroundStyle(DS.textSecondary)
                         }
                     )
@@ -205,7 +206,7 @@ struct ServerDetailView: View {
                         }
                     )
                     .padding(.horizontal, DS.rowHorizontalPadding)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, AppSpacing.s + 2)
                     CardDivider()
                     switch authChoice {
                     case .password:
@@ -219,7 +220,7 @@ struct ServerDetailView: View {
                                 .padding(.trailing, DS.rowHorizontalPadding)
                             }
                     case .sshKey:
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: AppSpacing.xs) {
                             HStack {
                                 Image(systemName: keyData != nil ? "checkmark.circle.fill" : "key.fill")
                                     .font(.system(size: 13))
@@ -229,7 +230,7 @@ struct ServerDetailView: View {
                                     .foregroundStyle(keyData != nil ? DS.textPrimary : DS.textSecondary)
                             }
                             .padding(.horizontal, DS.rowHorizontalPadding)
-                            .padding(.top, 12)
+                            .padding(.top, AppSpacing.m)
                             CardDivider()
                             CardRow(title: "Import Private Key", leadingIcon: "square.and.arrow.down", action: { showingPicker = true })
                             CardDivider()
@@ -250,16 +251,16 @@ struct ServerDetailView: View {
                                     .font(DS.rowSubtitleFont)
                                     .foregroundStyle(DS.destructive)
                                     .padding(.horizontal, DS.rowHorizontalPadding)
-                                    .padding(.vertical, 10)
+                                    .padding(.vertical, AppSpacing.s + 2)
                             }
                         }
-                        .padding(.bottom, 4)
+                        .padding(.bottom, AppSpacing.xs)
                     case .none:
                         Text("Credentials can be added later in settings.")
                             .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textSecondary)
                             .padding(.horizontal, DS.rowHorizontalPadding)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, AppSpacing.s + 2)
                     }
                 }
             }
@@ -317,18 +318,20 @@ struct ServerDetailView: View {
                         title: "Connected",
                         accessory: {
                             Toggle("", isOn: connectionBinding).labelsHidden()
-                                .tint(Color(white: 0.45))
+                                .tint(DS.accentPrimary)
                         }
                     )
                     CardDivider()
                     CardRow(title: "Status", value: statusText)
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: statusText)
                     CardDivider()
                     CardRow(
                         title: "Favorite",
                         accessory: {
                             Toggle("", isOn: favoriteBinding)
                                 .labelsHidden()
-                                .tint(Color(white: 0.45))
+                                .tint(DS.accentPrimary)
                         }
                     )
                     if workingServer.id != settings.selectedServerID {
@@ -377,14 +380,15 @@ struct ServerDetailView: View {
                                     result.hasPrefix("✓") ? DS.success : DS.destructive
                                 )
                                 .padding(.horizontal, DS.rowHorizontalPadding)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, AppSpacing.s)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     } else {
                         Text("Connect to this server to use power actions.")
                             .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textSecondary)
                             .padding(.horizontal, DS.rowHorizontalPadding)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, AppSpacing.s + 2)
                     }
                 }
             }

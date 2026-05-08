@@ -73,6 +73,7 @@ struct ServicesView: View {
             SudoSuggestionBanner {
                 viewModel.shouldNavigateToSettings = true
             }
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
@@ -92,38 +93,18 @@ struct ServicesView: View {
             }
 
             Card {
-                HStack(spacing: 8) {
+                HStack(spacing: AppSpacing.s) {
                     Chip(text: "\(viewModel.services.count) total", color: DS.textSecondary)
                     Chip(text: "\(runningCount) running", color: DS.success)
                     Chip(text: "\(failedCount) failed", color: failedCount == 0 ? DS.textSecondary : DS.destructive)
                 }
                 .padding(DS.cardPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(DS.valueChange, value: viewModel.services.count)
+                .animation(DS.valueChange, value: runningCount)
+                .animation(DS.valueChange, value: failedCount)
             }
         }
-    }
-
-    // MARK: - Search Field
-
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(DS.textTertiary)
-                .font(.system(size: 16, weight: .medium))
-            TextField("Search services...", text: $searchText)
-                .font(DS.inputFont)
-                .foregroundStyle(DS.textPrimary)
-            if !searchText.isEmpty {
-                Button { searchText = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(DS.textTertiary)
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 48)
-        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(DS.strokeSubtle, lineWidth: 1))
     }
 
     // MARK: - Filter
@@ -143,10 +124,10 @@ struct ServicesView: View {
     @ViewBuilder
     private var errorBanner: some View {
         if let error = viewModel.servicesError {
-            VStack(spacing: 8) {
+            VStack(spacing: AppSpacing.s) {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
+                    .font(DS.rowTitleFont)
+                    .foregroundStyle(DS.warning)
                     .multilineTextAlignment(.center)
                 Button {
                     Task { await refresh() }
@@ -161,6 +142,7 @@ struct ServicesView: View {
             }
             .padding(DS.cardPadding)
             .glassCard(padding: 0)
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
@@ -189,46 +171,51 @@ struct ServicesView: View {
                 }
             }
         }
+        .animation(DS.springSnappy, value: filter)
     }
 
     // MARK: - Connection Banner
 
     @ViewBuilder
     private var connectionBanner: some View {
-        if case .error(let message) = viewModel.connectionState {
-            Card {
-                CardRow(
-                    title: "Connection Error",
-                    subtitle: message,
-                    leadingIcon: "exclamationmark.triangle.fill",
-                    accessory: {
-                        if viewModel.isReconnecting {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Button("Retry") {
-                                Task { await viewModel.retryConnection() }
+        Group {
+            if case .error(let message) = viewModel.connectionState {
+                Card {
+                    CardRow(
+                        title: "Connection Error",
+                        subtitle: message,
+                        leadingIcon: "exclamationmark.triangle.fill",
+                        accessory: {
+                            if viewModel.isReconnecting {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button("Retry") {
+                                    Task { await viewModel.retryConnection() }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        }
+                    )
+                }
+            } else if viewModel.connectionState == .disconnected {
+                Card {
+                    CardRow(
+                        title: "Not connected",
+                        leadingIcon: "wifi.slash",
+                        accessory: {
+                            Button("Connect") {
+                                Task { await viewModel.connect() }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                         }
-                    }
-                )
-            }
-        } else if viewModel.connectionState == .disconnected {
-            Card {
-                CardRow(
-                    title: "Not connected",
-                    leadingIcon: "wifi.slash",
-                    accessory: {
-                        Button("Connect") {
-                            Task { await viewModel.connect() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                )
+                    )
+                }
             }
         }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+        .animation(DS.springSnappy, value: viewModel.connectionState)
     }
 
     // MARK: - Empty State
@@ -319,20 +306,20 @@ struct ServicesView: View {
     }
 
     private func servicesEmptyContent(icon: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: AppSpacing.m) {
             Image(systemName: icon)
                 .font(.system(size: 40))
                 .foregroundStyle(DS.textTertiary)
             Text(title)
-                .font(.headline)
+                .font(DS.rowTitleFont)
                 .foregroundStyle(DS.textSecondary)
             Text(subtitle)
-                .font(.subheadline)
+                .font(DS.rowSubtitleFont)
                 .foregroundStyle(DS.textTertiary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 32)
+        .padding(.vertical, AppSpacing.xxxl)
         .padding(.horizontal, DS.cardPadding)
     }
 
@@ -473,7 +460,7 @@ private struct ServiceDetailView: View {
     }
 
     private var statusSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Status")
             Card {
                 VStack(spacing: 0) {
@@ -510,7 +497,7 @@ private struct ServiceDetailView: View {
     }
     
     private var quickActionsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Quick Actions")
             Card {
                 if canRunServiceActions {
@@ -537,7 +524,7 @@ private struct ServiceDetailView: View {
     }
     
     private var commandOutputSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Command Output")
             if actionHistory.isEmpty {
                 EmptyStateCard(
@@ -561,7 +548,7 @@ private struct ServiceDetailView: View {
     }
     
     private var quickActionsGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: AppSpacing.s + 2) {
             ForEach([ServiceAction.start, .stop, .restart, .enable, .disable, .status], id: \.self) { action in
                 actionButton(for: action)
             }
@@ -573,7 +560,7 @@ private struct ServiceDetailView: View {
         Button {
             handleActionTap(action)
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: AppSpacing.xs + 2) {
                 if isPerformingAction && selectedAction == action {
                     ProgressView()
                         .controlSize(.small)
@@ -585,12 +572,12 @@ private struct ServiceDetailView: View {
                     .font(DS.rowSubtitleFont)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.vertical, AppSpacing.s + 2)
             .background(action.isDestructive ? DS.destructive.opacity(0.1) : DS.cardFillElevated)
             .foregroundStyle(action.isDestructive ? DS.destructive : DS.textPrimary)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
                     .strokeBorder(action.isDestructive ? DS.destructive.opacity(0.3) : Color.clear, lineWidth: 1)
             )
         }
@@ -599,16 +586,17 @@ private struct ServiceDetailView: View {
     }
     
     private func actionHistoryRow(_ entry: ServiceActionLogEntry) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            HStack(spacing: AppSpacing.s) {
                 Text(entry.action.displayName)
-                    .font(DS.rowTitleFont.weight(.semibold))
+                    .font(DS.rowTitleFont)
                     .foregroundStyle(DS.textPrimary)
                 Text(entry.startedAt.formatted(date: .omitted, time: .shortened))
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textTertiary)
                 Spacer()
                 actionStatusIndicator(entry.status)
+                    .animation(DS.springSnappy, value: entry.status)
             }
             Text(entry.command)
                 .font(DS.codeEmphasisFont)
@@ -619,6 +607,7 @@ private struct ServiceDetailView: View {
                 .font(DS.codeFont)
                 .foregroundStyle(statusColor(entry.status))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(DS.microFade, value: entry.status)
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
         .padding(.vertical, DS.rowVerticalPadding)

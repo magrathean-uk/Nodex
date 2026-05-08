@@ -5,33 +5,38 @@
 import SwiftUI
 
 /// A compact inline suggestion shown when sudo access is not configured.
-/// Deliberately low-visual-weight — it's a hint, not a warning.
+/// Uses the warning palette since unconfigured sudo measurably degrades
+/// what the app can read (services, journal, full process stats).
 struct SudoSuggestionBanner: View {
     let onGoToSettings: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: AppSpacing.s) {
             Image(systemName: "lock.shield")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(DS.textSecondary)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.warning)
 
             Text("Enable sudo for full stats")
-                .font(.subheadline)
-                .foregroundStyle(DS.textSecondary)
+                .font(DS.rowTitleFont)
+                .foregroundStyle(DS.textPrimary)
 
-            Spacer()
+            Spacer(minLength: AppSpacing.s)
 
             Button("Settings", action: onGoToSettings)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(DS.textSecondary)
+                .font(DS.rowSubtitleFont.weight(.semibold))
+                .foregroundStyle(DS.accentPrimary)
                 .buttonStyle(.plain)
         }
-        .padding(.horizontal, DS.cardPadding)
-        .padding(.vertical, 10)
-        .background(DS.cardFill, in: RoundedRectangle(cornerRadius: DS.cardRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.cardRadius)
-                .strokeBorder(DS.glassStroke, lineWidth: 0.5)
+        .padding(.horizontal, AppSpacing.l)
+        .padding(.vertical, AppSpacing.m)
+        .background(
+            DS.warning.opacity(0.10),
+            in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                .strokeBorder(DS.warning.opacity(0.35), lineWidth: 1)
+        )
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }

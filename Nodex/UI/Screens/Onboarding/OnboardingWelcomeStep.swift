@@ -18,7 +18,7 @@ struct WelcomeStep: View {
                     heroCard
                         .staggeredReveal(index: 0, trigger: animationTrigger)
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: AppSpacing.s) {
                         DSSectionHeader(title: "Included")
                         VStack(spacing: 0) {
                             WelcomeFeatureRow(
@@ -52,17 +52,17 @@ struct WelcomeStep: View {
                 .frame(maxWidth: .infinity, alignment: .top)
             },
             bottomBar: {
-                VStack(spacing: 10) {
+                VStack(spacing: AppSpacing.s + 2) {
                     OnboardingBottomBar(primaryTitle: "Get Started", onPrimary: onContinue)
 
                     Button {
                         onDemoMode?()
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: AppSpacing.xs + 2) {
                             Image(systemName: "play.circle.fill")
-                                .font(.body)
+                                .font(DS.rowTitleFont)
                             Text("Try Demo")
-                                .font(.subheadline.weight(.medium))
+                                .font(DS.rowTitleFont)
                         }
                         .foregroundStyle(DS.textSecondary)
                         .frame(maxWidth: .infinity)
@@ -78,15 +78,18 @@ struct WelcomeStep: View {
     }
 
     private var heroCard: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: AppSpacing.l) {
             heroIcon(size: 90)
 
-            VStack(spacing: 8) {
+            VStack(spacing: AppSpacing.s) {
                 Text("Nodex")
-                    .font(DS.largeTitleFont)
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .tracking(AppTracking.tightTitle)
+                    .foregroundStyle(DS.textPrimary)
 
                 Text("Server monitoring in your pocket.")
-                    .font(.title3.weight(.semibold))
+                    .font(DS.titleFont)
+                    .foregroundStyle(DS.textPrimary)
                     .multilineTextAlignment(.center)
 
                 Text("Track health, services, Docker, and logs from one glass-first control surface.")
@@ -98,7 +101,7 @@ struct WelcomeStep: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, DS.cardPadding)
-        .padding(.vertical, DS.cardPadding + 4)
+        .padding(.vertical, DS.cardPadding + AppSpacing.xs)
         .glassCard(padding: 0)
     }
 
@@ -111,9 +114,10 @@ struct WelcomeStep: View {
 
     @ViewBuilder
     private func heroIcon(size: CGFloat) -> some View {
+        // 0.225 matches iOS app icon corner radius ratio
         AppIconView(
             size: size,
-            cornerRadius: size * 0.22,
+            cornerRadius: size * 0.225,
             shadowRadius: 16,
             shadowOffset: CGSize(width: 0, height: 8)
         )
@@ -128,19 +132,22 @@ private struct WelcomeFeatureRow: View {
     let subtitle: String
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: AppSpacing.m) {
             Image(systemName: icon)
-                .font(.headline)
-                .foregroundStyle(DS.textSecondary)
+                .font(DS.rowTitleFont)
+                .foregroundStyle(DS.accentPrimary)
                 .frame(width: 36, height: 36, alignment: .center)
-                .background(Color.primary.opacity(0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(
+                    DS.accentPrimary.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                )
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(DS.rowTitleFont)
                     .foregroundStyle(DS.textPrimary)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
                     .lineLimit(2)
             }
@@ -148,6 +155,6 @@ private struct WelcomeFeatureRow: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, DS.cardPadding)
-        .padding(.vertical, 14)
+        .padding(.vertical, AppSpacing.m + 2)
     }
 }

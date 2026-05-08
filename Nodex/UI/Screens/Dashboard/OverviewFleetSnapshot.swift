@@ -18,7 +18,7 @@ extension OverviewView {
             let totalServers = groupedServers.count
             let reportingCount = records.count
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: AppSpacing.s) {
                 DSSectionHeader(
                     title: viewModel.favoriteServerIDs.isEmpty ? "Fleet Snapshot" : "Favorites Snapshot"
                 )
@@ -36,10 +36,10 @@ extension OverviewView {
                                 title: "Servers reporting",
                                 subtitle: "\(reportingCount) of \(totalServers)",
                                 leadingIcon: "server.rack",
-                                leadingIconColor: DS.textSecondary
+                                leadingIconColor: DS.accentPrimary
                             )
                             CardDivider()
-                            HStack(spacing: 8) {
+                            HStack(spacing: AppSpacing.s) {
                                 FleetMetricChip(
                                     title: "CPU",
                                     value: String(format: "%.0f%%", average(records.map(\.cpuUsage))),
@@ -57,7 +57,7 @@ extension OverviewView {
                                 )
                             }
                             .padding(.horizontal, DS.cardPadding)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, AppSpacing.m)
                             if let hottest = records.max(by: { $0.cpuUsage < $1.cpuUsage }) {
                                 CardDivider()
                                 CardRow(
@@ -86,17 +86,19 @@ private struct FleetMetricChip: View {
     let tint: Color
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: AppSpacing.xxs) {
             Text(title)
                 .font(DS.rowSubtitleFont)
                 .foregroundStyle(DS.textSecondary)
             Text(value)
                 .font(DS.metricValueFont)
                 .foregroundStyle(tint)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: value)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 6)
-        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.vertical, AppSpacing.s)
+        .padding(.horizontal, AppSpacing.xs + 2)
+        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous))
     }
 }

@@ -41,12 +41,17 @@ struct RootTabView: View {
                         Task { await viewModel.connect() }
                     },
                     onComplete: {
-                        showInitialSync = false
+                        withAnimation(DS.contentReveal) {
+                            showInitialSync = false
+                        }
                     }
                 )
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .scale(scale: 1.02)))
+                .zIndex(1)
             }
         }
+        .animation(DS.contentReveal, value: showInitialSync)
+        .animation(DS.springSnappy, value: viewModel.servers.isEmpty)
         .preferredColorScheme(colorSchemeOverride)
         .sensoryFeedback(viewModel.hapticEvent.sensoryFeedback, trigger: viewModel.hapticTrigger)
         .hostKeyPromptPresentation()

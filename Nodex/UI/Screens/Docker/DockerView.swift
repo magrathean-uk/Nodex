@@ -147,13 +147,13 @@ struct DockerView: View {
                 }
             )
             Card {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: AppSpacing.l) {
                     Text("Overview, Network, Services, and Settings remain available without a subscription.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: AppSpacing.s) {
                         PaywallFeature(icon: "shippingbox.fill", text: "Container inventory and stack views")
                         PaywallFeature(icon: "play.circle.fill", text: "Start, stop, restart, and remove actions")
                         PaywallFeature(icon: "doc.text.magnifyingglass", text: "Container logs from the Docker workspace")
@@ -178,6 +178,7 @@ struct DockerView: View {
             LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
                 if let error = viewModel.dockerError {
                     errorBanner(error)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 if !viewModel.dockerContainers.isEmpty {
                     filterSection
@@ -192,6 +193,8 @@ struct DockerView: View {
             .padding(.horizontal, DS.screenPadding)
             .padding(.top, DS.screenPadding)
             .padding(.bottom, DS.screenPadding + 44)
+            .animation(DS.springSnappy, value: filter)
+            .animation(DS.springSnappy, value: viewModel.dockerError)
         }
     }
 
@@ -201,7 +204,7 @@ struct DockerView: View {
     }
 
     private var filterSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "View")
             VStack(spacing: DS.cardSpacing) {
                 SearchField(placeholder: "Search containers", text: $searchText)
@@ -226,7 +229,7 @@ struct DockerView: View {
                     .staggeredReveal(index: index, trigger: filteredContainers.count)
             }
             if !ungrouped.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: AppSpacing.s) {
                     if !projects.isEmpty {
                         DSSectionHeader(title: "Standalone")
                     }
@@ -249,7 +252,7 @@ struct DockerView: View {
         let allRunning = runningCount == containers.count
         let stateColor: Color = allRunning ? DS.success : (runningCount > 0 ? DS.warning : DS.textSecondary)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: AppSpacing.s) {
             HStack {
                 DSSectionHeader(title: project)
                 Spacer()
@@ -257,6 +260,8 @@ struct DockerView: View {
                     text: "\(runningCount)/\(containers.count)",
                     color: stateColor
                 )
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: runningCount)
             }
             Card {
                 VStack(spacing: 0) {
@@ -273,10 +278,10 @@ struct DockerView: View {
         Button {
             selectedContainer = container
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: AppSpacing.m) {
                 StatusPulseDot(isRunning: container.isRunning, status: container.status)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: AppSpacing.xxs + 1) {
                     Text(container.name)
                         .font(DS.rowTitleFont)
                         .foregroundStyle(DS.textPrimary)
@@ -288,15 +293,18 @@ struct DockerView: View {
 
                 Spacer()
 
-                VStack(alignment: .trailing, spacing: 3) {
+                VStack(alignment: .trailing, spacing: AppSpacing.xxs + 1) {
                     if let stats = viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID] {
                         Text(String(format: "%.1f%%", stats.cpuPercent))
-                            .font(DS.rowSubtitleFont.weight(.semibold).monospacedDigit())
+                            .font(DS.metricCompactFont)
                             .foregroundStyle(DS.textSecondary)
+                            .contentTransition(.numericText())
+                            .animation(DS.valueChange, value: stats.cpuPercent)
                     }
                     Text(container.status.displayName)
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(statusColor(container.status))
+                        .animation(DS.microFade, value: container.status)
                 }
 
                 Image(systemName: "chevron.right")
@@ -481,7 +489,7 @@ struct DockerContainerDetailView: View {
     }
 
     private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Status")
             Card {
                 VStack(spacing: 0) {
@@ -507,7 +515,7 @@ struct DockerContainerDetailView: View {
     }
 
     private func statsCard(_ s: DockerContainerStats) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Resources")
             Card {
                 VStack(spacing: 0) {
@@ -532,11 +540,13 @@ struct DockerContainerDetailView: View {
                     CardRow(title: "PIDs", value: "\(s.pids)", isMonospaced: true)
                 }
             }
+            .animation(DS.valueChange, value: s.cpuPercent)
+            .animation(DS.valueChange, value: s.memPercent0to100)
         }
     }
 
     private var portsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Ports")
             Card {
                 VStack(spacing: 0) {
@@ -550,7 +560,7 @@ struct DockerContainerDetailView: View {
     }
 
     private var actionsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Actions")
             Card {
                 VStack(spacing: 0) {

@@ -46,7 +46,9 @@ extension OverviewView {
     fileprivate var metricTileCPU: some View {
         let cpu = viewModel.overview
         let value = String(format: "%.0f%%", cpu.cpuUsagePercent)
-        return MetricTile(title: "CPU", value: value, accent: .primary)
+        return MetricTile(title: "CPU", value: value, accent: DS.accentPrimary)
+            .contentTransition(.numericText())
+            .animation(DS.valueChange, value: cpu.cpuUsagePercent)
     }
 
     fileprivate var metricTileMemory: some View {
@@ -57,8 +59,10 @@ extension OverviewView {
         return MetricTile(
             title: "Memory",
             value: "\(String(format: "%.0f", percent))%",
-            accent: DS.textPrimary
+            accent: DS.accentPrimary
         )
+        .contentTransition(.numericText())
+        .animation(DS.valueChange, value: percent)
     }
 
     fileprivate var metricTileDisk: some View {
@@ -69,8 +73,10 @@ extension OverviewView {
         return MetricTile(
             title: "Disk",
             value: "\(String(format: "%.0f", percent))%",
-            accent: DS.textPrimary
+            accent: DS.accentPrimary
         )
+        .contentTransition(.numericText())
+        .animation(DS.valueChange, value: percent)
     }
 
     fileprivate var metricTileSwap: some View {
@@ -81,8 +87,10 @@ extension OverviewView {
         return MetricTile(
             title: "Swap",
             value: hasSwap ? "\(String(format: "%.0f", percent))%" : "None",
-            accent: hasSwap ? DS.textPrimary : DS.textSecondary
+            accent: hasSwap ? DS.accentPrimary : DS.textSecondary
         )
+        .contentTransition(.numericText())
+        .animation(DS.valueChange, value: percent)
     }
 }
 
@@ -123,23 +131,23 @@ extension OverviewView {
             Card {
                 VStack(alignment: .leading, spacing: 0) {
                     Button(action: { showInstructions.toggle() }) {
-                        HStack(spacing: 14) {
+                        HStack(spacing: AppSpacing.l) {
                             Image(systemName: "lock.open.fill")
                                 .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textSecondary)
+                                .foregroundStyle(DS.accentPrimary)
                                 .frame(width: 28)
 
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: AppSpacing.xxs + 1) {
                                 Text("More Metrics Available")
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(DS.sectionFont)
                                     .foregroundStyle(DS.textPrimary)
                                 Text("Upgrade to unlock thermal, NUMA, and advanced disk stats")
-                                    .font(.caption)
+                                    .font(DS.rowSubtitleFont)
                                     .foregroundStyle(DS.textSecondary)
                                     .lineLimit(2)
                             }
 
-                            Spacer(minLength: 8)
+                            Spacer(minLength: AppSpacing.s)
 
                             Image(systemName: showInstructions ? "chevron.up" : "chevron.right")
                                 .font(.system(size: DS.trailingIconSize, weight: .semibold))
@@ -156,7 +164,7 @@ extension OverviewView {
                         CardDivider()
                         ToolsChecklistView(capabilities: viewModel.capabilities)
                         CardDivider()
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: AppSpacing.s) {
                             Text("Run on your server to install missing:")
                                 .font(DS.rowSubtitleFont.weight(.semibold))
                                 .foregroundStyle(DS.textSecondary)
@@ -176,8 +184,8 @@ extension OverviewView {
                                         viewModel.triggerHaptic(.selection)
                                     })
                             }
-                            .padding(10)
-                            .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10))
+                            .padding(AppSpacing.s + 2)
+                            .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: AppCornerRadius.small))
 
                             Button {
                                 capabilitiesRefreshInProgress = true
@@ -198,8 +206,10 @@ extension OverviewView {
                         }
                         .padding(.horizontal, DS.cardPadding)
                         .padding(.bottom, DS.cardPadding)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
+                .animation(DS.springSnappy, value: showInstructions)
             }
         )
     }
@@ -251,6 +261,6 @@ private struct ToolsChecklistView: View {
             }
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, 8)
+        .padding(.vertical, AppSpacing.s)
     }
 }

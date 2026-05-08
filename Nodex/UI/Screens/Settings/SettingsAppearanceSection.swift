@@ -26,7 +26,7 @@ extension SettingsView {
                     )
                 }
                 .padding(.horizontal, DS.cardPadding)
-                .padding(.vertical, 14)
+                .padding(.vertical, AppSpacing.l)
             }
         }
     }

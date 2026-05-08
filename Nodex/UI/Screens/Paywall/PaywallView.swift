@@ -57,21 +57,21 @@ struct PaywallView: View {
     }
 
     private func fixedPage(isTight: Bool, availableWidth: CGFloat) -> some View {
-        VStack(spacing: isTight ? 10 : 12) {
+        VStack(spacing: isTight ? AppSpacing.s : AppSpacing.m) {
             pageContent(isTight: isTight, availableWidth: availableWidth)
-            Spacer(minLength: isTight ? 8 : 12)
+            Spacer(minLength: isTight ? AppSpacing.s : AppSpacing.m)
             insetActionBar(isTight: isTight, availableWidth: availableWidth)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, isTight ? 18 : 24)
-        .safeAreaPadding(.bottom, isTight ? 12 : DS.screenPadding)
+        .padding(.top, isTight ? AppSpacing.l : AppSpacing.xxl)
+        .safeAreaPadding(.bottom, isTight ? AppSpacing.m : DS.screenPadding)
     }
 
     private func scrollingPage(isTight: Bool, availableWidth: CGFloat) -> some View {
         ScrollView(showsIndicators: false) {
             pageContent(isTight: isTight, availableWidth: availableWidth)
-                .padding(.top, isTight ? 18 : 24)
-                .padding(.bottom, isTight ? 12 : DS.sectionSpacing)
+                .padding(.top, isTight ? AppSpacing.l : AppSpacing.xxl)
+                .padding(.bottom, isTight ? AppSpacing.m : DS.sectionSpacing)
         }
         .safeAreaInset(edge: .bottom) {
             insetActionBar(isTight: isTight, availableWidth: availableWidth)
@@ -79,7 +79,7 @@ struct PaywallView: View {
     }
 
     private func pageContent(isTight: Bool, availableWidth: CGFloat) -> some View {
-        let horizontalInset = isTight ? CGFloat(16) : DS.screenPadding
+        let horizontalInset = isTight ? AppSpacing.l : DS.screenPadding
         let contentWidth = PaywallPresentationPolicy.contentColumnWidth(
             availableWidth: availableWidth,
             horizontalInset: horizontalInset,
@@ -90,7 +90,7 @@ struct PaywallView: View {
             isRegularWidth: sizeClass == .regular
         )
 
-        return VStack(spacing: isTight ? 10 : 12) {
+        return VStack(spacing: isTight ? AppSpacing.s : AppSpacing.m) {
             centered {
                 heroCard(isTight: isTight, contentWidth: contentWidth)
             }
@@ -104,23 +104,24 @@ struct PaywallView: View {
 
     private func heroCard(isTight: Bool, contentWidth: CGFloat) -> some View {
         Card {
-            VStack(spacing: isTight ? 10 : 12) {
+            VStack(spacing: isTight ? AppSpacing.s : AppSpacing.m) {
                 AppIconView(
                     size: isTight ? 60 : 72,
-                    cornerRadius: isTight ? 16 : 18,
+                    cornerRadius: isTight ? AppCornerRadius.compactCard : AppCornerRadius.card,
                     shadowRadius: isTight ? 12 : 14,
                     shadowOffset: CGSize(width: 0, height: 8)
                 )
                 .onTapGesture { handleDevTap() }
 
-                VStack(spacing: isTight ? 6 : 8) {
+                VStack(spacing: isTight ? AppSpacing.xs : AppSpacing.s) {
                     Text("Upgrade to Premium")
-                        .font(isTight ? .title2.weight(.bold) : .title.weight(.bold))
+                        .font(isTight ? DS.titleFont : DS.largeTitleFont)
+                        .tracking(AppTracking.tightTitle)
                         .multilineTextAlignment(.center)
                         .onTapGesture { handleDevTap() }
 
                     Text("Overview, network, and core diagnostics stay available. Premium unlocks control surfaces and export tools.")
-                        .font(isTight ? .caption : .footnote)
+                        .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -128,38 +129,44 @@ struct PaywallView: View {
 
                 Text("7 day free trial for new users")
                     .font(DS.chipFont)
-                    .foregroundStyle(DS.textPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .glassPill(padding: 0)
+                    .foregroundStyle(DS.accentPrimary)
+                    .padding(.horizontal, AppSpacing.m)
+                    .padding(.vertical, AppSpacing.xs + 2)
+                    .background(
+                        DS.accentPrimary.opacity(0.14),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(DS.accentPrimary.opacity(0.20), lineWidth: 0.75)
+                    )
             }
-            .padding(isTight ? 12 : 14)
+            .padding(isTight ? AppSpacing.m : AppSpacing.l)
             .frame(width: contentWidth)
         }
     }
 
     private func featuresCard(isTight: Bool, contentWidth: CGFloat) -> some View {
         Card {
-            VStack(alignment: .leading, spacing: isTight ? 10 : DS.sectionSpacing) {
+            VStack(alignment: .leading, spacing: isTight ? AppSpacing.s : AppSpacing.l) {
                 Text("Premium unlocks")
                     .font(DS.sectionFont)
                     .foregroundStyle(DS.textPrimary)
 
-                VStack(alignment: .leading, spacing: isTight ? 8 : 10) {
+                VStack(alignment: .leading, spacing: isTight ? AppSpacing.s : AppSpacing.s + 2) {
                     PaywallFeature(icon: "shippingbox.fill", text: "Docker and Podman workspace with container actions")
                     PaywallFeature(icon: "power.circle.fill", text: "Service start, stop, restart, enable, and disable")
                     PaywallFeature(icon: "square.and.arrow.up", text: "CSV export for captured history")
                     PaywallFeature(icon: "sparkles", text: "New premium tools as they ship")
                 }
             }
-            .padding(isTight ? 12 : 14)
+            .padding(isTight ? AppSpacing.m : AppSpacing.l)
             .frame(width: contentWidth, alignment: .leading)
         }
     }
 
     private func actionBar(isTight: Bool, availableWidth: CGFloat) -> some View {
         Card {
-            VStack(spacing: isTight ? 8 : 10) {
+            VStack(spacing: isTight ? AppSpacing.s : AppSpacing.s + 2) {
                 Button {
                     subscribe()
                 } label: {
@@ -170,19 +177,19 @@ struct PaywallView: View {
                             Text("Subscribe")
                         }
                     }
-                    .font(.headline)
+                    .font(DS.rowTitleFont)
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PaywallPrimaryButtonStyle())
                 .disabled(subscriptionManager.isLoading || product == nil)
 
                 if stacksSecondaryActions(for: availableWidth) {
-                    VStack(spacing: isTight ? 10 : DS.sectionSpacing) {
+                    VStack(spacing: isTight ? AppSpacing.s + 2 : DS.contentSpacing) {
                         restoreButton
                         manageButton
                     }
                 } else {
-                    HStack(spacing: isTight ? 10 : DS.sectionSpacing) {
+                    HStack(spacing: isTight ? AppSpacing.s + 2 : DS.contentSpacing) {
                         restoreButton
                         manageButton
                     }
@@ -195,11 +202,11 @@ struct PaywallView: View {
                         clearTransientError()
                         onDemoMode()
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: AppSpacing.xs + 2) {
                             Image(systemName: "sparkles")
-                                .font(.subheadline)
+                                .font(DS.rowTitleFont)
                             Text("Try Demo")
-                                .font(.subheadline.weight(.semibold))
+                                .font(DS.rowTitleFont)
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -208,35 +215,36 @@ struct PaywallView: View {
 
                 if showingError, let errorMessage {
                     Text(verbatim: errorMessage)
-                        .font(.footnote)
+                        .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.destructive)
                         .multilineTextAlignment(.center)
+                        .transition(.opacity)
                 }
 
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: AppSpacing.s + 2) {
                         Link("Terms of Use", destination: termsURL)
                         Text("·")
-                            .foregroundStyle(DS.textSecondary)
+                            .foregroundStyle(DS.textTertiary)
                         Link("Privacy Policy", destination: privacyURL)
                     }
 
-                    VStack(spacing: 4) {
+                    VStack(spacing: AppSpacing.xs) {
                         Link("Terms of Use", destination: termsURL)
                         Link("Privacy Policy", destination: privacyURL)
                     }
                 }
-                .font(.caption2)
-                .foregroundStyle(DS.textSecondary)
+                .font(DS.captionWeakFont)
+                .foregroundStyle(DS.textTertiary)
                 .multilineTextAlignment(.center)
             }
-            .padding(isTight ? 10 : 12)
+            .padding(isTight ? AppSpacing.s + 2 : AppSpacing.m)
         }
     }
 
     private func insetActionBar(isTight: Bool, availableWidth: CGFloat) -> some View {
-        let horizontalPadding = isTight ? CGFloat(16) : DS.screenPadding
-        let compactGuardRail = sizeClass == .regular ? CGFloat(0) : CGFloat(12)
+        let horizontalPadding = isTight ? AppSpacing.l : DS.screenPadding
+        let compactGuardRail = sizeClass == .regular ? CGFloat(0) : AppSpacing.m
         let targetWidth = min(
             sizeClass == .regular ? DS.contentMaxWidth : .greatestFiniteMagnitude,
             max(0, availableWidth - (horizontalPadding * 2) - compactGuardRail)
@@ -251,8 +259,8 @@ struct PaywallView: View {
                 .frame(width: targetWidth)
         }
         .offset(x: horizontalNudge)
-        .padding(.top, isTight ? 8 : DS.sectionSpacing)
-        .padding(.bottom, isTight ? 0 : 6)
+        .padding(.top, isTight ? AppSpacing.s : DS.sectionSpacing)
+        .padding(.bottom, isTight ? 0 : AppSpacing.xs + 2)
     }
 
     private var restoreButton: some View {
@@ -441,13 +449,13 @@ struct PaywallFeature: View {
     let text: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: AppSpacing.s + 2) {
             Image(systemName: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(DS.textPrimary)
-                .frame(width: 20)
+                .font(DS.rowTitleFont)
+                .foregroundStyle(DS.accentPrimary)
+                .frame(width: 22)
             Text(verbatim: text)
-                .font(.subheadline)
+                .font(DS.rowTitleFont)
                 .foregroundStyle(DS.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -455,46 +463,55 @@ struct PaywallFeature: View {
 }
 
 private struct PaywallPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(.white)
             .padding(.horizontal, DS.cardPadding)
-            .frame(height: 48)
+            .frame(height: AppLayout.buttonHeight)
             .background(
                 LinearGradient(
                     colors: [Color.drivingBlue, Color.superchargingPurple.opacity(0.88)],
                     startPoint: .leading,
                     endPoint: .trailing
                 ),
-                in: RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
+                in: RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+            )
+            .shadow(color: Color.drivingBlue.opacity(0.32), radius: 12, x: 0, y: 6)
             .opacity(configuration.isPressed ? 0.92 : 1)
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 }
 
 private struct PaywallSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.footnote.weight(.semibold))
+            .font(DS.rowSubtitleFont.weight(.semibold))
             .foregroundStyle(DS.textPrimary)
             .lineLimit(2)
             .minimumScaleFactor(0.82)
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, AppSpacing.s + 2)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 46)
+            .frame(minHeight: AppLayout.buttonHeight - 4)
             .background(
-                RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
                     .fill(.thinMaterial)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous)
-                    .strokeBorder(.white.opacity(0.10), lineWidth: 1)
+                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
+                    .strokeBorder(DS.strokeStrong, lineWidth: 1)
             }
             .opacity(configuration.isPressed ? 0.9 : 1)
             .scaleEffect(configuration.isPressed ? 0.99 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 }

@@ -61,14 +61,14 @@ struct ProcessRow: View {
     let process: ProcessInfo
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: AppSpacing.m) {
+            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                 Text(process.command)
-                    .font(.body.weight(.medium))
+                    .font(DS.rowTitleFont)
                     .foregroundStyle(DS.textPrimary)
                     .lineLimit(1)
 
-                HStack(spacing: 6) {
+                HStack(spacing: AppSpacing.xs + 2) {
                     Text("PID \(process.pid)")
                     Text("·")
                     Text(process.user)
@@ -79,19 +79,23 @@ struct ProcessRow: View {
 
             Spacer()
 
-            VStack(alignment: .trailing, spacing: 2) {
+            VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
                 Text(String(format: "%.1f%%", process.cpuPercent))
-                    .font(.body.weight(.semibold).monospacedDigit())
+                    .font(DS.metricCompactFont)
                     .foregroundStyle(DS.textSecondary)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: process.cpuPercent)
 
                 Text(String(format: "%.1f%% MEM", process.memPercent))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DS.textSecondary)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: process.memPercent)
             }
         }
         .padding(.horizontal, DS.cardPadding)
         .padding(.vertical, DS.rowVerticalPadding)
-        .frame(minHeight: 60)
+        .frame(minHeight: AppLayout.rowMinHeight + AppSpacing.xs)
     }
 }
 

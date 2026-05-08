@@ -8,7 +8,7 @@ import SwiftUI
 
 extension OverviewView {
     var storageSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Storage")
             Card {
                 VStack(spacing: 0) {
@@ -22,6 +22,7 @@ extension OverviewView {
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            .animation(DS.springSnappy, value: allStorageVolumes.count)
         }
     }
 
@@ -36,20 +37,22 @@ private struct VolumeProgressRow: View {
     let volume: DiskVolume
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                     Text(volume.mountPoint)
-                        .font(.body.weight(.medium))
+                        .font(DS.rowTitleFont)
                         .foregroundStyle(DS.textPrimary)
                     Text(volume.fsType ?? "unknown")
-                        .font(.caption)
+                        .font(DS.captionFont)
                         .foregroundStyle(DS.textSecondary)
                 }
                 Spacer()
                 Text("\(ByteFormatter.bytes(volume.usedBytes)) / \(ByteFormatter.bytes(volume.totalBytes))")
-                    .font(.caption.monospacedDigit())
+                    .font(DS.monoFont)
                     .foregroundStyle(DS.textSecondary)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: volume.usedBytes)
             }
 
             GeometryReader { geo in
@@ -62,6 +65,7 @@ private struct VolumeProgressRow: View {
                         .frame(
                             width: width * usageFraction
                         )
+                        .animation(DS.valueChange, value: usageFraction)
                 }
             }
             .frame(height: 4)
@@ -93,7 +97,7 @@ struct DiskChart: View {
     let title: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             HStack {
                 Text(title)
                     .font(DS.rowTitleFont.weight(.semibold))
@@ -101,6 +105,8 @@ struct DiskChart: View {
                 Text("\(ByteFormatter.bytes(used)) / \(ByteFormatter.bytes(total))")
                     .font(DS.rowSubtitleFont.monospacedDigit())
                     .foregroundStyle(DS.textSecondary)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: used)
             }
 
             GeometryReader { geo in
@@ -112,6 +118,7 @@ struct DiskChart: View {
                     Capsule()
                         .fill(tint)
                         .frame(width: width * percent)
+                        .animation(DS.valueChange, value: percent)
                 }
             }
             .frame(height: 6)

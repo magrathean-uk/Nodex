@@ -25,14 +25,14 @@ struct ConnectionDetailsStep: View {
             contentPadding: EdgeInsets(
                 top: 0,
                 leading: DS.screenPadding,
-                bottom: 16,
+                bottom: AppSpacing.l,
                 trailing: DS.screenPadding
             ),
             ignoreKeyboard: false,
             content: {
                 VStack(spacing: DS.sectionSpacing) {
                     identityIntroCard
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: AppSpacing.s) {
                         DSSectionHeader(title: "Identity")
                         Card {
                             VStack(spacing: 0) {
@@ -58,14 +58,14 @@ struct ConnectionDetailsStep: View {
                     .staggeredReveal(index: 0, trigger: animationTrigger)
 
                     // MARK: Address card
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: AppSpacing.s) {
                         DSSectionHeader(title: "Address")
                         Card {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Host")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(DS.textSecondary)
+                            HStack(spacing: AppSpacing.m) {
+                                addressField(
+                                    label: "Host",
+                                    isFocused: focusedField == .host
+                                ) {
                                     TextField("192.168.1.100", text: $draft.host)
                                         .accessibilityIdentifier("onboarding.host")
                                         .focused($focusedField, equals: .host)
@@ -74,23 +74,6 @@ struct ConnectionDetailsStep: View {
 #endif
                                         .autocorrectionDisabled()
                                         .textContentType(.none)
-                                        .font(DS.inputFont)
-                                        .foregroundStyle(DS.textPrimary)
-                                        .frame(height: 52)
-                                        .padding(.horizontal, 14)
-                                        .background(
-                                            DS.surfaceSecondary,
-                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .stroke(
-                                                    focusedField == .host
-                                                        ? Color.primary.opacity(0.6)
-                                                        : DS.strokeSubtle,
-                                                    lineWidth: 1
-                                                )
-                                        )
                                         .onChange(of: draft.host) { oldValue, newValue in
                                             let normalizedHost = ServerInputNormalizer.host(newValue)
                                             if normalizedHost != newValue {
@@ -110,33 +93,16 @@ struct ConnectionDetailsStep: View {
                                 }
                                 .frame(maxWidth: .infinity)
 
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Port")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(DS.textSecondary)
+                                addressField(
+                                    label: "Port",
+                                    isFocused: focusedField == .port
+                                ) {
                                     TextField("22", text: $portText)
                                         .accessibilityIdentifier("onboarding.port")
                                         .focused($focusedField, equals: .port)
                                         .keyboardType(.numberPad)
                                         .monospacedDigit()
                                         .textContentType(.none)
-                                        .font(DS.inputFont)
-                                        .foregroundStyle(DS.textPrimary)
-                                        .frame(height: 52)
-                                        .padding(.horizontal, 14)
-                                        .background(
-                                            DS.surfaceSecondary,
-                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .stroke(
-                                                    focusedField == .port
-                                                        ? Color.primary.opacity(0.6)
-                                                        : DS.strokeSubtle,
-                                                    lineWidth: 1
-                                                )
-                                        )
                                         .onChange(of: portText) { _, newValue in
                                             let sanitized = ServerInputNormalizer.sanitizedPort(
                                                 from: newValue,
@@ -182,8 +148,8 @@ struct ConnectionDetailsStep: View {
     }
 
     private var identityIntroCard: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: AppSpacing.l) {
+            VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
                 Text("Connection basics")
                     .font(DS.sectionFont)
                     .foregroundStyle(DS.textPrimary)
@@ -197,11 +163,45 @@ struct ConnectionDetailsStep: View {
 
             Image(systemName: "server.rack")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(DS.textSecondary)
+                .foregroundStyle(DS.accentPrimary)
                 .frame(width: 42, height: 42)
-                .background(Color.primary.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(
+                    DS.accentPrimary.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
+                )
         }
         .padding(DS.cardPadding)
         .glassCard(padding: 0)
+    }
+
+    @ViewBuilder
+    private func addressField<Field: View>(
+        label: String,
+        isFocused: Bool,
+        @ViewBuilder field: () -> Field
+    ) -> some View {
+        VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
+            Text(label)
+                .font(DS.sectionFont)
+                .foregroundStyle(DS.textSecondary)
+
+            field()
+                .font(DS.inputFont)
+                .foregroundStyle(DS.textPrimary)
+                .frame(height: AppLayout.buttonHeight)
+                .padding(.horizontal, AppSpacing.l)
+                .background(
+                    DS.surfaceSecondary,
+                    in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                        .stroke(
+                            isFocused ? DS.accentPrimary : DS.strokeSubtle,
+                            lineWidth: isFocused ? 1.5 : 1
+                        )
+                )
+                .animation(DS.microFade, value: isFocused)
+        }
     }
 }

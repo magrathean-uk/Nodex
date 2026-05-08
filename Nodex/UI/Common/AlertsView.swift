@@ -15,7 +15,7 @@ struct AlertsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: DS.sectionSpacing) {
+            LazyVStack(spacing: AppSpacing.sectionSpacing) {
                 // 1. Title row
                 titleRow
 
@@ -43,9 +43,11 @@ struct AlertsView: View {
                 serviceJournalSection
             }
             .contentColumn()
-            .padding(.horizontal, DS.screenPadding)
-            .padding(.top, DS.screenPadding)
-            .padding(.bottom, DS.screenPadding)
+            .padding(.horizontal, AppSpacing.screenPadding)
+            .padding(.top, AppSpacing.screenPadding)
+            .padding(.bottom, AppSpacing.screenPadding)
+            .animation(DS.springSnappy, value: viewModel.connectionState)
+            .animation(DS.springSnappy, value: alertFilter)
         }
         .background(AppBackground().ignoresSafeArea())
         .navigationTitle("Alerts")
@@ -109,7 +111,7 @@ struct AlertsView: View {
 
     private var titleRow: some View {
         Text("Alerts")
-            .font(.title2.weight(.bold))
+            .font(DS.titleFont)
             .foregroundStyle(DS.textPrimary)
     }
 
@@ -126,14 +128,16 @@ struct AlertsView: View {
                 action: viewModel.isReconnecting
                     ? nil : { Task { await viewModel.retryConnection() } }
             )
+            .transition(.opacity.combined(with: .move(edge: .top)))
         } else if viewModel.connectionState == .disconnected {
             banner(
                 title: "Not connected",
                 subtitle: "Connect to view alerts",
-                color: .secondary,
+                color: DS.textSecondary,
                 icon: "wifi.slash",
                 action: { Task { await viewModel.connect() } }
             )
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
@@ -164,20 +168,22 @@ struct AlertsView: View {
         Group {
             if filteredAlerts.isEmpty {
                 Card {
-                    VStack(spacing: 12) {
+                    VStack(spacing: AppSpacing.m) {
                         Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 40))
-                            .foregroundStyle(DS.textSecondary)
+                            .font(.system(size: 40, weight: .semibold))
+                            .foregroundStyle(DS.success)
                         Text("No Active Alerts")
-                            .font(.headline)
+                            .font(DS.titleFont)
                             .foregroundStyle(DS.textPrimary)
                         Text(emptyAlertsSubtitle)
-                            .font(.subheadline)
+                            .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textSecondary)
+                            .multilineTextAlignment(.center)
                     }
-                    .padding(DS.cardPadding)
+                    .padding(AppSpacing.l)
                     .frame(maxWidth: .infinity)
                 }
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else {
                 Card {
                     VStack(spacing: 0) {
@@ -189,8 +195,10 @@ struct AlertsView: View {
                         }
                     }
                 }
+                .transition(.opacity)
             }
         }
+        .animation(DS.springSnappy, value: filteredAlerts.map(\.id))
     }
 
     // MARK: - Journal Access Card
@@ -230,27 +238,34 @@ struct AlertsView: View {
     // MARK: - Journal Search
 
     private var journalSearchField: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: AppSpacing.s + 2) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(DS.textTertiary)
-                .font(.system(size: 16, weight: .medium))
+                .font(.system(size: 16, weight: .semibold))
             TextField("Search services...", text: $searchText)
                 .font(DS.inputFont)
                 .foregroundStyle(DS.textPrimary)
             if !searchText.isEmpty {
-                Button { searchText = "" } label: {
+                Button {
+                    withAnimation(DS.springSnappy) { searchText = "" }
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(DS.textTertiary)
                 }
+                .transition(.opacity.combined(with: .scale))
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, AppSpacing.l - 2)
         .frame(height: 48)
-        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(
+            DS.surfaceSecondary,
+            in: RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
                 .stroke(DS.strokeSubtle, lineWidth: 1)
         )
+        .animation(DS.springSnappy, value: searchText.isEmpty)
     }
 
     // MARK: - Service Journal Section
@@ -476,13 +491,13 @@ private struct AlertDetailView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: AppSpacing.m) {
             Text(alert.title)
                 .font(DS.titleFont)
                 .foregroundStyle(DS.textPrimary)
                 .multilineTextAlignment(.leading)
 
-            HStack(spacing: 8) {
+            HStack(spacing: AppSpacing.s) {
                 DSChip(text: alert.severity.rawValue.capitalized, style: severityStyle)
                 DSChip(text: alert.categoryText, style: .tagAccent)
             }
@@ -490,7 +505,7 @@ private struct AlertDetailView: View {
     }
 
     private var statusSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Status")
             Card {
                 VStack(spacing: 0) {
@@ -519,26 +534,28 @@ private struct AlertDetailView: View {
     }
 
     private var timelineSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Recent log lines")
             Card {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: AppSpacing.s) {
                     if alert.relatedLogs.isEmpty {
                         Text("No related lines.")
                             .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textSecondary)
-                            .padding(DS.cardPadding)
+                            .padding(AppSpacing.l)
                     } else {
                         ForEach(alert.relatedLogs, id: \.self) { line in
                             Text(line)
                                 .font(DS.codeFont)
                                 .foregroundStyle(DS.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
+                                .padding(AppSpacing.s + 2)
                                 .background(
-                                    DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 8))
+                                    DS.cardFillElevated,
+                                    in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+                                )
                         }
-                        .padding(DS.cardPadding)
+                        .padding(AppSpacing.l)
                     }
                 }
             }
@@ -546,24 +563,25 @@ private struct AlertDetailView: View {
     }
 
     private var rawLogSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Raw log")
             Card {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: AppSpacing.m) {
                     CardRow(
                         title: "Raw log output",
                         accessory: {
                             Button(showRawLog ? "Hide" : "Show") {
-                                withAnimation(.easeInOut(duration: 0.2)) {
+                                withAnimation(DS.springSnappy) {
                                     showRawLog.toggle()
                                 }
                             }
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
+                            .font(DS.rowSubtitleFont.weight(.semibold))
+                            .foregroundStyle(DS.accentPrimary)
                         }
                     )
                     if showRawLog {
                         CardDivider()
+                            .transition(.opacity)
                     }
 
                     if showRawLog {
@@ -572,12 +590,17 @@ private struct AlertDetailView: View {
                             .textSelection(.enabled)
                             .foregroundStyle(DS.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: 10))
-                            .padding(.horizontal, DS.cardPadding)
-                            .padding(.bottom, DS.cardPadding)
+                            .padding(AppSpacing.m)
+                            .background(
+                                DS.cardFillElevated,
+                                in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+                            )
+                            .padding(.horizontal, AppSpacing.l)
+                            .padding(.bottom, AppSpacing.l)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
+                .animation(DS.springSnappy, value: showRawLog)
             }
         }
     }
@@ -718,13 +741,13 @@ private struct ServiceJournalView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             if !service.description.isEmpty {
                 Text(service.description)
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: AppSpacing.s) {
                 DSChip(text: statusLabel, style: statusStyle)
                 Text("Last 200 journal entries")
                     .font(DS.rowSubtitleFont)
@@ -734,31 +757,34 @@ private struct ServiceJournalView: View {
     }
 
     private var journalSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Journal")
             if isLoading {
                 Card {
-                    HStack(spacing: 8) {
+                    HStack(spacing: AppSpacing.s) {
                         ProgressView().controlSize(.small)
                         Text("Loading logs…")
                             .font(DS.rowSubtitleFont)
                             .foregroundStyle(DS.textSecondary)
                         Spacer()
                     }
-                    .padding(DS.cardPadding)
+                    .padding(AppSpacing.l)
                 }
+                .transition(.opacity)
             } else if let errorMessage {
                 EmptyStateCard(
                     icon: "exclamationmark.triangle.fill",
                     title: "Unable to load logs",
                     subtitle: errorMessage
                 )
+                .transition(.opacity)
             } else if logs.isEmpty {
                 EmptyStateCard(
                     icon: "doc.text.magnifyingglass",
                     title: "No recent logs",
                     subtitle: "No journal entries found for this service."
                 )
+                .transition(.opacity)
             } else {
                 Card {
                     VStack(spacing: 0) {
@@ -770,8 +796,11 @@ private struct ServiceJournalView: View {
                         }
                     }
                 }
+                .transition(.opacity)
             }
         }
+        .animation(DS.springSnappy, value: isLoading)
+        .animation(DS.springSnappy, value: logs.count)
     }
 
     private var statusLabel: String {
