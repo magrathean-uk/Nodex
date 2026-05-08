@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 
 /// SettingsState provides a simplified interface to AppViewModel for settings-related views.
 /// It acts as a thin wrapper that delegates all operations to the main AppViewModel.
@@ -125,6 +126,75 @@ final class SettingsState {
 
     func killTmuxWorkspace() async -> QuickActionResult {
         await viewModel.killTmuxWorkspace()
+    }
+
+    func runSnippet(_ snippet: QuickCommandSnippet) async -> QuickActionResult {
+        await viewModel.sendToTmuxWorkspace(snippet.command)
+    }
+
+    func importSSHConfigHosts(_ candidates: [SSHConfigHostCandidate]) -> Int {
+        viewModel.importSSHConfigHosts(candidates)
+    }
+
+    func evaluateHealthRules(_ rules: [HealthRule]) async -> [HealthFinding] {
+        await viewModel.evaluateHealthRules(rules)
+    }
+
+    func createSupportBundle(includeDocker: Bool) async throws -> URL {
+        try await viewModel.createSupportBundle(includeDocker: includeDocker)
+    }
+
+    func localDiagnosticsReport() async -> String {
+        await viewModel.localDiagnosticsReport()
+    }
+
+    func commandMetrics() async -> [CommandMetricSample] {
+        await viewModel.commandMetrics()
+    }
+
+    func fetchLogExplorer(_ request: LogExplorerRequest) async -> String {
+        await viewModel.fetchLogExplorer(request)
+    }
+
+    func fetchProcessInspector(sort: NodexCore.ProcessSort, limit: Int) async -> String {
+        await viewModel.fetchProcessInspector(sort: sort, limit: limit)
+    }
+
+    func fetchStorageHealth() async -> String {
+        await viewModel.fetchStorageHealth()
+    }
+
+    func fetchSecurityUpdateReport() async -> String {
+        await viewModel.fetchSecurityUpdateReport()
+    }
+
+    func fetchAutoDiscoveryReport() async -> String {
+        await viewModel.fetchAutoDiscoveryReport()
+    }
+
+    func runUptimeChecks(_ checks: [UptimeCheck]) async -> String {
+        await viewModel.runUptimeChecks(checks)
+    }
+
+    func fetchIntegrationMetrics() async -> String {
+        await viewModel.fetchIntegrationMetrics()
+    }
+
+    func fetchDockerLogExplorer(containerID: String, lines: Int, sinceMinutes: Int, search: String?) async -> String {
+        await viewModel.fetchDockerLogExplorer(
+            containerID: containerID,
+            lines: lines,
+            sinceMinutes: sinceMinutes,
+            search: search
+        )
+    }
+
+    func anomalyReport() -> String {
+        viewModel.anomalyReport()
+    }
+
+    func widgetShortcutReport() -> String {
+        viewModel.widgetShortcutReport()
     }
 
     func getSudoPassword() async -> String? {

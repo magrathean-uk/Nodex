@@ -21,7 +21,12 @@ struct RepositorySecurityChecksTests {
     @Test
     func docsDoNotReferenceLocalCredentialPaths() throws {
         let files = ["README.md", "ARCHITECTURE.md"]
-        let forbidden = ["~/dev/creds/", "AuthKey_96SRQR4URV.p8", "git.key"]
+        let forbidden = [
+            "~/dev/creds/",
+            "app-store-connect-api-",
+            "AuthKey_",
+            "git.key",
+        ]
 
         for file in files {
             let text = try String(contentsOf: SourceHarness.repoFile(file), encoding: .utf8)

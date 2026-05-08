@@ -403,6 +403,218 @@ actor MonitoringService {
         return try Parsers.parseJournalEvents(from: raw)
     }
 
+    func fetchSupportBundleBase64(host: HostConfig, includeDocker: Bool) async throws -> String {
+        let command = try SupportBundleCommandBuilder.archiveCommand(
+            logLines: 800,
+            includeDocker: includeDocker
+        )
+        return try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(
+                command,
+                timeout: 90,
+                channel: .logs,
+                privilege: .user
+            )
+        )
+    }
+
+    func fetchLogExplorer(host: HostConfig, request: LogExplorerRequest, useRoot: Bool) async throws -> String {
+        var command = try LogExplorerPolicy.command(for: request)
+        if useRoot {
+            command = "sudo -n sh -c \(try ShellArgument.quote(command))"
+        }
+        return try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: .user)
+        )
+    }
+
+    func fetchProcessInspector(host: HostConfig, sort: NodexCore.ProcessSort, limit: Int) async throws -> String {
+        let command = ProcessInspectorPolicy.listCommand(sort: sort, limit: limit)
+        return try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .ops)
+        )
+    }
+
+    func fetchStorageHealth(host: HostConfig) async throws -> StorageHealthReport {
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(StorageHealthPolicy.command, timeout: 45, channel: .ops)
+        )
+        return StorageHealthPolicy.parse(raw)
+    }
+
+    func fetchSecurityUpdateReport(host: HostConfig) async throws -> SecurityUpdateReport {
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(SecurityUpdatePolicy.command, timeout: 45, channel: .ops)
+        )
+        return SecurityUpdatePolicy.parse(raw)
+    }
+
+    func fetchAutoDiscoveryReport(host: HostConfig) async throws -> [DiscoveredWorkload] {
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(AutoDiscoveryPolicy.command, timeout: 30, channel: .ops)
+        )
+        return AutoDiscoveryPolicy.discover(from: raw)
+    }
+
+    func runUptimeChecks(host: HostConfig, checks: [UptimeCheck]) async throws -> [UptimeCheckResult] {
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(UptimeCheckPolicy.command(for: checks), timeout: 45, channel: .ops)
+        )
+        return UptimeCheckPolicy.parse(raw)
+    }
+
+    func fetchIntegrationMetrics(host: HostConfig) async throws -> [String: Double] {
+        let command = """
+        set +e
+        printf '[PROMETHEUS]\\n'
+        if command -v curl >/dev/null 2>&1; then curl -fsS --connect-timeout 2 --max-time 4 http://127.0.0.1:9100/metrics 2>/dev/null || true; fi
+        printf '\\n[GLANCES]\\n'
+        if command -v curl >/dev/null 2>&1; then curl -fsS --connect-timeout 2 --max-time 4 http://127.0.0.1:61208/api/4/all 2>/dev/null || true; fi
+        printf '\\n[NETDATA]\\n'
+        if command -v curl >/dev/null 2>&1; then curl -fsS --connect-timeout 2 --max-time 4 'http://127.0.0.1:19999/api/v1/data?chart=system.cpu&points=1' 2>/dev/null || true; fi
+        """
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .ops)
+        )
+        let sections = Parsers.splitSections(raw: raw)
+        var values = PrometheusTextParser.parse(sections["PROMETHEUS"] ?? "")
+        values.merge(GlancesJSONParser.parse(sections["GLANCES"] ?? "")) { current, _ in current }
+        values.merge(GlancesJSONParser.parse(sections["NETDATA"] ?? "")) { current, _ in current }
+        return values
+    }
+
+    func fetchDockerLogExplorer(
+        host: HostConfig,
+        containerID: String,
+        lines: Int,
+        sinceMinutes: Int,
+        search: String?
+    ) async throws -> String {
+        let command = try DockerLogExplorerPolicy.command(
+            runtime: runtimeBinary(for: host),
+            container: containerID,
+            lines: lines,
+            sinceMinutes: sinceMinutes,
+            search: search
+        )
+        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
+        return try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege)
+        )
+    }
+
+    func fetchHealthProbeFacts(host: HostConfig, rules: [HealthRule]) async throws -> HealthFacts {
+        guard let command = try healthProbeCommand(for: rules) else {
+            return HealthFacts()
+        }
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .ops)
+        )
+        return parseHealthProbe(raw)
+    }
+
+    private func healthProbeCommand(for rules: [HealthRule]) throws -> String? {
+        let ports = Set(
+            rules.compactMap { rule -> Int? in
+                guard case .portClosed(_, let port, _, let enabled) = rule, enabled else { return nil }
+                return port
+            }
+        )
+        let httpChecks = rules.compactMap { rule -> (name: String, url: String)? in
+            guard case .httpCheck(_, let name, let url, _, let enabled) = rule, enabled else { return nil }
+            return (name, url)
+        }
+        let needsGPU = rules.contains { rule in
+            guard case .gpuThreshold(_, _, _, let enabled) = rule else { return false }
+            return enabled
+        }
+        guard !ports.isEmpty || !httpChecks.isEmpty || needsGPU else { return nil }
+
+        var command = """
+        set +e
+        printf '[PORTS]\\n'
+        if command -v ss >/dev/null 2>&1; then
+          ss -H -ltn 2>/dev/null | awk '{print $4}' | awk -F: '{print $NF}' | sort -nu
+        elif command -v netstat >/dev/null 2>&1; then
+          netstat -ltn 2>/dev/null | awk 'NR>2 {print $4}' | awk -F: '{print $NF}' | sort -nu
+        fi
+        """
+
+        if !httpChecks.isEmpty {
+            command += "\nprintf '[HTTP]\\n'\n"
+            for check in httpChecks {
+                command += """
+                printf '%s\\t' \(try ShellArgument.quote(check.name))
+                if command -v curl >/dev/null 2>&1; then
+                  curl -fsS --connect-timeout 3 --max-time 5 \(try ShellArgument.quote(check.url)) >/dev/null && printf 'ok\\n' || printf 'fail\\n'
+                elif command -v wget >/dev/null 2>&1; then
+                  wget -q --timeout=5 --spider \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
+                else
+                  printf 'fail\\n'
+                fi
+                """
+                command += "\n"
+            }
+        }
+
+        if needsGPU {
+            command += """
+            printf '[GPU]\\n'
+            if command -v nvidia-smi >/dev/null 2>&1; then
+              nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -n 1
+            fi
+            """
+        }
+
+        return command
+    }
+
+    private func parseHealthProbe(_ raw: String) -> HealthFacts {
+        var section = ""
+        var ports: Set<Int> = []
+        var httpResults: [String: Bool] = [:]
+        var gpuUsage: Double?
+
+        for line in raw.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if trimmed == "[PORTS]" || trimmed == "[HTTP]" || trimmed == "[GPU]" {
+                section = trimmed
+                continue
+            }
+
+            switch section {
+            case "[PORTS]":
+                if let port = Int(trimmed) {
+                    ports.insert(port)
+                }
+            case "[HTTP]":
+                let parts = trimmed.split(separator: "\t", maxSplits: 1).map(String.init)
+                if parts.count == 2 {
+                    httpResults[parts[0]] = parts[1] == "ok"
+                }
+            case "[GPU]":
+                if gpuUsage == nil, let value = Double(trimmed) {
+                    gpuUsage = value
+                }
+            default:
+                continue
+            }
+        }
+
+        return HealthFacts(openPorts: ports, httpResults: httpResults, gpuUsage: gpuUsage)
+    }
+
 }
 
 // MARK: - Network Streaming
@@ -460,18 +672,13 @@ actor NetworkMonitorService {
 
         while !Task.isCancelled {
             lastSnapshot = [:]
-            var buffer = ""
+            var parser = NetworkStreamFrameParser(marker: "__NDX_END__", maxBufferedBytes: 256 * 1_024)
             do {
                 let stream = try await SSHClient.shared.executeStream(on: host, command: command)
                 for try await chunk in stream {
                     if Task.isCancelled { break }
-                    buffer += chunk
-                    if buffer.count > 10_000_000 {
-                        buffer = String(buffer.suffix(1_000_000))
-                    }
-                    while let range = buffer.range(of: "__NDX_END__") {
-                        let snapshot = String(buffer[..<range.lowerBound])
-                        buffer.removeSubrange(..<range.upperBound)
+                    let snapshots = parser.appendString(chunk)
+                    for snapshot in snapshots {
                         await processSnapshot(snapshot)
                     }
                 }

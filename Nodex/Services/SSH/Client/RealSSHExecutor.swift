@@ -30,6 +30,7 @@ actor SSHClient {
     private var authTrackers: [SSHServerID: AuthAttemptTracker] = [:]
     private var shellRunners: [SSHServerID: [CommandChannel: PTYCommandRunner]] = [:]
     private let sudoSessions = SudoSessionCache()
+    private var commandMetricsRecorder = CommandMetricsRecorder(maxEntries: 200)
 
     // MARK: - Sudo Password Caching
 
@@ -39,6 +40,10 @@ actor SSHClient {
 
     func getCachedSudoPassword(for server: HostConfig) async -> String? {
         await sudoSessions.cachedPassword(for: SSHServerID(server))
+    }
+
+    func commandMetricsSnapshot() -> [CommandMetricSample] {
+        commandMetricsRecorder.recent
     }
 
     // MARK: - Public API
@@ -99,21 +104,63 @@ actor SSHClient {
         timeout: TimeInterval = 10,
         channel: CommandChannel = .ops
     ) async throws -> String {
+        let started = Date()
         let runner = try await runner(for: server, channel: channel)
         do {
-            return try await runner.run(command: rawCommand, timeout: timeout)
+            let output = try await runner.run(command: rawCommand, timeout: timeout)
+            recordCommandMetric(
+                label: "shell.\(channel.metricLabel)",
+                started: started,
+                output: output,
+                error: nil,
+                fallbackUsed: false
+            )
+            return output
         } catch {
             if let authError = authFailureError(for: server) {
+                recordCommandMetric(
+                    label: "shell.\(channel.metricLabel)",
+                    started: started,
+                    output: nil,
+                    error: authError,
+                    fallbackUsed: false
+                )
                 throw authError
             }
             if SSHRuntimePolicy.shouldFallback(for: error) {
                 await resetRunner(for: server, channel: channel)
                 let connection = try await resolveConnection(for: server)
-                return try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
+                do {
+                    let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
+                    recordCommandMetric(
+                        label: "shell.\(channel.metricLabel)",
+                        started: started,
+                        output: output,
+                        error: nil,
+                        fallbackUsed: true
+                    )
+                    return output
+                } catch {
+                    recordCommandMetric(
+                        label: "shell.\(channel.metricLabel)",
+                        started: started,
+                        output: nil,
+                        error: error,
+                        fallbackUsed: true
+                    )
+                    throw error
+                }
             }
             if SSHRuntimePolicy.shouldResetRunner(for: error) {
                 await resetRunner(for: server, channel: channel)
             }
+            recordCommandMetric(
+                label: "shell.\(channel.metricLabel)",
+                started: started,
+                output: nil,
+                error: error,
+                fallbackUsed: false
+            )
             throw error
         }
     }
@@ -165,8 +212,28 @@ actor SSHClient {
         rawCommand: String,
         timeout: TimeInterval = 10
     ) async throws -> String {
+        let started = Date()
         let connection = try await resolveConnection(for: server)
-        return try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
+        do {
+            let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
+            recordCommandMetric(
+                label: "direct",
+                started: started,
+                output: output,
+                error: nil,
+                fallbackUsed: false
+            )
+            return output
+        } catch {
+            recordCommandMetric(
+                label: "direct",
+                started: started,
+                output: nil,
+                error: error,
+                fallbackUsed: false
+            )
+            throw error
+        }
     }
 
     func executeDirectWithRetry(
@@ -395,6 +462,31 @@ actor SSHClient {
         )
     }
 
+    private func recordCommandMetric(
+        label: String,
+        started: Date,
+        output: String?,
+        error: Error?,
+        fallbackUsed: Bool
+    ) {
+        let timedOut: Bool
+        if let sshError = error as? SSHError, case .timeout = sshError {
+            timedOut = true
+        } else {
+            timedOut = error?.localizedDescription.localizedCaseInsensitiveContains("timed out") == true
+        }
+        commandMetricsRecorder.record(
+            CommandMetricSample(
+                label: label,
+                duration: Date().timeIntervalSince(started),
+                outputBytes: output?.utf8.count ?? 0,
+                timedOut: timedOut,
+                fallbackUsed: fallbackUsed,
+                timestamp: Date()
+            )
+        )
+    }
+
 
     private func performConnect(
         to server: HostConfig,
@@ -523,111 +615,12 @@ actor SSHClient {
 
 }
 
-private actor SudoSessionCache {
-    private var passwords: [SSHServerID: String] = [:]
-
-    func cachePassword(_ password: String, for serverID: SSHServerID) {
-        passwords[serverID] = password
-    }
-
-    func cachedPassword(for serverID: SSHServerID) -> String? {
-        passwords[serverID]
-    }
-
-    func clear(for serverID: SSHServerID) {
-        passwords.removeValue(forKey: serverID)
-    }
-}
-
-private struct SudoSession {
-    let server: HostConfig
-    let client: SSHClient
-
-    func run(
-        rawCommand: String,
-        timeout: TimeInterval,
-        transport: RemoteCommandTransport
-    ) async throws -> String {
-        if server.username.lowercased() == "root" {
-            return try await runUser(rawCommand: rawCommand, timeout: timeout, transport: transport)
-        }
-
-        return try await runUser(
-            rawCommand: SSHRuntimePolicy.sudoWrapped(rawCommand),
-            timeout: timeout,
-            transport: transport
-        )
-    }
-
-    func prime(password: String, channel: SSHClient.CommandChannel) async throws {
-        if server.username.lowercased() == "root" {
-            return
-        }
-        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let check = try await client.executeWithStatus(
-            on: server,
-            rawCommand: "sudo -n true",
-            timeout: 5,
-            channel: channel
-        )
-        if check.exitCode == 0 {
-            return
-        }
-
-        let lower = check.output.lowercased()
-        if lower.contains("command not found") || lower.contains("sudo: not found") {
-            throw SSHError.commandFailed("sudo is not available on this host.")
-        }
-
-        let result = try await client.executeWithStatus(
-            on: server,
-            rawCommand: "sudo -S -p '' -v",
-            timeout: 10,
-            channel: channel,
-            input: trimmed
-        )
-        guard result.exitCode == 0 else {
-            throw SSHError.commandFailed("sudo -v failed: \(result.output)")
-        }
-    }
-
-    private func runUser(
-        rawCommand: String,
-        timeout: TimeInterval,
-        transport: RemoteCommandTransport
-    ) async throws -> String {
-        switch transport {
-        case .direct:
-            return try await client.executeDirect(
-                on: server,
-                rawCommand: rawCommand,
-                timeout: timeout
-            )
-        case .shell(let channel):
-            return try await client.execute(
-                on: server,
-                rawCommand: rawCommand,
-                timeout: timeout,
-                channel: SSHClient.CommandChannel(channel)
-            )
-        }
-    }
-}
-
-private extension SSHClient {
-    func sudoSession(for server: HostConfig) -> SudoSession {
-        SudoSession(server: server, client: self)
-    }
-}
-
-private extension RemoteCommandPlan {
-    var sudoChannel: SSHClient.CommandChannel {
-        switch transport {
-        case .direct:
-            return .ops
-        case .shell(let channel):
-            return SSHClient.CommandChannel(channel)
+private extension SSHClient.CommandChannel {
+    var metricLabel: String {
+        switch self {
+        case .fast: return "fast"
+        case .ops: return "ops"
+        case .logs: return "logs"
         }
     }
 }

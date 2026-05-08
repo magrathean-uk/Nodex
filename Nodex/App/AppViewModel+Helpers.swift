@@ -277,7 +277,346 @@ extension AppViewModel {
     }
 
     func updateWidgetData() {
-        // Implement widget sharing if needed
+        let snapshot = WidgetSnapshotPolicy.snapshot(
+            serverName: hostConfig.displayName,
+            cpu: overview.cpuUsagePercent,
+            memory: currentMemoryUsagePercent() ?? 0,
+            disk: currentDiskUsagePercent() ?? 0,
+            alerts: alerts.count,
+            updatedAt: lastUpdated ?? .now
+        )
+        UserDefaults.standard.set(snapshot, forKey: "com.nodex.widget.snapshot")
+        if let data = try? JSONEncoder().encode(ShortcutCatalogPolicy.defaultActions()) {
+            UserDefaults.standard.set(data, forKey: "com.nodex.shortcuts.catalog")
+        }
+    }
+
+    func currentHealthFacts() -> HealthFacts {
+        let memoryUsage: Double? =
+            overview.memTotalBytes > 0
+            ? (Double(overview.memUsedBytes) / Double(overview.memTotalBytes)) * 100
+            : nil
+        let diskUsage: Double? =
+            overview.rootTotalBytes > 0
+            ? (Double(overview.rootUsedBytes) / Double(overview.rootTotalBytes)) * 100
+            : nil
+        let failedServices = Set(
+            services
+                .filter { $0.state == .failed || $0.activeState == "failed" || $0.subState == "failed" }
+                .map(\.name)
+        )
+
+        return HealthFacts(
+            cpuUsage: overview.cpuUsagePercent.isFinite ? overview.cpuUsagePercent : nil,
+            memoryUsage: memoryUsage,
+            diskUsage: diskUsage,
+            failedServices: failedServices
+        )
+    }
+
+    func evaluateHealthRules(_ rules: [HealthRule]) async -> [HealthFinding] {
+        var facts = currentHealthFacts()
+        if connectionState == .connected {
+            if let probeFacts = try? await monitoringService.fetchHealthProbeFacts(host: hostConfig, rules: rules) {
+                facts.openPorts.formUnion(probeFacts.openPorts)
+                facts.httpResults.merge(probeFacts.httpResults) { _, new in new }
+                facts.gpuUsage = probeFacts.gpuUsage ?? facts.gpuUsage
+            }
+        }
+        return HealthRuleEngine.evaluate(rules: rules, facts: facts)
+    }
+
+    func importSSHConfigHosts(_ candidates: [SSHConfigHostCandidate]) -> Int {
+        var imported = 0
+        for candidate in candidates {
+            let username = candidate.username ?? hostConfig.username
+            guard !candidate.hostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { continue }
+            let exists = servers.contains {
+                $0.hostname == candidate.hostname
+                    && $0.port == candidate.port
+                    && $0.username == username
+            }
+            guard !exists else { continue }
+
+            addServer(
+                HostConfig(
+                    id: UUID(),
+                    displayName: candidate.alias,
+                    hostname: candidate.hostname,
+                    port: candidate.port,
+                    username: username,
+                    authMethod: candidate.identityFile.map(AuthMethod.keyFile) ?? .none,
+                    sudoKeychainID: nil,
+                    pollIntervalSeconds: max(2, hostConfig.pollIntervalSeconds),
+                    alertLookbackMinutes: hostConfig.alertLookbackMinutes,
+                    publicIPEnabled: true,
+                    distro: hostConfig.distro
+                )
+            )
+            imported += 1
+        }
+        return imported
+    }
+
+    func createSupportBundle(includeDocker: Bool) async throws -> URL {
+        guard isDemoMode || connectionState == .connected else {
+            throw NSError(
+                domain: "Nodex",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Connect before creating a support bundle."]
+            )
+        }
+
+        let data: Data
+        if isDemoMode {
+            data = Data("Nodex demo support bundle\n".utf8)
+        } else {
+            let base64 = try await monitoringService.fetchSupportBundleBase64(
+                host: hostConfig,
+                includeDocker: includeDocker
+            )
+            guard let decoded = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else {
+                throw NSError(
+                    domain: "Nodex",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "Remote bundle output could not be decoded."]
+                )
+            }
+            data = decoded
+        }
+
+        let fileName = "nodex-support-\(safeFilenameComponent(hostConfig.displayName)).tgz"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    func localDiagnosticsReport() async -> String {
+        let metrics = await sshClient.commandMetricsSnapshot()
+        let averageDuration =
+            metrics.isEmpty ? 0 : metrics.map(\.duration).reduce(0, +) / Double(metrics.count)
+        let fallbackCount = metrics.filter(\.fallbackUsed).count
+        let timeoutCount = metrics.filter(\.timedOut).count
+        let recentMetrics = metrics.suffix(20).map {
+            "\($0.timestamp.formatted(date: .abbreviated, time: .standard)) \($0.label) \(String(format: "%.2fs", $0.duration)) \($0.outputBytes)b fallback=\($0.fallbackUsed)"
+        }.joined(separator: "\n")
+
+        let report = """
+        Nodex Diagnostics
+        Generated: \(Date().formatted(date: .abbreviated, time: .standard))
+        Server: \(hostConfig.displayName) (\(hostConfig.hostname):\(hostConfig.port))
+        Auth: \(hostConfig.authMethod.diagnosticDescription)
+        Connection: \(connectionState)
+        Last updated: \(lastUpdated?.formatted(date: .abbreviated, time: .standard) ?? "Never")
+        Capabilities: \(String(describing: capabilities ?? hostConfig.capabilities))
+        Alerts: \(alerts.count)
+        Services: \(services.count)
+        Docker: containers=\(dockerContainers.count) stats=\(dockerStats.count)
+        Command metrics: count=\(metrics.count) avg=\(String(format: "%.2fs", averageDuration)) fallbacks=\(fallbackCount) timeouts=\(timeoutCount)
+
+        Recent command metrics:
+        \(recentMetrics.isEmpty ? "None" : recentMetrics)
+
+        SSH diagnostics:
+        \(SSHDiagnosticLog.shared.dump().isEmpty ? "None" : SSHDiagnosticLog.shared.dump())
+        """
+        return RedactionPolicy.redact(report)
+    }
+
+    func commandMetrics() async -> [CommandMetricSample] {
+        await sshClient.commandMetricsSnapshot()
+    }
+
+    func fetchLogExplorer(_ request: LogExplorerRequest) async -> String {
+        if isDemoMode {
+            return "May 06 19:30:00 demo nginx[42]: upstream timeout\nMay 06 19:31:00 demo systemd[1]: nginx.service healthy"
+        }
+        guard connectionState == .connected else { return "Connect first." }
+        do {
+            return try await monitoringService.fetchLogExplorer(
+                host: hostConfig,
+                request: request,
+                useRoot: journalUseRoot
+            )
+        } catch {
+            return "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    func fetchProcessInspector(sort: NodexCore.ProcessSort, limit: Int) async -> String {
+        if isDemoMode {
+            return """
+            PID PPID USER %CPU %MEM STAT ELAPSED COMMAND
+            234 1 root 12.5 4.2 S 02:10 python3 backend.py
+            456 1 www-data 5.2 8.1 S 01:44 nginx worker
+            """
+        }
+        guard connectionState == .connected else { return "Connect first." }
+        do {
+            return try await monitoringService.fetchProcessInspector(host: hostConfig, sort: sort, limit: limit)
+        } catch {
+            return "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    func fetchStorageHealth() async -> String {
+        if isDemoMode {
+            return "No storage findings."
+        }
+        guard connectionState == .connected else { return "Connect first." }
+        do {
+            let report = try await monitoringService.fetchStorageHealth(host: hostConfig)
+            return formatFindings(report.findings, empty: "No storage findings.")
+        } catch {
+            return "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    func fetchSecurityUpdateReport() async -> String {
+        if isDemoMode {
+            return "Updates: 2\nOpen ports: 22, 80, 443\nFailed SSH logins: 0\nReboot required: no"
+        }
+        guard connectionState == .connected else { return "Connect first." }
+        do {
+            let report = try await monitoringService.fetchSecurityUpdateReport(host: hostConfig)
+            var lines = [
+                "Updates: \(report.pendingUpdates)",
+                "Open ports: \(report.openPorts.map(String.init).joined(separator: ", "))",
+                "Failed SSH logins: \(report.failedLoginCount)",
+                "Reboot required: \(report.rebootRequired ? "yes" : "no")"
+            ]
+            let findings = formatFindings(report.findings, empty: "No security findings.")
+            lines.append("")
+            lines.append(findings)
+            return lines.joined(separator: "\n")
+        } catch {
+            return "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    func fetchAutoDiscoveryReport() async -> String {
+        if isDemoMode {
+            return "web nginx\ndatabase postgresql\ncontainer proxy/nginx"
+        }
+        guard connectionState == .connected else { return "Connect first." }
+        do {
+            let items = try await monitoringService.fetchAutoDiscoveryReport(host: hostConfig)
+            guard !items.isEmpty else { return "No workloads discovered." }
+            return items.map { "\($0.kind.rawValue) \($0.name)\($0.detail.isEmpty ? "" : " - \($0.detail)")" }
+                .joined(separator: "\n")
+        } catch {
+            return "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    func runUptimeChecks(_ checks: [UptimeCheck]) async -> String {
+        if isDemoMode {
+            return "http web up 200\ntcp ssh up ok\ndns dns up ok\nping edge down fail"
+        }
+        guard connectionState == .connected else { return "Connect first." }
+        do {
+            let results = try await monitoringService.runUptimeChecks(host: hostConfig, checks: checks)
+            guard !results.isEmpty else { return "No uptime checks configured." }
+            return results.map { "\($0.kind) \($0.name) \($0.isUp ? "up" : "down") \($0.detail)" }
+                .joined(separator: "\n")
+        } catch {
+            return "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    func fetchIntegrationMetrics() async -> String {
+        if isDemoMode {
+            return "node_load1 = 0.42\ncpu.total = 12.5\nmem.percent = 44.0"
+        }
+        guard connectionState == .connected else { return "Connect first." }
+        do {
+            let values = try await monitoringService.fetchIntegrationMetrics(host: hostConfig)
+            guard !values.isEmpty else { return "No Prometheus, Glances, or Netdata metrics found on localhost." }
+            return values.keys.sorted().prefix(40).map { key in
+                "\(key) = \(String(format: "%.3f", values[key] ?? 0))"
+            }.joined(separator: "\n")
+        } catch {
+            return "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    func fetchDockerLogExplorer(containerID: String, lines: Int, sinceMinutes: Int, search: String?) async -> String {
+        if isDemoMode {
+            return "2026-05-06T19:30:00Z demo container log line\n2026-05-06T19:31:00Z request ok"
+        }
+        guard connectionState == .connected else { return "Connect first." }
+        do {
+            return try await monitoringService.fetchDockerLogExplorer(
+                host: hostConfig,
+                containerID: containerID,
+                lines: lines,
+                sinceMinutes: sinceMinutes,
+                search: search
+            )
+        } catch {
+            return "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    func anomalyReport() -> String {
+        let records = metricsStore.records(for: hostConfig.id, lastHours: 24)
+        let cpuSamples = records.isEmpty ? cpuHistory : records.map(\.cpuUsage)
+        let memorySamples = records.map(\.memoryUsage)
+        let diskSamples = records.map(\.diskUsage)
+        var findings: [LinuxMonitorFinding] = []
+        if let finding = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: cpuSamples, current: overview.cpuUsagePercent) {
+            findings.append(finding)
+        }
+        if let memory = currentMemoryUsagePercent(),
+           let finding = AnomalyBaselinePolicy.evaluate(metric: "memory", samples: memorySamples, current: memory) {
+            findings.append(finding)
+        }
+        if let disk = currentDiskUsagePercent(),
+           let finding = AnomalyBaselinePolicy.evaluate(metric: "disk", samples: diskSamples, current: disk) {
+            findings.append(finding)
+        }
+        return formatFindings(findings, empty: "No anomalies with current local history.")
+    }
+
+    func widgetShortcutReport() -> String {
+        updateWidgetData()
+        let shortcuts = ShortcutCatalogPolicy.defaultActions()
+            .map { "\($0.identifier) - \($0.title)" }
+            .joined(separator: "\n")
+        return """
+        Widget snapshot updated for \(hostConfig.displayName).
+
+        Shortcuts:
+        \(shortcuts)
+        """
+    }
+
+    private func safeFilenameComponent(_ value: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let cleaned = value
+            .replacingOccurrences(of: " ", with: "-")
+            .components(separatedBy: allowed.inverted)
+            .joined()
+        return cleaned.isEmpty ? "server" : cleaned
+    }
+
+    private func currentMemoryUsagePercent() -> Double? {
+        guard overview.memTotalBytes > 0 else { return nil }
+        return (Double(overview.memUsedBytes) / Double(overview.memTotalBytes)) * 100
+    }
+
+    private func currentDiskUsagePercent() -> Double? {
+        guard overview.rootTotalBytes > 0 else { return nil }
+        return (Double(overview.rootUsedBytes) / Double(overview.rootTotalBytes)) * 100
+    }
+
+    private func formatFindings(_ findings: [LinuxMonitorFinding], empty: String) -> String {
+        guard !findings.isEmpty else { return empty }
+        return findings
+            .map { "[\($0.severity.rawValue)] \($0.title): \($0.message)" }
+            .joined(separator: "\n")
     }
 
     func appendSSHLog(_ entry: SSHLogEntry) {
