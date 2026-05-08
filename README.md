@@ -38,3 +38,33 @@ cd QA/LogicChecks && swift test
 - Core diagnostics stay outside the paywall. Premium unlocks container controls, remote actions, and history export.
 - Known host trust decisions stay visible in Settings -> Tools -> Known Hosts.
 
+## Legal
+
+Copyright © 2026 Magrathean UK Ltd. All rights reserved.
+
+Nodex is proprietary software. See [`LICENSE`](./LICENSE) for the full licence text. Third-party components and their licences are listed in [`LICENSE.md`](./LICENSE.md). Public availability of this repository does not grant any right to copy, modify, redistribute, or use the software outside the licence terms.
+
+The published Nodex application (iOS) is governed by the user-facing terms published at:
+
+- Privacy Policy — <https://magrathean.uk/apps/nodex/privacy/>
+- Terms of Service — <https://magrathean.uk/apps/nodex/terms/>
+
+### Authorised use only
+
+Nodex enables connections to remote computer systems over SSH and the issuance of operational commands on those systems. **You may use Nodex only to access systems that you own, or to which you have explicit authorisation from the lawful owner.** Unauthorised access to a computer system is a criminal offence under the **Computer Misuse Act 1990** in the United Kingdom, the **Computer Fraud and Abuse Act** in the United States, and equivalent laws in other jurisdictions. You bear sole responsibility for ensuring that all use of Nodex complies with applicable law and with any contractual or organisational obligations to system owners.
+
+Nodex enables operational commands (start, stop, restart, container control). You bear sole responsibility for the consequences of any command issued through Nodex, including downtime, data loss, service disruption, or breach of any service-level agreement.
+
+### Trademarks and disclaimers
+
+Linux is a registered trademark of Linus Torvalds. Docker is a trademark of Docker, Inc. Podman is a project of Red Hat, Inc. systemd is a project led by the systemd contributors. SSH and OpenSSH are projects of the OpenBSD project and others. tmux is a project by Nicholas Marriott and contributors. Apple, the Apple logo, iPhone, iPad, iOS, and Swift are trademarks of Apple Inc.
+
+Nodex is **not affiliated with, endorsed by, sponsored by, or in any way officially connected to** any of these projects, companies, or rights holders. References to these names exist solely for descriptive interoperability. All trademarks remain the property of their respective owners.
+
+### Reporting
+
+For security issues, see [`SECURITY.md`](./SECURITY.md). For licensing or commercial enquiries, email <contact@magrathean.uk>.
+
+---
+
+Magrathean UK Ltd. is a company registered in England and Wales (Company No. 16955343) with registered office at 16 Caledonian Court West Street, Watford, England, WD17 1RY.
