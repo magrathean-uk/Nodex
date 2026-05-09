@@ -43,8 +43,19 @@ public struct BoundedRemoteInt: Equatable, Sendable {
         self.value = value
     }
 
+    /// Escape hatch for callers that have proven the value is in range by
+    /// construction (see `clamped` below). Private so external callers can't
+    /// bypass the public throwing init.
+    private init(unchecked value: Int) {
+        self.value = value
+    }
+
     public static func clamped(_ value: Int, min: Int, max: Int) -> BoundedRemoteInt {
-        try! BoundedRemoteInt(Swift.min(Swift.max(value, min), max), field: "value", min: min, max: max)
+        // Safe-by-construction: `bounded` is guaranteed in [min, max] before
+        // the call. Replaces the prior `try! BoundedRemoteInt(...)` so this
+        // path can never trigger a runtime crash on an unreachable throw.
+        let bounded = Swift.min(Swift.max(value, min), max)
+        return BoundedRemoteInt(unchecked: bounded)
     }
 
     public static func journalLookbackMinutes(_ value: Int) throws -> BoundedRemoteInt {
@@ -159,9 +170,23 @@ public struct TmuxSessionName: Equatable, Hashable, Sendable, CustomStringConver
         self.rawValue = value
     }
 
+    /// Escape hatch for callers that have proven the value would pass the
+    /// public throwing init's validation (see `defaultName` below). Private
+    /// so external callers can't bypass.
+    private init(unchecked rawValue: String) {
+        self.rawValue = rawValue
+    }
+
     public static func defaultName(serverIDPrefix: String) -> TmuxSessionName {
+        // Safe-by-construction:
+        // - prefix `"nodex_"` is alphanumeric + underscore (both in `allowed`)
+        // - `cleaned` chars are letters/numbers per the filter contract
+        // - composed name never starts with "-"
+        // - max length: 6 ("nodex_") + 8 (cleaned cap) = 14, well under 64
+        // Replaces the prior `try! TmuxSessionName(...)` to eliminate the
+        // unreachable-throw runtime-crash class entirely.
         let cleaned = serverIDPrefix.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(8)
-        return try! TmuxSessionName("nodex_\(cleaned.isEmpty ? "server" : String(cleaned))")
+        return TmuxSessionName(unchecked: "nodex_\(cleaned.isEmpty ? "server" : String(cleaned))")
     }
 }
 
