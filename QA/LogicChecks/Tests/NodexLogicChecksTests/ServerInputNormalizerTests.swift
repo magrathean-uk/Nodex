@@ -64,4 +64,56 @@ struct ServerInputNormalizerTests {
         #expect(result.port == 2222)
         #expect(result.text.isEmpty)
     }
+
+    @Test func clampedPortBoundsToValidRange() {
+        #expect(ServerInputNormalizerLogic.clampedPort(0) == 1)
+        #expect(ServerInputNormalizerLogic.clampedPort(-100) == 1)
+        #expect(ServerInputNormalizerLogic.clampedPort(.min) == 1)
+        #expect(ServerInputNormalizerLogic.clampedPort(1) == 1)
+        #expect(ServerInputNormalizerLogic.clampedPort(22) == 22)
+        #expect(ServerInputNormalizerLogic.clampedPort(65_535) == 65_535)
+        #expect(ServerInputNormalizerLogic.clampedPort(65_536) == 65_535)
+        #expect(ServerInputNormalizerLogic.clampedPort(.max) == 65_535)
+    }
+
+    @Test func sanitizedPortStripsNonDigitCharacters() {
+        // User pastes "22/tcp" or "22 (custom)" — non-digits filtered out,
+        // numeric prefix kept.
+        let r1 = ServerInputNormalizerLogic.sanitizedPort(from: "22/tcp", fallback: 22)
+        #expect(r1.port == 22)
+        let r2 = ServerInputNormalizerLogic.sanitizedPort(from: " 2222 (alt) ", fallback: 22)
+        #expect(r2.port == 2222)
+    }
+
+    @Test func emptyInputReturnsEmptyComponents() {
+        let components = ServerInputNormalizerLogic.connectionComponents(from: "")
+        #expect(components.host == "")
+        #expect(components.username == nil)
+        #expect(components.port == nil)
+    }
+
+    @Test func plainHostnameWithoutSchemeOrUser() {
+        let components = ServerInputNormalizerLogic.connectionComponents(from: "example.com")
+        #expect(components.host == "example.com")
+        #expect(components.username == nil)
+        #expect(components.port == nil)
+    }
+
+    @Test func hostnameWithPortOnly() {
+        let components = ServerInputNormalizerLogic.connectionComponents(from: "example.com:2222")
+        #expect(components.host == "example.com")
+        #expect(components.username == nil)
+        #expect(components.port == 2222)
+    }
+
+    @Test func displayNamePreservesNonEmptyInput() {
+        #expect(
+            ServerInputNormalizerLogic.displayName("Production DB", fallbackHost: "db.example")
+                == "Production DB"
+        )
+        #expect(
+            ServerInputNormalizerLogic.displayName("  trimmed  ", fallbackHost: "fallback")
+                == "trimmed"
+        )
+    }
 }
