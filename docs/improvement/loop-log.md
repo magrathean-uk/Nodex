@@ -8,3 +8,4 @@ Format: `HH:MM | task-id | result | perf-delta | commit-sha`
 08:04 | E3 | redaction property tests (27 new) — patterns, idempotency, no-leak sweep, 3 gap tripwires (URL creds, cookies, AWS keys); LogicChecks 96→123 | n/a (security correctness) | 90ded75
 08:12 | G6 | eliminated 2 try! sites in CommandSafety via private unchecked init; audit doc + 17 new tests (round-trip property included); zero try!/as!/!! in production now | n/a (correctness; eliminated unreachable-throw crash class) | 412cc35
 08:26 | E6 | Keychain accessibility audit clean — 5 source-scan tests lock in single-surface access, strict tier, iCloud-sync disabled, no weaker tiers; LogicChecks 123→128 | n/a (security correctness) | 91da749
+08:32 | A4 | SSH command-routing audit doc + 5 RemoteCommandPlan tests (direct factory, channel variants, requiringSudo preservation, direct+sudo, structural equality) — NodexCore 31→36 ST | n/a (correctness + documentation) | 916f11b
