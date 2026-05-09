@@ -224,13 +224,11 @@ final class MetricsStore {
         loadedServers.removeAll()
         latestRecord = nil
         if let context = modelContext {
-            let descriptor = FetchDescriptor<MetricRecordData>()
-            if let records = try? context.fetch(descriptor) {
-                for record in records {
-                    context.delete(record)
-                }
-                try? context.save()
-            }
+            // C1: bulk delete via SQL — avoids materializing every row.
+            // Previously: fetch-all + loop-delete (O(N) memory for O(N) rows).
+            // Now: O(1) memory, single SQL DELETE under SwiftData.
+            try? context.delete(model: MetricRecordData.self)
+            try? context.save()
         } else {
             UserDefaults.standard.removeObject(forKey: storageKey)
         }
@@ -243,13 +241,9 @@ final class MetricsStore {
         latestRecord = nil
 
         if let context = modelContext {
-            let descriptor = FetchDescriptor<MetricRecordData>()
-            if let existing = try? context.fetch(descriptor) {
-                for record in existing {
-                    context.delete(record)
-                }
-                try? context.save()
-            }
+            // C1: same bulk-delete optimization as `clearAllRecords`.
+            try? context.delete(model: MetricRecordData.self)
+            try? context.save()
         } else {
             UserDefaults.standard.removeObject(forKey: storageKey)
         }
@@ -278,17 +272,16 @@ final class MetricsStore {
         let record = MetricRecordData(from: latest)
         context.insert(record)
         
-        // Trim old records in SwiftData
+        // Trim old records in SwiftData. C1: bulk delete by predicate
+        // instead of fetch + loop-delete. The predicate matches the new
+        // `[\.timestamp]` index added in C5 (commit 9925b04), so the
+        // delete is index-driven SQL with O(1) Swift-side memory.
         let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        let descriptor = FetchDescriptor<MetricRecordData>(
-            predicate: #Predicate { $0.timestamp < cutoff }
+        try? context.delete(
+            model: MetricRecordData.self,
+            where: #Predicate { $0.timestamp < cutoff }
         )
-        if let old = try? context.fetch(descriptor) {
-            for r in old {
-                context.delete(r)
-            }
-        }
-        
+
         try? context.save()
     }
     
