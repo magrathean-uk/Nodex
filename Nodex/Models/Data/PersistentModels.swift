@@ -308,6 +308,23 @@ final class SSHKeyRecord {
 
 @Model
 final class MetricRecordData {
+    // Indexes added in C5 for the high-volume metrics table.
+    //
+    // Query patterns (Nodex/Models/Stores/MetricsStore.swift):
+    //   - line 205: predicate $0.serverId == serverIdValue (chart fetch)
+    //   - line 284: predicate $0.timestamp < cutoff       (eviction sweep)
+    //   - line 333: predicate $0.serverId == serverIdValue
+    //               sortBy   timestamp DESC               (latest-first chart)
+    //
+    // Composite (serverId, timestamp) covers the line-205 + line-333 queries
+    // (a leading-column-only filter on serverId is satisfied by the composite
+    // index in SQLite). The single-column timestamp index covers the
+    // line-284 cleanup sweep, which doesn't filter by serverId.
+    //
+    // Sacred rule 4 (additive migrations only): CREATE INDEX is explicitly
+    // additive and doesn't invalidate existing user data.
+    #Index<MetricRecordData>([\.serverId, \.timestamp], [\.timestamp])
+
     var id: UUID
     var serverId: UUID
     var timestamp: Date
