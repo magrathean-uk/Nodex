@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import NodexLogicChecks
 
@@ -9,6 +10,126 @@ struct SSHRuntimePolicyLogicTests {
 
         #expect(wrapped == "sudo -n sh -c 'systemctl restart '\"'\"'weird service'\"'\"''")
         #expect(!wrapped.contains("-S"))
+    }
+
+    /// The wrap formula must always produce `sudo -n sh -c '<escaped>'` where
+    /// `<escaped>` is the input with every `'` replaced by `'"'"'`. This locks
+    /// in the formula across a wide range of shell-special inputs.
+    ///
+    /// Sacred guarantee per docs/SSH_COMMAND_PIPELINE.md:21 — passwords are
+    /// never placed in command text. The `-S` flag (which would read a
+    /// password from stdin via the same channel) must NEVER appear; sudo
+    /// tickets are primed via a separate PTY interaction.
+    @Test
+    func sudoWrapperFormulaHoldsAcrossShellSpecialInputs() {
+        let inputs: [String] = [
+            "echo hello",
+            "echo 'single'",
+            "echo \"double\"",
+            "echo $HOME",
+            "echo `cmd`",
+            "echo \\backslash",
+            "echo with\nnewline",
+            "echo 'multi' 'quotes'",
+            "echo '''triple'''",
+            "ls -la /etc/* | grep -v '\\.bak'",
+            "printf '%s\\n' \"$VAR\"",
+            "find / -name '*.conf' -exec cat {} \\;",
+            "cat /etc/passwd | awk -F: '{print $1}'",
+            "tar czf /tmp/x.tgz 'dir with spaces'",
+            "for i in 1 2 3; do echo \"$i\"; done",
+        ]
+        for input in inputs {
+            let wrapped = SSHRuntimePolicyLogic.sudoWrapped(input)
+            let escapedExpected = input.replacingOccurrences(of: "'", with: "'\"'\"'")
+            #expect(
+                wrapped == "sudo -n sh -c '\(escapedExpected)'",
+                "input=\(input)"
+            )
+            // Sacred: never inject password via -S. Never anything other
+            // than `sudo -n` as the wrapper preamble.
+            #expect(wrapped.hasPrefix("sudo -n sh -c '"), "input=\(input)")
+            #expect(wrapped.hasSuffix("'"), "input=\(input)")
+            #expect(!wrapped.contains(" -S "), "input=\(input)")
+            #expect(!wrapped.contains("--password"), "input=\(input)")
+            // sudo's `-A` (askpass helper) is similarly forbidden.
+            #expect(!wrapped.contains(" -A "), "input=\(input)")
+        }
+    }
+
+    /// Empty and whitespace-only commands must wrap cleanly without producing
+    /// shell-parse errors (e.g. mismatched quotes).
+    @Test
+    func sudoWrapperHandlesEmptyAndWhitespace() {
+        #expect(SSHRuntimePolicyLogic.sudoWrapped("") == "sudo -n sh -c ''")
+        #expect(SSHRuntimePolicyLogic.sudoWrapped(" ") == "sudo -n sh -c ' '")
+        #expect(SSHRuntimePolicyLogic.sudoWrapped("\t") == "sudo -n sh -c '\t'")
+        #expect(SSHRuntimePolicyLogic.sudoWrapped("\n") == "sudo -n sh -c '\n'")
+        // Multiline command in single string
+        let multiline = "set -e\necho one\necho two"
+        let wrappedMultiline = SSHRuntimePolicyLogic.sudoWrapped(multiline)
+        #expect(wrappedMultiline == "sudo -n sh -c 'set -e\necho one\necho two'")
+    }
+
+    /// The strongest correctness proof: spawn `/bin/sh -c` with the wrapped
+    /// command (minus the `sudo -n` prefix) and verify the inner command
+    /// produces the expected output. This exercises real shell parsing —
+    /// any escape bug surfaces as wrong output or shell-parse error.
+    ///
+    /// Skips on platforms where Process isn't usable; macOS + Linux supported.
+    @Test
+    func sudoWrapperRoundTripsThroughRealShell() throws {
+        struct Case { let input: String; let expected: String }
+        let cases: [Case] = [
+            // Plain
+            Case(input: "printf hello", expected: "hello"),
+            // Single quotes inside the command
+            Case(input: "printf 'with quotes'", expected: "with quotes"),
+            // Double quotes
+            Case(input: "printf \"double quotes\"", expected: "double quotes"),
+            // Inside outer ' ', $ is literal — but the input here has
+            // its own quoting that still gets re-evaluated
+            Case(input: "printf %s '$HOME'", expected: "$HOME"),
+            // Backticks similarly literal when inside outer single quotes
+            Case(input: "printf %s '`backtick`'", expected: "`backtick`"),
+            // Backslashes preserved literally
+            Case(input: "printf %s 'a\\b'", expected: "a\\b"),
+            // Mixed special chars
+            Case(input: "printf %s 'mix$`\"\\!@'", expected: "mix$`\"\\!@"),
+            // Nested single quotes (the canonical hard case)
+            Case(input: "printf %s 'it'\\''s'", expected: "it's"),
+        ]
+
+        for c in cases {
+            let wrapped = SSHRuntimePolicyLogic.sudoWrapped(c.input)
+            // Strip the `sudo -n ` prefix; rest is `sh -c 'INNER'` which we
+            // pass to /bin/sh as a single command line for re-parsing.
+            let prefix = "sudo -n "
+            #expect(wrapped.hasPrefix(prefix))
+            let stripped = String(wrapped.dropFirst(prefix.count))
+
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", stripped]
+            let stdout = Pipe()
+            let stderr = Pipe()
+            process.standardOutput = stdout
+            process.standardError = stderr
+
+            try process.run()
+            process.waitUntilExit()
+
+            let outData = stdout.fileHandleForReading.readDataToEndOfFile()
+            let errData = stderr.fileHandleForReading.readDataToEndOfFile()
+            let out = String(data: outData, encoding: .utf8) ?? ""
+            let err = String(data: errData, encoding: .utf8) ?? ""
+
+            #expect(
+                process.terminationStatus == 0,
+                "input=\(c.input) exit=\(process.terminationStatus) stderr=\(err)"
+            )
+            #expect(out == c.expected, "input=\(c.input) got=\(out) want=\(c.expected)")
+        }
     }
 
     @Test
