@@ -1,14 +1,21 @@
 import Foundation
 import NIOCore
+import NodexCore
 @preconcurrency import NIOSSH
 
 final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
     private let server: HostConfig
     private let trust: any HostKeyTrusting
+    private let timing: SSHConnectTimingRecorder?
 
-    init(server: HostConfig, trust: any HostKeyTrusting = KnownHostsTrustAdapter()) {
+    init(
+        server: HostConfig,
+        trust: any HostKeyTrusting = KnownHostsTrustAdapter(),
+        timing: SSHConnectTimingRecorder? = nil
+    ) {
         self.server = server
         self.trust = trust
+        self.timing = timing
     }
 
     func validateHostKey(
@@ -16,12 +23,14 @@ final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
         validationCompletePromise: EventLoopPromise<Void>
     ) {
         SSHDiagnosticLog.shared.log("HostKeyVerification: validateHostKey called")
+        timing?.markStart(.hostKey)
         let host = server.hostname
         let port = server.port
         let username = server.username
 
         guard let info = HostKeyInfo(hostKey: hostKey) else {
             SSHDiagnosticLog.shared.log("HostKeyVerification: invalid host key")
+            timing?.markEnd(.hostKey)
             Self.complete(
                 promise: validationCompletePromise,
                 result: .failure(.connectionFailed("Invalid host key."))
@@ -30,12 +39,15 @@ final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
         }
 
         let trust = self.trust
+        let timing = self.timing
         Task { @MainActor in
             do {
                 try await trust.validate(host: host, port: port, username: username, info: info)
+                timing?.markEnd(.hostKey)
                 Self.complete(promise: validationCompletePromise, result: .success(()))
             } catch {
                 SSHDiagnosticLog.shared.log("HostKeyVerification: error — \(error)")
+                timing?.markEnd(.hostKey)
                 let failure = (error as? SSHError) ?? SSHError.connectionFailed(error.localizedDescription)
                 Self.complete(promise: validationCompletePromise, result: .failure(failure))
             }

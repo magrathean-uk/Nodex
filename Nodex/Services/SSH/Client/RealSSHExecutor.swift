@@ -496,6 +496,7 @@ actor SSHClient {
         SSHDiagnosticLog.shared.reset()
         SSHDiagnosticLog.shared.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authBox = SSHAuthPromiseBox()
+        let timing = SSHConnectTimingRecorder()
 
         let bootstrap = ClientBootstrap(group: group)
             .connectTimeout(.seconds(30))
@@ -512,7 +513,7 @@ actor SSHClient {
                     return channel.eventLoop.makeFailedFuture(error)
                 }
 
-                let serverAuth = HostKeyVerifier(server: server)
+                let serverAuth = HostKeyVerifier(server: server, timing: timing)
                 let handler = NIOSSHHandler(
                     role: .client(
                         .init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),
@@ -536,7 +537,9 @@ actor SSHClient {
         let channel: Channel
         do {
             SSHDiagnosticLog.shared.log("performConnect: TCP connecting...")
+            timing.markStart(.tcp)
             channel = try await bootstrap.connect(host: server.hostname, port: server.port).get()
+            timing.markEnd(.tcp, andStart: .auth)
             SSHDiagnosticLog.shared.log("performConnect: TCP connected, waiting for SSH auth...")
         } catch {
             SSHDiagnosticLog.shared.log("performConnect: TCP connect FAILED — \(error)")
@@ -548,6 +551,7 @@ actor SSHClient {
                 try await withSSHTimeout(seconds: 30) {
                     try await authPromise.futureResult.get()
                 }
+                timing.markEnd(.auth)
                 SSHDiagnosticLog.shared.log("performConnect: SSH auth SUCCEEDED")
             } catch {
                 SSHDiagnosticLog.shared.log("performConnect: SSH auth FAILED — \(error)")
@@ -556,6 +560,7 @@ actor SSHClient {
             }
         }
 
+        timing.emitIfEnabled()
         return channel
     }
 
