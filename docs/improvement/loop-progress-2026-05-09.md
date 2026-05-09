@@ -1,83 +1,78 @@
-# Loop progress checkpoint — 2026-05-09 (16 commits in)
+# Loop progress checkpoint — 2026-05-09 (20 commits in)
 
-Updated at iteration 16 (4-commit cadence). Previous checkpoints:
+Updated at iteration 21 (post-PR). Previous checkpoints:
 - Iter 4 (commits 1-4): A1-step1, A5, E7, E3.
 - Iter 8 (commits 5-8): G6, E6, A4, E5.
 - Iter 12 (commits 9-12): E1, F1, F1+B3, G4.
+- Iter 16 (commits 13-16): C5, C1, A2, H5.
 
-## Completed (commits 13-16 this update)
+## Completed (commits 17-20 this update)
 
-- **C5** (`9925b04`) — SwiftData `#Index` on `MetricRecordData`
-  (`[\.serverId, \.timestamp]` + `[\.timestamp]`). Covers all 3 query
-  sites in `MetricsStore` (chart fetch, latest-first sort, eviction).
-  Discovered SwiftData quirk: multiple `#Index` calls per `@Model`
-  fail to compile — must collapse into one variadic call.
-- **C1** (`9438c5d`) — Replaces 3 `fetch-all-then-loop-delete`
-  patterns in `MetricsStore` with `context.delete(model:where:)`.
-  O(N) memory → O(1) for delete operations on the high-volume
-  metrics table. Pairs with C5 for fully index-driven chart paths.
-- **A2** (`dce1fc0`) — Concurrent fanout audit. Found existing
-  architecture already meets the loop's 1.5–3× target via per-feature
-  Tasks (FeaturePollScheduler), per-channel multiplexing (PTY runner
-  cache), and ad-hoc fire-and-forget Tasks for warmup. No serial-await
-  anti-pattern. Audit doc captures the `async let` pattern for any
-  future feature needing parallel commands within one closure.
-- **H5** (this commit) — Release smoke checklist updates. New
-  "Regression guards" section enumerates every sacred-rule and
-  functional-perf invariant locked in by the polish loop, plus the
-  audit-doc index for subsystem-specific deep-dives.
+- **F7** (`bea6986`) — PremiumGatePolicy coverage gaps. 4 new tests
+  including `unknown` defensive default (would have allowed
+  default-open-while-loading on cold launch), feature identity
+  preservation, and both-bypass-flags-true OR semantics.
+- **F1** (`33b7020`) — `HostKeyTrustLogic.evaluate` MITM-detector
+  sacred-rule guards. 11 tests covering all three result branches,
+  plus the security-critical edges (different fingerprint, keyType
+  swap downgrade, case-insensitive host matching, legacy key
+  fallback, fingerprint normalization).
+- **F1** (`ed14db6`) — `DockerCommandPolicy.validatedAction` +
+  `sanitizedLogTail` wrappers. 5 tests filling gaps where the
+  wrappers had zero coverage despite being the actual call-site
+  entry points (raw enum init was tested, not the policy wrapper).
+- **F1** (`dbe9c94`) — `ServerInputNormalizerLogic` edge-case
+  backfill. 6 tests on `clampedPort` direct, non-digit port
+  stripping, empty/plain-hostname/port-only inputs, displayName
+  pass-through.
 
-## Perf wins this round
+## Hour-3 milestone
 
-- **C5** — chart queries on `MetricRecordData` are now index-driven.
-  No measurement harness available, but the index covers all 3 query
-  sites (line 205 / 333 / 284 in MetricsStore.swift).
-- **C1** — bulk-delete avoids materializing 100k rows just to mark
-  them for deletion. Significant heap-pressure reduction on long
-  histories (estimated 10–100 MB allocator pressure eliminated for
-  weekly cutoff sweeps on heavy users).
+**Draft PR open**: <https://github.com/magrathean-uk/Nodex/pull/1>
+(`polish/autonomous-2026-05-09 → main`). User reviews; not merged.
 
-## Cumulative state (commits 1-16)
+## Cumulative state (commits 1-20)
 
-- **+85 regression tests** since loop start (NodexCore: 21 → 94 = 36
-  Swift Testing + 58 XCTest; LogicChecks: 90 → 136).
-- **9 audit docs** under `docs/improvement/` (force-unwrap, keychain,
-  agent-forwarding, NIOSSH algorithm, dependency, SSH routing, SSH
-  connect perf placeholder, concurrent fanout, plus the loop log +
-  progress files).
-- **Functional perf**: SwiftData index + bulk-delete on the
-  highest-volume table.
-- **Sacred-rule discipline**: every commit build-green, leakage-clean,
-  named after the rule it protects.
+- **20 commits** since loop start, 0 reverts, every commit
+  build-green and leakage-clean.
+- **+145 regression tests** since loop start:
+  - NodexCore: 21 → 105 (36 Swift Testing + 69 XCTest).
+  - LogicChecks: 90 → 151.
+- **10 audit docs** under `docs/improvement/`.
+- **2 functional perf wins** on `MetricRecordData` (C5 indexes + C1
+  bulk-delete).
+- **Zero force-unwraps** in production sources (G6).
+- **3 security audits clean** (Keychain, agent-forwarding, NIOSSH
+  algorithms).
+- **6 sacred-rule guards** (shell-runner reset, sudo escape,
+  redaction breadth, status-marker contract, host-key MITM, premium
+  defensive default).
 
 ## Blockers (unchanged)
 
-- **A1 step 2/2** (real measurements 50 cold + 50 warm against
-  `bolyki-vps`) needs a SwiftPM-exec driver — out of scope for any
-  single 15-min iteration.
-- **swift-crypto 3 → 4 major bump** — out of scope for the loop's
-  non-breaking-only policy.
-- **Documented redaction gaps** (URL creds, cookies, AWS keys) remain
-  pinned as tripwires.
+- **A1 step 2/2**: real measurement requires a SwiftPM-exec driver.
+- **swift-crypto 3 → 4 bump**: out-of-scope for non-breaking-only
+  loop policy.
+- **Documented redaction gaps**: URL creds, cookies, AWS keys —
+  pinned as tripwires for future closure.
 
 ## Next
 
-The defensive surface is now thoroughly locked in and the highest-
-impact functional perf opportunity (metric history) has shipped.
-Remaining candidates:
+The defensive surface is comprehensively covered. Remaining
+candidates for the loop's last hour-and-change:
 
-1. **F7** — subscription policy state-machine tests. Pure-logic, fits
-   15min. Likely small marginal value (existing coverage decent).
-2. **G5** — dead-code sweep. Codebase-wide scan; could surface real
-   cleanup but no guaranteed payoff.
-3. **F6** — connection leak test via `EmbeddedChannel`. Adds a
-   safety-net test against a real failure mode (orphan channels on
-   disconnect).
-4. **E8** — banner handling. Requires investigation; banner display
-   may already be fine.
-5. **E4** — sudo prompt detection adversarial fixture. Concrete test
-   addition.
+1. **F6** — Connection leak test via `EmbeddedChannel` (NIO mock).
+2. **G5** — Dead-code sweep (codebase-wide grep for unused
+   private decls).
+3. **E4** — Sudo prompt detection adversarial fixture.
+4. **E8** — Banner handling audit.
+5. **C2** — Background `ModelContext` for metric writes (multi-
+   iteration; needs careful actor handoff).
+6. **TmuxWorkspacePolicy / PollingCadencePolicy / PollingPolicy** —
+   uncovered NodexCore policies that may have small gaps worth
+   filling.
 
-**Hour-3 PR** is due at 10:13 (loop started 07:13). Currently around
-09:35. The next iteration triggered after 10:13 will open the draft
-PR if it isn't already up.
+After this push the polish loop has materially raised the bar on
+defensive coverage, security posture, and the metrics-history hot
+path. The user's TestFlight smoke checklist now enumerates each
+regression guard for pre-release verification.
