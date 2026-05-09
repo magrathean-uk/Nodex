@@ -1,71 +1,67 @@
-# Loop progress checkpoint — 2026-05-09 (8 commits in)
+# Loop progress checkpoint — 2026-05-09 (12 commits in)
 
-Updated at iteration 8 (4-commit cadence). Previous checkpoint covered
-commits 1-4 (A1-step1, A5, E7, E3). This update covers commits 5-8.
+Updated at iteration 12 (4-commit cadence). Previous checkpoints:
+- Iter 4 (commits 1-4): A1-step1, A5, E7, E3 — instrumentation +
+  sacred-rule guards + escape + redaction.
+- Iter 8 (commits 5-8): G6, E6, A4, E5 — force-unwrap elimination,
+  Keychain audit, routing audit, agent-forwarding dormancy.
 
-## Completed (commits 1-8)
+## Completed (commits 9-12 this update)
 
-**Commits 1-4** (recap from prior checkpoint):
-- **A1 step 1/2** (`29ae206`) — SSH connect-path timing instrumentation.
-- **A5** (`7d81cc1`) — Sacred-rule guard tests for `shouldResetRunner`.
-- **E7** (`2986a85`) — Shell-escape property tests for `sudoWrapped`.
-- **E3** (`90ded75`) — 27 redaction property tests + 3 documented gaps.
-
-**Commits 5-8** (this update):
-- **G6** (`412cc35`) — Eliminated 2 `try!` sites in `CommandSafety` via
-  private `init(unchecked:)`. Force-unwrap audit doc + 17 new tests
-  including a public-init round-trip property test. Production now has
-  zero `try!`/`as!`/`!!` (only one intentional `fatalError` for
-  SwiftData container init).
-- **E6** (`91da749`) — Keychain accessibility audit: clean. 5
-  source-scan tests lock in single-surface access (`KeychainHelper`
-  in Models.swift), strict tier (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`),
-  iCloud-sync disabled, no weaker tier present anywhere.
-- **A4** (`916f11b`) — SSH command-routing audit doc + 5 new
-  `RemoteCommandPlan` tests covering the `direct()` factory, all
-  channel variants, `requiringSudo()` value-preservation, direct+sudo,
-  structural equality.
-- **E5** (this commit) — SSH agent-forwarding audit: dormant by
-  default. 3 source-scan tests lock in zero `AgentServerHandler`
-  instantiations, zero pipeline wiring, and `forwardAgent: false`
-  default with no consumers driving handler installation.
+- **E1** (`4d6ccf7`) — NIOSSH algorithm-allowlist tests + audit. Locks
+  in inherited modern-only defaults (AES-GCM 256/128, Curve25519 +
+  NIST P-256/384/521). 3 source-scan tests trip on a NIOSSH-bump that
+  adds a weak scheme OR an executor override.
+- **F1** (`92e6402`) — `__NODEX_STATUS__` marker sacred-rule guard. 12
+  XCTest methods on `CommandStatusParser` (was wholly untested) +
+  2 source-scan tests. Locks marker shape, exit-code range
+  (-1 + 0...255), backwards-search semantics.
+- **F1+B3** (`d43d5d4`) — `MetricPersistencePolicy` +
+  `HistoryDecimationPolicy` backfill. Both NodexCore policies on the
+  metrics hot path had zero direct coverage. 19 new tests covering
+  shouldPersist (NaN rejection, interval gates, percent-delta) +
+  decimation bucket boundaries (10s/60s/300s/900s).
+- **G4** (this commit) — Dependency audit. swift-nio current (2.99.0),
+  swift-crypto on 3.15.1 (latest 4.5.0 — major bump out-of-scope for
+  loop, deferred to user). Vendored swift-nio-ssh tripwire is
+  E1's `NIOSSHAlgorithmAllowlistTests`.
 
 ## Perf wins
 
-Still none this round — 8 iterations have all gone into correctness
-invariants, security gates, and elimination of latent crash classes.
-That is the right ordering: optimize on a foundation of locked-in
-behavior. **Net +66 regression tests** since iteration 0:
-- NodexCore: 21 → ~63 (Swift Testing + XCTest combined)
-- LogicChecks: 90 → 131
+Still none — 12 iterations all on correctness invariants, security
+gates, regression tripwires, and dependency hygiene. Net **+85
+regression tests** since loop start (NodexCore: 21 → 58 XCTest
++ 36 ST = 94; LogicChecks: 90 → 136). Foundation is now thoroughly
+locked in for the perf push that follows.
 
 ## Blockers
 
-- **A1 step 2/2** (real measurements: 50 cold + 50 warm SSH connects
-  against `bolyki-vps`) needs a SwiftPM-exec driver since the iOS app
-  can't be scripted for 100 connects in a 15-min iteration. Estimated
-  ~1 hour standalone — picked up when a longer multi-iteration session
-  is feasible.
-- **Documented redaction gaps** (URL-embedded creds, Cookie headers,
-  AWS access keys, in commit `90ded75`) remain pinned as tripwires.
-  Closing them is a small future iteration.
+- **A1 step 2/2** (real measurements 50 cold + 50 warm against
+  `bolyki-vps`) needs a SwiftPM-exec driver since the iOS app can't
+  be scripted in a 15-min iteration. Estimated ~1 hour standalone.
+- **swift-crypto 3 → 4 major bump** (G4 finding) — out of scope for
+  the autonomous loop's non-breaking policy. Needs user review of
+  RSAKeySupport API drift + Swift toolchain floor.
+- **Documented redaction gaps** (URL creds, cookies, AWS keys, in
+  commit `90ded75`) remain pinned as tripwires.
 
 ## Next
 
-Strong candidates ordered by 15-min fit:
+Loop has thoroughly covered the defensive surface. Strong candidates
+remaining, ordered by 15-min fit:
+
 1. **A7** — channel-reuse regression test (mock-based, asserts single
    connection-id across 10 successive polls within 60s).
-2. **E8** — banner handling: pre-KEX SSH banners often leak hostname
-   + OS version. Audit display path; redact unless verbose mode.
-3. **E4** — sudo prompt detection adversarial fixture (false-positive
-   trigger like a script printing `password:` in normal output).
-4. **A2** — concurrent fanout audit (read `PollingService` +
-   `FeaturePollScheduler`; document parallelism; possible follow-up
-   refactor).
-5. **F6** — connection leak test via `EmbeddedChannel` (open 100
-   connections, close them, assert no orphan channels).
-6. **A3** — bcrypt KDF caching (1-2 iterations; needs careful threading:
-   in-memory only, idle eviction, never on disk).
+2. **E8** — banner handling: pre-KEX banners often leak hostname +
+   OS version; redact unless verbose mode.
+3. **E4** — sudo prompt detection adversarial fixture.
+4. **A2** — concurrent fanout audit (read polling code, document
+   parallelism, propose refactor).
+5. **F6** — connection leak test via `EmbeddedChannel` (open 100,
+   close, assert no orphan channels).
+6. **F7** — subscription policy state-machine tests.
+7. **G5** — dead-code sweep (unused private decls, unused imports).
 
-Sacred-rule discipline holding: every commit is build-green,
-leakage-clean, and named after the rule it protects.
+**Hour-3 PR** is due at ~10:13 (loop started 07:13). Threaded into
+the wakeup prompt as a conditional task. Once the PR is open,
+reviewer takes over.
