@@ -22,8 +22,8 @@ struct PaywallView: View {
 
     private var product: Product? { subscriptionManager.product }
 
-    private let termsURL = URL(string: "https://magrathean.uk/apps/nodex/terms")!
-    private let privacyURL = URL(string: "https://magrathean.uk/apps/nodex/privacy")!
+    private let termsURL = URL(string: "https://nodexapp.eu/terms/")!
+    private let privacyURL = URL(string: "https://nodexapp.eu/privacy/")!
     private let manageSubscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions")!
 
     var body: some View {

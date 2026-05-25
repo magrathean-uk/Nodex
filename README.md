@@ -46,8 +46,8 @@ Nodex is proprietary software. See [`LICENSE`](./LICENSE) for the full licence t
 
 The published Nodex application (iOS) is governed by the user-facing terms published at:
 
-- Privacy Policy — <https://magrathean.uk/apps/nodex/privacy/>
-- Terms of Service — <https://magrathean.uk/apps/nodex/terms/>
+- Privacy Policy — <https://nodexapp.eu/privacy/>
+- Terms of Service — <https://nodexapp.eu/terms/>
 
 ### Authorised use only
 

@@ -10,7 +10,7 @@ extension SettingsView {
                     leadingIcon: "hand.raised.fill",
                     leadingIconColor: DS.textSecondary,
                     action: {
-                        if let url = URL(string: "https://magrathean.uk/apps/nodex/privacy") {
+                        if let url = URL(string: "https://nodexapp.eu/privacy/") {
                             openURL(url)
                         }
                     },
@@ -26,7 +26,7 @@ extension SettingsView {
                     leadingIcon: "doc.text.fill",
                     leadingIconColor: DS.textSecondary,
                     action: {
-                        if let url = URL(string: "https://magrathean.uk/apps/nodex/terms") {
+                        if let url = URL(string: "https://nodexapp.eu/terms/") {
                             openURL(url)
                         }
                     },
