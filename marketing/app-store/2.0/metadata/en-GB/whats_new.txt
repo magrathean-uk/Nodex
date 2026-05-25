@@ -1,0 +1,10 @@
+Nodex 2.0 is a complete redesign built for iOS 26.
+
+New design
+Pure glass aesthetic - black and white, no colour tint. Every screen rebuilt with iOS 26 Liquid Glass cards. Fixed a layout bug where content was clipped off the left edge of the screen on all devices.
+
+Cleaner interface
+Two font sizes used consistently throughout the app. Metric tiles on the Overview are compact and never overlap. Docker page no longer shows a duplicate title or a summary block. Network page fonts and card layout are now consistent.
+
+Settings
+Status card shows server and connection state only. Toggles render correctly on dark mode. Segmented controls are compact. Billing section follows App Store guidelines with Manage Subscription and Restore Purchases always visible. Demo mode is accessible from Settings for App Store review.
