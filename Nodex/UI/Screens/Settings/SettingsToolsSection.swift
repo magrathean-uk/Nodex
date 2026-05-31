@@ -230,6 +230,45 @@ extension SettingsView {
     }
 }
 
+enum SettingsToolRouteKind: String, Hashable, Identifiable {
+    case logs
+    case healthRules
+    case uptime
+    case supportBundle
+
+    var id: String { rawValue }
+}
+
+struct SettingsToolRouteDestination: View {
+    let route: AppViewModel.SettingsToolRoute
+    let settings: SettingsState
+
+    private var routeKind: SettingsToolRouteKind? {
+        SettingsToolRouteKind(rawValue: route.identifier)
+    }
+
+    var body: some View {
+        Group {
+            switch routeKind {
+            case .logs:
+                MonitorToolView(kind: .logs, settings: settings, initialAutoRun: route.autoRun)
+            case .healthRules:
+                HealthRulesToolView(settings: settings, initialAutoRun: route.autoRun)
+            case .uptime:
+                MonitorToolView(kind: .uptime, settings: settings, initialAutoRun: route.autoRun)
+            case .supportBundle:
+                SupportBundleToolView(
+                    settings: settings,
+                    initialIncludeDocker: route.includeDocker,
+                    initialAutoRun: route.autoRun
+                )
+            case nil:
+                EmptyView()
+            }
+        }
+    }
+}
+
 private struct TmuxWorkspaceView: View {
     let settings: SettingsState
     @State private var commandText = ""
@@ -577,9 +616,18 @@ private struct SSHConfigImportToolView: View {
 
 private struct HealthRulesToolView: View {
     let settings: SettingsState
-    @State private var rules: [HealthRule] = HealthRuleStorage.load()
+    let initialAutoRun: Bool
+    @State private var rules: [HealthRule] = HealthRuleStorage.defaultRules()
     @State private var findings: [HealthFinding] = []
     @State private var isEvaluating = false
+    @State private var didAutoRun = false
+    @State private var pendingPack: HealthRulePack?
+    @State private var showingApplyDialog = false
+
+    init(settings: SettingsState, initialAutoRun: Bool = false) {
+        self.settings = settings
+        self.initialAutoRun = initialAutoRun
+    }
 
     var body: some View {
         ScreenScaffold(
@@ -587,6 +635,10 @@ private struct HealthRulesToolView: View {
             subtitle: "Local thresholds plus optional remote probes.",
             eyebrow: "Tools"
         ) {
+            if !suggestedPacks.isEmpty {
+                suggestedPacksSection
+            }
+
             Card {
                 CardRow(
                     title: "Evaluate Now",
@@ -641,6 +693,30 @@ private struct HealthRulesToolView: View {
                 }
             }
         }
+        .task {
+            reloadRules()
+            guard initialAutoRun, !didAutoRun else { return }
+            didAutoRun = true
+            await evaluate()
+        }
+        .onChange(of: settings.selectedServerID) { _, _ in
+            reloadRules()
+        }
+        .confirmationDialog(
+            pendingPack.map { "Apply \($0.title)" } ?? "Apply Pack",
+            isPresented: $showingApplyDialog,
+            titleVisibility: .visible
+        ) {
+            ForEach(bulkTargets) { target in
+                Button(target.title) {
+                    applyPendingPack(to: target)
+                }
+            }
+        } message: {
+            if let pendingPack {
+                Text("Applies baseline plus \(pendingPack.title.lowercased()) rules locally.")
+            }
+        }
     }
 
     private func evaluate() async {
@@ -649,15 +725,105 @@ private struct HealthRulesToolView: View {
         findings = await settings.evaluateHealthRules(rules)
     }
 
+    private var selectedServer: HostConfig? {
+        guard let id = settings.selectedServerID else { return nil }
+        return settings.servers.first(where: { $0.id == id })
+    }
+
+    private var suggestedPacks: [HealthRulePack] {
+        guard let selectedServer else { return [] }
+        let ids = HealthRulePackPolicy.suggestedPacks(
+            groupName: selectedServer.groupName,
+            tags: selectedServer.tags,
+            hasDockerRuntime: selectedServer.capabilities?.hasDocker == true
+        )
+        return ids.map(HealthRulePackPolicy.pack(id:))
+    }
+
+    private var bulkTargets: [HealthRuleBulkTarget] {
+        HealthRuleBulkApplyPolicy.availableTargets(
+            selectedServerID: settings.selectedServerID,
+            servers: settings.servers.map {
+                HealthRuleTargetServer(
+                    id: $0.id,
+                    displayName: $0.displayName,
+                    groupName: $0.groupName,
+                    tags: $0.tags
+                )
+            }
+        )
+    }
+
+    private var suggestedPacksSection: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Suggested Packs")
+                    .font(DS.eyebrowFont)
+                    .tracking(AppTracking.eyebrow)
+                    .textCase(.uppercase)
+                    .foregroundStyle(DS.textTertiary)
+                    .padding(.horizontal, DS.rowHorizontalPadding)
+                    .padding(.top, AppSpacing.m)
+                    .padding(.bottom, AppSpacing.xs)
+
+                ForEach(Array(suggestedPacks.enumerated()), id: \.element.id) { index, pack in
+                    CardRow(
+                        title: pack.title,
+                        subtitle: pack.subtitle,
+                        leadingIcon: "heart.text.square",
+                        leadingIconColor: DS.textSecondary,
+                        action: { presentApplyTargets(for: pack) },
+                        accessory: {
+                            DSChip(text: bulkTargets.count > 1 ? "Apply Pack" : "This Server", style: .tagAccent)
+                        }
+                    )
+                    if index < suggestedPacks.count - 1 {
+                        CardDivider()
+                    }
+                }
+            }
+        }
+    }
+
     private func addProbeDefaults() {
         rules.append(contentsOf: HealthRuleStorage.probeDefaults())
-        HealthRuleStorage.save(rules)
+        HealthRuleStorage.save(rules, for: settings.selectedServerID)
+    }
+
+    private func presentApplyTargets(for pack: HealthRulePack) {
+        guard let target = bulkTargets.first else { return }
+        guard bulkTargets.count > 1 else {
+            applyPack(pack, to: target)
+            return
+        }
+        pendingPack = pack
+        showingApplyDialog = true
+    }
+
+    private func applyPendingPack(to target: HealthRuleBulkTarget) {
+        guard let pendingPack else { return }
+        applyPack(pendingPack, to: target)
+    }
+
+    private func applyPack(_ pack: HealthRulePack, to target: HealthRuleBulkTarget) {
+        let next = HealthRuleBulkApplyPolicy.ruleSet(for: pack.id)
+        HealthRuleStorage.save(next, for: target.serverIDs)
+        if target.serverIDs.contains(where: { $0 == settings.selectedServerID }) {
+            rules = next
+        }
+        findings = []
+        pendingPack = nil
     }
 
     private func resetRules() {
         rules = HealthRuleStorage.defaultRules()
         findings = []
-        HealthRuleStorage.save(rules)
+        HealthRuleStorage.save(rules, for: settings.selectedServerID)
+    }
+
+    private func reloadRules() {
+        rules = HealthRuleStorage.load(for: settings.selectedServerID)
+        findings = []
     }
 
     private func title(for rule: HealthRule) -> String {
@@ -693,14 +859,11 @@ private struct HealthRulesToolView: View {
 }
 
 private enum HealthRuleStorage {
-    private static let key = "com.nodex.healthRules"
+    private static let key = "com.nodex.healthRulesByServer"
+    private static let legacyKey = "com.nodex.healthRules"
 
     static func defaultRules() -> [HealthRule] {
-        [
-            .threshold(id: UUID(), metric: .cpu, warning: 80, critical: 95, enabled: true),
-            .threshold(id: UUID(), metric: .memory, warning: 85, critical: 95, enabled: true),
-            .threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
-        ]
+        HealthRulePackPolicy.pack(id: .baseline).rules
     }
 
     static func probeDefaults() -> [HealthRule] {
@@ -711,18 +874,41 @@ private enum HealthRuleStorage {
         ]
     }
 
-    static func load() -> [HealthRule] {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    static func load(for serverID: UUID?) -> [HealthRule] {
+        guard let serverID else { return defaultRules() }
+        if let scoped = loadAll()[serverID], !scoped.isEmpty {
+            return scoped
+        }
+        guard let data = UserDefaults.standard.data(forKey: legacyKey),
               let decoded = try? JSONDecoder().decode([HealthRule].self, from: data),
               !decoded.isEmpty
         else { return defaultRules() }
         return decoded
     }
 
-    static func save(_ rules: [HealthRule]) {
-        if let data = try? JSONEncoder().encode(rules) {
+    static func save(_ rules: [HealthRule], for serverID: UUID?) {
+        guard let serverID else { return }
+        save(rules, for: [serverID])
+    }
+
+    static func save(_ rules: [HealthRule], for serverIDs: [UUID]) {
+        let targetIDs = Array(Set(serverIDs))
+        guard !targetIDs.isEmpty else { return }
+
+        var all = loadAll()
+        for serverID in targetIDs {
+            all[serverID] = rules
+        }
+        if let data = try? JSONEncoder().encode(all) {
             UserDefaults.standard.set(data, forKey: key)
         }
+    }
+
+    private static func loadAll() -> [UUID: [HealthRule]] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([UUID: [HealthRule]].self, from: data)
+        else { return [:] }
+        return decoded
     }
 }
 
@@ -754,15 +940,26 @@ private struct AppLockSettingsToolView: View {
 
 private struct SupportBundleToolView: View {
     let settings: SettingsState
-    @State private var includeDocker = true
+    let initialAutoRun: Bool
+    @State private var includeDocker: Bool
     @State private var bundleURL: URL?
     @State private var statusMessage: String?
     @State private var isWorking = false
 
+    init(
+        settings: SettingsState,
+        initialIncludeDocker: Bool = true,
+        initialAutoRun: Bool = false
+    ) {
+        self.settings = settings
+        self.initialAutoRun = initialAutoRun
+        _includeDocker = State(initialValue: initialIncludeDocker)
+    }
+
     var body: some View {
         ScreenScaffold(
             title: "Support Bundle",
-            subtitle: "Bounded remote archive for logs, failed services, disk, memory, and containers.",
+            subtitle: "Bounded remote archive plus local diagnostics and action evidence.",
             eyebrow: "Tools"
         ) {
             Card {
@@ -789,7 +986,7 @@ private struct SupportBundleToolView: View {
                     ShareLink(item: bundleURL) {
                         CardRow(
                             title: "Share Bundle",
-                            value: "TGZ",
+                            value: "Bundle",
                             leadingIcon: "square.and.arrow.up",
                             leadingIconColor: DS.textSecondary
                         )
@@ -806,6 +1003,10 @@ private struct SupportBundleToolView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
+        }
+        .task {
+            guard initialAutoRun, bundleURL == nil, !isWorking else { return }
+            await createBundle()
         }
     }
 
@@ -997,20 +1198,70 @@ private enum MonitorToolKind: CaseIterable, Hashable {
     }
 }
 
+private enum LogSeverityFilter: String, CaseIterable, Hashable {
+    case all
+    case info
+    case warning
+    case critical
+
+    init(_ severity: LogExplorerSeverity) {
+        switch severity {
+        case .info:
+            self = .info
+        case .warning:
+            self = .warning
+        case .critical:
+            self = .critical
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .all: return "All"
+        case .info: return "Info"
+        case .warning: return "Warn"
+        case .critical: return "Crit"
+        }
+    }
+
+    var requestSeverity: LogExplorerSeverity? {
+        switch self {
+        case .all: return nil
+        case .info: return .info
+        case .warning: return .warning
+        case .critical: return .critical
+        }
+    }
+}
+
 private struct MonitorToolView: View {
     let kind: MonitorToolKind
     let settings: SettingsState
+    let initialAutoRun: Bool
     @State private var output = ""
     @State private var isWorking = false
     @State private var service = ""
     @State private var search = ""
+    @State private var logWindowMinutes = 120.0
+    @State private var logWindowEnd: Date?
+    @State private var logSeverity: LogSeverityFilter = .all
     @State private var containerID = ""
     @State private var processSort: NodexCore.ProcessSort = .cpu
     @State private var limit = 40.0
+    @State private var didAutoRun = false
+
+    init(kind: MonitorToolKind, settings: SettingsState, initialAutoRun: Bool = false) {
+        self.kind = kind
+        self.settings = settings
+        self.initialAutoRun = initialAutoRun
+    }
 
     var body: some View {
         ScreenScaffold(title: kind.title, subtitle: kind.subtitle, eyebrow: "Monitor") {
             controls
+            if showsSavedSearches {
+                savedSearchesSection
+            }
             if !output.isEmpty {
                 Card {
                     ScrollView {
@@ -1024,6 +1275,11 @@ private struct MonitorToolView: View {
                     .frame(minHeight: 280)
                 }
             }
+        }
+        .task {
+            guard initialAutoRun, !didAutoRun else { return }
+            didAutoRun = true
+            await run()
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -1056,6 +1312,44 @@ private struct MonitorToolView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .dsInputField()
+                    AppSegmentedControl(
+                        selection: $logSeverity,
+                        options: LogSeverityFilter.allCases
+                    ) { $0.label }
+                    Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: logWindowMinutes)
+                    HStack(spacing: AppSpacing.s) {
+                        Button("Older") {
+                            shiftLogWindowOlder()
+                            Task { await run() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isWorking)
+
+                        Button("Latest") {
+                            logWindowEnd = nil
+                            Task { await run() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isWorking || logWindowEnd == nil)
+
+                        Button("Newer") {
+                            shiftLogWindowNewer()
+                            Task { await run() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isWorking || logWindowEnd == nil)
+
+                        Spacer()
+
+                        Text(logWindowSummary)
+                            .font(DS.captionWeakFont)
+                            .foregroundStyle(DS.textTertiary)
+                    }
                     runButton
                 }
                 .padding(DS.cardPadding)
@@ -1091,6 +1385,9 @@ private struct MonitorToolView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .dsInputField()
+                    Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: logWindowMinutes)
                     runButton
                         .disabled(containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -1107,6 +1404,62 @@ private struct MonitorToolView: View {
                     accessory: { if isWorking { ProgressView().controlSize(.small) } }
                 )
             }
+        }
+    }
+
+    private var showsSavedSearches: Bool {
+        kind == .logs || kind == .dockerLogs
+    }
+
+    private var savedLogSearches: [SavedLogSearch] {
+        switch kind {
+        case .logs:
+            return settings.savedLogSearches(for: .journal)
+        case .dockerLogs:
+            return settings.savedLogSearches(for: .dockerLogs)
+        default:
+            return []
+        }
+    }
+
+    private var savedSearchesSection: some View {
+        Card {
+            VStack(alignment: .leading, spacing: AppSpacing.m) {
+                HStack(spacing: AppSpacing.s) {
+                    DSSectionHeader(title: "Saved Searches")
+                    Spacer()
+                    Button("Save Current") {
+                        saveCurrentSearch()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!canSaveCurrentSearch)
+                }
+
+                if savedLogSearches.isEmpty {
+                    Text("Save repeat log hunts and rerun them in one tap.")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: AppSpacing.s) {
+                            ForEach(savedLogSearches) { savedSearch in
+                                Button(savedSearch.name) {
+                                    apply(savedSearch)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .contextMenu {
+                                    Button("Delete", role: .destructive) {
+                                        settings.deleteLogSearch(savedSearch.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(DS.cardPadding)
         }
     }
 
@@ -1136,11 +1489,12 @@ private struct MonitorToolView: View {
         case .logs:
             output = await settings.fetchLogExplorer(
                 LogExplorerRequest(
-                    minutesBack: 120,
+                    minutesBack: Int(logWindowMinutes),
                     lines: 1_000,
-                    severity: nil,
+                    severity: logSeverity.requestSeverity,
                     service: service.isEmpty ? nil : service,
-                    search: search.isEmpty ? nil : search
+                    search: search.isEmpty ? nil : search,
+                    windowEnd: logWindowEnd
                 )
             )
         case .processes:
@@ -1159,7 +1513,7 @@ private struct MonitorToolView: View {
             output = await settings.fetchDockerLogExplorer(
                 containerID: containerID,
                 lines: 1_000,
-                sinceMinutes: 180,
+                sinceMinutes: Int(logWindowMinutes),
                 search: search.isEmpty ? nil : search
             )
         case .integrations:
@@ -1176,6 +1530,82 @@ private struct MonitorToolView: View {
             .dns(id: UUID(), name: "DNS", host: "example.com", resolver: nil, enabled: true),
             .ping(id: UUID(), name: "Gateway", host: "1.1.1.1", enabled: true)
         ]
+    }
+
+    private var effectiveLogWindowEnd: Date {
+        logWindowEnd ?? Date()
+    }
+
+    private var logWindowSummary: String {
+        let end = effectiveLogWindowEnd
+        let start = end.addingTimeInterval(-Double(Int(logWindowMinutes) * 60))
+        return "\(logTime(start)) to \(logTime(end))"
+    }
+
+    private func logTime(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    private func shiftLogWindowOlder() {
+        logWindowEnd = effectiveLogWindowEnd.addingTimeInterval(-Double(Int(logWindowMinutes) * 60))
+    }
+
+    private func shiftLogWindowNewer() {
+        guard let logWindowEnd else { return }
+        let candidate = logWindowEnd.addingTimeInterval(Double(Int(logWindowMinutes) * 60))
+        self.logWindowEnd = candidate >= Date() ? nil : candidate
+    }
+
+    private var canSaveCurrentSearch: Bool {
+        switch kind {
+        case .logs:
+            return true
+        case .dockerLogs:
+            return !containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default:
+            return false
+        }
+    }
+
+    private func saveCurrentSearch() {
+        let savedSearch: SavedLogSearch?
+        switch kind {
+        case .logs:
+            savedSearch = try? SavedLogSearchPolicy.makeJournal(
+                name: nil,
+                minutesBack: Int(logWindowMinutes),
+                severity: logSeverity.requestSeverity,
+                service: service,
+                search: search
+            )
+        case .dockerLogs:
+            savedSearch = try? SavedLogSearchPolicy.makeDocker(
+                name: nil,
+                minutesBack: Int(logWindowMinutes),
+                containerID: containerID,
+                search: search
+            )
+        default:
+            savedSearch = nil
+        }
+        guard let savedSearch else { return }
+        settings.saveLogSearch(savedSearch)
+    }
+
+    private func apply(_ savedSearch: SavedLogSearch) {
+        switch savedSearch.kind {
+        case .journal:
+            service = savedSearch.service ?? ""
+            search = savedSearch.search ?? ""
+            logWindowMinutes = Double(savedSearch.minutesBack)
+            logSeverity = savedSearch.severity.map(LogSeverityFilter.init) ?? .all
+            logWindowEnd = nil
+        case .dockerLogs:
+            containerID = savedSearch.containerID ?? ""
+            search = savedSearch.search ?? ""
+            logWindowMinutes = Double(savedSearch.minutesBack)
+        }
+        Task { await run() }
     }
 }
 

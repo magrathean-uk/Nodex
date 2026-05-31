@@ -58,6 +58,7 @@ struct RootTabShell: View {
 
 private struct RootTabToolbar: View {
     @Environment(AppViewModel.self) private var viewModel
+    private let ungroupedTitle = "Ungrouped"
     let tab: RootTab
     @Binding var isRefreshing: Bool
 
@@ -104,9 +105,11 @@ private struct RootTabToolbar: View {
                 }
             }
 
-            Section("All Servers") {
-                ForEach(viewModel.serversSortedForSwitcher) { server in
-                    serverSwitchButton(server)
+            ForEach(nonFavoriteServerSections) { section in
+                Section(section.title) {
+                    ForEach(section.servers) { server in
+                        serverSwitchButton(server)
+                    }
                 }
             }
 
@@ -133,17 +136,34 @@ private struct RootTabToolbar: View {
         Button {
             Task { await viewModel.switchServerAndReconnect(server.id) }
         } label: {
+            let title = serverMenuTitle(for: server)
             if server.id == viewModel.selectedServerID {
-                Label(server.displayName, systemImage: "checkmark.circle.fill")
+                Label(title, systemImage: "checkmark.circle.fill")
             } else if viewModel.isFavoriteServer(server.id) {
-                Label(server.displayName, systemImage: "star.fill")
+                Label(title, systemImage: "star.fill")
             } else {
-                Label(server.displayName, systemImage: "server.rack")
+                Label(title, systemImage: "server.rack")
             }
         }
     }
 
     private var favoriteServers: [HostConfig] {
         viewModel.serversSortedForSwitcher.filter { viewModel.isFavoriteServer($0.id) }
+    }
+
+    private var nonFavoriteServerSections: [ServerGroupSection] {
+        viewModel.serverSectionsForSwitcher.compactMap { section in
+            let servers = section.servers.filter { !viewModel.isFavoriteServer($0.id) }
+            guard !servers.isEmpty else { return nil }
+            let title = section.title.isEmpty ? ungroupedTitle : section.title
+            return ServerGroupSection(title: title, servers: servers)
+        }
+    }
+
+    private func serverMenuTitle(for server: HostConfig) -> String {
+        if let groupName = server.groupName {
+            return "\(server.displayName) · \(groupName)"
+        }
+        return server.displayName
     }
 }

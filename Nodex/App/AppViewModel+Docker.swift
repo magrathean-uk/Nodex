@@ -30,13 +30,14 @@ extension AppViewModel {
     @discardableResult
     func refreshDockerNow() async -> FeaturePollCoordinator.PollResult {
         guard connectionState == .connected else { return .skipped }
+        let host = hostConfig
         if isDemoMode {
             // Demo mode data is handled in pollDemoOnce or seeded here
             if dockerContainers.isEmpty {
                 dockerContainers = [
-                    DockerContainer(id: "d1", shortID: "d1", name: "nginx-proxy", image: "nginx:latest", imageID: "i1", status: .running, statusString: "Up 2 hours", ports: ["80:80"], composeProject: "proxy", composeService: "nginx", createdAt: "2023-01-01", command: "nginx -g 'daemon off;'"),
-                    DockerContainer(id: "d2", shortID: "d2", name: "redis-cache", image: "redis:6-alpine", imageID: "i2", status: .running, statusString: "Up 5 hours", ports: ["6379:6379"], composeProject: "cache", composeService: "redis", createdAt: "2023-01-01", command: "docker-entrypoint.sh redis-server"),
-                    DockerContainer(id: "d3", shortID: "d3", name: "postgres-db", image: "postgres:14", imageID: "i3", status: .exited, statusString: "Exited (0) 10 minutes ago", ports: ["5432:5432"], composeProject: "db", composeService: "postgres", createdAt: "2023-01-01", command: "postgres")
+                    DockerContainer(id: "d1", shortID: "d1", name: "nginx-proxy", image: "nginx:latest", imageID: "i1", status: .running, statusString: "Up 2 hours", ports: ["80:80"], composeProject: "proxy", composeService: "nginx", podName: nil, createdAt: "2023-01-01", command: "nginx -g 'daemon off;'"),
+                    DockerContainer(id: "d2", shortID: "d2", name: "redis-cache", image: "redis:6-alpine", imageID: "i2", status: .running, statusString: "Up 5 hours", ports: ["6379:6379"], composeProject: "cache", composeService: "redis", podName: nil, createdAt: "2023-01-01", command: "docker-entrypoint.sh redis-server"),
+                    DockerContainer(id: "d3", shortID: "d3", name: "postgres-db", image: "postgres:14", imageID: "i3", status: .exited, statusString: "Exited (0) 10 minutes ago", ports: ["5432:5432"], composeProject: "db", composeService: "postgres", podName: nil, createdAt: "2023-01-01", command: "postgres")
                 ]
             }
             if dockerTabActive {
@@ -45,16 +46,20 @@ extension AppViewModel {
                     "d2": DockerContainerStats(id: "d2", name: "redis-cache", cpuPercent: 0.1, memUsageBytes: 12 * 1024 * 1024, memLimitBytes: 256 * 1024 * 1024, memPercent: 4.6, netRxBytes: 1024 * 10, netTxBytes: 1024 * 20, blockReadBytes: 0, blockWriteBytes: 0, pids: 1)
                 ]
             }
+            updateContainerShortcutCatalog(for: host.id, containers: dockerContainers)
             featurePollCoordinator.recordSuccess(.docker)
             return .success()
         }
-        let host = hostConfig
-        guard host.capabilities?.hasDocker == true else { return .skipped }
+        guard host.capabilities?.hasDocker == true else {
+            updateContainerShortcutCatalog(for: host.id, containers: [])
+            return .skipped
+        }
         isRefreshingDocker = true
         defer { isRefreshingDocker = false }
         do {
             let containers = try await monitoringService.fetchDockerContainers(host: host)
             self.dockerContainers = containers
+            updateContainerShortcutCatalog(for: host.id, containers: containers)
             self.dockerError = nil
             // Only fetch stats when tab is active (avoids extra load)
             if dockerTabActive {
@@ -78,6 +83,27 @@ extension AppViewModel {
 
     func performDockerAction(_ action: DockerCommandAction, containerID: String) async {
         guard connectionState == .connected else { return }
+        let privilege = hostConfig.capabilities?.dockerNeedsSudo == true ? "sudo" : "user"
+        let command = "docker \(action.rawValue) \(containerID)"
+        if isDemoMode {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            triggerHaptic(.success)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "docker.\(action.rawValue)",
+                    target: containerID,
+                    command: command,
+                    privilege: privilege,
+                    summary: "Simulated \(action.rawValue)",
+                    evidence: "demo mode",
+                    outcome: .success,
+                    timestamp: Date(),
+                    duration: 0.5
+                )
+            )
+            await refreshDockerNow()
+            return
+        }
         do {
             try requireAuthorizedRemoteAction(.dockerMutate)
         } catch {
@@ -85,12 +111,42 @@ extension AppViewModel {
             return
         }
         let host = hostConfig
+        let startedAt = Date()
         do {
-            _ = try await monitoringService.performDockerAction(host: host, action: action, containerID: containerID)
+            let result = try await monitoringService.performDockerAction(host: host, action: action, containerID: containerID)
+            let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "docker.\(action.rawValue)",
+                    target: containerID,
+                    command: command,
+                    privilege: privilege,
+                    summary: trimmed.isEmpty ? "Done" : ActionTranscriptFormatter.sanitize(trimmed, maxLength: 180),
+                    evidence: ActionTranscriptFormatter.sanitize(trimmed.isEmpty ? "remote command accepted" : trimmed),
+                    outcome: .success,
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
+                )
+            )
+            triggerHaptic(.success)
             // Optimistic refresh after a short delay to let the daemon settle
             try? await Task.sleep(for: .milliseconds(800))
             await refreshDockerNow()
         } catch {
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "docker.\(action.rawValue)",
+                    target: containerID,
+                    command: command,
+                    privilege: privilege,
+                    summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
+                    evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
+                    outcome: .failure,
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
+                )
+            )
+            triggerHaptic(.error)
             // Error is non-fatal; container list will reflect truth on next poll
         }
     }
@@ -103,5 +159,66 @@ extension AppViewModel {
         } catch {
             return "Failed to fetch logs: \(error.localizedDescription)"
         }
+    }
+
+    func fetchDockerEvents(containerID: String, sinceMinutes: Int, windowEnd: Date? = nil) async -> [DockerContainerEvent] {
+        guard connectionState == .connected else { return [] }
+        let host = hostConfig
+        do {
+            return try await monitoringService.fetchDockerEvents(
+                host: host,
+                containerID: containerID,
+                sinceMinutes: sinceMinutes,
+                windowEnd: windowEnd
+            )
+        } catch {
+            return []
+        }
+    }
+
+    func fetchDockerTimeline(containerID: String, sinceMinutes: Int, windowEnd: Date? = nil) async -> [ContainerActivityTimelineEntry] {
+        guard connectionState == .connected else { return [] }
+        let host = hostConfig
+
+        let events: [DockerContainerEvent]
+        do {
+            events = try await monitoringService.fetchDockerEvents(
+                host: host,
+                containerID: containerID,
+                sinceMinutes: sinceMinutes,
+                windowEnd: windowEnd
+            )
+        } catch {
+            events = []
+        }
+
+        let logText: String
+        do {
+            logText = try await monitoringService.fetchDockerLogExplorer(
+                host: host,
+                containerID: containerID,
+                lines: 120,
+                sinceMinutes: sinceMinutes,
+                search: nil,
+                windowEnd: windowEnd
+            )
+        } catch {
+            logText = ""
+        }
+
+        let actionEntries = recentActionTranscripts(for: containerID, limit: 12)
+        return ContainerIncidentTimelinePolicy.merge(
+            events: events.map {
+                ContainerIncidentEvent(
+                    timestamp: $0.timestamp,
+                    action: $0.action,
+                    actorName: $0.actorName,
+                    detail: $0.detail
+                )
+            },
+            logText: logText,
+            actionTranscripts: actionEntries,
+            maxEntries: 24
+        )
     }
 }

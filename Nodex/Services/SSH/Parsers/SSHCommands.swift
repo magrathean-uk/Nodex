@@ -86,10 +86,18 @@ enum SSHCommand {
     case .services:
       return """
         printf '[SERVICES]\\n';
-        systemctl list-units --type=service --all --no-legend --no-pager || true;
+        if systemctl list-units --type=service --all --output=json --no-pager >/dev/null 2>&1; then
+          systemctl list-units --type=service --all --output=json --no-pager || true;
+        else
+          systemctl list-units --type=service --all --no-legend --no-pager || true;
+        fi;
 
         printf '\\n[SERVICES_FAILED]\\n';
-        systemctl --failed --type=service --no-legend --no-pager || true;
+        if systemctl --failed --type=service --output=json --no-pager >/dev/null 2>&1; then
+          systemctl --failed --type=service --output=json --no-pager || true;
+        else
+          systemctl --failed --type=service --no-legend --no-pager || true;
+        fi;
         """
     case .recentJournal(let minutesBack):
       guard let lookback = try? BoundedRemoteInt.journalLookbackMinutes(minutesBack).value else {
@@ -109,6 +117,19 @@ enum SSHCommand {
         command -v lsblk >/dev/null 2>&1 && echo HAS_LSBLK || true
         lsblk -J >/dev/null 2>&1 && echo HAS_LSBLK_JSON || true
         ip -j addr >/dev/null 2>&1 && echo HAS_IP_JSON || true
+        command -v systemctl >/dev/null 2>&1 && echo HAS_SYSTEMCTL || true
+        command -v journalctl >/dev/null 2>&1 && echo HAS_JOURNALCTL || true
+        command -v sudo >/dev/null 2>&1 && echo HAS_SUDO || true
+        sudo -n true >/dev/null 2>&1 && echo PASSWORDLESS_SUDO || true
+        if command -v apt-get >/dev/null 2>&1; then
+          echo PACKAGE_MANAGER=apt
+        elif command -v dnf >/dev/null 2>&1; then
+          echo PACKAGE_MANAGER=dnf
+        elif command -v zypper >/dev/null 2>&1; then
+          echo PACKAGE_MANAGER=zypper
+        elif command -v pacman >/dev/null 2>&1; then
+          echo PACKAGE_MANAGER=pacman
+        fi
         command -v iostat >/dev/null 2>&1 && echo HAS_SYSSTAT || true
         command -v sensors >/dev/null 2>&1 && echo HAS_SENSORS || true
         command -v nvme >/dev/null 2>&1 && echo HAS_NVME || true

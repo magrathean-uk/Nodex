@@ -1,4 +1,5 @@
 import SwiftUI
+import NodexCore
 
 // MARK: - Connection Auth Step
 
@@ -9,6 +10,7 @@ struct ConnectionAuthStep: View {
     @Binding var authTestStatus: String?
     @Binding var authTestSucceeded: Bool
     @Binding var testPassed: Bool
+    @Binding var preflightReport: OnboardingPreflightReport?
     @Binding var isDocumentPickerPresented: Bool
     @Binding var keyImportError: String?
     @Binding var sshDiagLog: String?
@@ -39,7 +41,6 @@ struct ConnectionAuthStep: View {
             ignoreKeyboard: false,
             content: {
                 VStack(spacing: DS.sectionSpacing) {
-                    authIntroCard
                     // MARK: Authentication card
                     VStack(alignment: .leading, spacing: AppSpacing.s) {
                         DSSectionHeader(title: "Credentials")
@@ -67,6 +68,7 @@ struct ConnectionAuthStep: View {
                                 }
                                 .onChange(of: draft.username) { _, _ in
                                     testPassed = false
+                                    preflightReport = nil
                                     authTestStatus = nil
                                     authTestSucceeded = false
                                 }
@@ -84,6 +86,7 @@ struct ConnectionAuthStep: View {
                                 }
                                 .onChange(of: draft.authChoice) {
                                     testPassed = false
+                                    preflightReport = nil
                                     authTestStatus = nil
                                     authTestSucceeded = false
                                 }
@@ -134,6 +137,7 @@ struct ConnectionAuthStep: View {
                                 .accessibilityIdentifier("onboarding.tmuxWorkspace")
                                 .onChange(of: draft.tmuxEnabled) { _, _ in
                                     testPassed = false
+                                    preflightReport = nil
                                     authTestStatus = nil
                                     authTestSucceeded = false
                                 }
@@ -154,6 +158,19 @@ struct ConnectionAuthStep: View {
                         .accessibilityIdentifier("onboarding.authStatus")
                         .accessibilityLabel(cleanStatusText(status))
                         .staggeredReveal(index: 2, trigger: animationTrigger)
+                    }
+
+                    if let preflightReport {
+                        VStack(alignment: .leading, spacing: AppSpacing.s) {
+                            DSSectionHeader(title: "Server checks")
+                            ForEach(Array(preflightReport.items.enumerated()), id: \.offset) { _, item in
+                                OnboardingInlineNotice(
+                                    text: item.message,
+                                    kind: noticeKind(for: item.severity)
+                                )
+                            }
+                        }
+                        .staggeredReveal(index: 3, trigger: animationTrigger)
                     }
 
                     // SSH diagnostic log (shown after failure so user can report it)
@@ -183,6 +200,7 @@ struct ConnectionAuthStep: View {
                             authTask = nil
                             authTestRunning = false
                             authTestStatus = "Cancelled."
+                            preflightReport = nil
                             let log = SSHDiagnosticLog.shared.dump()
                             sshDiagLog = log.isEmpty ? "(no log captured — connection may not have started)" : log
                         }
@@ -194,6 +212,7 @@ struct ConnectionAuthStep: View {
                         primaryTitle: primaryTitle,
                         primaryDisabled: primaryDisabled,
                         isLoading: authTestRunning,
+                        loadingTitle: "Testing Connection",
                         onPrimary: {
                             if shouldCompleteWithoutTesting || testPassed {
                                 onComplete()
@@ -208,43 +227,15 @@ struct ConnectionAuthStep: View {
         .animation(DS.springSnappy, value: testPassed)
     }
 
-    private var authIntroCard: some View {
-        HStack(spacing: AppSpacing.l) {
-            VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
-                Text("Secure SSH access")
-                    .font(DS.sectionFont)
-                    .foregroundStyle(DS.textPrimary)
-                Text("Use password or private key. You can also save the server now and finish auth later in Settings.")
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(DS.accentPrimary)
-                .frame(width: 42, height: 42)
-                .background(
-                    DS.accentPrimary.opacity(0.14),
-                    in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
-                )
-        }
-        .padding(DS.cardPadding)
-        .glassCard(padding: 0)
-    }
-
-
     private var shouldCompleteWithoutTesting: Bool {
         draft.authChoice == .none
     }
 
     private var primaryTitle: String {
-        if shouldCompleteWithoutTesting {
-            return "Save for Later"
+        if shouldCompleteWithoutTesting || testPassed {
+            return "Continue"
         }
-        return testPassed ? "Finish & Connect" : "Test Connection"
+        return "Test Connection"
     }
 
     private var primaryDisabled: Bool {
@@ -264,6 +255,7 @@ struct ConnectionAuthStep: View {
             }
             .onChange(of: draft.password) {
                 testPassed = false
+                preflightReport = nil
                 authTestStatus = nil
                 authTestSucceeded = false
             }
@@ -284,6 +276,7 @@ struct ConnectionAuthStep: View {
                             draft.sshKeyPassphrase = ""
                             keyImportError = nil
                             testPassed = false
+                            preflightReport = nil
                             authTestStatus = nil
                             authTestSucceeded = false
                         }
@@ -313,6 +306,7 @@ struct ConnectionAuthStep: View {
                 }
                 .onChange(of: draft.sshKeyPassphrase) {
                     testPassed = false
+                    preflightReport = nil
                     authTestStatus = nil
                     authTestSucceeded = false
                 }
@@ -342,6 +336,7 @@ struct ConnectionAuthStep: View {
                             draft.sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
                             keyImportError = nil
                             testPassed = false
+                            preflightReport = nil
                             authTestStatus = nil
                             authTestSucceeded = false
                         }
@@ -368,5 +363,16 @@ struct ConnectionAuthStep: View {
             .replacingOccurrences(of: "✓", with: "")
             .replacingOccurrences(of: "✔", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func noticeKind(for severity: OnboardingPreflightSeverity) -> OnboardingInlineNotice.Kind {
+        switch severity {
+        case .ready:
+            return .success
+        case .info:
+            return .info
+        case .warning:
+            return .error
+        }
     }
 }

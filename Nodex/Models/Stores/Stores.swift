@@ -106,15 +106,7 @@ struct AlertEngine: Sendable {
         guard let match = services.first(where: { $0.name == name }) else {
             return .other("unknown")
         }
-        if match.state == .failed || match.activeState == "failed" || match.subState == "failed" {
-            return .failed
-        }
-        if match.activeState == "active"
-            && (match.subState == "running" || match.subState == "listening")
-        {
-            return .running
-        }
-        return .other(match.activeState)
+        return match.state
     }
 }
 
@@ -341,13 +333,14 @@ actor MonitoringService {
         )
     }
 
-    func fetchRecentLogs(host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool) async throws
+    func fetchRecentLogs(host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool, windowEnd: Date? = nil) async throws
         -> [LogEvent]
     {
-        let baseCommand = try HardenedCommandBuilder.recentJournal(
+        let baseCommand = try HardenedCommandBuilder.recentJournalWindow(
             minutesBack: minutesBack,
             lines: lines,
-            useRoot: useRoot
+            useRoot: useRoot,
+            windowEnd: windowEnd
         )
         let raw = try await sshClient.execute(
             on: host,
@@ -360,13 +353,15 @@ actor MonitoringService {
         return try Parsers.parseJournalEvents(from: raw)
     }
 
-    func fetchServiceJournal(host: HostConfig, serviceName: String, lines: Int, useRoot: Bool)
+    func fetchServiceJournal(host: HostConfig, serviceName: String, lines: Int, minutesBack: Int = 120, windowEnd: Date? = nil, useRoot: Bool)
         async throws -> [String]
     {
-        let baseCommand = try HardenedCommandBuilder.serviceJournal(
+        let baseCommand = try HardenedCommandBuilder.serviceJournalWindow(
             unit: serviceName,
+            minutesBack: minutesBack,
             lines: lines,
-            useRoot: useRoot
+            useRoot: useRoot,
+            windowEnd: windowEnd
         )
         let raw = try await sshClient.execute(
             on: host,
@@ -381,6 +376,26 @@ actor MonitoringService {
             .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+    }
+
+    func fetchServiceDetails(host: HostConfig, serviceName: String, useRoot: Bool) async throws -> SystemdServiceDetails {
+        let command = try HardenedCommandBuilder.serviceDetails(unit: serviceName, useRoot: useRoot)
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(
+                command,
+                timeout: 20,
+                privilege: .user
+            )
+        )
+        guard let details = SystemdServiceDetailsPolicy.parse(raw) else {
+            throw NSError(
+                domain: "Nodex",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Service details were incomplete."]
+            )
+        }
+        return details
     }
 
     func fetchServiceLogs(host: HostConfig, service: String, lines: Int, useRoot: Bool) async throws
@@ -496,20 +511,44 @@ actor MonitoringService {
         containerID: String,
         lines: Int,
         sinceMinutes: Int,
-        search: String?
+        search: String?,
+        windowEnd: Date? = nil
     ) async throws -> String {
         let command = try DockerLogExplorerPolicy.command(
             runtime: runtimeBinary(for: host),
             container: containerID,
             lines: lines,
             sinceMinutes: sinceMinutes,
-            search: search
+            search: search,
+            windowEnd: windowEnd
         )
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         return try await sshClient.execute(
             on: host,
             plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege)
         )
+    }
+
+    func fetchDockerEvents(
+        host: HostConfig,
+        containerID: String,
+        sinceMinutes: Int,
+        windowEnd: Date? = nil
+    ) async throws -> [DockerContainerEvent] {
+        let command = try HardenedCommandBuilder.dockerEvents(
+            binary: runtimeBinary(for: host),
+            container: containerID,
+            sinceMinutes: sinceMinutes,
+            windowEnd: windowEnd
+        )
+        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege)
+        )
+        return await Task.detached(priority: .userInitiated) {
+            Parsers.parseDockerEvents(raw: raw)
+        }.value
     }
 
     func fetchHealthProbeFacts(host: HostConfig, rules: [HealthRule]) async throws -> HealthFacts {

@@ -6,11 +6,12 @@ Run this lane before TestFlight or App Store submission when SSH, billing, onboa
 
 Local fast proof mirrors CI:
 
-- Source `/Users/bolyki/dev/source/build-env.sh`.
+- Check `/Users/bolyki/dev/source/build-env.sh`; source it when present.
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.
 - Build the `Nodex Dev` scheme with `Nodex/App/Resources/Products.storekit`.
 - Keep `DerivedData`, `.build`, runtime logs, keys, provisioning profiles, and local plist overrides untracked.
+- If the env helper is missing, do not invent replacement cache paths. Run the SwiftPM proof above and list the helper as a blocker for local Xcode cache parity.
 
 ## Local build and fast checks
 

@@ -249,7 +249,7 @@ enum PremiumFeature: String, CaseIterable {
     var lockedMessage: String {
         switch self {
         case .dockerOverview:
-            return "Core diagnostics stay available. Premium unlocks the Docker and Podman workspace."
+            return "Container inventory, stats, and logs stay available. Premium unlocks faster control surfaces and future container power tools."
         case .dockerActions:
             return "Premium is required to start, stop, restart, or remove containers from Nodex."
         case .serviceActions:

@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State var showDemoModeAlert = false
     @State var showResetConfirmation = false
     @State var showPaywall = false
+    @State private var toolRoute: AppViewModel.SettingsToolRoute?
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("com.nodex.theme") var themeSelection: Int = 0
 
@@ -53,6 +54,9 @@ struct SettingsView: View {
                 ServerDetailView(server: server, settings: settings)
             }
         }
+        .navigationDestination(item: $toolRoute) { route in
+            SettingsToolRouteDestination(route: route, settings: settings)
+        }
         .sheet(isPresented: $showingOnboarding) {
             OnboardingView(draft: ServerDraft.prefilled()) { result in
                 let decision = settings.addServer(result)
@@ -91,7 +95,17 @@ struct SettingsView: View {
         }
         .task {
             await subscriptionManager.bootstrap()
+            consumePendingToolRoute()
         }
+        .onChange(of: settings.pendingSettingsToolRoute) { _, _ in
+            consumePendingToolRoute()
+        }
+    }
+
+    private func consumePendingToolRoute() {
+        guard let pending = settings.pendingSettingsToolRoute else { return }
+        toolRoute = pending
+        settings.pendingSettingsToolRoute = nil
     }
 }
 
@@ -142,7 +156,6 @@ extension SettingsView {
         switch settings.connectionState {
         case .connected:
             HStack(spacing: AppSpacing.xs + 2) {
-                LiveIndicator()
                 Text("Live")
                     .font(DS.captionFont)
                     .foregroundStyle(DS.success)
@@ -151,8 +164,14 @@ extension SettingsView {
             }
             .padding(.horizontal, AppSpacing.s + 2)
             .padding(.vertical, AppSpacing.xs + 2)
-            .background(DS.success.opacity(0.14), in: Capsule())
-            .overlay(Capsule().strokeBorder(DS.success.opacity(0.22), lineWidth: 0.75))
+            .background(
+                DS.success.opacity(0.14),
+                in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                    .strokeBorder(DS.success.opacity(0.22), lineWidth: 0.75)
+            )
         case .connecting:
             Text("Connecting")
                 .font(DS.captionFont)
@@ -161,8 +180,14 @@ extension SettingsView {
                 .textCase(.uppercase)
                 .padding(.horizontal, AppSpacing.s + 2)
                 .padding(.vertical, AppSpacing.xs + 2)
-                .background(DS.warning.opacity(0.14), in: Capsule())
-                .overlay(Capsule().strokeBorder(DS.warning.opacity(0.22), lineWidth: 0.75))
+                .background(
+                    DS.warning.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                        .strokeBorder(DS.warning.opacity(0.22), lineWidth: 0.75)
+                )
         default:
             if selectedServer != nil {
                 Text("Offline")
@@ -172,8 +197,14 @@ extension SettingsView {
                     .textCase(.uppercase)
                     .padding(.horizontal, AppSpacing.s + 2)
                     .padding(.vertical, AppSpacing.xs + 2)
-                    .background(DS.textTertiary.opacity(0.10), in: Capsule())
-                    .overlay(Capsule().strokeBorder(DS.textTertiary.opacity(0.18), lineWidth: 0.75))
+                    .background(
+                        DS.textTertiary.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                            .strokeBorder(DS.textTertiary.opacity(0.18), lineWidth: 0.75)
+                    )
             }
         }
     }

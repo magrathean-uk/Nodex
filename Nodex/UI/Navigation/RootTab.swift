@@ -41,4 +41,19 @@ enum RootTab: Hashable, CaseIterable {
             return .all
         }
     }
+
+    static func fromIntentIdentifier(_ rawValue: String) -> RootTab {
+        switch rawValue {
+        case "network":
+            return .network
+        case "services":
+            return .services
+        case "docker":
+            return .docker
+        case "settings":
+            return .settings
+        default:
+            return .overview
+        }
+    }
 }

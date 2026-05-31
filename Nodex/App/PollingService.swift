@@ -5,57 +5,8 @@
 //  Owns poll delta-state and timing, extracted from AppViewModel.
 //
 
-import Combine
 import Foundation
-import SwiftData
-import SwiftUI
-import os
-
-private let logger = Logger.polling
-
-enum PollingFreshnessState: Equatable {
-    case unknown
-    case fresh
-    case stale
-}
-
-enum PollingLifecyclePolicy {
-    static func jitteredInterval(
-        base: TimeInterval,
-        jitterFraction: TimeInterval = 0.2
-    ) -> TimeInterval {
-        jitteredInterval(
-            base: base,
-            jitterFraction: jitterFraction,
-            randomFactor: Double.random(in: -1...1)
-        )
-    }
-
-    static func jitteredInterval(
-        base: TimeInterval,
-        jitterFraction: TimeInterval,
-        randomFactor: TimeInterval
-    ) -> TimeInterval {
-        let clampedBase = max(0, base)
-        let clampedJitter = max(0, min(jitterFraction, 1))
-        let clampedRandom = max(-1, min(randomFactor, 1))
-        return clampedBase + (clampedBase * clampedJitter * clampedRandom)
-    }
-
-    static func freshnessWindow(forPollInterval pollInterval: TimeInterval) -> TimeInterval {
-        max(30, max(0, pollInterval) * 3)
-    }
-
-    static func freshnessState(
-        lastUpdated: Date?,
-        now: Date = .now,
-        pollInterval: TimeInterval
-    ) -> PollingFreshnessState {
-        guard let lastUpdated else { return .unknown }
-        let age = now.timeIntervalSince(lastUpdated)
-        return age >= freshnessWindow(forPollInterval: pollInterval) ? .stale : .fresh
-    }
-}
+import NodexCore
 
 @MainActor
 final class PollingService {

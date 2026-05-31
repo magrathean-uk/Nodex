@@ -63,6 +63,134 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
+    func healthRulePacksSuggestByMetadataAndMergeWithoutDuplicates() {
+        let suggested = HealthRulePackPolicy.suggestedPacks(
+            groupName: "prod-web",
+            tags: ["docker", "gpu"],
+            hasDockerRuntime: true
+        )
+
+        #expect(suggested.contains(.baseline))
+        #expect(suggested.contains(.webStack))
+        #expect(suggested.contains(.dockerHost))
+        #expect(suggested.contains(.gpuWorker))
+
+        let merged = HealthRulePackPolicy.mergedRules(for: suggested)
+        let port443Rules = merged.filter {
+            if case .portClosed(_, let port, _, _) = $0 { return port == 443 }
+            return false
+        }
+        #expect(port443Rules.count == 1)
+        #expect(merged.contains {
+            if case .gpuThreshold = $0 { return true }
+            return false
+        })
+    }
+
+    @Test
+    func healthRuleBulkTargetsAndRuleSetFollowSelectedServerMetadata() {
+        let selectedID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
+        let siblingID = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
+        let otherID = UUID(uuidString: "00000000-0000-0000-0000-000000000003") ?? UUID()
+
+        let targets = HealthRuleBulkApplyPolicy.availableTargets(
+            selectedServerID: selectedID,
+            servers: [
+                HealthRuleTargetServer(
+                    id: selectedID,
+                    displayName: "web-a",
+                    groupName: "prod",
+                    tags: ["docker", "edge"]
+                ),
+                HealthRuleTargetServer(
+                    id: siblingID,
+                    displayName: "web-b",
+                    groupName: "prod",
+                    tags: ["docker"]
+                ),
+                HealthRuleTargetServer(
+                    id: otherID,
+                    displayName: "gpu-a",
+                    groupName: "gpu",
+                    tags: ["llm"]
+                )
+            ]
+        )
+
+        #expect(targets.map(\.title).contains("This Server"))
+        #expect(targets.map(\.title).contains("Group: prod"))
+        #expect(targets.map(\.title).contains("Tag: docker"))
+        #expect(!targets.map(\.title).contains("Tag: edge"))
+
+        let dockerHostRules = HealthRuleBulkApplyPolicy.ruleSet(for: .dockerHost)
+        #expect(dockerHostRules.contains {
+            if case .threshold(_, let metric, _, _, _) = $0 { return metric == .cpu }
+            return false
+        })
+        #expect(dockerHostRules.contains {
+            if case .portClosed(_, let port, _, _) = $0 { return port == 443 }
+            return false
+        })
+    }
+
+    @Test
+    func containerGroupingSummarizesComposePodsAndStandalone() {
+        let groups = ContainerGroupingPolicy.summarize([
+            ContainerGroupMember(
+                id: "web",
+                name: "web",
+                image: "nginx:latest",
+                composeProject: "site",
+                composeService: "web",
+                isRunning: true
+            ),
+            ContainerGroupMember(
+                id: "worker",
+                name: "worker",
+                image: "app:latest",
+                composeProject: "site",
+                composeService: "worker",
+                isRunning: false
+            ),
+            ContainerGroupMember(
+                id: "api",
+                name: "api",
+                image: "ghcr.io/app/api:1",
+                podName: "edge",
+                isRunning: true
+            ),
+            ContainerGroupMember(
+                id: "metrics",
+                name: "metrics",
+                image: "ghcr.io/app/metrics:1",
+                podName: "edge",
+                isRunning: true
+            ),
+            ContainerGroupMember(
+                id: "redis",
+                name: "redis",
+                image: "redis:7",
+                isRunning: false
+            )
+        ])
+
+        #expect(groups.map(\.kind) == [.compose, .pod, .standalone])
+        #expect(groups[0].title == "site")
+        #expect(groups[0].health == .partial)
+        #expect(groups[0].runningCount == 1)
+        #expect(groups[0].attentionCount == 1)
+        #expect(groups[0].totalCount == 2)
+        #expect(groups[0].subtitle.contains("Compose stack"))
+        #expect(groups[1].title == "edge")
+        #expect(groups[1].health == .healthy)
+        #expect(groups[1].distinctImages == 2)
+        #expect(groups[1].subtitle.contains("Pod"))
+        #expect(groups[2].title == "Standalone")
+        #expect(groups[2].health == .stopped)
+        #expect(groups[2].memberIDs == ["redis"])
+    }
+
+    @Test
     func supportBundleCommandIsBoundedAndAvoidsEmbeddedSecrets() throws {
         let command = try SupportBundleCommandBuilder.archiveCommand(logLines: 800, includeDocker: true)
 
@@ -117,6 +245,62 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
+    func actionTranscriptRecorderKeepsBoundedEvidenceAndRedactsSecrets() {
+        let now = Date(timeIntervalSince1970: 2_000)
+        var recorder = ActionTranscriptRecorder(maxEntries: 2)
+        recorder.record(.init(feature: "service.restart", target: "nginx.service", command: "systemctl restart nginx.service", privilege: "sudo", summary: "Done", evidence: "ok", outcome: .success, timestamp: now, duration: 0.4))
+        recorder.record(.init(feature: "service.stop", target: "postgres.service", command: "systemctl stop postgres.service", privilege: "sudo", summary: "Failed", evidence: "password=hunter2", outcome: .failure, timestamp: now.addingTimeInterval(1), duration: 0.6))
+        recorder.record(.init(feature: "server.reboot", target: "prod", command: "reboot", privilege: "sudo", summary: "Queued", evidence: "token=abc", outcome: .success, timestamp: now.addingTimeInterval(2), duration: 0.2))
+
+        #expect(recorder.recent.count == 2)
+        #expect(recorder.recent.first?.feature == "service.stop")
+        #expect(recorder.recent.last?.feature == "server.reboot")
+
+        let sanitized = ActionTranscriptFormatter.sanitize("password=hunter2\n" + String(repeating: "x", count: 1_500))
+        #expect(sanitized.contains("password=[REDACTED]"))
+        #expect(sanitized.hasSuffix("..."))
+        #expect(ActionTranscriptFormatter.renderLine(recorder.recent.last!).contains("privilege=sudo"))
+    }
+
+    @Test
+    func supportBundleAttachmentsCarryDiagnosticsAndEvidenceFiles() {
+        let entries = [
+            ActionTranscriptEntry(
+                feature: "service.restart",
+                target: "nginx.service",
+                command: "systemctl restart nginx.service",
+                privilege: "sudo",
+                summary: "Done",
+                evidence: "ok",
+                outcome: .success,
+                timestamp: Date(timeIntervalSince1970: 2_000),
+                duration: 0.4
+            )
+        ]
+
+        let attachments = SupportBundleAttachmentPolicy.attachments(
+            diagnosticsReport: "Nodex Diagnostics\nRecent action transcripts:\nservice.restart",
+            actionTranscripts: entries
+        )
+
+        #expect(attachments.count == 2)
+        #expect(attachments.contains { $0.relativePath == "nodex-local-diagnostics.txt" && $0.contents.contains("Nodex Diagnostics") })
+        #expect(attachments.contains { $0.relativePath == "nodex-action-transcripts.txt" && $0.contents.contains("service.restart nginx.service success") })
+    }
+
+    @Test
+    func alertLocalOverridePolicyAcknowledgesAndSnoozes() {
+        let now = Date(timeIntervalSince1970: 2_000)
+        let acked = AlertLocalOverridePolicy.acknowledge(current: nil, now: now)
+        let snoozed = AlertLocalOverridePolicy.snooze(current: acked, duration: 3_600, now: now)
+
+        #expect(AlertLocalOverridePolicy.isAcknowledged(acked))
+        #expect(AlertLocalOverridePolicy.isSnoozed(snoozed, now: now.addingTimeInterval(60)))
+        #expect(!AlertLocalOverridePolicy.isSnoozed(snoozed, now: now.addingTimeInterval(4_000)))
+        #expect(AlertLocalOverridePolicy.clear() == nil)
+    }
+
+    @Test
     func appLockPolicyLocksAfterBackgroundGrace() {
         let now = Date(timeIntervalSince1970: 2_000)
         #expect(!AppLockPolicy.shouldLock(enabled: false, backgroundedAt: now.addingTimeInterval(-600), now: now))
@@ -142,6 +326,47 @@ struct FeatureExpansionPolicyTests {
         #expect(command.contains("-u 'nginx.service'"))
         #expect(command.contains("grep -i -- 'timeout'"))
         #expect(!command.contains(";rm"))
+    }
+
+    @Test
+    func logExplorerBuildsBoundedWindowWhenPageAnchorProvided() throws {
+        let anchor = Date(timeIntervalSince1970: 1_700_000_000)
+        let request = LogExplorerRequest(
+            minutesBack: 60,
+            lines: 500,
+            severity: .info,
+            service: "nginx.service",
+            search: nil,
+            windowEnd: anchor
+        )
+
+        let command = try LogExplorerPolicy.command(for: request, now: anchor.addingTimeInterval(600))
+
+        #expect(command.contains("--since='2023-11-14 21:13:20 UTC'"))
+        #expect(command.contains("--until='2023-11-14 22:13:20 UTC'"))
+        #expect(command.contains("--lines=500"))
+        #expect(command.contains("-u 'nginx.service'"))
+    }
+
+    @Test
+    func dockerLogExplorerBuildsBoundedWindowWhenPageAnchorProvided() throws {
+        let anchor = Date(timeIntervalSince1970: 1_700_000_000)
+        let command = try DockerLogExplorerPolicy.command(
+            runtime: .docker,
+            container: "api",
+            lines: 300,
+            sinceMinutes: 90,
+            search: "error",
+            windowEnd: anchor,
+            now: anchor.addingTimeInterval(600)
+        )
+
+        #expect(command.contains("docker logs"))
+        #expect(command.contains("--tail 300"))
+        #expect(command.contains("--since '2023-11-14T20:43:20Z'"))
+        #expect(command.contains("--until '2023-11-14T22:13:20Z'"))
+        #expect(command.contains("'api'"))
+        #expect(command.contains("grep -i -- 'error'"))
     }
 
     @Test
@@ -315,19 +540,141 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
+    func savedJournalSearchNormalizesFieldsAndDefaultName() throws {
+        let saved = try SavedLogSearchPolicy.makeJournal(
+            name: "  ",
+            minutesBack: 5_000,
+            severity: .critical,
+            service: " nginx.service ",
+            search: " error "
+        )
+
+        #expect(saved.kind == .journal)
+        #expect(saved.minutesBack == 1_440)
+        #expect(saved.service == "nginx.service")
+        #expect(saved.search == "error")
+        #expect(saved.severity == .critical)
+        #expect(saved.name == "nginx error")
+    }
+
+    @Test
+    func savedDockerSearchRequiresContainerAndUpsertsByFingerprint() throws {
+        #expect(throws: SavedLogSearchPolicyError.self) {
+            try SavedLogSearchPolicy.makeDocker(
+                name: nil,
+                minutesBack: 180,
+                containerID: "   ",
+                search: "panic"
+            )
+        }
+
+        let first = try SavedLogSearchPolicy.makeDocker(
+            name: nil,
+            minutesBack: 180,
+            containerID: "web_1",
+            search: "panic"
+        )
+        let updated = try SavedLogSearchPolicy.makeDocker(
+            name: "Hot errors",
+            minutesBack: 240,
+            containerID: "web_1",
+            search: "panic"
+        )
+
+        let merged = SavedLogSearchPolicy.upsert(updated, into: [first], maxCount: 8)
+        #expect(merged.count == 1)
+        #expect(merged[0].id == first.id)
+        #expect(merged[0].name == "Hot errors")
+        #expect(merged[0].minutesBack == 240)
+    }
+
+    @Test
+    func containerIncidentTimelineMergesEventsLogsAndActionsNewestFirst() {
+        let now = Date(timeIntervalSince1970: 1_720_000_000)
+        let entries = ContainerIncidentTimelinePolicy.merge(
+            events: [
+                ContainerIncidentEvent(
+                    timestamp: now.addingTimeInterval(-120),
+                    action: "die",
+                    actorName: "web_1",
+                    detail: "exitCode=137"
+                )
+            ],
+            logText: """
+            2024-07-03T09:45:00Z worker booted
+            2024-07-03T09:44:00Z database slow
+            """,
+            actionTranscripts: [
+                ActionTranscriptEntry(
+                    feature: "docker.restart",
+                    target: "web_1",
+                    command: "docker restart web_1",
+                    privilege: "sudo",
+                    summary: "Restarted cleanly",
+                    evidence: "container accepted restart",
+                    outcome: .success,
+                    timestamp: now,
+                    duration: 1.2
+                )
+            ],
+            maxEntries: 4
+        )
+
+        #expect(entries.count == 4)
+        #expect(entries[0].kind == .action)
+        #expect(entries[0].title == "docker restart")
+        #expect(entries.contains { $0.kind == .event && $0.title == "Die" })
+        #expect(entries.contains { $0.kind == .log && $0.detail.contains("worker booted") })
+    }
+
+    @Test
+    func serviceIncidentTimelineMergesJournalAndActionsNewestFirst() {
+        let now = Date(timeIntervalSince1970: 1_720_000_000)
+        let entries = ServiceIncidentTimelinePolicy.merge(
+            journalLines: """
+            2024-07-03T09:45:00+0000 nginx[123]: worker booted
+            2024-07-03T09:44:00+0000 systemd[1]: Stopped nginx.service.
+            """,
+            actionTranscripts: [
+                ActionTranscriptEntry(
+                    feature: "service.restart",
+                    target: "nginx.service",
+                    command: "systemctl restart nginx.service",
+                    privilege: "sudo",
+                    summary: "Restarted cleanly",
+                    evidence: "job completed",
+                    outcome: .success,
+                    timestamp: now,
+                    duration: 1.0
+                )
+            ],
+            maxEntries: 3
+        )
+
+        #expect(entries.count == 3)
+        #expect(entries[0].kind == .action)
+        #expect(entries.contains { $0.kind == .log && $0.detail.contains("worker booted") })
+        #expect(entries.contains { $0.title == "service restart" })
+    }
+
+    @Test
     func widgetSnapshotAndShortcutCatalogStayLocal() {
         let snapshot = WidgetSnapshotPolicy.snapshot(
+            serverID: UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID(),
             serverName: "prod",
             cpu: 12.4,
             memory: 55.6,
             disk: 70.1,
             alerts: 2,
-            updatedAt: Date(timeIntervalSince1970: 2_000)
+            updatedAt: Date(timeIntervalSince1970: 2_000),
+            lastUpdatedAge: 90,
+            expectedInterval: 30
         )
         let shortcuts = ShortcutCatalogPolicy.defaultActions()
 
-        #expect(snapshot["serverName"] as? String == "prod")
-        #expect(snapshot["alerts"] as? Int == 2)
+        #expect(snapshot.serverName == "prod")
+        #expect(snapshot.alerts == 2)
+        #expect(snapshot.freshnessTitle == "Delayed")
         #expect(shortcuts.contains { $0.identifier == "nodex.refresh" })
         #expect(shortcuts.contains { $0.identifier == "nodex.runHealthChecks" })
     }

@@ -284,9 +284,12 @@ struct ToolbarCapsule<Buttons: View>: View {
         .frame(height: 36)
         .padding(.horizontal, 12)
         .background(
-            Capsule()
+            RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
                 .fill(DS.surfacePrimary)
-                .overlay(Capsule().strokeBorder(DS.strokeSubtle, lineWidth: 1))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                        .strokeBorder(DS.strokeSubtle, lineWidth: 1)
+                )
         )
     }
 }

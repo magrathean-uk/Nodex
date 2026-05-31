@@ -209,7 +209,7 @@ struct SourceRedactionChecksTests {
 
         #expect(contentGate.contains("enum PremiumFeature"))
         #expect(contentGate.contains("enum PremiumFeatureAccessPolicy"))
-        #expect(docker.contains(".dockerOverview"))
+        #expect(docker.contains("Container reads stay free"))
         #expect(docker.contains(".dockerActions"))
         #expect(services.contains(".serviceActions"))
         #expect(history.contains(".historyExport"))

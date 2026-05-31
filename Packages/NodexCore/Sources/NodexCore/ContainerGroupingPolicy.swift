@@ -1,0 +1,194 @@
+import Foundation
+
+public enum ContainerGroupKind: String, Codable, Equatable, Sendable {
+    case compose
+    case pod
+    case standalone
+}
+
+public enum ContainerGroupHealth: String, Codable, Equatable, Sendable {
+    case healthy
+    case partial
+    case stopped
+}
+
+public struct ContainerGroupMember: Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var image: String
+    public var composeProject: String?
+    public var composeService: String?
+    public var podName: String?
+    public var isRunning: Bool
+
+    public init(
+        id: String,
+        name: String,
+        image: String,
+        composeProject: String? = nil,
+        composeService: String? = nil,
+        podName: String? = nil,
+        isRunning: Bool
+    ) {
+        self.id = id
+        self.name = name
+        self.image = image
+        self.composeProject = composeProject
+        self.composeService = composeService
+        self.podName = podName
+        self.isRunning = isRunning
+    }
+}
+
+public struct ContainerGroupSummary: Identifiable, Equatable, Sendable {
+    public var id: String
+    public var kind: ContainerGroupKind
+    public var health: ContainerGroupHealth
+    public var title: String
+    public var subtitle: String
+    public var memberIDs: [String]
+    public var runningCount: Int
+    public var attentionCount: Int
+    public var totalCount: Int
+    public var distinctImages: Int
+
+    public init(
+        id: String,
+        kind: ContainerGroupKind,
+        health: ContainerGroupHealth,
+        title: String,
+        subtitle: String,
+        memberIDs: [String],
+        runningCount: Int,
+        attentionCount: Int,
+        totalCount: Int,
+        distinctImages: Int
+    ) {
+        self.id = id
+        self.kind = kind
+        self.health = health
+        self.title = title
+        self.subtitle = subtitle
+        self.memberIDs = memberIDs
+        self.runningCount = runningCount
+        self.attentionCount = attentionCount
+        self.totalCount = totalCount
+        self.distinctImages = distinctImages
+    }
+}
+
+public enum ContainerGroupingPolicy {
+    public static func summarize(_ members: [ContainerGroupMember]) -> [ContainerGroupSummary] {
+        var composeBuckets: [String: [ContainerGroupMember]] = [:]
+        var podBuckets: [String: [ContainerGroupMember]] = [:]
+        var standalone: [ContainerGroupMember] = []
+
+        for member in members.sorted(by: memberSort) {
+            if let composeProject = normalized(member.composeProject) {
+                composeBuckets[composeProject, default: []].append(member)
+                continue
+            }
+            if let podName = normalized(member.podName) {
+                podBuckets[podName, default: []].append(member)
+                continue
+            }
+            standalone.append(member)
+        }
+
+        var summaries: [ContainerGroupSummary] = composeBuckets.keys.sorted().map { project in
+            summarizeBucket(
+                id: "compose:\(project)",
+                kind: .compose,
+                title: project,
+                subtitle: composeSubtitle(for: composeBuckets[project] ?? []),
+                members: composeBuckets[project] ?? []
+            )
+        }
+
+        summaries += podBuckets.keys.sorted().map { pod in
+            summarizeBucket(
+                id: "pod:\(pod)",
+                kind: .pod,
+                title: pod,
+                subtitle: podSubtitle(for: podBuckets[pod] ?? []),
+                members: podBuckets[pod] ?? []
+            )
+        }
+
+        if !standalone.isEmpty {
+            summaries.append(
+                summarizeBucket(
+                    id: "standalone",
+                    kind: .standalone,
+                    title: "Standalone",
+                    subtitle: standalone.count == 1 ? "Standalone container" : "Standalone containers",
+                    members: standalone
+                )
+            )
+        }
+
+        return summaries
+    }
+
+    private static func summarizeBucket(
+        id: String,
+        kind: ContainerGroupKind,
+        title: String,
+        subtitle: String,
+        members: [ContainerGroupMember]
+    ) -> ContainerGroupSummary {
+        let sortedMembers = members.sorted(by: memberSort)
+        let images = Set(sortedMembers.map(\.image).filter { !$0.isEmpty })
+        let runningCount = sortedMembers.filter(\.isRunning).count
+        let attentionCount = max(0, sortedMembers.count - runningCount)
+        return ContainerGroupSummary(
+            id: id,
+            kind: kind,
+            health: health(runningCount: runningCount, totalCount: sortedMembers.count),
+            title: title,
+            subtitle: subtitle,
+            memberIDs: sortedMembers.map(\.id),
+            runningCount: runningCount,
+            attentionCount: attentionCount,
+            totalCount: sortedMembers.count,
+            distinctImages: images.count
+        )
+    }
+
+    private static func composeSubtitle(for members: [ContainerGroupMember]) -> String {
+        let services = Set(members.compactMap { normalized($0.composeService) })
+        if services.count == 1, let service = services.first {
+            return "Compose stack • \(service)"
+        }
+        return "Compose stack • \(services.count) services"
+    }
+
+    private static func podSubtitle(for members: [ContainerGroupMember]) -> String {
+        let images = Set(members.map(\.image).filter { !$0.isEmpty })
+        if images.count <= 1 {
+            return members.count == 1 ? "Pod • 1 container" : "Pod • \(members.count) containers"
+        }
+        return "Pod • \(members.count) containers • \(images.count) images"
+    }
+
+    private static func normalized(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty
+        else { return nil }
+        return trimmed
+    }
+
+    private static func health(runningCount: Int, totalCount: Int) -> ContainerGroupHealth {
+        guard totalCount > 0 else { return .stopped }
+        if runningCount == totalCount { return .healthy }
+        if runningCount == 0 { return .stopped }
+        return .partial
+    }
+
+    private static func memberSort(_ lhs: ContainerGroupMember, _ rhs: ContainerGroupMember) -> Bool {
+        if lhs.isRunning != rhs.isRunning {
+            return lhs.isRunning && !rhs.isRunning
+        }
+        return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+    }
+}

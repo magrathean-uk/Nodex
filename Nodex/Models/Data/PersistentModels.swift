@@ -14,6 +14,8 @@ import SwiftData
 final class ServerConfigRecord {
     @Attribute(.unique) var id: UUID
     var displayName: String
+    var groupName: String?
+    var tags: [String] = []
     var hostname: String
     var port: Int
     var username: String
@@ -39,6 +41,11 @@ final class ServerConfigRecord {
     var hasLsblk: Bool = false
     var hasLsblkJSON: Bool = false
     var hasIPJSON: Bool = false
+    var hasSystemctl: Bool = false
+    var hasJournalctl: Bool = false
+    var hasSudo: Bool = false
+    var passwordlessSudoDetected: Bool = false
+    var packageManagerRaw: String?
     var hasSysstat: Bool = false
     var hasSensors: Bool = false
     var hasNvme: Bool = false
@@ -54,6 +61,8 @@ final class ServerConfigRecord {
     init(
         id: UUID,
         displayName: String,
+        groupName: String?,
+        tags: [String],
         hostname: String,
         port: Int,
         username: String,
@@ -69,6 +78,8 @@ final class ServerConfigRecord {
     ) {
         self.id = id
         self.displayName = displayName
+        self.groupName = groupName
+        self.tags = tags
         self.hostname = hostname
         self.port = port
         self.username = username
@@ -106,6 +117,8 @@ final class ServerConfigRecord {
         self.init(
             id: config.id,
             displayName: config.displayName,
+            groupName: config.groupName,
+            tags: config.tags,
             hostname: config.hostname,
             port: config.port,
             username: config.username,
@@ -123,6 +136,11 @@ final class ServerConfigRecord {
             self.hasLsblk = caps.hasLsblk
             self.hasLsblkJSON = caps.hasLsblkJSON
             self.hasIPJSON = caps.hasIPJSON
+            self.hasSystemctl = caps.hasSystemctl
+            self.hasJournalctl = caps.hasJournalctl
+            self.hasSudo = caps.hasSudo
+            self.passwordlessSudoDetected = caps.passwordlessSudo
+            self.packageManagerRaw = caps.packageManager?.rawValue
             self.hasSysstat = caps.hasSysstat
             self.hasSensors = caps.hasSensors
             self.hasNvme = caps.hasNvme
@@ -157,12 +175,17 @@ final class ServerConfigRecord {
         let distro = DistroFamily(rawValue: distroRaw) ?? .debian
 
         var capabilities: ServerCapabilities? = nil
-        if kernel != nil || hasLsblk || hasSysstat || hasSensors || hasNvme || hasEthtool || hasDocker || hasTmux || tmuxWorks {
+        if kernel != nil || hasLsblk || hasSystemctl || hasJournalctl || hasSudo || hasSysstat || hasSensors || hasNvme || hasEthtool || hasDocker || hasTmux || tmuxWorks {
             capabilities = ServerCapabilities(
                 kernel: kernel,
                 hasLsblk: hasLsblk,
                 hasLsblkJSON: hasLsblkJSON,
                 hasIPJSON: hasIPJSON,
+                hasSystemctl: hasSystemctl,
+                hasJournalctl: hasJournalctl,
+                hasSudo: hasSudo,
+                passwordlessSudo: passwordlessSudoDetected,
+                packageManager: packageManagerRaw.flatMap(PackageManager.init(rawValue:)),
                 hasSysstat: hasSysstat,
                 hasSensors: hasSensors,
                 hasNvme: hasNvme,
@@ -178,6 +201,8 @@ final class ServerConfigRecord {
         return HostConfig(
             id: id,
             displayName: displayName,
+            groupName: groupName,
+            tags: tags,
             hostname: hostname,
             port: port,
             username: username,

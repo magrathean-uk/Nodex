@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 import SwiftUI
 import UniformTypeIdentifiers
 import os
@@ -23,6 +24,8 @@ struct ServerDetailView: View {
     @State private var powerActionResult: String?
     @State private var isPowerActionInProgress = false
     @State private var portText: String = ""
+    @State private var groupText: String = ""
+    @State private var tagsText: String = ""
     @State private var showDeleteConfirmation = false
     @State private var hasSavedPassword: Bool
     @State private var hasSavedSudoPassword: Bool
@@ -39,6 +42,8 @@ struct ServerDetailView: View {
         self.settings = settings
         _workingServer = State(initialValue: server)
         _portText = State(initialValue: "\(server.port)")
+        _groupText = State(initialValue: server.groupName ?? "")
+        _tagsText = State(initialValue: ServerMetadataPolicy.joinedTags(server.tags))
         var initialHasSavedPassword = false
         var initialHasSavedSudoPassword = false
         let credentialState = ServerSetupCoordinator().savedCredentialState(for: server)
@@ -142,6 +147,24 @@ struct ServerDetailView: View {
                                         portText = sanitized.text
                                     }
                                 }
+                        }
+                    CardDivider()
+                    CardRow(title: "Group")
+                        .overlay(alignment: .trailing) {
+                            TextField("", text: $groupText)
+                                .textFieldStyle(.plain)
+                                .foregroundStyle(DS.textSecondary)
+                                .multilineTextAlignment(.trailing)
+                                .padding(.trailing, DS.rowHorizontalPadding)
+                        }
+                    CardDivider()
+                    CardRow(title: "Tags")
+                        .overlay(alignment: .trailing) {
+                            TextField("", text: $tagsText)
+                                .textFieldStyle(.plain)
+                                .foregroundStyle(DS.textSecondary)
+                                .multilineTextAlignment(.trailing)
+                                .padding(.trailing, DS.rowHorizontalPadding)
                         }
                     CardDivider()
                     CardRow(
@@ -572,6 +595,8 @@ struct ServerDetailView: View {
     }
 
     private func persist() {
+        workingServer.groupName = ServerMetadataPolicy.normalizeGroup(groupText)
+        workingServer.tags = ServerMetadataPolicy.parseTags(tagsText)
         let originalServer = settings.servers.first(where: { $0.id == workingServer.id }) ?? workingServer
         let result = setup.saveSettingsEdit(
             ServerSettingsEdit(
@@ -593,6 +618,8 @@ struct ServerDetailView: View {
         hasSavedSudoPassword = result.hasSavedSudoPassword
         shouldClearSavedSudoPassword = result.shouldClearSavedSudoPassword
         workingServer = result.server
+        groupText = result.server.groupName ?? ""
+        tagsText = ServerMetadataPolicy.joinedTags(result.server.tags)
         settings.updateServer(result.server)
     }
 

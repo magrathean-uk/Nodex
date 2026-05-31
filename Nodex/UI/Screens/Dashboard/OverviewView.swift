@@ -2,6 +2,7 @@
 //  OverviewView.swift
 //  Nodex
 
+import NodexCore
 import SwiftUI
 
 struct OverviewView: View {
@@ -9,8 +10,10 @@ struct OverviewView: View {
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
     var onScroll: (CGFloat) -> Void = { _ in }
     @State var capabilitiesRefreshInProgress = false
+    @State var overviewRefreshInProgress = false
     @State var showInstructions = false
     @State var metricsStore = MetricsStore.shared
+    @State var fleetFilterSelection: FleetSnapshotFilter = .all
 
     var body: some View {
         ZStack {
@@ -21,7 +24,6 @@ struct OverviewView: View {
                     connectionHealthStrip
                     sudoSuggestionBanner
                     connectionBanner
-                    freshnessBanner
                     metricsInstructionsSection
                     fleetSnapshotSection
                     metricsGrid
@@ -53,7 +55,10 @@ struct OverviewView: View {
         }
         .navigationTitle("")
         .navigationTitleDisplayMode(.inline)
-        .task { await refreshCapabilitiesIfNeeded() }
+        .task {
+            await refreshOverviewIfNeeded()
+            await refreshCapabilitiesIfNeeded()
+        }
         .onChange(of: viewModel.connectionState) { _, newState in
             if newState == .connected && !viewModel.capabilitiesReady
                 && !capabilitiesRefreshInProgress
@@ -64,9 +69,15 @@ struct OverviewView: View {
                     capabilitiesRefreshInProgress = false
                 }
             }
+            if newState == .connected {
+                Task { await refreshOverviewIfNeeded() }
+            }
         }
         .onAppear {
-            Task { await refreshCapabilitiesIfNeeded() }
+            Task {
+                await refreshOverviewIfNeeded()
+                await refreshCapabilitiesIfNeeded()
+            }
         }
     }
 }
@@ -128,9 +139,6 @@ extension OverviewView {
     private var connectionSummaryText: (title: String, subtitle: String) {
         switch viewModel.connectionState {
         case .connected:
-            if viewModel.overviewFreshnessState() == .stale {
-                return ("Stale", "Connection up, data needs refresh.")
-            }
             return ("Live", "Connected and receiving updates.")
         case .connecting:
             return ("Connecting", "Negotiating SSH session.")
@@ -144,7 +152,7 @@ extension OverviewView {
     private var connectionSummaryIcon: String {
         switch viewModel.connectionState {
         case .connected:
-            return viewModel.overviewFreshnessState() == .stale ? "clock.badge.exclamationmark" : "checkmark.circle.fill"
+            return "checkmark.circle.fill"
         case .connecting:
             return "bolt.horizontal"
         case .disconnected:
@@ -157,7 +165,7 @@ extension OverviewView {
     private var connectionSummaryTint: Color {
         switch viewModel.connectionState {
         case .connected:
-            return viewModel.overviewFreshnessState() == .stale ? DS.warning : DS.success
+            return DS.success
         case .connecting:
             return DS.warning
         case .disconnected:
@@ -203,15 +211,20 @@ extension OverviewView {
         switch viewModel.connectionState {
         case .connected:
             HStack(spacing: AppSpacing.xs + 1) {
-                LiveIndicator()
                 Text("Live")
                     .font(DS.captionFont)
             }
             .padding(.horizontal, AppSpacing.s + 2)
             .padding(.vertical, AppSpacing.xs + 1)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(
+                .ultraThinMaterial,
+                in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+            )
             .foregroundStyle(DS.textSecondary)
-            .overlay(Capsule().strokeBorder(DS.textPrimary.opacity(0.12), lineWidth: 0.5))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                    .strokeBorder(DS.textPrimary.opacity(0.12), lineWidth: 0.5)
+            )
 
         case .connecting:
             Chip(text: "Connecting", color: DS.warning, icon: "bolt.horizontal")
@@ -262,24 +275,6 @@ extension OverviewView {
         }
     }
 
-    @ViewBuilder
-    fileprivate var freshnessBanner: some View {
-        TimelineView(.periodic(from: .now, by: 5)) { context in
-            if viewModel.connectionState == .connected,
-                viewModel.overviewFreshnessState(now: context.date) == .stale
-            {
-                banner(
-                    systemImage: "clock.badge.exclamationmark",
-                    title: "Data is stale",
-                    subtitle: freshnessSubtitle(now: context.date),
-                    color: DS.warning,
-                    action: { Task { await viewModel.refreshMetricsNow() } }
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.95)))
-            }
-        }
-    }
-
     fileprivate func banner(
         systemImage: String, title: String, subtitle: String? = nil, color: Color,
         showProgress: Bool = false,
@@ -312,51 +307,48 @@ extension OverviewView {
             }
         }
     }
-
-    fileprivate func freshnessSubtitle(now: Date) -> String {
-        guard let lastUpdated = viewModel.lastUpdated else {
-            return "Waiting for the next snapshot."
-        }
-
-        let age = max(0, now.timeIntervalSince(lastUpdated))
-        if age < 60 {
-            return "Last update \(Int(age))s ago. Pull to refresh."
-        }
-
-        let minutes = Int(age / 60)
-        if minutes < 60 {
-            return "Last update \(minutes)m ago. Pull to refresh."
-        }
-
-        let hours = minutes / 60
-        if hours < 24 {
-            return "Last update \(hours)h ago. Pull to refresh."
-        }
-
-        let days = hours / 24
-        return "Last update \(days)d ago. Pull to refresh."
-    }
 }
 
 // MARK: - Footer
 
 extension OverviewView {
     fileprivate var lastUpdatedFooter: some View {
-        HStack(spacing: AppSpacing.xs + 2) {
-            Image(systemName: "clock")
+        let freshness = viewModel.overviewFreshnessPresentation()
+        return HStack(spacing: AppSpacing.xs + 2) {
+            Image(systemName: freshnessIcon(for: freshness.state))
                 .font(.system(size: 11, weight: .semibold))
-            Text("Updated: \(lastUpdatedText)")
+            Text("\(freshness.title) · \(freshness.detail)")
                 .font(DS.rowSubtitleFont)
                 .contentTransition(.numericText())
-                .animation(DS.valueChange, value: lastUpdatedText)
+                .animation(DS.valueChange, value: freshness.detail)
             Spacer()
         }
-        .foregroundStyle(DS.textSecondary)
+        .foregroundStyle(freshnessColor(for: freshness.state))
     }
 
-    fileprivate var lastUpdatedText: String {
-        guard let date = viewModel.lastUpdated else { return "--" }
-        return date.formatted(
-            .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+    fileprivate func freshnessIcon(for state: PollingFreshnessState) -> String {
+        switch state {
+        case .unavailable:
+            return "clock.badge.questionmark"
+        case .live:
+            return "checkmark.circle.fill"
+        case .delayed:
+            return "clock.badge.exclamationmark"
+        case .stale:
+            return "exclamationmark.triangle.fill"
+        }
+    }
+
+    fileprivate func freshnessColor(for state: PollingFreshnessState) -> Color {
+        switch state {
+        case .unavailable:
+            return DS.textSecondary
+        case .live:
+            return DS.textSecondary
+        case .delayed:
+            return DS.warning
+        case .stale:
+            return DS.destructive
+        }
     }
 }

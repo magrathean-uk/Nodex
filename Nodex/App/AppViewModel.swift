@@ -40,6 +40,7 @@ final class AppViewModel {
     var processes: [ProcessInfo] = []
     var logEvents: [LogEvent] = []
     var sshLogs: [SSHLogEntry] = []
+    var actionTranscripts: [ActionTranscriptEntry] = []
     var lastUpdated: Date?
     var publicIP: String?
     var lastServicesUpdated: Date?
@@ -89,6 +90,40 @@ final class AppViewModel {
         let alerts: [AlertItem]
     }
 
+    struct SettingsToolRoute: Equatable, Hashable, Identifiable, Sendable {
+        var identifier: String
+        var autoRun: Bool
+        var includeDocker: Bool
+
+        var id: String {
+            "\(identifier)-\(autoRun)-\(includeDocker)"
+        }
+    }
+
+    struct ServiceRoute: Equatable, Hashable, Identifiable, Sendable {
+        var serviceID: String
+        var actionIdentifier: String?
+
+        var id: String {
+            if let actionIdentifier, !actionIdentifier.isEmpty {
+                return "\(serviceID)::\(actionIdentifier)"
+            }
+            return serviceID
+        }
+    }
+
+    struct ContainerRoute: Equatable, Hashable, Identifiable, Sendable {
+        var containerID: String
+        var actionIdentifier: String?
+
+        var id: String {
+            if let actionIdentifier, !actionIdentifier.isEmpty {
+                return "\(containerID)::\(actionIdentifier)"
+            }
+            return containerID
+        }
+    }
+
     // MARK: - Internal State
     var pollTask: Task<Void, Never>?
     var inFlightPollOnceTask: Task<Void, Error>?
@@ -106,10 +141,14 @@ final class AppViewModel {
     let maxConsecutiveFailures = 5
     let maxReconnectAttempts = 10
     let maxSSHLogEntries = 500
+    let maxActionTranscriptEntries = 100
     let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
     let userDefaultsServersKey = "com.nodex.servers"
     let userDefaultsAutoConnectKey = "com.nodex.autoconnect"
     let userDefaultsFavoriteServersKey = "com.nodex.favoriteServers"
+    let userDefaultsAlertOverridesKey = "com.nodex.alertOverrides"
+    let userDefaultsSavedLogSearchesKey = "com.nodex.savedLogSearches"
+    nonisolated static let userDefaultsIntentRouteKey = "com.nodex.intentRoute"
 
     var isManuallyDisconnected = false
     var distroDetectionAttempted = false
@@ -126,6 +165,8 @@ final class AppViewModel {
     let minimumPollInterval: TimeInterval = 2.0
     let maxLatencyHistory = 10
     var alertHistoryByServerID: [UUID: [String: AlertItem]] = [:]
+    var alertOverridesByServerID: [UUID: [String: AlertLocalState]] = [:]
+    var savedLogSearchesByServerID: [UUID: [SavedLogSearch]] = [:]
     var hasConnectedOnce = false
     
     // MARK: - Demo Mode
@@ -154,6 +195,8 @@ final class AppViewModel {
         self.monitoringService = MonitoringService(sshClient: self.sshClient)
         self.overview = AppViewModel.makeEmptyOverview()
         loadAutoConnect()
+        loadAlertOverrides()
+        loadSavedLogSearches()
         // serverStore.load() will be called when setModelContext is called
     }
 
@@ -196,10 +239,26 @@ final class AppViewModel {
     }
 
     func overviewFreshnessState(now: Date = .now) -> PollingFreshnessState {
-        PollingLifecyclePolicy.freshnessState(
-            lastUpdated: lastUpdated,
-            now: now,
-            pollInterval: configuredPollInterval
+        let age = lastUpdated.map { max(0, now.timeIntervalSince($0)) }
+        return PollingLifecyclePolicy.freshnessState(
+            lastUpdatedAge: age,
+            expectedInterval: configuredPollInterval
+        )
+    }
+
+    func overviewFreshnessPresentation(now: Date = .now) -> PollingFreshnessPresentation {
+        let age = lastUpdated.map { max(0, now.timeIntervalSince($0)) }
+        return PollingFreshnessPresentationPolicy.presentation(
+            lastUpdatedAge: age,
+            expectedInterval: configuredPollInterval
+        )
+    }
+
+    func servicesFreshnessPresentation(now: Date = .now) -> PollingFreshnessPresentation {
+        let age = lastServicesUpdated.map { max(0, now.timeIntervalSince($0)) }
+        return PollingFreshnessPresentationPolicy.presentation(
+            lastUpdatedAge: age,
+            expectedInterval: configuredPollInterval
         )
     }
 
@@ -216,5 +275,8 @@ final class AppViewModel {
     }
 
     var shouldNavigateToSettings: Bool = false
+    var pendingSettingsToolRoute: SettingsToolRoute?
+    var pendingServiceRoute: ServiceRoute?
+    var pendingContainerRoute: ContainerRoute?
 
 }

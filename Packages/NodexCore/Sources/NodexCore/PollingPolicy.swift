@@ -10,6 +10,17 @@ public enum PollingFreshnessState: Equatable, Sendable {
 public enum PollingLifecyclePolicy {
     public static func jitteredInterval(
         base: TimeInterval,
+        jitterFraction: TimeInterval = 0.2
+    ) -> TimeInterval {
+        jitteredInterval(
+            base: base,
+            jitterFraction: jitterFraction,
+            randomFactor: Double.random(in: -1...1)
+        )
+    }
+
+    public static func jitteredInterval(
+        base: TimeInterval,
         jitterFraction: TimeInterval = 0.2,
         randomFactor: TimeInterval
     ) -> TimeInterval {

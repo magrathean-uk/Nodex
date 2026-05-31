@@ -24,6 +24,8 @@ import Testing
 struct NIOSSHAlgorithmAllowlistTests {
     private static let connectionStateMachinePath =
         "Packages/swift-nio-ssh/Sources/NIOSSH/Connection State Machine/SSHConnectionStateMachine.swift"
+    private static let constantsPath =
+        "Packages/swift-nio-ssh/Sources/NIOSSH/Constants.swift"
     private static let keyExchangeStateMachinePath =
         "Packages/swift-nio-ssh/Sources/NIOSSH/Key Exchange/SSHKeyExchangeStateMachine.swift"
     private static let executorPath =
@@ -35,16 +37,14 @@ struct NIOSSHAlgorithmAllowlistTests {
     /// fails if a future bump adds something else.
     @Test
     func nioshhBundledTransportProtectionIsAEADOnly() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile(Self.connectionStateMachinePath),
-            encoding: .utf8
-        )
+        let text = try Self.firstReadableSource([Self.connectionStateMachinePath, Self.constantsPath])
 
         // The bundled list section is short — slice out just the array
-        // literal body. Skip past the type annotation `[NIOSSHTransportProtection.Type]`
-        // by anchoring on the `=` that introduces the value.
+        // literal body. Skip past the type annotation by anchoring on the
+        // `=` that introduces the value.
         guard
-            let nameRange = text.range(of: "bundledTransportProtectionSchemes"),
+            let nameRange = text.range(of: "public static let bundledTransportProtectionSchemes")
+                ?? text.range(of: "static let bundledTransportProtectionSchemes"),
             let equalsRange = text.range(of: "=", range: nameRange.upperBound..<text.endIndex),
             let openBracket = text.range(of: "[", range: equalsRange.upperBound..<text.endIndex),
             let closeBracket = text.range(of: "]", range: openBracket.upperBound..<text.endIndex)
@@ -87,12 +87,13 @@ struct NIOSSHAlgorithmAllowlistTests {
         )
 
         guard
-            let nameRange = text.range(of: "bundledKeyExchangeImplementations"),
+            let nameRange = text.range(of: "static let supportedKeyExchangeImplementations")
+                ?? text.range(of: "static let bundledKeyExchangeImplementations"),
             let equalsRange = text.range(of: "=", range: nameRange.upperBound..<text.endIndex),
             let openBracket = text.range(of: "[", range: equalsRange.upperBound..<text.endIndex),
             let closeBracket = text.range(of: "]", range: openBracket.upperBound..<text.endIndex)
         else {
-            #expect(Bool(false), "bundledKeyExchangeImplementations literal not found in vendored NIOSSH")
+            #expect(Bool(false), "key exchange implementations literal not found in vendored NIOSSH")
             return
         }
         let listBody = String(text[openBracket.upperBound..<closeBracket.lowerBound])
@@ -157,5 +158,15 @@ struct NIOSSHAlgorithmAllowlistTests {
         // auth delegates, inheriting the bundled lists.
         #expect(text.contains("userAuthDelegate"))
         #expect(text.contains("serverAuthDelegate"))
+    }
+
+    private static func firstReadableSource(_ paths: [String]) throws -> String {
+        for path in paths {
+            let url = SourceHarness.repoFile(path)
+            if FileManager.default.fileExists(atPath: url.path) {
+                return try String(contentsOf: url, encoding: .utf8)
+            }
+        }
+        throw CocoaError(.fileNoSuchFile)
     }
 }

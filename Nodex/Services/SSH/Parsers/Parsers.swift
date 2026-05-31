@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 import os
 
 struct SectionedSSHOutput: Sendable {
@@ -548,7 +549,13 @@ internal enum Parsers {
                     loadState: load,
                     activeState: active,
                     subState: sub,
-                    state: serviceState(active: active, sub: sub, preferred: preferredState)
+                    state: serviceState(
+                        load: load,
+                        active: active,
+                        sub: sub,
+                        result: nil,
+                        preferred: preferredState
+                    )
                 ))
         }
         return results
@@ -575,30 +582,41 @@ internal enum Parsers {
                 loadState: load,
                 activeState: active,
                 subState: sub,
-                state: serviceState(active: active, sub: sub, preferred: nil)
+                state: serviceState(
+                    load: load,
+                    active: active,
+                    sub: sub,
+                    result: unit.result,
+                    preferred: nil
+                )
             )
         }
     }
 
-    static func serviceState(active: String, sub: String, preferred: ServiceState?) -> ServiceState
+    static func serviceState(
+        load: String,
+        active: String,
+        sub: String,
+        result: String?,
+        preferred: ServiceState?
+    ) -> ServiceState
     {
-        if let preferred { return preferred }
-        let activeLower = active.lowercased()
-        let subLower = sub.lowercased()
-
-        // Authoritative running states
-        if activeLower == "active" && (subLower == "running" || subLower == "listening") {
+        switch SystemdServiceStatePolicy.classify(
+            load: load,
+            active: active,
+            sub: sub,
+            result: result,
+            preferredFailed: preferred == .failed
+        ) {
+        case .running:
             return .running
+        case .failed:
+            return .failed
+        case .stopped:
+            return .stopped
+        case .other(let label):
+            return .other(label)
         }
-
-        // Authoritative failed states
-        if activeLower == "failed" || subLower == "failed" { return .failed }
-
-        // Inactive/Stopped states
-        if subLower == "dead" || activeLower == "inactive" { return .stopped }
-
-        // active (exited) or other transitional states
-        return .other(sub.isEmpty ? active : sub)
     }
 
     // MARK: - Capabilities
@@ -614,6 +632,17 @@ internal enum Parsers {
                 caps.hasLsblkJSON = true
             case _ where trimmed.hasPrefix("HAS_IP_JSON"):
                 caps.hasIPJSON = true
+            case _ where trimmed.hasPrefix("HAS_SYSTEMCTL"):
+                caps.hasSystemctl = true
+            case _ where trimmed.hasPrefix("HAS_JOURNALCTL"):
+                caps.hasJournalctl = true
+            case _ where trimmed.hasPrefix("HAS_SUDO"):
+                caps.hasSudo = true
+            case _ where trimmed.hasPrefix("PASSWORDLESS_SUDO"):
+                caps.hasSudo = true
+                caps.passwordlessSudo = true
+            case _ where trimmed.hasPrefix("PACKAGE_MANAGER="):
+                caps.packageManager = PackageManager(rawValue: String(trimmed.dropFirst("PACKAGE_MANAGER=".count)))
             case _ where trimmed.hasPrefix("HAS_SYSSTAT"):
                 caps.hasSysstat = true
             case _ where trimmed.hasPrefix("HAS_SENSORS"):
@@ -635,7 +664,15 @@ internal enum Parsers {
             case _ where trimmed.hasPrefix("IS_PODMAN"):
                 caps.isPodman = true
             default:
-                if caps.kernel == nil && !trimmed.isEmpty && !trimmed.hasPrefix("HAS_") {
+                if caps.kernel == nil
+                    && !trimmed.isEmpty
+                    && !trimmed.hasPrefix("HAS_")
+                    && !trimmed.hasPrefix("PACKAGE_MANAGER=")
+                    && trimmed != "PASSWORDLESS_SUDO"
+                    && trimmed != "DOCKER_NEEDS_SUDO"
+                    && trimmed != "IS_PODMAN"
+                    && trimmed != "TMUX_WORKS"
+                {
                     caps.kernel = trimmed
                 }
             }
@@ -931,16 +968,28 @@ internal enum Parsers {
                     .map { $0.trimmingCharacters(in: .whitespaces) }
                     .filter { !$0.isEmpty }
 
-                // Parse compose labels from "key=value,key=value" format
+                // Parse compose and pod labels from "key=value,key=value" format
                 var composeProject: String?
                 var composeService: String?
+                var podName = (json["PodName"] as? String ?? json["Pod"] as? String)?
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 for pair in labels.components(separatedBy: ",") {
                     let kv = pair.components(separatedBy: "=")
                     guard kv.count >= 2 else { continue }
                     let k = kv[0].trimmingCharacters(in: .whitespaces)
                     let v = kv[1...].joined(separator: "=").trimmingCharacters(in: .whitespaces)
-                    if k == "com.docker.compose.project" { composeProject = v }
-                    if k == "com.docker.compose.service" { composeService = v }
+                    if [
+                        "com.docker.compose.project",
+                        "io.podman.compose.project"
+                    ].contains(k) { composeProject = v }
+                    if [
+                        "com.docker.compose.service",
+                        "io.podman.compose.service"
+                    ].contains(k) { composeService = v }
+                    if [
+                        "io.podman.pod.name",
+                        "podman.pod.name"
+                    ].contains(k), !v.isEmpty { podName = v }
                 }
 
                 return DockerContainer(
@@ -954,6 +1003,7 @@ internal enum Parsers {
                     ports: ports,
                     composeProject: composeProject,
                     composeService: composeService,
+                    podName: podName,
                     createdAt: created,
                     command: command
                 )
@@ -1023,6 +1073,52 @@ internal enum Parsers {
             }
     }
 
+    static func parseDockerEvents(raw: String) -> [DockerContainerEvent] {
+        raw.split(separator: "\n", omittingEmptySubsequences: true)
+            .compactMap { line -> DockerContainerEvent? in
+                let trimmed = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed.hasPrefix("{") else { return nil }
+                guard let data = trimmed.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else { return nil }
+
+                let timeNumber = json["timeNano"] as? Double
+                    ?? json["time"] as? Double
+                    ?? json["TimeNano"] as? Double
+                    ?? json["Time"] as? Double
+                let timestamp = timeNumber.map {
+                    $0 > 9_999_999_999 ? Date(timeIntervalSince1970: $0 / 1_000_000_000) : Date(timeIntervalSince1970: $0)
+                } ?? Date()
+
+                let action = (json["Action"] as? String ?? json["status"] as? String ?? "event")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let actor = json["Actor"] as? [String: Any]
+                let attributes = actor?["Attributes"] as? [String: Any]
+                let actorName = (attributes?["name"] as? String ?? json["id"] as? String ?? "container")
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+
+                var detailParts: [String] = []
+                for key in ["exitCode", "signal", "health_status", "image"] {
+                    if let value = attributes?[key] as? String, !value.isEmpty {
+                        detailParts.append("\(key)=\(value)")
+                    }
+                }
+                if let from = json["from"] as? String, !from.isEmpty, !detailParts.contains(where: { $0.contains("image=") }) {
+                    detailParts.append("image=\(from)")
+                }
+
+                let eventID = (json["id"] as? String ?? actor?["ID"] as? String ?? actorName) + "|\(action)|\(timestamp.timeIntervalSince1970)"
+                return DockerContainerEvent(
+                    id: eventID,
+                    timestamp: timestamp,
+                    action: action,
+                    actorName: actorName,
+                    detail: detailParts.joined(separator: " • ")
+                )
+            }
+            .sorted { $0.timestamp > $1.timestamp }
+    }
+
 }
 
 // MARK: - Helper structs
@@ -1048,6 +1144,7 @@ private struct SystemdUnit: Codable {
     let sub_state: String?
     let sub: String?
     let state: String?
+    let result: String?
 }
 
 extension Collection {

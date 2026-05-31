@@ -3,6 +3,7 @@
 //  Nodex
 //
 
+import NodexCore
 import SwiftUI
 
 struct ServicesView: View {
@@ -11,6 +12,7 @@ struct ServicesView: View {
     @State private var filter: Filter = .running
     @State private var searchText = ""
     @State private var isRefreshing = false
+    @State private var selectedServiceID: String?
 
     enum Filter: String, CaseIterable, Identifiable {
         case all, running, failed
@@ -34,6 +36,11 @@ struct ServicesView: View {
         }
     }
 
+    private var selectedService: ServiceInfo? {
+        guard let selectedServiceID else { return nil }
+        return viewModel.services.first(where: { $0.id == selectedServiceID })
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(spacing: DS.sectionSpacing) {
@@ -54,11 +61,28 @@ struct ServicesView: View {
             if viewModel.services.isEmpty && !isRefreshing {
                 await refresh()
             }
+            consumePendingServiceRoute()
         }
         .coordinateSpace(name: "servicesScroll")
         .onScrollOffset(in: "servicesScroll", perform: onScroll)
         .onAppear { viewModel.startServicesPolling() }
         .onDisappear { viewModel.stopServicesPolling() }
+        .onChange(of: viewModel.services) { _, _ in
+            consumePendingServiceRoute()
+        }
+        .onChange(of: viewModel.pendingServiceRoute) { _, _ in
+            consumePendingServiceRoute()
+        }
+        .navigationDestination(
+            isPresented: Binding(
+                get: { selectedService != nil },
+                set: { if !$0 { selectedServiceID = nil } }
+            )
+        ) {
+            if let service = selectedService {
+                ServiceDetailView(service: service)
+            }
+        }
         .hapticRefreshable { await refresh() }
     }
 
@@ -156,8 +180,8 @@ struct ServicesView: View {
                 Card {
                     VStack(spacing: 0) {
                         ForEach(filteredServices) { service in
-                            NavigationLink {
-                                ServiceDetailView(service: service)
+                            Button {
+                                selectedServiceID = service.id
                             } label: {
                                 ServiceRow(service: service)
                             }
@@ -271,7 +295,15 @@ struct ServicesView: View {
     private var serviceStatusChipText: String {
         switch viewModel.connectionState {
         case .connected:
-            return failedCount > 0 ? "Needs attention" : "Live"
+            let freshness = viewModel.servicesFreshnessPresentation()
+            switch freshness.state {
+            case .unavailable:
+                return "Syncing"
+            case .live:
+                return failedCount > 0 ? "Needs attention" : freshness.title
+            case .delayed, .stale:
+                return freshness.title
+            }
         case .connecting:
             return "Connecting"
         case .disconnected:
@@ -284,7 +316,17 @@ struct ServicesView: View {
     private var serviceStatusChipStyle: DSChipStyle {
         switch viewModel.connectionState {
         case .connected:
-            return failedCount > 0 ? .statusDanger : .statusSuccess
+            let freshness = viewModel.servicesFreshnessPresentation()
+            switch freshness.state {
+            case .unavailable:
+                return .statusWarning
+            case .live:
+                return failedCount > 0 ? .statusDanger : .statusSuccess
+            case .delayed:
+                return .statusWarning
+            case .stale:
+                return .statusDanger
+            }
         case .connecting:
             return .statusWarning
         case .disconnected, .error:
@@ -295,7 +337,17 @@ struct ServicesView: View {
     private var serviceStatusChipIcon: String? {
         switch viewModel.connectionState {
         case .connected:
-            return failedCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+            let freshness = viewModel.servicesFreshnessPresentation()
+            switch freshness.state {
+            case .unavailable:
+                return "clock.badge.questionmark"
+            case .live:
+                return failedCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+            case .delayed:
+                return "clock.badge.exclamationmark"
+            case .stale:
+                return "exclamationmark.triangle.fill"
+            }
         case .connecting:
             return "bolt.horizontal"
         case .disconnected:
@@ -330,6 +382,17 @@ struct ServicesView: View {
         isRefreshing = true
         await viewModel.refreshServices()
         isRefreshing = false
+    }
+
+    private func consumePendingServiceRoute() {
+        guard let pending = viewModel.pendingServiceRoute else { return }
+        guard let service = viewModel.services.first(where: {
+            $0.id == pending.serviceID || $0.name == pending.serviceID
+        }) else { return }
+        selectedServiceID = service.id
+        if pending.actionIdentifier == nil {
+            viewModel.pendingServiceRoute = nil
+        }
     }
 }
 
@@ -407,12 +470,20 @@ private struct ServiceDetailView: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
     let service: ServiceInfo
 
+    @State private var details: SystemdServiceDetails?
+    @State private var detailsError: String?
+    @State private var isLoadingDetails = false
     @State private var showPasswordPrompt = false
     @State private var showPaywall = false
     @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
+    @State private var shortcutActionConfirmation: ServiceAction?
     @State private var isPerformingAction = false
     @State private var actionHistory: [ServiceActionLogEntry] = []
+    @State private var activityTimeline: [ContainerActivityTimelineEntry] = []
+    @State private var timelineWindowMinutes = 180
+    @State private var timelineWindowEnd: Date?
+    @State private var isLoadingTimeline = true
     private let maxActionHistory = 12
 
     private var serviceActionGate: PremiumFeatureGateResult {
@@ -431,10 +502,17 @@ private struct ServiceDetailView: View {
     var body: some View {
         ScreenScaffold {
             statusSection
+            detailFactsSection
+            activityTimelineSection
             quickActionsSection
             commandOutputSection
         }
         .navigationTitle(service.name)
+        .task(id: service.id) {
+            await loadDetails()
+            await loadTimeline()
+            armPendingShortcutActionIfNeeded()
+        }
         .sheet(isPresented: $showPasswordPrompt) {
             PasswordPromptSheet(
                 title: "Enter Sudo Password",
@@ -457,6 +535,26 @@ private struct ServiceDetailView: View {
             PaywallView(onSubscribed: { showPaywall = false })
                 .environmentObject(subscriptionManager)
         }
+        .confirmationDialog(
+            shortcutActionConfirmationTitle,
+            isPresented: Binding(
+                get: { shortcutActionConfirmation != nil },
+                set: { if !$0 { shortcutActionConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let action = shortcutActionConfirmation {
+                Button(action.displayName, role: action.isDestructive ? .destructive : nil) {
+                    shortcutActionConfirmation = nil
+                    handleActionTap(action)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                shortcutActionConfirmation = nil
+            }
+        } message: {
+            Text(shortcutActionConfirmationMessage)
+        }
     }
 
     private var statusSection: some View {
@@ -467,22 +565,68 @@ private struct ServiceDetailView: View {
                     CardRow(title: "Name", value: service.name)
                     CardDivider()
                     CardRow(title: "Load", accessory: {
-                        DSChip(text: service.loadState, style: stateChipStyle(service.loadState))
+                        DSChip(text: effectiveDetails?.loadState ?? service.loadState, style: stateChipStyle(effectiveDetails?.loadState ?? service.loadState))
                     })
                     CardDivider()
                     CardRow(title: "Active", accessory: {
-                        DSChip(text: service.activeState, style: stateChipStyle(service.activeState))
+                        DSChip(text: effectiveDetails?.activeState ?? service.activeState, style: stateChipStyle(effectiveDetails?.activeState ?? service.activeState))
                     })
                     CardDivider()
                     CardRow(title: "Sub", accessory: {
-                        DSChip(text: service.subState, style: stateChipStyle(service.subState))
+                        DSChip(text: effectiveDetails?.subState ?? service.subState, style: stateChipStyle(effectiveDetails?.subState ?? service.subState))
                     })
                     CardDivider()
                     CardRow(
                         title: "Description",
-                        subtitle: service.description.isEmpty ? "—" : service.description
+                        subtitle: effectiveDescription
                     )
                 }
+            }
+        }
+    }
+
+    private var detailFactsSection: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            DSSectionHeader(title: "Unit Facts")
+            if isLoadingDetails && details == nil {
+                Card {
+                    HStack(spacing: AppSpacing.s) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading systemd facts…")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                        Spacer()
+                    }
+                    .padding(AppSpacing.l)
+                }
+            } else if let details {
+                Card {
+                    VStack(spacing: 0) {
+                        detailRow("Unit File", value: details.unitFileState)
+                        detailDivider(after: details.unitFileState, or: details.result)
+                        detailRow("Result", value: details.result)
+                        detailDivider(after: details.result, or: details.mainPID.map(String.init))
+                        detailRow("Main PID", value: details.mainPID.map(String.init))
+                        detailDivider(after: details.mainPID.map(String.init), or: execStatusSummary)
+                        detailRow("Exit", value: execStatusSummary)
+                        detailDivider(after: execStatusSummary, or: details.user)
+                        detailRow("User", value: details.user)
+                        detailDivider(after: details.user, or: details.fragmentPath)
+                        detailRow("Unit Path", value: details.fragmentPath, multiline: true)
+                        detailDivider(after: details.fragmentPath, or: details.activeEnterTimestamp)
+                        detailRow("Active Since", value: details.activeEnterTimestamp, multiline: true)
+                        detailDivider(after: details.activeEnterTimestamp, or: details.execMainStartTimestamp)
+                        detailRow("Last Start", value: details.execMainStartTimestamp, multiline: true)
+                        detailDivider(after: details.execMainStartTimestamp, or: details.execMainExitTimestamp)
+                        detailRow("Last Exit", value: details.execMainExitTimestamp, multiline: true)
+                    }
+                }
+            } else if let detailsError {
+                EmptyStateCard(
+                    icon: "exclamationmark.triangle.fill",
+                    title: "Unit facts unavailable",
+                    subtitle: detailsError
+                )
             }
         }
     }
@@ -522,23 +666,124 @@ private struct ServiceDetailView: View {
             }
         }
     }
+
+    private var activityTimelineSection: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            HStack {
+                DSSectionHeader(title: "Activity Timeline")
+                Spacer()
+                if isLoadingTimeline {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            Card {
+                VStack(spacing: 0) {
+                    timelineControls
+                    if activityTimeline.isEmpty && !isLoadingTimeline {
+                        CardDivider()
+                        CardRow(
+                            title: "No recent activity",
+                            subtitle: timelineWindowSummary,
+                            leadingIcon: "clock.arrow.circlepath",
+                            leadingIconColor: DS.textSecondary
+                        )
+                    } else if !activityTimeline.isEmpty {
+                        CardDivider()
+                        ForEach(Array(activityTimeline.enumerated()), id: \.element.id) { index, entry in
+                            CardRow(
+                                title: entry.title,
+                                subtitle: entry.detail,
+                                leadingIcon: timelineIcon(entry.kind),
+                                leadingIconColor: timelineColor(entry.kind)
+                            )
+                            if index < activityTimeline.count - 1 { CardDivider() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var timelineControls: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            HStack(spacing: AppSpacing.s) {
+                Button("Older") {
+                    shiftTimelineOlder()
+                    Task { await loadTimeline() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isLoadingTimeline)
+
+                Button("Latest") {
+                    timelineWindowEnd = nil
+                    Task { await loadTimeline() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isLoadingTimeline || timelineWindowEnd == nil)
+
+                Button("Newer") {
+                    shiftTimelineNewer()
+                    Task { await loadTimeline() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isLoadingTimeline || timelineWindowEnd == nil)
+
+                Spacer()
+
+                Button {
+                    Task { await loadTimeline() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isLoadingTimeline)
+            }
+
+            Stepper("Window \(timelineWindowMinutes) minutes", value: $timelineWindowMinutes, in: 30...720, step: 30)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: timelineWindowMinutes)
+
+            Text(timelineWindowSummary)
+                .font(DS.captionWeakFont)
+                .foregroundStyle(DS.textTertiary)
+        }
+        .padding(DS.cardPadding)
+    }
     
     private var commandOutputSection: some View {
         VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Command Output")
-            if actionHistory.isEmpty {
+            if actionHistory.isEmpty && recordedEvidence.isEmpty {
                 EmptyStateCard(
                     icon: "terminal",
                     title: "No commands yet",
                     subtitle: "Run a quick action to see the command output here."
                 )
             } else {
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(actionHistory) { entry in
-                            actionHistoryRow(entry)
-                            if entry.id != actionHistory.last?.id {
-                                CardDivider()
+                if !actionHistory.isEmpty {
+                    Card {
+                        VStack(spacing: 0) {
+                            ForEach(actionHistory) { entry in
+                                actionHistoryRow(entry)
+                                if entry.id != actionHistory.last?.id {
+                                    CardDivider()
+                                }
+                            }
+                        }
+                    }
+                }
+                if !recordedEvidence.isEmpty {
+                    Card {
+                        VStack(spacing: 0) {
+                            ForEach(recordedEvidence) { entry in
+                                recordedEvidenceRow(entry)
+                                if entry.id != recordedEvidence.last?.id {
+                                    CardDivider()
+                                }
                             }
                         }
                     }
@@ -636,6 +881,45 @@ private struct ServiceDetailView: View {
             return DS.destructive
         }
     }
+
+    private var recordedEvidence: [ActionTranscriptEntry] {
+        viewModel.recentActionTranscripts(for: service.name)
+    }
+
+    private func recordedEvidenceRow(_ entry: ActionTranscriptEntry) -> some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            HStack(spacing: AppSpacing.s) {
+                Text(entry.feature.replacingOccurrences(of: "service.", with: "").capitalized)
+                    .font(DS.rowTitleFont)
+                    .foregroundStyle(DS.textPrimary)
+                Text(entry.timestamp.formatted(date: .omitted, time: .shortened))
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textTertiary)
+                Spacer()
+                DSChip(
+                    text: entry.outcome == .success ? "Recorded" : "Recorded Fail",
+                    style: entry.outcome == .success ? .statusSuccess : .statusDanger
+                )
+            }
+            Text(entry.command)
+                .font(DS.codeEmphasisFont)
+                .foregroundStyle(DS.textSecondary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Text(entry.summary)
+                .font(DS.rowSubtitleFont)
+                .foregroundStyle(DS.textSecondary)
+            Text(entry.evidence)
+                .font(DS.codeFont)
+                .foregroundStyle(DS.textTertiary)
+                .lineLimit(4)
+            Text("\(entry.privilege) \(String(format: "%.2fs", entry.duration))")
+                .font(DS.captionWeakFont)
+                .foregroundStyle(DS.textTertiary)
+        }
+        .padding(.horizontal, DS.rowHorizontalPadding)
+        .padding(.vertical, DS.rowVerticalPadding)
+    }
     
     private func handleActionTap(_ action: ServiceAction) {
         guard canRunServiceActions else {
@@ -702,12 +986,147 @@ private struct ServiceDetailView: View {
                     selectedAction = nil
                 }
             }
+            await loadTimeline()
         }
     }
 
     private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
         guard action != nil else { return }
         showPaywall = true
+    }
+
+    private var shortcutActionConfirmationTitle: String {
+        guard let action = shortcutActionConfirmation else { return "Run Shortcut Action" }
+        return "Run \(action.displayName)?"
+    }
+
+    private var shortcutActionConfirmationMessage: String {
+        guard let action = shortcutActionConfirmation else { return "" }
+        return "Shortcut opened Nodex. Run \(action.displayName.lowercased()) on \(service.name) now?"
+    }
+
+    private var effectiveDetails: SystemdServiceDetails? {
+        details
+    }
+
+    private var effectiveDescription: String {
+        let text = effectiveDetails?.description ?? service.description
+        return text.isEmpty ? "—" : text
+    }
+
+    private var execStatusSummary: String? {
+        guard let details else { return nil }
+        if let code = details.execMainCode, let status = details.execMainStatus {
+            return "\(code) (\(status))"
+        }
+        if let status = details.execMainStatus {
+            return String(status)
+        }
+        return details.execMainCode
+    }
+
+    @ViewBuilder
+    private func detailRow(_ title: String, value: String?, multiline: Bool = false) -> some View {
+        if let value, !value.isEmpty {
+            if multiline {
+                CardRow(title: title, subtitle: value)
+            } else {
+                CardRow(title: title, value: value)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detailDivider(after current: String?, or next: String?) -> some View {
+        if current != nil, next != nil {
+            CardDivider()
+        }
+    }
+
+    @MainActor
+    private func loadDetails() async {
+        isLoadingDetails = true
+        detailsError = nil
+        do {
+            details = try await viewModel.fetchServiceDetails(serviceName: service.name)
+        } catch {
+            details = nil
+            detailsError = error.localizedDescription
+        }
+        isLoadingDetails = false
+    }
+
+    private var effectiveTimelineWindowEnd: Date {
+        timelineWindowEnd ?? Date()
+    }
+
+    private var timelineWindowSummary: String {
+        let end = effectiveTimelineWindowEnd
+        let start = end.addingTimeInterval(-Double(timelineWindowMinutes * 60))
+        return "\(timelineTime(start)) to \(timelineTime(end))"
+    }
+
+    private func timelineTime(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    private func shiftTimelineOlder() {
+        timelineWindowEnd = effectiveTimelineWindowEnd.addingTimeInterval(-Double(timelineWindowMinutes * 60))
+    }
+
+    private func shiftTimelineNewer() {
+        guard let timelineWindowEnd else { return }
+        let candidate = timelineWindowEnd.addingTimeInterval(Double(timelineWindowMinutes * 60))
+        self.timelineWindowEnd = candidate >= Date() ? nil : candidate
+    }
+
+    private func timelineIcon(_ kind: ContainerActivityTimelineKind) -> String {
+        switch kind {
+        case .action:
+            return "bolt.fill"
+        case .log:
+            return "doc.text"
+        case .event:
+            return "clock.arrow.circlepath"
+        }
+    }
+
+    private func timelineColor(_ kind: ContainerActivityTimelineKind) -> Color {
+        switch kind {
+        case .action:
+            return DS.accentPrimary
+        case .log:
+            return DS.textSecondary
+        case .event:
+            return DS.warning
+        }
+    }
+
+    private func loadTimeline() async {
+        isLoadingTimeline = true
+        activityTimeline = await viewModel.fetchServiceTimeline(
+            serviceName: service.name,
+            minutesBack: timelineWindowMinutes,
+            windowEnd: timelineWindowEnd
+        )
+        isLoadingTimeline = false
+    }
+
+    @MainActor
+    private func armPendingShortcutActionIfNeeded() {
+        guard let pending = viewModel.pendingServiceRoute else { return }
+        guard pending.serviceID == service.id || pending.serviceID == service.name else { return }
+        guard let actionIdentifier = pending.actionIdentifier,
+              let action = ServiceAction(rawValue: actionIdentifier)
+        else {
+            return
+        }
+        viewModel.pendingServiceRoute = nil
+        guard canRunServiceActions else {
+            presentPaywall(serviceActionGate.paywallAction)
+            return
+        }
+        shortcutActionConfirmation = action
     }
 
     private func appendActionHistory(for action: ServiceAction, sudoPassword: String?) -> UUID {

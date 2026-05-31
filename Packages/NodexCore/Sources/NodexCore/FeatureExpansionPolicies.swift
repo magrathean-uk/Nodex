@@ -240,6 +240,276 @@ public struct HealthFinding: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public enum HealthRulePackID: String, Codable, CaseIterable, Sendable {
+    case baseline
+    case webStack
+    case dockerHost
+    case gpuWorker
+}
+
+public struct HealthRulePack: Identifiable, Equatable, Sendable {
+    public var id: HealthRulePackID
+    public var title: String
+    public var subtitle: String
+    public var rules: [HealthRule]
+
+    public init(id: HealthRulePackID, title: String, subtitle: String, rules: [HealthRule]) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.rules = rules
+    }
+}
+
+public struct HealthRuleTargetServer: Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var displayName: String
+    public var groupName: String?
+    public var tags: [String]
+
+    public init(id: UUID, displayName: String, groupName: String?, tags: [String]) {
+        self.id = id
+        self.displayName = displayName
+        self.groupName = groupName
+        self.tags = tags
+    }
+}
+
+public enum HealthRuleBulkTargetKind: Equatable, Sendable {
+    case currentServer
+    case group(String)
+    case tag(String)
+}
+
+public struct HealthRuleBulkTarget: Identifiable, Equatable, Sendable {
+    public var kind: HealthRuleBulkTargetKind
+    public var title: String
+    public var subtitle: String
+    public var serverIDs: [UUID]
+
+    public init(kind: HealthRuleBulkTargetKind, title: String, subtitle: String, serverIDs: [UUID]) {
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.serverIDs = serverIDs
+    }
+
+    public var id: String {
+        switch kind {
+        case .currentServer:
+            return "current"
+        case .group(let name):
+            return "group:\(name)"
+        case .tag(let tag):
+            return "tag:\(tag)"
+        }
+    }
+}
+
+public enum HealthRuleBulkApplyPolicy {
+    public static func availableTargets(
+        selectedServerID: UUID?,
+        servers: [HealthRuleTargetServer]
+    ) -> [HealthRuleBulkTarget] {
+        guard let selectedServerID,
+              let selectedServer = servers.first(where: { $0.id == selectedServerID })
+        else {
+            return []
+        }
+
+        var targets: [HealthRuleBulkTarget] = [
+            HealthRuleBulkTarget(
+                kind: .currentServer,
+                title: "This Server",
+                subtitle: selectedServer.displayName,
+                serverIDs: [selectedServerID]
+            )
+        ]
+
+        if let groupName = normalizedValue(selectedServer.groupName) {
+            let matching = servers
+                .filter { normalizedValue($0.groupName) == groupName }
+                .map(\.id)
+            if matching.count > 1 {
+                targets.append(
+                    HealthRuleBulkTarget(
+                        kind: .group(groupName),
+                        title: "Group: \(groupName)",
+                        subtitle: "\(matching.count) servers",
+                        serverIDs: matching
+                    )
+                )
+            }
+        }
+
+        for tag in orderedTags(selectedServer.tags) {
+            let matching = servers
+                .filter { orderedTags($0.tags).contains(tag) }
+                .map(\.id)
+            if matching.count > 1 {
+                targets.append(
+                    HealthRuleBulkTarget(
+                        kind: .tag(tag),
+                        title: "Tag: \(tag)",
+                        subtitle: "\(matching.count) servers",
+                        serverIDs: matching
+                    )
+                )
+            }
+        }
+
+        return targets
+    }
+
+    public static func ruleSet(for packID: HealthRulePackID) -> [HealthRule] {
+        if packID == .baseline {
+            return HealthRulePackPolicy.pack(id: .baseline).rules
+        }
+        return HealthRulePackPolicy.mergedRules(for: [.baseline, packID])
+    }
+
+    private static func normalizedValue(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func orderedTags(_ tags: [String]) -> [String] {
+        var seen: Set<String> = []
+        var ordered: [String] = []
+        for tag in tags {
+            let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !seen.contains(trimmed) else { continue }
+            seen.insert(trimmed)
+            ordered.append(trimmed)
+        }
+        return ordered
+    }
+}
+
+public enum HealthRulePackPolicy {
+    public static func packs() -> [HealthRulePack] {
+        [
+            baselinePack(),
+            webStackPack(),
+            dockerHostPack(),
+            gpuWorkerPack()
+        ]
+    }
+
+    public static func pack(id: HealthRulePackID) -> HealthRulePack {
+        packs().first(where: { $0.id == id }) ?? baselinePack()
+    }
+
+    public static func suggestedPacks(
+        groupName: String?,
+        tags: [String],
+        hasDockerRuntime: Bool
+    ) -> [HealthRulePackID] {
+        let normalized = ([groupName].compactMap { $0 } + tags)
+            .map { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current) }
+
+        var ids: [HealthRulePackID] = [.baseline]
+
+        if hasDockerRuntime || normalized.contains(where: { $0.contains("docker") || $0.contains("container") || $0.contains("podman") }) {
+            ids.append(.dockerHost)
+        }
+
+        if normalized.contains(where: { $0.contains("web") || $0.contains("edge") || $0.contains("proxy") || $0.contains("prod") || $0.contains("vps") }) {
+            ids.append(.webStack)
+        }
+
+        if normalized.contains(where: { $0.contains("gpu") || $0.contains("ml") || $0.contains("ai") || $0.contains("llm") }) {
+            ids.append(.gpuWorker)
+        }
+
+        return ids
+    }
+
+    public static func mergedRules(for ids: [HealthRulePackID]) -> [HealthRule] {
+        var merged: [HealthRule] = []
+        var seen: Set<String> = []
+
+        for id in ids {
+            for rule in pack(id: id).rules {
+                let signature = ruleSignature(rule)
+                guard !seen.contains(signature) else { continue }
+                seen.insert(signature)
+                merged.append(rule)
+            }
+        }
+
+        return merged
+    }
+
+    private static func baselinePack() -> HealthRulePack {
+        HealthRulePack(
+            id: .baseline,
+            title: "Baseline",
+            subtitle: "CPU, memory, and disk thresholds for every box.",
+            rules: [
+                .threshold(id: UUID(), metric: .cpu, warning: 80, critical: 95, enabled: true),
+                .threshold(id: UUID(), metric: .memory, warning: 85, critical: 95, enabled: true),
+                .threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+            ]
+        )
+    }
+
+    private static func webStackPack() -> HealthRulePack {
+        HealthRulePack(
+            id: .webStack,
+            title: "Web Stack",
+            subtitle: "HTTPS reachability and common reverse-proxy service failures.",
+            rules: [
+                .serviceFailed(id: UUID(), serviceName: "nginx.service", severity: .critical, enabled: true),
+                .serviceFailed(id: UUID(), serviceName: "caddy.service", severity: .critical, enabled: true),
+                .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true),
+                .httpCheck(id: UUID(), name: "HTTPS health", url: "https://127.0.0.1/", severity: .critical, enabled: true)
+            ]
+        )
+    }
+
+    private static func dockerHostPack() -> HealthRulePack {
+        HealthRulePack(
+            id: .dockerHost,
+            title: "Docker Host",
+            subtitle: "Container runtime service plus edge ports when this is an app host.",
+            rules: [
+                .serviceFailed(id: UUID(), serviceName: "docker.service", severity: .critical, enabled: true),
+                .serviceFailed(id: UUID(), serviceName: "podman.service", severity: .warning, enabled: true),
+                .portClosed(id: UUID(), port: 80, severity: .warning, enabled: true),
+                .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)
+            ]
+        )
+    }
+
+    private static func gpuWorkerPack() -> HealthRulePack {
+        HealthRulePack(
+            id: .gpuWorker,
+            title: "GPU Worker",
+            subtitle: "GPU saturation warnings for AI or render hosts.",
+            rules: [
+                .gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)
+            ]
+        )
+    }
+
+    private static func ruleSignature(_ rule: HealthRule) -> String {
+        switch rule {
+        case .threshold(_, let metric, let warning, let critical, let enabled):
+            return "threshold|\(metric.rawValue)|\(warning)|\(critical)|\(enabled)"
+        case .serviceFailed(_, let serviceName, let severity, let enabled):
+            return "service|\(serviceName)|\(severity.rawValue)|\(enabled)"
+        case .portClosed(_, let port, let severity, let enabled):
+            return "port|\(port)|\(severity.rawValue)|\(enabled)"
+        case .httpCheck(_, let name, let url, let severity, let enabled):
+            return "http|\(name)|\(url)|\(severity.rawValue)|\(enabled)"
+        case .gpuThreshold(_, let warning, let critical, let enabled):
+            return "gpu|\(warning)|\(critical)|\(enabled)"
+        }
+    }
+}
+
 public enum HealthRuleEngine {
     public static func evaluate(rules: [HealthRule], facts: HealthFacts) -> [HealthFinding] {
         rules.compactMap { rule in
@@ -338,6 +608,46 @@ public enum SupportBundleCommandBuilder {
         tar -czf "$d/nodex-support.tgz" -C "$d" .
         base64 < "$d/nodex-support.tgz"
         """
+    }
+}
+
+public struct SupportBundleAttachment: Equatable, Sendable {
+    public var relativePath: String
+    public var contents: String
+
+    public init(relativePath: String, contents: String) {
+        self.relativePath = relativePath
+        self.contents = contents
+    }
+}
+
+public enum SupportBundleAttachmentPolicy {
+    public static func attachments(
+        diagnosticsReport: String,
+        actionTranscripts: [ActionTranscriptEntry]
+    ) -> [SupportBundleAttachment] {
+        [
+            SupportBundleAttachment(
+                relativePath: "nodex-local-diagnostics.txt",
+                contents: diagnosticsReport
+            ),
+            SupportBundleAttachment(
+                relativePath: "nodex-action-transcripts.txt",
+                contents: renderActionTranscriptReport(actionTranscripts)
+            )
+        ]
+    }
+
+    public static func renderActionTranscriptReport(_ entries: [ActionTranscriptEntry]) -> String {
+        guard !entries.isEmpty else { return "No action transcripts recorded.\n" }
+        return entries.map { entry in
+            """
+            \(ActionTranscriptFormatter.renderLine(entry))
+            command: \(entry.command)
+            summary: \(entry.summary)
+            evidence: \(entry.evidence)
+            """
+        }.joined(separator: "\n\n") + "\n"
     }
 }
 
@@ -449,6 +759,314 @@ public struct CommandMetricsSummary: Equatable, Sendable {
     public var timeoutCount: Int
 }
 
+public enum ActionTranscriptOutcome: String, Codable, Equatable, Sendable {
+    case success
+    case failure
+}
+
+public struct ActionTranscriptEntry: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var feature: String
+    public var target: String
+    public var command: String
+    public var privilege: String
+    public var summary: String
+    public var evidence: String
+    public var outcome: ActionTranscriptOutcome
+    public var timestamp: Date
+    public var duration: TimeInterval
+
+    public init(
+        id: UUID = UUID(),
+        feature: String,
+        target: String,
+        command: String,
+        privilege: String,
+        summary: String,
+        evidence: String,
+        outcome: ActionTranscriptOutcome,
+        timestamp: Date,
+        duration: TimeInterval
+    ) {
+        self.id = id
+        self.feature = feature
+        self.target = target
+        self.command = command
+        self.privilege = privilege
+        self.summary = summary
+        self.evidence = evidence
+        self.outcome = outcome
+        self.timestamp = timestamp
+        self.duration = duration
+    }
+}
+
+public struct ActionTranscriptRecorder: Sendable {
+    public private(set) var recent: [ActionTranscriptEntry] = []
+    private let maxEntries: Int
+
+    public init(maxEntries: Int = 100) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    public mutating func record(_ entry: ActionTranscriptEntry) {
+        recent.append(entry)
+        if recent.count > maxEntries {
+            recent.removeFirst(recent.count - maxEntries)
+        }
+    }
+}
+
+public enum ActionTranscriptFormatter {
+    public static func sanitize(_ raw: String, maxLength: Int = 1_200) -> String {
+        let redacted = RedactionPolicy.redact(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard redacted.count > maxLength else { return redacted }
+        return String(redacted.prefix(maxLength)) + "..."
+    }
+
+    public static func renderLine(_ entry: ActionTranscriptEntry) -> String {
+        let duration = String(format: "%.2fs", entry.duration)
+        return "\(entry.timestamp.formatted(date: .abbreviated, time: .standard)) \(entry.feature) \(entry.target) \(entry.outcome.rawValue) \(duration) privilege=\(entry.privilege)"
+    }
+}
+
+public struct ContainerIncidentEvent: Equatable, Sendable {
+    public var timestamp: Date
+    public var action: String
+    public var actorName: String
+    public var detail: String
+
+    public init(timestamp: Date, action: String, actorName: String, detail: String) {
+        self.timestamp = timestamp
+        self.action = action
+        self.actorName = actorName
+        self.detail = detail
+    }
+}
+
+public enum ContainerActivityTimelineKind: String, Codable, Equatable, Sendable {
+    case event
+    case log
+    case action
+}
+
+public struct ContainerActivityTimelineEntry: Identifiable, Equatable, Sendable {
+    public var id: String
+    public var kind: ContainerActivityTimelineKind
+    public var title: String
+    public var detail: String
+    public var timestamp: Date
+
+    public init(
+        id: String,
+        kind: ContainerActivityTimelineKind,
+        title: String,
+        detail: String,
+        timestamp: Date
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.timestamp = timestamp
+    }
+}
+
+public enum ContainerIncidentTimelinePolicy {
+    public static func merge(
+        events: [ContainerIncidentEvent],
+        logText: String,
+        actionTranscripts: [ActionTranscriptEntry],
+        maxEntries: Int = 40
+    ) -> [ContainerActivityTimelineEntry] {
+        let eventEntries = events.map { event in
+            ContainerActivityTimelineEntry(
+                id: "event|\(event.timestamp.timeIntervalSince1970)|\(event.action)|\(event.actorName)",
+                kind: .event,
+                title: titleCase(event.action),
+                detail: detailLine(time: event.timestamp, primary: event.actorName, secondary: event.detail),
+                timestamp: event.timestamp
+            )
+        }
+
+        let logEntries = parseDockerLogs(logText)
+        let actionEntries = actionTranscripts
+            .filter { $0.feature.hasPrefix("docker.") }
+            .map { entry in
+                ContainerActivityTimelineEntry(
+                    id: "action|\(entry.id.uuidString)",
+                    kind: .action,
+                    title: entry.feature.replacingOccurrences(of: ".", with: " "),
+                    detail: detailLine(time: entry.timestamp, primary: entry.summary, secondary: entry.privilege),
+                    timestamp: entry.timestamp
+                )
+            }
+
+        return Array(
+            (eventEntries + logEntries + actionEntries)
+                .sorted { $0.timestamp > $1.timestamp }
+                .prefix(max(1, maxEntries))
+        )
+    }
+
+    private static func parseDockerLogs(_ raw: String) -> [ContainerActivityTimelineEntry] {
+        raw.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            guard let stamp = parts.first, let timestamp = parseDockerTimestamp(String(stamp)) else { return nil }
+            let message = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : "log line"
+            guard !message.isEmpty else { return nil }
+            return ContainerActivityTimelineEntry(
+                id: "log|\(timestamp.timeIntervalSince1970)|\(message)",
+                kind: .log,
+                title: "Log",
+                detail: detailLine(time: timestamp, primary: message, secondary: nil),
+                timestamp: timestamp
+            )
+        }
+    }
+
+    private static func parseDockerTimestamp(_ raw: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        fractional.timeZone = TimeZone(secondsFromGMT: 0)
+        if let value = fractional.date(from: raw) { return value }
+
+        let base = ISO8601DateFormatter()
+        base.formatOptions = [.withInternetDateTime]
+        base.timeZone = TimeZone(secondsFromGMT: 0)
+        return base.date(from: raw)
+    }
+
+    private static func titleCase(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return "Event" }
+        return first.uppercased() + trimmed.dropFirst()
+    }
+
+    private static func detailLine(time: Date, primary: String, secondary: String?) -> String {
+        let stamp = time.formatted(date: .omitted, time: .shortened)
+        let tail = secondary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let tail, !tail.isEmpty {
+            return "\(stamp) • \(primary) • \(tail)"
+        }
+        return "\(stamp) • \(primary)"
+    }
+}
+
+public enum ServiceIncidentTimelinePolicy {
+    public static func merge(
+        journalLines: String,
+        actionTranscripts: [ActionTranscriptEntry],
+        maxEntries: Int = 40
+    ) -> [ContainerActivityTimelineEntry] {
+        let logs = parseJournalLines(journalLines)
+        let actions = actionTranscripts
+            .filter { $0.feature.hasPrefix("service.") }
+            .map { entry in
+                ContainerActivityTimelineEntry(
+                    id: "service-action|\(entry.id.uuidString)",
+                    kind: .action,
+                    title: entry.feature.replacingOccurrences(of: ".", with: " "),
+                    detail: serviceDetailLine(time: entry.timestamp, primary: entry.summary, secondary: entry.privilege),
+                    timestamp: entry.timestamp
+                )
+            }
+
+        return Array(
+            (actions + logs)
+                .sorted { $0.timestamp > $1.timestamp }
+                .prefix(max(1, maxEntries))
+        )
+    }
+
+    private static func parseJournalLines(_ raw: String) -> [ContainerActivityTimelineEntry] {
+        raw.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            guard let stamp = parts.first, let timestamp = parseJournalTimestamp(String(stamp)) else { return nil }
+            let message = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : "journal line"
+            guard !message.isEmpty else { return nil }
+            return ContainerActivityTimelineEntry(
+                id: "service-log|\(timestamp.timeIntervalSince1970)|\(message)",
+                kind: .log,
+                title: "Journal",
+                detail: serviceDetailLine(time: timestamp, primary: message, secondary: nil),
+                timestamp: timestamp
+            )
+        }
+    }
+
+    private static func parseJournalTimestamp(_ raw: String) -> Date? {
+        let colonTZ = DateFormatter()
+        colonTZ.locale = Locale(identifier: "en_US_POSIX")
+        colonTZ.timeZone = TimeZone(secondsFromGMT: 0)
+        colonTZ.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZZZZZ"
+        if let value = colonTZ.date(from: raw) { return value }
+
+        let plainTZ = DateFormatter()
+        plainTZ.locale = Locale(identifier: "en_US_POSIX")
+        plainTZ.timeZone = TimeZone(secondsFromGMT: 0)
+        plainTZ.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
+        return plainTZ.date(from: raw)
+    }
+
+    private static func serviceDetailLine(time: Date, primary: String, secondary: String?) -> String {
+        let stamp = time.formatted(date: .omitted, time: .shortened)
+        let tail = secondary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let tail, !tail.isEmpty {
+            return "\(stamp) • \(primary) • \(tail)"
+        }
+        return "\(stamp) • \(primary)"
+    }
+}
+
+public struct AlertLocalOverrideState: Codable, Equatable, Sendable {
+    public var acknowledgedAt: Date?
+    public var snoozedUntil: Date?
+
+    public init(acknowledgedAt: Date? = nil, snoozedUntil: Date? = nil) {
+        self.acknowledgedAt = acknowledgedAt
+        self.snoozedUntil = snoozedUntil
+    }
+}
+
+public enum AlertLocalOverridePolicy {
+    public static func acknowledge(
+        current: AlertLocalOverrideState?,
+        now: Date = .now
+    ) -> AlertLocalOverrideState {
+        var state = current ?? AlertLocalOverrideState()
+        state.acknowledgedAt = now
+        return state
+    }
+
+    public static func snooze(
+        current: AlertLocalOverrideState?,
+        duration: TimeInterval,
+        now: Date = .now
+    ) -> AlertLocalOverrideState {
+        var state = current ?? AlertLocalOverrideState()
+        state.snoozedUntil = now.addingTimeInterval(max(60, duration))
+        return state
+    }
+
+    public static func clear() -> AlertLocalOverrideState? {
+        nil
+    }
+
+    public static func isSnoozed(_ state: AlertLocalOverrideState?, now: Date = .now) -> Bool {
+        guard let until = state?.snoozedUntil else { return false }
+        return until > now
+    }
+
+    public static func isAcknowledged(_ state: AlertLocalOverrideState?) -> Bool {
+        state?.acknowledgedAt != nil
+    }
+}
+
 public struct CommandMetricsRecorder: Sendable {
     public private(set) var recent: [CommandMetricSample] = []
     private let maxEntries: Int
@@ -503,33 +1121,218 @@ public enum LogExplorerSeverity: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum SavedLogSearchKind: String, Codable, CaseIterable, Sendable {
+    case journal
+    case dockerLogs
+}
+
+public struct SavedLogSearch: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var kind: SavedLogSearchKind
+    public var name: String
+    public var minutesBack: Int
+    public var severity: LogExplorerSeverity?
+    public var service: String?
+    public var search: String?
+    public var containerID: String?
+
+    public init(
+        id: UUID = UUID(),
+        kind: SavedLogSearchKind,
+        name: String,
+        minutesBack: Int,
+        severity: LogExplorerSeverity? = nil,
+        service: String? = nil,
+        search: String? = nil,
+        containerID: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.minutesBack = minutesBack
+        self.severity = severity
+        self.service = service
+        self.search = search
+        self.containerID = containerID
+    }
+}
+
+public enum SavedLogSearchPolicyError: Error, Equatable, Sendable {
+    case missingContainer
+}
+
+public enum SavedLogSearchPolicy {
+    public static func makeJournal(
+        name: String?,
+        minutesBack: Int,
+        severity: LogExplorerSeverity?,
+        service: String?,
+        search: String?
+    ) throws -> SavedLogSearch {
+        let normalizedService = try normalizedService(service)
+        let normalizedSearch = try normalizedSearch(search, field: "log search")
+        let finalName = normalizedName(
+            name,
+            fallback: journalFallbackName(
+                severity: severity,
+                service: normalizedService,
+                search: normalizedSearch
+            )
+        )
+        return SavedLogSearch(
+            kind: .journal,
+            name: finalName,
+            minutesBack: BoundedRemoteInt.clamped(minutesBack, min: 1, max: 1_440).value,
+            severity: severity,
+            service: normalizedService,
+            search: normalizedSearch
+        )
+    }
+
+    public static func makeDocker(
+        name: String?,
+        minutesBack: Int,
+        containerID: String,
+        search: String?
+    ) throws -> SavedLogSearch {
+        let trimmedContainer = containerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedContainer.isEmpty else { throw SavedLogSearchPolicyError.missingContainer }
+        let container = try DockerObjectReference(trimmedContainer).rawValue
+        let normalizedSearch = try normalizedSearch(search, field: "Docker log search")
+        let finalName = normalizedName(
+            name,
+            fallback: dockerFallbackName(containerID: container, search: normalizedSearch)
+        )
+        return SavedLogSearch(
+            kind: .dockerLogs,
+            name: finalName,
+            minutesBack: BoundedRemoteInt.clamped(minutesBack, min: 1, max: 1_440).value,
+            search: normalizedSearch,
+            containerID: container
+        )
+    }
+
+    public static func upsert(
+        _ savedSearch: SavedLogSearch,
+        into existing: [SavedLogSearch],
+        maxCount: Int
+    ) -> [SavedLogSearch] {
+        let savedFingerprint = fingerprint(for: savedSearch)
+        let limit = max(1, maxCount)
+        var merged: [SavedLogSearch] = []
+        if let match = existing.first(where: { fingerprint(for: $0) == savedFingerprint }) {
+            var updated = savedSearch
+            updated.id = match.id
+            merged.append(updated)
+        } else {
+            merged.append(savedSearch)
+        }
+
+        for item in existing where fingerprint(for: item) != savedFingerprint {
+            merged.append(item)
+            if merged.count >= limit { break }
+        }
+        return Array(merged.prefix(limit))
+    }
+
+    public static func fingerprint(for savedSearch: SavedLogSearch) -> String {
+        [
+            savedSearch.kind.rawValue,
+            savedSearch.service?.lowercased() ?? "",
+            savedSearch.containerID?.lowercased() ?? "",
+            savedSearch.severity?.rawValue ?? "",
+            savedSearch.search?.lowercased() ?? ""
+        ]
+        .joined(separator: "|")
+    }
+
+    private static func normalizedName(_ raw: String?, fallback: String) -> String {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let base = trimmed.isEmpty ? fallback : trimmed
+        return String(base.prefix(40))
+    }
+
+    private static func normalizedService(_ raw: String?) throws -> String? {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return nil }
+        return try SystemdUnitName(trimmed, requireService: true).rawValue
+    }
+
+    private static func normalizedSearch(_ raw: String?, field: String) throws -> String? {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return nil }
+        guard trimmed.count <= 120 else { throw CommandSafetyError.tooLong(field, max: 120) }
+        return trimmed
+    }
+
+    private static func journalFallbackName(
+        severity: LogExplorerSeverity?,
+        service: String?,
+        search: String?
+    ) -> String {
+        if let service, let search { return "\(service.replacingOccurrences(of: ".service", with: "")) \(search)" }
+        if let search { return search }
+        if let service { return "\(service.replacingOccurrences(of: ".service", with: "")) logs" }
+        if let severity { return "\(severity.rawValue.capitalized) logs" }
+        return "Recent logs"
+    }
+
+    private static func dockerFallbackName(containerID: String, search: String?) -> String {
+        if let search { return "\(containerID) \(search)" }
+        return "\(containerID) logs"
+    }
+}
+
 public struct LogExplorerRequest: Codable, Equatable, Sendable {
     public var minutesBack: Int
     public var lines: Int
     public var severity: LogExplorerSeverity?
     public var service: String?
     public var search: String?
+    public var windowEnd: Date?
 
     public init(
         minutesBack: Int,
         lines: Int,
         severity: LogExplorerSeverity? = nil,
         service: String? = nil,
-        search: String? = nil
+        search: String? = nil,
+        windowEnd: Date? = nil
     ) {
         self.minutesBack = minutesBack
         self.lines = lines
         self.severity = severity
         self.service = service
         self.search = search
+        self.windowEnd = windowEnd
     }
 }
 
 public enum LogExplorerPolicy {
-    public static func command(for request: LogExplorerRequest) throws -> String {
+    private static let journalDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss 'UTC'"
+        return formatter
+    }()
+
+    private static func journalDateString(_ date: Date) -> String {
+        journalDateFormatter.string(from: date)
+    }
+
+    public static func command(for request: LogExplorerRequest, now: Date = Date()) throws -> String {
         let lookback = try BoundedRemoteInt.journalLookbackMinutes(request.minutesBack).value
         let count = try BoundedRemoteInt(valueClamped: request.lines, field: "Journal lines", min: 1, max: 2_000)
-        var command = "journalctl --since='-\(lookback) minutes' --no-pager --output=short-iso --lines=\(count.value)"
+        let effectiveEnd = request.windowEnd.map { min($0, now) }
+        var command: String
+        if let effectiveEnd {
+            let start = effectiveEnd.addingTimeInterval(-Double(lookback * 60))
+            command =
+                "journalctl --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(effectiveEnd), field: "journal date")) --no-pager --output=short-iso --lines=\(count.value)"
+        } else {
+            command = "journalctl --since='-\(lookback) minutes' --no-pager --output=short-iso --lines=\(count.value)"
+        }
         if let severity = request.severity {
             command += " -p \(severity.journalPriority)"
         }
@@ -972,17 +1775,35 @@ public enum GlancesJSONParser {
 }
 
 public enum DockerLogExplorerPolicy {
+    private static func dockerDateString(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter.string(from: date)
+    }
+
     public static func command(
         runtime: ContainerRuntimeBinary,
         container: String,
         lines: Int,
         sinceMinutes: Int,
-        search: String? = nil
+        search: String? = nil,
+        windowEnd: Date? = nil,
+        now: Date = Date()
     ) throws -> String {
         let ref = try DockerObjectReference(container)
         let lineCount = BoundedRemoteInt.clamped(lines, min: 1, max: 2_000).value
         let since = BoundedRemoteInt.clamped(sinceMinutes, min: 1, max: 1_440).value
-        var command = "\(runtime.shellToken) logs --tail \(lineCount) --since \(since)m --timestamps \(try ShellArgument.quote(ref.rawValue)) 2>&1"
+        let effectiveEnd = windowEnd.map { min($0, now) }
+        var command = "\(runtime.shellToken) logs --tail \(lineCount) --timestamps"
+        if let effectiveEnd {
+            let start = effectiveEnd.addingTimeInterval(-Double(since * 60))
+            command += " --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker log date"))"
+            command += " --until \(try ShellArgument.quote(dockerDateString(effectiveEnd), field: "Docker log date"))"
+        } else {
+            command += " --since \(since)m"
+        }
+        command += " \(try ShellArgument.quote(ref.rawValue)) 2>&1"
         if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
             guard search.count <= 120 else { throw CommandSafetyError.tooLong("Docker log search", max: 120) }
             command += " | grep -i -- \(try ShellArgument.quote(search, field: "Docker log search")) || true"
@@ -991,23 +1812,71 @@ public enum DockerLogExplorerPolicy {
     }
 }
 
-public enum WidgetSnapshotPolicy {
-    public static func snapshot(
+public struct WidgetSnapshotEntry: Codable, Equatable, Sendable {
+    public let serverID: UUID
+    public let serverName: String
+    public let cpu: Double
+    public let memory: Double
+    public let disk: Double
+    public let alerts: Int
+    public let updatedAt: Date
+    public let freshnessState: String
+    public let freshnessTitle: String
+    public let freshnessDetail: String
+
+    public init(
+        serverID: UUID,
         serverName: String,
         cpu: Double,
         memory: Double,
         disk: Double,
         alerts: Int,
-        updatedAt: Date
-    ) -> [String: Any] {
-        [
-            "serverName": serverName,
-            "cpu": max(0, min(cpu, 100)),
-            "memory": max(0, min(memory, 100)),
-            "disk": max(0, min(disk, 100)),
-            "alerts": max(0, alerts),
-            "updatedAt": updatedAt.timeIntervalSince1970
-        ]
+        updatedAt: Date,
+        freshnessState: String,
+        freshnessTitle: String,
+        freshnessDetail: String
+    ) {
+        self.serverID = serverID
+        self.serverName = serverName
+        self.cpu = cpu
+        self.memory = memory
+        self.disk = disk
+        self.alerts = alerts
+        self.updatedAt = updatedAt
+        self.freshnessState = freshnessState
+        self.freshnessTitle = freshnessTitle
+        self.freshnessDetail = freshnessDetail
+    }
+}
+
+public enum WidgetSnapshotPolicy {
+    public static func snapshot(
+        serverID: UUID,
+        serverName: String,
+        cpu: Double,
+        memory: Double,
+        disk: Double,
+        alerts: Int,
+        updatedAt: Date,
+        lastUpdatedAge: TimeInterval?,
+        expectedInterval: TimeInterval
+    ) -> WidgetSnapshotEntry {
+        let freshness = PollingFreshnessPresentationPolicy.presentation(
+            lastUpdatedAge: lastUpdatedAge,
+            expectedInterval: expectedInterval
+        )
+        return WidgetSnapshotEntry(
+            serverID: serverID,
+            serverName: serverName,
+            cpu: max(0, min(cpu, 100)),
+            memory: max(0, min(memory, 100)),
+            disk: max(0, min(disk, 100)),
+            alerts: max(0, alerts),
+            updatedAt: updatedAt,
+            freshnessState: String(describing: freshness.state),
+            freshnessTitle: freshness.title,
+            freshnessDetail: freshness.detail
+        )
     }
 }
 

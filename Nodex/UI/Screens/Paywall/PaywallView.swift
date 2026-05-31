@@ -134,10 +134,11 @@ struct PaywallView: View {
                     .padding(.vertical, AppSpacing.xs + 2)
                     .background(
                         DS.accentPrimary.opacity(0.14),
-                        in: Capsule()
+                        in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
                     )
                     .overlay(
-                        Capsule().strokeBorder(DS.accentPrimary.opacity(0.20), lineWidth: 0.75)
+                        RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                            .strokeBorder(DS.accentPrimary.opacity(0.20), lineWidth: 0.75)
                     )
             }
             .padding(isTight ? AppSpacing.m : AppSpacing.l)
@@ -153,7 +154,7 @@ struct PaywallView: View {
                     .foregroundStyle(DS.textPrimary)
 
                 VStack(alignment: .leading, spacing: isTight ? AppSpacing.s : AppSpacing.s + 2) {
-                    PaywallFeature(icon: "shippingbox.fill", text: "Docker and Podman workspace with container actions")
+                    PaywallFeature(icon: "shippingbox.fill", text: "Container start, stop, restart, and remove actions")
                     PaywallFeature(icon: "power.circle.fill", text: "Service start, stop, restart, enable, and disable")
                     PaywallFeature(icon: "square.and.arrow.up", text: "CSV export for captured history")
                     PaywallFeature(icon: "sparkles", text: "New premium tools as they ship")

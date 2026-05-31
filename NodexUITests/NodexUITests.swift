@@ -89,7 +89,7 @@ final class NodexUITests: XCTestCase {
 
         tap(waitForChoiceButton(in: app, title: "Later", timeout: 5))
 
-        tap(waitForPrimaryButton(in: app, title: "Save for Later", timeout: 5))
+        tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 5))
 
         let settingsTab = waitForRootTab("Settings", in: app, timeout: 10)
         XCTAssertTrue(settingsTab.exists)
@@ -389,7 +389,7 @@ final class NodexUITests: XCTestCase {
     ) -> XCUIElement {
         let deadline = Date().addingTimeInterval(timeout)
         let identified = app.buttons["onboarding.primary"]
-        let titled = app.buttons["Finish & Connect"]
+        let titled = app.buttons["Continue"]
         let trustButton = app.buttons["knownHostsPrompt.trust"]
         let trustButtonByTitle = app.buttons["Trust"]
         let status = app.otherElements["onboarding.authStatus"]
@@ -405,7 +405,7 @@ final class NodexUITests: XCTestCase {
                 continue
             }
 
-            if identified.exists, identified.isEnabled, element(identified, matchesTitle: "Finish & Connect") {
+            if identified.exists, identified.isEnabled, element(identified, matchesTitle: "Continue") {
                 return identified
             }
 
@@ -436,7 +436,7 @@ final class NodexUITests: XCTestCase {
             activity.add(attachment)
         }
 
-        XCTFail("Live auth did not reach 'Finish & Connect'")
+        XCTFail("Live auth did not reach 'Continue'")
         return status
     }
 
@@ -545,6 +545,12 @@ final class NodexUITests: XCTestCase {
         let toolbarDone = app.toolbars.buttons["Done"]
         if toolbarDone.waitForExistence(timeout: 0.5) {
             toolbarDone.tap()
+            return
+        }
+
+        let toolbarContinue = app.toolbars.buttons["Continue"]
+        if toolbarContinue.waitForExistence(timeout: 0.5) {
+            toolbarContinue.tap()
             return
         }
 

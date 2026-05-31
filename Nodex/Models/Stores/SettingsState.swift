@@ -21,6 +21,11 @@ final class SettingsState {
         get { viewModel.selectedServerID }
         set { viewModel.selectedServerID = newValue }
     }
+
+    var pendingSettingsToolRoute: AppViewModel.SettingsToolRoute? {
+        get { viewModel.pendingSettingsToolRoute }
+        set { viewModel.pendingSettingsToolRoute = newValue }
+    }
     
     var connectionState: ConnectionState {
         viewModel.connectionState
@@ -39,8 +44,16 @@ final class SettingsState {
         viewModel.favoriteServerIDs
     }
 
+    var savedLogSearches: [SavedLogSearch] {
+        viewModel.savedLogSearches()
+    }
+
     var serversSortedForSwitcher: [HostConfig] {
         viewModel.serversSortedForSwitcher
+    }
+
+    var serverSectionsForSwitcher: [ServerGroupSection] {
+        viewModel.serverSectionsForSwitcher
     }
 
     var demoServerID: UUID {
@@ -90,6 +103,18 @@ final class SettingsState {
 
     func toggleFavoriteServer(_ id: UUID) {
         viewModel.toggleFavoriteServer(id)
+    }
+
+    func savedLogSearches(for kind: SavedLogSearchKind) -> [SavedLogSearch] {
+        viewModel.savedLogSearches(kind: kind)
+    }
+
+    func saveLogSearch(_ savedSearch: SavedLogSearch) {
+        viewModel.saveLogSearch(savedSearch)
+    }
+
+    func deleteLogSearch(_ id: UUID) {
+        viewModel.deleteLogSearch(id)
     }
 
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
@@ -180,12 +205,19 @@ final class SettingsState {
         await viewModel.fetchIntegrationMetrics()
     }
 
-    func fetchDockerLogExplorer(containerID: String, lines: Int, sinceMinutes: Int, search: String?) async -> String {
+    func fetchDockerLogExplorer(
+        containerID: String,
+        lines: Int,
+        sinceMinutes: Int,
+        search: String?,
+        windowEnd: Date? = nil
+    ) async -> String {
         await viewModel.fetchDockerLogExplorer(
             containerID: containerID,
             lines: lines,
             sinceMinutes: sinceMinutes,
-            search: search
+            search: search,
+            windowEnd: windowEnd
         )
     }
 

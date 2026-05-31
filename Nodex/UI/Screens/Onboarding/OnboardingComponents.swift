@@ -38,8 +38,10 @@ struct OnboardingContainer<Content: View, BottomBar: View>: View {
     }
 
     var body: some View {
-        let shell = AppShell(
-            content: {
+        let shell = ZStack {
+            AppBackground()
+
+            Group {
                 if scrolls {
                     ScrollView {
                         contentStack
@@ -49,13 +51,17 @@ struct OnboardingContainer<Content: View, BottomBar: View>: View {
                 } else {
                     contentStack
                 }
-            },
-            footer: {
-                OnboardingPinnedCTA {
-                    bottomBar
-                }
             }
-        )
+        }
+        .overlay(alignment: .top) {
+            OnboardingTopFade()
+                .allowsHitTesting(false)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            OnboardingPinnedCTA {
+                bottomBar
+            }
+        }
 
         Group {
             if ignoreKeyboard {
@@ -74,14 +80,14 @@ struct OnboardingContainer<Content: View, BottomBar: View>: View {
                 progress: progress
             )
             .padding(.horizontal, DS.screenPadding)
-            .padding(.top, AppSpacing.s)
+            .padding(.top, AppSpacing.xxxl)
 
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(contentPadding)
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .safeAreaPadding(.top, AppSpacing.s)
+        .frame(maxWidth: DS.contentMaxWidth, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .top)
     }
 }
 
@@ -94,10 +100,6 @@ struct OnboardingHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppSpacing.s) {
-            if let progress {
-                OnboardingProgressPill(current: progress.current, total: progress.total)
-            }
-
             if !title.isEmpty {
                 Text(title)
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
@@ -106,6 +108,7 @@ struct OnboardingHeader: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.82)
                     .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .staggeredReveal(index: 0, trigger: title)
             }
@@ -116,6 +119,7 @@ struct OnboardingHeader: View {
                     .foregroundStyle(DS.textSecondary)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .staggeredReveal(index: 1, trigger: title)
             }
@@ -135,12 +139,59 @@ struct OnboardingPinnedCTA<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            content
+            Rectangle()
+                .fill(DS.strokeSubtle.opacity(0.72))
+                .frame(height: 0.5)
+
+            VStack {
+                content
+            }
+            .frame(maxWidth: DS.contentMaxWidth)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, AppLayout.ctaHorizontalPadding)
+            .padding(.vertical, AppLayout.ctaVerticalPadding)
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, DS.screenPadding)
-        .padding(.top, AppSpacing.s)
-        .padding(.bottom, 6)
+        .background {
+            Rectangle()
+                .fill(.ultraThinMaterial.opacity(0.94))
+                .overlay(DS.backgroundStart.opacity(0.58))
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            LinearGradient(
+                colors: [
+                    Color.clear,
+                    DS.backgroundStart.opacity(0.72)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: AppSpacing.xxxl)
+            .offset(y: -AppSpacing.xxxl)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct OnboardingTopFade: View {
+    var body: some View {
+        LinearGradient(
+            colors: [
+                DS.backgroundStart.opacity(0.95),
+                DS.backgroundStart.opacity(0.72),
+                DS.backgroundStart.opacity(0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: 92)
+        .background(alignment: .top) {
+            Rectangle()
+                .fill(.ultraThinMaterial.opacity(0.78))
+                .frame(height: 56)
+        }
+        .ignoresSafeArea(edges: .top)
     }
 }
 
@@ -158,56 +209,62 @@ struct OnboardingBottomBar: View {
     @Environment(AppViewModel.self) private var viewModel
 
     var body: some View {
-        VStack(spacing: AppSpacing.s) {
-            Button(action: onPrimary) {
-                ZStack {
-                    if isLoading {
-                        HStack(spacing: AppSpacing.s) {
-                            ProgressView()
-                                .progressViewStyle(.circular)
-                                .tint(.white)
-                                .scaleEffect(0.9)
-                            Text(loadingTitle ?? primaryTitle)
-                        }
-                        .transition(.opacity.combined(with: .scale))
-                    } else {
-                        Text(primaryTitle)
-                            .transition(.opacity.combined(with: .scale))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(OnboardingPrimaryButtonStyle())
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("onboarding.primary")
-            .accessibilityLabel(primaryTitle)
-            .disabled(primaryDisabled)
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    guard !primaryDisabled else { return }
-                    viewModel.triggerHaptic(.light)
-                }
-            )
-            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: isLoading)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: primaryTitle)
+        GeometryReader { proxy in
+            let maxWidth = proxy.size.width > 0 ? min(proxy.size.width * 0.92, DS.contentMaxWidth) : 320
 
-            if let secondaryTitle, let onSecondary {
-                Button(action: {
-                    viewModel.triggerHaptic(.light)
-                    onSecondary()
-                }) {
-                    Text(secondaryTitle)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
+            VStack(spacing: AppSpacing.m) {
+                Button(action: onPrimary) {
+                    ZStack {
+                        if isLoading {
+                            HStack(spacing: AppSpacing.s) {
+                                ProgressView()
+                                    .progressViewStyle(.circular)
+                                    .tint(.white)
+                                    .scaleEffect(0.9)
+                                Text(loadingTitle ?? primaryTitle)
+                            }
+                            .transition(.opacity.combined(with: .scale))
+                        } else {
+                            Text(primaryTitle)
+                                .transition(.opacity.combined(with: .scale))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(OnboardingSecondaryButtonStyle())
+                .buttonStyle(OnboardingPrimaryButtonStyle())
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("onboarding.secondary")
-                .accessibilityLabel(secondaryTitle)
+                .accessibilityIdentifier("onboarding.primary")
+                .accessibilityLabel(primaryTitle)
+                .disabled(primaryDisabled)
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        guard !primaryDisabled else { return }
+                        viewModel.triggerHaptic(.light)
+                    }
+                )
+
+                if let secondaryTitle, let onSecondary {
+                    Button(action: {
+                        viewModel.triggerHaptic(.light)
+                        onSecondary()
+                    }) {
+                        Text(secondaryTitle)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(OnboardingSecondaryButtonStyle())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("onboarding.secondary")
+                    .accessibilityLabel(secondaryTitle)
+                }
             }
+            .frame(maxWidth: maxWidth)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: secondaryTitle != nil ? AppLayout.buttonHeight * 2 + AppSpacing.m : AppLayout.buttonHeight)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: isLoading)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: primaryTitle)
     }
 }
 
@@ -223,26 +280,18 @@ struct OnboardingPrimaryButtonStyle: ButtonStyle {
             .frame(minHeight: AppLayout.buttonHeight)
             .frame(maxWidth: .infinity)
             .foregroundStyle(Color.white)
-            .background(
-                buttonFill(isPressed: configuration.isPressed),
-                in: RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-            )
-            .shadow(color: DS.glowAccent.opacity(isEnabled ? 0.8 : 0), radius: 12, x: 0, y: 4)
-            .opacity(isEnabled ? 1 : 0.55)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .background(buttonFill(isPressed: configuration.isPressed))
+            .clipShape(RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.6)
             .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 
-    private func buttonFill(isPressed: Bool) -> some ShapeStyle {
-        if !isEnabled {
-            return AnyShapeStyle(DS.surfaceTertiary)
-        }
+    private func buttonFill(isPressed: Bool) -> Color {
         let base = DS.accentPrimary
-        return AnyShapeStyle(isPressed ? base.opacity(0.82) : base)
+        if !isEnabled {
+            return base.opacity(0.45)
+        }
+        return base.opacity(isPressed ? 0.82 : 1.0)
     }
 }
 
@@ -262,8 +311,7 @@ struct OnboardingSecondaryButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
                     .strokeBorder(DS.strokeStrong, lineWidth: 1)
             )
-            .opacity(isEnabled ? 1 : 0.5)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .opacity(isEnabled ? 1 : 0.6)
             .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }
 }

@@ -101,6 +101,7 @@ extension AppViewModel {
         UserDefaults.standard.removeObject(forKey: userDefaultsServersKey)
         UserDefaults.standard.removeObject(forKey: userDefaultsAutoConnectKey)
         UserDefaults.standard.removeObject(forKey: userDefaultsFavoriteServersKey)
+        UserDefaults.standard.removeObject(forKey: userDefaultsSavedLogSearchesKey)
         UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
         UserDefaults.standard.removeObject(forKey: BuildGate.devUnlockKey)
         UserDefaults.standard.removeObject(forKey: "isDemoMode")
@@ -108,6 +109,7 @@ extension AppViewModel {
 
         autoConnect = true
         favoriteServerIDs = []
+        savedLogSearchesByServerID = [:]
         saveServers()
     }
 
@@ -196,6 +198,7 @@ extension AppViewModel {
                     ServiceInfo(id: "postgresql", name: "postgresql", description: "PostgreSQL RDBMS", loadState: "loaded", activeState: "active", subState: "running", state: .running),
                     ServiceInfo(id: "cron", name: "cron", description: "Regular background program processing daemon", loadState: "loaded", activeState: "active", subState: "running", state: .running)
                 ]
+                updateServiceShortcutCatalog(for: hostConfig.id, services: services)
             }
         }
         

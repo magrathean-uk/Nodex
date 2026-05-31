@@ -137,14 +137,6 @@ struct ConnectionDetailsStep: View {
                 )
             }
         )
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") {
-                    focusedField = nil
-                }
-            }
-        }
     }
 
     private var identityIntroCard: some View {

@@ -177,6 +177,7 @@ struct ServerSetupCoordinator {
             username: draft.normalizedUsername,
             authMethod: credentialResult.authMethod,
             sudoKeychainID: credentialResult.sudoKeychainID,
+            passwordlessSudo: testedCapabilities?.passwordlessSudo ?? false,
             pollIntervalSeconds: 10,
             alertLookbackMinutes: 60,
             distro: draft.distro,
@@ -306,6 +307,8 @@ struct ServerSetupCoordinator {
             updated.displayName,
             fallbackHost: updated.hostname
         )
+        updated.groupName = ServerMetadataPolicy.normalizeGroup(updated.groupName)
+        updated.tags = ServerMetadataPolicy.parseTags(ServerMetadataPolicy.joinedTags(updated.tags))
 
         let previousAuthID = authSecretID(in: edit.workingServer.authMethod)
         switch edit.authChoice {

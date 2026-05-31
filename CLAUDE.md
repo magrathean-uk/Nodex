@@ -6,22 +6,29 @@ Nodex is a SwiftUI iOS app for agentless SSH monitoring of Linux servers. Swift 
 
 ## Build and test
 
-Always source `build-env.sh` first — it exports `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` so xcodebuild and SwiftPM share caches with the rest of the dev tree.
+Check `/Users/bolyki/dev/source/build-env.sh` before Xcode or SwiftPM work. Source it when present; it exports `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` so xcodebuild and SwiftPM share caches with the rest of the dev tree. If it is absent, run the CI-discoverable SwiftPM checks directly when enough and report the missing env helper if Xcode cache variables are needed.
+
+```bash
+# Fast logic tests (mirrors CI; run these first when iterating)
+swift test --package-path Packages/NodexCore
+swift test --package-path QA/LogicChecks
+```
+
+App build requires the env helper for local cache paths:
 
 ```bash
 source /Users/bolyki/dev/source/build-env.sh
 
-# Fast logic tests (mirrors CI; run these first when iterating)
-swift test --package-path Packages/NodexCore
-swift test --package-path QA/LogicChecks
-
-# App build — 'Nodex Dev' is the StoreKit-enabled dev build, 'Nodex' is release-shape
+# 'Nodex Dev' is the StoreKit-enabled dev build, 'Nodex' is release-shape
 xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
   -derivedDataPath "$XCODE_DERIVED_DATA_PATH" \
   -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
+```
 
-# UI tests (only when a UI flow actually changed)
+UI tests, only when a UI flow actually changed:
+
+```bash
 xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 ```
@@ -29,6 +36,8 @@ xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
 Single test filter: `swift test --package-path QA/LogicChecks --filter <regex>` (matches against test identifiers).
 
 CI (`.github/workflows/fast-checks.yml`) runs the two `swift test` commands plus a `Nodex Dev` xcodebuild, and grep-asserts both schemes still reference `Nodex/App/Resources/Products.storekit`. It also fails the build if `DerivedData/`, `.build/`, `.mobileprovision`, `.p12`, `.key`, or `.log` files appear in `git ls-files`.
+
+No standalone lint, format, or typecheck command is configured. Use SwiftPM tests and Xcode builds as the compiler/typecheck gate. Do not invent SwiftLint or swift-format steps without adding repo config first.
 
 ## Architecture
 
@@ -60,8 +69,16 @@ Documented in full at `docs/SSH_COMMAND_PIPELINE.md`. The non-negotiable parts:
 
 ## Conventions
 
+- Inspect `git status --short` before editing. The tree is often dirty; do not revert user changes.
 - `Packages/swift-nio-ssh/` is a vendored SwiftPM checkout that is gitignored — treat as derived; do not edit.
 - Both shared schemes must keep pointing at `Nodex/App/Resources/Products.storekit`. CI guards this.
 - No external telemetry. Do not add Sentry, crash reporters, or analytics SDKs — diagnostics stay local (per `AGENTS.md`).
 - `NODEX_SUBSCRIPTION_PRODUCT_IDS` env var overrides StoreKit product IDs locally.
 - Release smoke lane lives at `QA/ReleaseSmokeChecklist.md` — run it before TestFlight when SSH, billing, onboarding, or navigation changed.
+
+## Agent done criteria
+
+- App behavior stayed unchanged unless the task explicitly asked for code behavior changes.
+- The narrowest relevant tests/checks ran, or the blocker is named.
+- Docs list any missing local helper, missing command, or unverified assumption.
+- Secrets, logs, signing files, generated Xcode state, and generated SwiftPM state remain out of the repo.

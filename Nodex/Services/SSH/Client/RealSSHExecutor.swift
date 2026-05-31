@@ -18,9 +18,6 @@ actor SSHClient {
 
     private init() {
         _ = Self.didRegisterRSAAlgorithms
-        NIOSSHDiagnostics.shared.setCallback { msg in
-            SSHDiagnosticLog.shared.log("[NIOSSH] \(msg)")
-        }
     }
     // iOS requires single-threaded NIO — multi-threading causes scheduler issues.
     private let sharedEventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)

@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import os
+import NodexCore
 
 // MARK: - Onboarding Flow
 
@@ -27,6 +28,7 @@ struct OnboardingFlow: View {
     @State private var onboardingPrefetchKey: String?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
     @State private var testedCapabilities: ServerCapabilities?
+    @State private var preflightReport: OnboardingPreflightReport?
 
     private enum Step: Int, CaseIterable {
         case welcome
@@ -54,8 +56,6 @@ struct OnboardingFlow: View {
 #if os(iOS)
         let withNavChrome = withToolbar
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(DS.backgroundStart, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
 #else
         let withNavChrome = withToolbar
 #endif
@@ -186,6 +186,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 authTestStatus: $authTestStatus,
                 authTestSucceeded: $authTestSucceeded,
                 testPassed: $testPassed,
+                preflightReport: $preflightReport,
                 isDocumentPickerPresented: $isDocumentPickerPresented,
                 keyImportError: $keyImportError,
                 sshDiagLog: $sshDiagLog,
@@ -247,6 +248,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
             authTestStatus = "Select a private key before testing."
             authTestSucceeded = false
             testPassed = false
+            preflightReport = nil
             viewModel.triggerHaptic(.warning)
             return
         }
@@ -255,6 +257,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
             authTestStatus = issue
             authTestSucceeded = false
             testPassed = false
+            preflightReport = nil
             viewModel.triggerHaptic(.warning)
             return
         }
@@ -273,6 +276,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
         authTestStatus = "Connecting…"
         authTestSucceeded = false
         testPassed = false
+        preflightReport = nil
 
         defer {
             setup.clearTemporaryCredentials(testMaterial)
@@ -310,21 +314,26 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 authTestStatus = "Authentication succeeded"
             }
 
-            if draft.tmuxEnabled {
-                authTestStatus = "Checking tmux…"
-                let caps = try await viewModel.monitoringService.fetchCapabilities(host: config)
-                testedCapabilities = caps
-                guard caps.tmuxWorks else {
-                    authTestStatus = "tmux is not available. Install tmux or turn off tmux workspace."
-                    authTestSucceeded = false
-                    testPassed = false
-                    viewModel.triggerHaptic(.error)
-                    return
-                }
-                authTestStatus = "Authentication and tmux workspace ready"
-            } else {
-                testedCapabilities = nil
+            authTestStatus = draft.tmuxEnabled ? "Checking server tools…" : "Checking server tools…"
+            let caps = try await viewModel.monitoringService.fetchCapabilities(host: config)
+            testedCapabilities = caps
+            let report = OnboardingPreflightPolicy.report(
+                capabilities: preflightCapabilities(from: caps),
+                tmuxEnabled: draft.tmuxEnabled,
+                hasSudoPassword: !draft.sudoPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                passwordlessSudo: caps.passwordlessSudo
+            )
+            preflightReport = report
+            if let warning = report.blockingItem
+            {
+                authTestStatus = warning.message
+                authTestSucceeded = false
+                testPassed = false
+                viewModel.triggerHaptic(.error)
+                return
             }
+
+            authTestStatus = report.items.first?.message ?? "Authentication succeeded"
 
             testPassed = true
             authTestSucceeded = true
@@ -335,8 +344,23 @@ Verify the server before trusting the new key. Remove saved host key only after 
             authTestStatus = "Failed: \(authErrorMessage(from: error))"
             sshDiagLog = SSHDiagnosticLog.shared.dump()
             authTestSucceeded = false
+            preflightReport = nil
             viewModel.triggerHaptic(.error)
         }
+    }
+
+    private func preflightCapabilities(from capabilities: ServerCapabilities) -> OnboardingPreflightCapabilities {
+        OnboardingPreflightCapabilities(
+            hasSystemctl: capabilities.hasSystemctl,
+            hasJournalctl: capabilities.hasJournalctl,
+            hasSudo: capabilities.hasSudo,
+            passwordlessSudo: capabilities.passwordlessSudo,
+            hasSensors: capabilities.hasSensors,
+            hasDocker: capabilities.hasDocker,
+            dockerNeedsSudo: capabilities.dockerNeedsSudo,
+            hasTmux: capabilities.hasTmux,
+            tmuxWorks: capabilities.tmuxWorks
+        )
     }
 
     private enum DistroDetection {

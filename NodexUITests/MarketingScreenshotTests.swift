@@ -194,6 +194,12 @@ final class MarketingScreenshotTests: XCTestCase {
             return
         }
 
+        let continueButton = app.toolbars.buttons["Continue"]
+        if continueButton.exists {
+            continueButton.tap()
+            return
+        }
+
         let returnKey = app.keyboards.buttons["Return"]
         if returnKey.exists {
             returnKey.tap()

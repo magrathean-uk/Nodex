@@ -28,7 +28,7 @@ enum AppCornerRadius {
     static let card: CGFloat = 18
     static let control: CGFloat = 14
     static let button: CGFloat = 14
-    static let pill: CGFloat = 999
+    static let pill: CGFloat = 10
     static let sheet: CGFloat = 24
     static let chartBar: CGFloat = 5
 }
@@ -44,7 +44,7 @@ enum AppLayout {
     static let heroMaxWidth: CGFloat = 640
     static let rowMinHeight: CGFloat = 56
     static let bottomContentInset: CGFloat = 32
-    static let metricTileMinHeight: CGFloat = 92
+    static let metricTileMinHeight: CGFloat = 52
 }
 
 enum AppTypography {

@@ -2,11 +2,24 @@
 //  OverviewHelpers.swift
 //  Nodex
 
+import NodexCore
 import SwiftUI
 
 // MARK: - Helpers
 
 extension OverviewView {
+    @MainActor
+    func refreshOverviewIfNeeded() async {
+        guard viewModel.connectionState == .connected,
+              viewModel.overviewFreshnessState() != .live,
+              !overviewRefreshInProgress
+        else { return }
+
+        overviewRefreshInProgress = true
+        defer { overviewRefreshInProgress = false }
+        await viewModel.refreshMetricsNow()
+    }
+
     func percentage(used: Int64, total: Int64) -> Double {
         guard total > 0 else { return 0 }
         return (Double(used) / Double(total)) * 100

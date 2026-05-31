@@ -131,6 +131,7 @@ extension AppViewModel {
 
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
+            applyAlertOverridesForSelectedServer(now: now)
             featurePollCoordinator.recordSuccess(.alerts)
             return .success()
         } catch {
@@ -221,7 +222,12 @@ extension AppViewModel {
         return nil
     }
 
-    func fetchServiceJournal(serviceName: String, lines: Int = 200) async throws -> [String] {
+    func fetchServiceJournal(
+        serviceName: String,
+        lines: Int = 200,
+        minutesBack: Int = 120,
+        windowEnd: Date? = nil
+    ) async throws -> [String] {
         if isDemoMode {
             return [
                 "Oct 10 10:00:00 demo systemd[1]: Starting \(serviceName)...",
@@ -241,7 +247,82 @@ extension AppViewModel {
             host: hostConfig,
             serviceName: serviceName,
             lines: lines,
+            minutesBack: minutesBack,
+            windowEnd: windowEnd,
             useRoot: journalUseRoot
+        )
+    }
+
+    func fetchServiceDetails(serviceName: String) async throws -> SystemdServiceDetails {
+        if isDemoMode {
+            return SystemdServiceDetails(
+                unit: serviceName,
+                description: "Demo service",
+                loadState: "loaded",
+                activeState: "active",
+                subState: "running",
+                unitFileState: "enabled",
+                result: "success",
+                mainPID: 1234,
+                execMainStatus: 0,
+                execMainCode: "exited",
+                fragmentPath: "/usr/lib/systemd/system/\(serviceName)",
+                user: "root",
+                activeEnterTimestamp: "Sat 2026-05-31 12:00:00 UTC",
+                execMainStartTimestamp: "Sat 2026-05-31 11:59:59 UTC",
+                execMainExitTimestamp: nil
+            )
+        }
+        guard connectionState == .connected else {
+            throw NSError(
+                domain: "Nodex",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Not connected to the server."]
+            )
+        }
+        return try await monitoringService.fetchServiceDetails(
+            host: hostConfig,
+            serviceName: serviceName,
+            useRoot: journalUseRoot
+        )
+    }
+
+    func fetchServiceTimeline(
+        serviceName: String,
+        minutesBack: Int,
+        windowEnd: Date? = nil
+    ) async -> [ContainerActivityTimelineEntry] {
+        let journalText: String
+        if isDemoMode {
+            journalText = """
+            2026-05-31T12:00:00+0000 systemd[1]: Starting \(serviceName)...
+            2026-05-31T12:00:05+0000 systemd[1]: Started \(serviceName).
+            """
+        } else if connectionState != .connected {
+            journalText = ""
+        } else {
+            do {
+                journalText = try await monitoringService.fetchLogExplorer(
+                    host: hostConfig,
+                    request: LogExplorerRequest(
+                        minutesBack: minutesBack,
+                        lines: 120,
+                        severity: nil,
+                        service: serviceName,
+                        search: nil,
+                        windowEnd: windowEnd
+                    ),
+                    useRoot: journalUseRoot
+                )
+            } catch {
+                journalText = ""
+            }
+        }
+
+        return ServiceIncidentTimelinePolicy.merge(
+            journalLines: journalText,
+            actionTranscripts: recentActionTranscripts(for: serviceName, limit: 12),
+            maxEntries: 24
         )
     }
 
@@ -254,7 +335,9 @@ extension AppViewModel {
         }
         servicesError = nil
         do {
-            services = try await monitoringService.fetchServices(host: hostConfig)
+            let host = hostConfig
+            services = try await monitoringService.fetchServices(host: host)
+            updateServiceShortcutCatalog(for: host.id, services: services)
             servicesError = nil
             lastServicesUpdated = Date()
             featurePollCoordinator.recordSuccess(.services, at: lastServicesUpdated ?? .now)
@@ -301,6 +384,19 @@ extension AppViewModel {
         if isDemoMode {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "service.\(action.rawValue)",
+                    target: serviceName,
+                    command: action.command(for: serviceName),
+                    privilege: action.requiresSudo ? "sudo" : "user",
+                    summary: "Simulated success",
+                    evidence: "demo mode",
+                    outcome: .success,
+                    timestamp: Date(),
+                    duration: 0.5
+                )
+            )
             return .success("simulated success")
         }
         if action != .status {
@@ -311,9 +407,10 @@ extension AppViewModel {
                 return .failure(error.localizedDescription)
             }
         }
+        let command = action.command(for: serviceName)
+        let startedAt = Date()
+        let shouldUseSudo = action.requiresSudo && (hostConfig.passwordlessSudo || sudoPassword?.isEmpty == false)
         do {
-            let command = action.command(for: serviceName)
-            let shouldUseSudo = action.requiresSudo && (hostConfig.passwordlessSudo || sudoPassword?.isEmpty == false)
             let res = try await sshClient.execute(
                 on: hostConfig,
                 plan: RemoteCommandPlan.shell(
@@ -328,9 +425,35 @@ extension AppViewModel {
             }
             triggerHaptic(.success)
             let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "service.\(action.rawValue)",
+                    target: serviceName,
+                    command: command,
+                    privilege: shouldUseSudo ? "sudo" : "user",
+                    summary: trimmed.isEmpty ? "Done" : ActionTranscriptFormatter.sanitize(trimmed, maxLength: 180),
+                    evidence: ActionTranscriptFormatter.sanitize(trimmed),
+                    outcome: .success,
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
+                )
+            )
             return .success(trimmed.isEmpty ? "Done" : trimmed)
         } catch {
             triggerHaptic(.error)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "service.\(action.rawValue)",
+                    target: serviceName,
+                    command: command,
+                    privilege: shouldUseSudo ? "sudo" : "user",
+                    summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
+                    evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
+                    outcome: .failure,
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
+                )
+            )
             return .failure(error.localizedDescription)
         }
     }
@@ -343,6 +466,19 @@ extension AppViewModel {
              triggerHaptic(.success)
             // remove from list manually
              processes.removeAll { $0.pid == pid }
+             appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "process.kill",
+                    target: String(pid),
+                    command: "kill \(signal.flag) \(pid)",
+                    privilege: "sudo",
+                    summary: "Simulated kill",
+                    evidence: "demo mode",
+                    outcome: .success,
+                    timestamp: Date(),
+                    duration: 0.5
+                )
+             )
              return .success("Killed \(pid)")
         }
         do {
@@ -354,6 +490,7 @@ extension AppViewModel {
         do {
             let base = "kill \(signal.flag) \(pid)"
             let hasSudo = hostConfig.passwordlessSudo || !(sudoPassword?.isEmpty ?? true)
+            let startedAt = Date()
             _ = try await sshClient.execute(
                 on: hostConfig,
                 plan: RemoteCommandPlan.shell(
@@ -365,9 +502,36 @@ extension AppViewModel {
             )
             await refreshTopProcesses()
             triggerHaptic(.success)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "process.kill",
+                    target: String(pid),
+                    command: base,
+                    privilege: hasSudo ? "sudo" : "user",
+                    summary: "Killed \(pid)",
+                    evidence: "signal \(signal.flag) sent",
+                    outcome: .success,
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
+                )
+            )
             return .success("Killed \(pid)")
         } catch {
             triggerHaptic(.error)
+            let base = "kill \(signal.flag) \(pid)"
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "process.kill",
+                    target: String(pid),
+                    command: base,
+                    privilege: (hostConfig.passwordlessSudo || !(sudoPassword?.isEmpty ?? true)) ? "sudo" : "user",
+                    summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
+                    evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
+                    outcome: .failure,
+                    timestamp: Date(),
+                    duration: 0
+                )
+            )
             return .failure(error.localizedDescription)
         }
     }
@@ -378,6 +542,19 @@ extension AppViewModel {
         if isDemoMode {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "server.\(action.rawValue)",
+                    target: hostConfig.displayName,
+                    command: action.command,
+                    privilege: "sudo",
+                    summary: "Simulated \(action.displayName)",
+                    evidence: "demo mode",
+                    outcome: .success,
+                    timestamp: Date(),
+                    duration: 0.5
+                )
+            )
             return .success("\(action.displayName) initiated")
         }
         do {
@@ -387,20 +564,60 @@ extension AppViewModel {
             return .failure(error.localizedDescription)
         }
         do {
+            let startedAt = Date()
             _ = try await sshClient.execute(
                 on: hostConfig,
                 plan: RemoteCommandPlan.shell(action.command, timeout: 15, privilege: .sudo),
                 sudoPassword: sudoPassword
             )
             triggerHaptic(.success)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "server.\(action.rawValue)",
+                    target: hostConfig.displayName,
+                    command: action.command,
+                    privilege: "sudo",
+                    summary: "\(action.displayName) initiated",
+                    evidence: "remote command accepted",
+                    outcome: .success,
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
+                )
+            )
             if action == .reboot || action == .shutdown { disconnect() }
             return .success("\(action.displayName) initiated")
         } catch {
             if action == .reboot || action == .shutdown {
+                appendActionTranscript(
+                    ActionTranscriptEntry(
+                        feature: "server.\(action.rawValue)",
+                        target: hostConfig.displayName,
+                        command: action.command,
+                        privilege: "sudo",
+                        summary: "\(action.displayName) initiated (disconnect expected)",
+                        evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
+                        outcome: .success,
+                        timestamp: Date(),
+                        duration: 0
+                    )
+                )
                 disconnect()
                 return .success("\(action.displayName) initiated (disconnected)")
             }
             triggerHaptic(.error)
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "server.\(action.rawValue)",
+                    target: hostConfig.displayName,
+                    command: action.command,
+                    privilege: "sudo",
+                    summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
+                    evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
+                    outcome: .failure,
+                    timestamp: Date(),
+                    duration: 0
+                )
+            )
             return .failure(error.localizedDescription)
         }
     }

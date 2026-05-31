@@ -218,7 +218,8 @@ extension OverviewView {
         let pkgs =
             packages.isEmpty
             ? "sysstat lm-sensors ethtool" : packages.joined(separator: " ")
-        switch viewModel.hostConfig.distro.packageManager {
+        let manager = viewModel.capabilities?.packageManager ?? viewModel.hostConfig.distro.packageManager
+        switch manager {
         case .apt: return "sudo apt update && sudo apt install -y \(pkgs)"
         case .dnf: return "sudo dnf install -y \(pkgs)"
         case .pacman: return "sudo pacman -S --noconfirm \(pkgs)"
@@ -234,6 +235,12 @@ private struct ToolsChecklistView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            toolRow(name: "systemctl", isInstalled: capabilities?.hasSystemctl == true)
+            CardDivider()
+            toolRow(name: "journalctl", isInstalled: capabilities?.hasJournalctl == true)
+            CardDivider()
+            toolRow(name: "sudo", isInstalled: capabilities?.hasSudo == true)
+            CardDivider()
             toolRow(name: "sysstat", isInstalled: capabilities?.hasSysstat == true)
             CardDivider()
             toolRow(name: "lm-sensors", isInstalled: capabilities?.hasSensors == true)

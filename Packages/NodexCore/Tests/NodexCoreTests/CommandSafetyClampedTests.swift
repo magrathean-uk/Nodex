@@ -123,4 +123,63 @@ final class CommandSafetyClampedTests: XCTestCase {
     func testTmuxSessionNameRejectsTooLongInput() {
         XCTAssertThrowsError(try TmuxSessionName(String(repeating: "a", count: 65)))
     }
+
+    func testRecentJournalWindowBuildsBoundedSinceUntilRange() throws {
+        let end = Date(timeIntervalSince1970: 1_700_000_000)
+        let command = try HardenedCommandBuilder.recentJournalWindow(
+            minutesBack: 30,
+            lines: 400,
+            useRoot: false,
+            windowEnd: end
+        )
+
+        XCTAssertTrue(command.contains("--since='2023-11-14 21:43:20 UTC'"))
+        XCTAssertTrue(command.contains("--until='2023-11-14 22:13:20 UTC'"))
+        XCTAssertTrue(command.contains("--lines=400"))
+    }
+
+    func testServiceJournalWindowBuildsBoundedServiceQuery() throws {
+        let end = Date(timeIntervalSince1970: 1_700_000_000)
+        let command = try HardenedCommandBuilder.serviceJournalWindow(
+            unit: "nginx.service",
+            minutesBack: 45,
+            lines: 200,
+            useRoot: false,
+            windowEnd: end
+        )
+
+        XCTAssertTrue(command.contains("journalctl -u 'nginx.service'"))
+        XCTAssertTrue(command.contains("--since='2023-11-14 21:28:20 UTC'"))
+        XCTAssertTrue(command.contains("--until='2023-11-14 22:13:20 UTC'"))
+        XCTAssertTrue(command.contains("--lines=200"))
+    }
+
+    func testServiceDetailsBuildsSafeSystemctlShowCommand() throws {
+        let command = try HardenedCommandBuilder.serviceDetails(
+            unit: "nginx.service",
+            useRoot: true
+        )
+
+        XCTAssertTrue(command.contains("sudo -n sh -c"))
+        XCTAssertTrue(command.contains("systemctl show"))
+        XCTAssertTrue(command.contains("nginx.service"))
+        XCTAssertTrue(command.contains("--property=Id,Description,LoadState,ActiveState,SubState,UnitFileState,Result,MainPID,ExecMainStatus,ExecMainCode,FragmentPath,User,ActiveEnterTimestamp,ExecMainStartTimestamp,ExecMainExitTimestamp"))
+    }
+
+    func testDockerEventsBuildsBoundedContainerQuery() throws {
+        let end = Date(timeIntervalSince1970: 1_700_000_000)
+        let command = try HardenedCommandBuilder.dockerEvents(
+            binary: .docker,
+            container: "api",
+            sinceMinutes: 90,
+            windowEnd: end
+        )
+
+        XCTAssertTrue(command.contains("docker events"))
+        XCTAssertTrue(command.contains("--filter type=container"))
+        XCTAssertTrue(command.contains("--filter container='api'"))
+        XCTAssertTrue(command.contains("--since '2023-11-14T20:43:20Z'"))
+        XCTAssertTrue(command.contains("--until '2023-11-14T22:13:20Z'"))
+        XCTAssertTrue(command.contains("--format '{{json .}}'"))
+    }
 }

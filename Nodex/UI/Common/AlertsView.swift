@@ -434,6 +434,12 @@ private struct AlertCard: View {
         if alert.isResolved {
             return "checkmark.circle.fill"
         }
+        if alert.localState?.isSnoozed(now: .now) == true {
+            return "moon.zzz.fill"
+        }
+        if alert.localState?.isAcknowledged == true {
+            return "hand.thumbsup.fill"
+        }
         switch alert.severity {
         case .critical: return "xmark.octagon.fill"
         case .warning: return "exclamationmark.triangle.fill"
@@ -445,6 +451,12 @@ private struct AlertCard: View {
         if alert.isResolved {
             return DS.success
         }
+        if alert.localState?.isSnoozed(now: .now) == true {
+            return DS.textSecondary
+        }
+        if alert.localState?.isAcknowledged == true {
+            return DS.warning
+        }
         switch alert.severity {
         case .critical: return DS.destructive
         case .warning: return DS.warning
@@ -453,6 +465,12 @@ private struct AlertCard: View {
     }
 
     private var statusChipStyle: DSChipStyle {
+        if alert.localState?.isSnoozed(now: .now) == true {
+            return .statusNeutral
+        }
+        if alert.localState?.isAcknowledged == true && !alert.isResolved {
+            return .statusWarning
+        }
         switch alert.currentServiceState {
         case .failed: return .statusDanger
         case .running: return .statusSuccess
@@ -466,6 +484,7 @@ private struct AlertCard: View {
 
 private struct AlertDetailView: View {
     let alert: AlertItem
+    @Environment(AppViewModel.self) private var viewModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var showRawLog = false
@@ -475,6 +494,7 @@ private struct AlertDetailView: View {
             ScreenScaffold {
                 header
                 statusSection
+                localStateSection
                 timelineSection
                 rawLogSection
             }
@@ -488,6 +508,10 @@ private struct AlertDetailView: View {
                 }
             }
         }
+    }
+
+    private var localActionsAvailable: Bool {
+        viewModel.selectedServerID != nil
     }
 
     private var header: some View {
@@ -528,6 +552,71 @@ private struct AlertDetailView: View {
                     CardDivider()
                     CardRow(
                         title: "Occurrences", value: "\(alert.occurrenceCount)", isMonospaced: true)
+                }
+            }
+        }
+    }
+
+    private var localStateSection: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            DSSectionHeader(title: "Local actions")
+            Card {
+                VStack(spacing: 0) {
+                    CardRow(title: "State", value: localStateSummary)
+                    CardDivider()
+                    CardRow(
+                        title: "Acknowledge",
+                        subtitle: "Keep visible, stop shouting.",
+                        action: localActionsAvailable ? { acknowledgeAlert() } : nil,
+                        accessory: {
+                            if localActionsAvailable {
+                                Image(systemName: "hand.thumbsup")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.accentPrimary)
+                            }
+                        }
+                    )
+                    CardDivider()
+                    CardRow(
+                        title: "Snooze 1h",
+                        subtitle: "Hide for one hour on this phone.",
+                        action: localActionsAvailable ? { snoozeAlert(for: 3600) } : nil,
+                        accessory: {
+                            if localActionsAvailable {
+                                Image(systemName: "moon.zzz")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.accentPrimary)
+                            }
+                        }
+                    )
+                    CardDivider()
+                    CardRow(
+                        title: "Snooze 24h",
+                        subtitle: "Hide for one day on this phone.",
+                        action: localActionsAvailable ? { snoozeAlert(for: 86_400) } : nil,
+                        accessory: {
+                            if localActionsAvailable {
+                                Image(systemName: "moon.zzz")
+                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                    .foregroundStyle(DS.accentPrimary)
+                            }
+                        }
+                    )
+                    if alert.localState != nil {
+                        CardDivider()
+                        CardRow(
+                            title: "Clear",
+                            subtitle: "Remove local ack or snooze.",
+                            action: localActionsAvailable ? { clearAlertOverride() } : nil,
+                            accessory: {
+                                if localActionsAvailable {
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .font(.system(size: DS.trailingIconSize, weight: .semibold))
+                                        .foregroundStyle(DS.textSecondary)
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -614,12 +703,45 @@ private struct AlertDetailView: View {
     }
 
     private var statusStyle: DSChipStyle {
+        if alert.localState?.isSnoozed(now: .now) == true {
+            return .statusNeutral
+        }
+        if alert.localState?.isAcknowledged == true && !alert.isResolved {
+            return .statusWarning
+        }
         switch alert.currentServiceState {
         case .failed: return .statusDanger
         case .running: return .statusSuccess
         case .stopped: return .statusNeutral
         case .other: return alert.isResolved ? .statusNeutral : .statusWarning
         }
+    }
+
+    private var localStateSummary: String {
+        if let localState = alert.localState {
+            if localState.isSnoozed(now: .now), let until = localState.snoozedUntil {
+                return "Snoozed until \(until.formatted(date: .abbreviated, time: .shortened))"
+            }
+            if localState.isAcknowledged, let acknowledgedAt = localState.acknowledgedAt {
+                return "Acknowledged at \(acknowledgedAt.formatted(date: .abbreviated, time: .shortened))"
+            }
+        }
+        return "None"
+    }
+
+    private func acknowledgeAlert() {
+        viewModel.acknowledgeAlert(alert)
+        dismiss()
+    }
+
+    private func snoozeAlert(for duration: TimeInterval) {
+        viewModel.snoozeAlert(alert, duration: duration)
+        dismiss()
+    }
+
+    private func clearAlertOverride() {
+        viewModel.clearAlertOverride(alert)
+        dismiss()
     }
 }
 
@@ -715,6 +837,8 @@ private struct ServiceJournalView: View {
     @State private var logs: [String] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var windowMinutes = 120
+    @State private var windowEnd: Date?
 
     var body: some View {
         NavigationStack {
@@ -749,7 +873,7 @@ private struct ServiceJournalView: View {
             }
             HStack(spacing: AppSpacing.s) {
                 DSChip(text: statusLabel, style: statusStyle)
-                Text("Last 200 journal entries")
+                Text(windowSummary)
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
             }
@@ -759,6 +883,7 @@ private struct ServiceJournalView: View {
     private var journalSection: some View {
         VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Journal")
+            pagingControls
             if isLoading {
                 Card {
                     HStack(spacing: AppSpacing.s) {
@@ -803,6 +928,37 @@ private struct ServiceJournalView: View {
         .animation(DS.springSnappy, value: logs.count)
     }
 
+    private var pagingControls: some View {
+        HStack(spacing: AppSpacing.s) {
+            Button("Older") {
+                Task { await loadOlder() }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(isLoading)
+
+            Button("Latest") {
+                Task { await jumpToLatest() }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(isLoading || windowEnd == nil)
+
+            Button("Newer") {
+                Task { await loadNewer() }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(isLoading || windowEnd == nil)
+
+            Spacer()
+
+            Text(windowSummary)
+                .font(DS.captionWeakFont)
+                .foregroundStyle(DS.textTertiary)
+        }
+    }
+
     private var statusLabel: String {
         switch service.state {
         case .running: return "Running"
@@ -826,11 +982,50 @@ private struct ServiceJournalView: View {
         isLoading = true
         errorMessage = nil
         do {
-            logs = try await viewModel.fetchServiceJournal(serviceName: service.name, lines: 200)
+            logs = try await viewModel.fetchServiceJournal(
+                serviceName: service.name,
+                lines: 200,
+                minutesBack: windowMinutes,
+                windowEnd: windowEnd
+            )
         } catch {
             logs = []
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    private var windowSummary: String {
+        let end = effectiveWindowEnd
+        let start = end.addingTimeInterval(-Double(windowMinutes * 60))
+        return "\(timeLabel(start)) to \(timeLabel(end))"
+    }
+
+    private var effectiveWindowEnd: Date {
+        windowEnd ?? Date()
+    }
+
+    private func timeLabel(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    @MainActor
+    private func loadOlder() async {
+        windowEnd = effectiveWindowEnd.addingTimeInterval(-Double(windowMinutes * 60))
+        await refresh()
+    }
+
+    @MainActor
+    private func jumpToLatest() async {
+        windowEnd = nil
+        await refresh()
+    }
+
+    @MainActor
+    private func loadNewer() async {
+        guard let windowEnd else { return }
+        let candidate = windowEnd.addingTimeInterval(Double(windowMinutes * 60))
+        self.windowEnd = candidate >= Date() ? nil : candidate
+        await refresh()
     }
 }

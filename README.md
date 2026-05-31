@@ -8,6 +8,9 @@ Built by [Magrathean UK](https://magrathean.uk).
 
 - [Agent guide](./AGENTS.md)
 - [Architecture](./ARCHITECTURE.md)
+- [Claude guide](./CLAUDE.md)
+- [SSH command pipeline](./docs/SSH_COMMAND_PIPELINE.md)
+- [Release smoke checklist](./QA/ReleaseSmokeChecklist.md)
 
 ## Repo map
 
@@ -23,12 +26,30 @@ Built by [Magrathean UK](https://magrathean.uk).
 
 ## Local build
 
+Fast proof mirrors CI:
+
 ```bash
-source ../build-env.sh
+swift test --package-path Packages/NodexCore
+swift test --package-path QA/LogicChecks
+```
+
+Focused logic test:
+
+```bash
+swift test --package-path QA/LogicChecks --filter <regex>
+```
+
+App build when `/Users/bolyki/dev/source/build-env.sh` is available:
+
+```bash
+source /Users/bolyki/dev/source/build-env.sh
 xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath "$XCODE_DERIVED_DATA_PATH" -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
 xcodebuild -project Nodex.xcodeproj -scheme Nodex -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath "$XCODE_DERIVED_DATA_PATH" -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
-cd QA/LogicChecks && swift test
 ```
+
+CI builds `Nodex Dev` with `CODE_SIGNING_ALLOWED=NO`, `generic/platform=iOS Simulator`, and explicit temporary DerivedData and SwiftPM cache paths. See `.github/workflows/fast-checks.yml` for the exact hosted-runner command.
+
+No standalone lint, format, or typecheck command is configured in this repo. SwiftPM tests and Xcode builds are the documented compiler/typecheck gates.
 
 ## Notes
 
@@ -37,6 +58,8 @@ cd QA/LogicChecks && swift test
 - `NODEX_SUBSCRIPTION_PRODUCT_IDS` overrides local StoreKit product IDs.
 - Core diagnostics stay outside the paywall. Premium unlocks container controls, remote actions, and history export.
 - Known host trust decisions stay visible in Settings -> Tools -> Known Hosts.
+- Keep SSH transport, credential storage, host-key trust, StoreKit entitlement logic, and SwiftUI screens in their documented layers.
+- Treat `Packages/swift-nio-ssh/`, `.build/`, `.swiftpm/`, DerivedData, logs, local overrides, and signing material as generated or local state unless the task explicitly targets them.
 
 ## Legal
 

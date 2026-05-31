@@ -329,9 +329,15 @@ struct Chip: View {
         }
         .padding(.horizontal, AppSpacing.s + 2)
         .padding(.vertical, AppSpacing.xs + 2)
-        .background(color.opacity(0.14), in: Capsule())
+        .background(
+            color.opacity(0.14),
+            in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+        )
         .foregroundStyle(color)
-        .overlay(Capsule().strokeBorder(color.opacity(0.22), lineWidth: 0.75))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                .strokeBorder(color.opacity(0.22), lineWidth: 0.75)
+        )
     }
 }
 
@@ -379,9 +385,15 @@ struct DSChip: View {
         }
         .padding(.horizontal, AppSpacing.s + 3)
         .padding(.vertical, AppSpacing.xs + 2)
-        .background(tint.opacity(0.14), in: Capsule())
+        .background(
+            tint.opacity(0.14),
+            in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+        )
         .foregroundStyle(tint)
-        .overlay(Capsule().strokeBorder(tint.opacity(0.22), lineWidth: 0.75))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
+                .strokeBorder(tint.opacity(0.22), lineWidth: 0.75)
+        )
     }
 }
 

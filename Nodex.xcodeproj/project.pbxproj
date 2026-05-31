@@ -27,6 +27,13 @@
 		50A0001B2F00000000000001 /* NodexApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000012F00000000000001 /* NodexApp.swift */; };
 		50A0001C2F00000000000001 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000022F00000000000001 /* RootTabView.swift */; };
 		50A0001D2F00000000000001 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000032F00000000000001 /* AppViewModel.swift */; };
+		C3D100022F93000000000001 /* NodexAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D100012F93000000000001 /* NodexAppIntents.swift */; };
+		C3D200012F93000000000001 /* NodexSystemSurfaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D210012F93000000000001 /* NodexSystemSurfaceStore.swift */; };
+		C3D200022F93000000000001 /* NodexSystemSurfaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D210012F93000000000001 /* NodexSystemSurfaceStore.swift */; };
+		C3D200032F93000000000001 /* NodexWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D210042F93000000000001 /* NodexWidgetsBundle.swift */; };
+		C3D200042F93000000000001 /* NodexStatusWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D210052F93000000000001 /* NodexStatusWidget.swift */; };
+		C3D200052F93000000000001 /* NodexWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C3D210032F93000000000001 /* NodexWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C3D200062F93000000000001 /* NodexCore in Frameworks */ = {isa = PBXBuildFile; productRef = 4E5843030000000000000001 /* NodexCore */; };
 		50A0001E2F00000000000001 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000042F00000000000001 /* Models.swift */; };
 		50A0001F2F00000000000001 /* Stores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000052F00000000000001 /* Stores.swift */; };
 		50A000202F00000000000001 /* OverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000062F00000000000001 /* OverviewView.swift */; };
@@ -118,7 +125,28 @@
 		FC784FADF51E4369A7C08AA2 /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F030D7DAD244E29407B0B3 /* PaywallView.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		C3D230012F93000000000001 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C3D200052F93000000000001 /* NodexWidgets.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXContainerItemProxy section */
+		C3D250012F93000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 506964F52ED891C9008B2E9A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C3D240012F93000000000001;
+			remoteInfo = NodexWidgets;
+		};
 		F10000100000000000000002 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 506964F52ED891C9008B2E9A /* Project object */;
@@ -156,6 +184,14 @@
 		50A000012F00000000000001 /* NodexApp.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/App/NodexApp.swift; sourceTree = SOURCE_ROOT; };
 		50A000022F00000000000001 /* RootTabView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/RootTabView.swift; sourceTree = SOURCE_ROOT; };
 		50A000032F00000000000001 /* AppViewModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/App/AppViewModel.swift; sourceTree = SOURCE_ROOT; };
+		C3D100012F93000000000001 /* NodexAppIntents.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/App/NodexAppIntents.swift; sourceTree = SOURCE_ROOT; };
+		C3D210012F93000000000001 /* NodexSystemSurfaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/NodexSystemSurfaceStore.swift; sourceTree = SOURCE_ROOT; };
+		C3D210022F93000000000001 /* Nodex.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nodex/App/Nodex.entitlements; sourceTree = SOURCE_ROOT; };
+		C3D210032F93000000000001 /* NodexWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NodexWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C3D210042F93000000000001 /* NodexWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodexWidgets/NodexWidgetsBundle.swift; sourceTree = SOURCE_ROOT; };
+		C3D210052F93000000000001 /* NodexStatusWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodexWidgets/NodexStatusWidget.swift; sourceTree = SOURCE_ROOT; };
+		C3D210062F93000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = NodexWidgets/Info.plist; sourceTree = SOURCE_ROOT; };
+		C3D210072F93000000000001 /* NodexWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NodexWidgets/NodexWidgets.entitlements; sourceTree = SOURCE_ROOT; };
 		50A000042F00000000000001 /* Models.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Models.swift; sourceTree = SOURCE_ROOT; };
 		50A000052F00000000000001 /* Stores.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/Stores.swift; sourceTree = SOURCE_ROOT; };
 		50A000062F00000000000001 /* OverviewView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewView.swift; sourceTree = SOURCE_ROOT; };
@@ -267,6 +303,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C3D230022F93000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C3D200062F93000000000001 /* NodexCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F10000030000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -292,6 +336,8 @@
 			children = (
 				50A000012F00000000000001 /* NodexApp.swift */,
 				50A000032F00000000000001 /* AppViewModel.swift */,
+				C3D100012F93000000000001 /* NodexAppIntents.swift */,
+				C3D210012F93000000000001 /* NodexSystemSurfaceStore.swift */,
 				C0AA00012F60000000000001 /* AppViewModel+Connection.swift */,
 				C0AA00022F60000000000001 /* AppViewModel+Polling.swift */,
 				C0AA00032F60000000000001 /* AppViewModel+Docker.swift */,
@@ -303,6 +349,7 @@
 				3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */,
 				A2B300012F90000000000001 /* BackgroundSessionKeeper.swift */,
 				A2B300052F90000000000001 /* UITestBootstrap.swift */,
+				C3D210022F93000000000001 /* Nodex.entitlements */,
 				70B0000B2F30000000000001 /* Assets.xcassets */,
 				D429EC8A17E74D699FEF34B5 /* Resources */,
 			);
@@ -430,6 +477,7 @@
 			isa = PBXGroup;
 			children = (
 				506964FF2ED891C9008B2E9A /* Nodex */,
+				C3D220012F93000000000001 /* NodexWidgets */,
 				F10000020000000000000002 /* NodexUITests */,
 				17BAF42A278B4DBD93301678 /* nodex.icon */,
 				506964FE2ED891C9008B2E9A /* Products */,
@@ -440,6 +488,7 @@
 			isa = PBXGroup;
 			children = (
 				506964FD2ED891C9008B2E9A /* Nodex.app */,
+				C3D210032F93000000000001 /* NodexWidgets.appex */,
 				F10000010000000000000002 /* NodexUITests.xctest */,
 			);
 			name = Products;
@@ -455,6 +504,17 @@
 				50A700042F42000000000001 /* UI */,
 			);
 			path = Nodex;
+			sourceTree = "<group>";
+		};
+		C3D220012F93000000000001 /* NodexWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				C3D210042F93000000000001 /* NodexWidgetsBundle.swift */,
+				C3D210052F93000000000001 /* NodexStatusWidget.swift */,
+				C3D210062F93000000000001 /* Info.plist */,
+				C3D210072F93000000000001 /* NodexWidgets.entitlements */,
+			);
+			path = NodexWidgets;
 			sourceTree = "<group>";
 		};
 		50A700042F42000000000001 /* UI */ = {
@@ -672,10 +732,12 @@
 				506964F92ED891C9008B2E9A /* Sources */,
 				506964FA2ED891C9008B2E9A /* Frameworks */,
 				506964FB2ED891C9008B2E9A /* Resources */,
+				C3D230012F93000000000001 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C3D250022F93000000000001 /* PBXTargetDependency */,
 			);
 			name = Nodex;
 			packageProductDependencies = (
@@ -687,6 +749,26 @@
 			productName = Nodex;
 			productReference = 506964FD2ED891C9008B2E9A /* Nodex.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C3D240012F93000000000001 /* NodexWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C3D260042F93000000000001 /* Build configuration list for PBXNativeTarget "NodexWidgets" */;
+			buildPhases = (
+				C3D230042F93000000000001 /* Sources */,
+				C3D230022F93000000000001 /* Frameworks */,
+				C3D230032F93000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NodexWidgets;
+			packageProductDependencies = (
+				4E5843030000000000000001 /* NodexCore */,
+			);
+			productName = NodexWidgets;
+			productReference = C3D210032F93000000000001 /* NodexWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		F10000060000000000000002 /* NodexUITests */ = {
 			isa = PBXNativeTarget;
@@ -722,6 +804,9 @@
 					506964FC2ED891C9008B2E9A = {
 						CreatedOnToolsVersion = 26.1.1;
 					};
+					C3D240012F93000000000001 = {
+						CreatedOnToolsVersion = 26.2;
+					};
 					F10000060000000000000002 = {
 						CreatedOnToolsVersion = 26.2;
 						TestTargetID = 506964FC2ED891C9008B2E9A;
@@ -748,6 +833,7 @@
 			projectRoot = "";
 			targets = (
 				506964FC2ED891C9008B2E9A /* Nodex */,
+				C3D240012F93000000000001 /* NodexWidgets */,
 				F10000060000000000000002 /* NodexUITests */,
 			);
 		};
@@ -761,6 +847,13 @@
 				F024426AE1E141A1A9F701E7 /* PrivacyInfo.xcprivacy in Resources */,
 				70B0000C2F30000000000001 /* Assets.xcassets in Resources */,
 				97021E25D67A4380944AF495 /* nodex.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C3D230032F93000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -782,6 +875,8 @@
 				50A0001B2F00000000000001 /* NodexApp.swift in Sources */,
 				50A0001C2F00000000000001 /* RootTabView.swift in Sources */,
 				50A0001D2F00000000000001 /* AppViewModel.swift in Sources */,
+				C3D100022F93000000000001 /* NodexAppIntents.swift in Sources */,
+				C3D200012F93000000000001 /* NodexSystemSurfaceStore.swift in Sources */,
 				C0AA00052F60000000000001 /* AppViewModel+Connection.swift in Sources */,
 				C0AA00062F60000000000001 /* AppViewModel+Polling.swift in Sources */,
 				C0AA00072F60000000000001 /* AppViewModel+Docker.swift in Sources */,
@@ -883,6 +978,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C3D230042F93000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C3D200022F93000000000001 /* NodexSystemSurfaceStore.swift in Sources */,
+				C3D200032F93000000000001 /* NodexWidgetsBundle.swift in Sources */,
+				C3D200042F93000000000001 /* NodexStatusWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F10000040000000000000002 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -893,6 +998,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		C3D250022F93000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C3D240012F93000000000001 /* NodexWidgets */;
+			targetProxy = C3D250012F93000000000001 /* PBXContainerItemProxy */;
+		};
 		F10000110000000000000002 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 506964FC2ED891C9008B2E9A /* Nodex */;
@@ -1031,7 +1141,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1066,9 +1176,10 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 2.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				CODE_SIGN_ENTITLEMENTS = Nodex/App/Nodex.entitlements;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
@@ -1104,7 +1215,7 @@
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1135,9 +1246,10 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 2.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				CODE_SIGN_ENTITLEMENTS = Nodex/App/Nodex.entitlements;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
@@ -1173,7 +1285,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1208,9 +1320,10 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 2.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				CODE_SIGN_ENTITLEMENTS = Nodex/App/Nodex.entitlements;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
@@ -1229,6 +1342,99 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "Nodex/Core/Bridging/Nodex-Bridging-Header.h";
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Dev;
+		};
+		C3D260012F93000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NPSQV9WYS5;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NodexWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C3D260022F93000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NPSQV9WYS5;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NodexWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C3D260032F93000000000001 /* Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NPSQV9WYS5;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NodexWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1302,11 +1508,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.NodexUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1324,11 +1530,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.NodexUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1346,11 +1552,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.NodexUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1383,6 +1589,16 @@
 				506965092ED891CA008B2E9A /* Debug */,
 				8827B8EA9390CB283BDF9D40 /* Dev */,
 				5069650A2ED891CA008B2E9A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C3D260042F93000000000001 /* Build configuration list for PBXNativeTarget "NodexWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C3D260012F93000000000001 /* Debug */,
+				C3D260032F93000000000001 /* Dev */,
+				C3D260022F93000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

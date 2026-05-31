@@ -492,7 +492,7 @@ struct CompactToolbarStyle: ButtonStyle {
             .background(
                 DS.cardFill.opacity(configuration.isPressed ? 0.9 : 0.6)
             )
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
             .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
     }

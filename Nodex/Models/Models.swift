@@ -414,7 +414,7 @@ enum DistroGroup: String, Sendable {
     case arch = "Arch-based"
 }
 
-enum PackageManager: String, Sendable {
+enum PackageManager: String, Codable, Hashable, Sendable {
     case apt = "apt"
     case dnf = "dnf"
     case zypper = "zypper"
@@ -437,6 +437,8 @@ enum PackageManager: String, Sendable {
 struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     var id: UUID
     var displayName: String
+    var groupName: String?
+    var tags: [String] = []
     var hostname: String
     var port: Int
     var username: String
@@ -455,6 +457,8 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     init(
         id: UUID,
         displayName: String,
+        groupName: String? = nil,
+        tags: [String] = [],
         hostname: String,
         port: Int,
         username: String,
@@ -472,6 +476,8 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     ) {
         self.id = id
         self.displayName = displayName
+        self.groupName = ServerMetadataPolicy.normalizeGroup(groupName)
+        self.tags = ServerMetadataPolicy.parseTags(ServerMetadataPolicy.joinedTags(tags))
         self.hostname = hostname
         self.port = port
         self.username = username
@@ -489,7 +495,7 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, displayName, hostname, port, username, authMethod, sudoKeychainID
+        case id, displayName, groupName, tags, hostname, port, username, authMethod, sudoKeychainID
         case passwordlessSudo, journalUseRoot, pollIntervalSeconds, alertLookbackMinutes
         case publicIPEnabled, distro, capabilities, tmuxEnabled, tmuxSessionName
     }
@@ -498,6 +504,12 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         displayName = try container.decode(String.self, forKey: .displayName)
+        groupName = ServerMetadataPolicy.normalizeGroup(try container.decodeIfPresent(String.self, forKey: .groupName))
+        tags = ServerMetadataPolicy.parseTags(
+            ServerMetadataPolicy.joinedTags(
+                try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+            )
+        )
         hostname = try container.decode(String.self, forKey: .hostname)
         port = try container.decode(Int.self, forKey: .port)
         username = try container.decode(String.self, forKey: .username)
@@ -515,11 +527,23 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+struct ServerGroupSection: Identifiable, Equatable, Sendable {
+    let title: String
+    let servers: [HostConfig]
+
+    var id: String { title }
+}
+
 struct ServerCapabilities: Codable, Hashable, Sendable {
     var kernel: String?
     var hasLsblk: Bool = false
     var hasLsblkJSON: Bool = false
     var hasIPJSON: Bool = false
+    var hasSystemctl: Bool = false
+    var hasJournalctl: Bool = false
+    var hasSudo: Bool = false
+    var passwordlessSudo: Bool = false
+    var packageManager: PackageManager?
     var hasSysstat: Bool = false
     var hasSensors: Bool = false
 
@@ -536,6 +560,11 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
         hasLsblk: Bool = false,
         hasLsblkJSON: Bool = false,
         hasIPJSON: Bool = false,
+        hasSystemctl: Bool = false,
+        hasJournalctl: Bool = false,
+        hasSudo: Bool = false,
+        passwordlessSudo: Bool = false,
+        packageManager: PackageManager? = nil,
         hasSysstat: Bool = false,
         hasSensors: Bool = false,
         hasNvme: Bool = false,
@@ -550,6 +579,11 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
         self.hasLsblk = hasLsblk
         self.hasLsblkJSON = hasLsblkJSON
         self.hasIPJSON = hasIPJSON
+        self.hasSystemctl = hasSystemctl
+        self.hasJournalctl = hasJournalctl
+        self.hasSudo = hasSudo
+        self.passwordlessSudo = passwordlessSudo
+        self.packageManager = packageManager
         self.hasSysstat = hasSysstat
         self.hasSensors = hasSensors
         self.hasNvme = hasNvme
@@ -562,7 +596,9 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case kernel, hasLsblk, hasLsblkJSON, hasIPJSON, hasSysstat, hasSensors
+        case kernel, hasLsblk, hasLsblkJSON, hasIPJSON
+        case hasSystemctl, hasJournalctl, hasSudo, passwordlessSudo, packageManager
+        case hasSysstat, hasSensors
         case hasNvme, hasEthtool, hasDocker, dockerNeedsSudo, isPodman, hasTmux, tmuxWorks
     }
 
@@ -572,6 +608,11 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
         hasLsblk = try container.decodeIfPresent(Bool.self, forKey: .hasLsblk) ?? false
         hasLsblkJSON = try container.decodeIfPresent(Bool.self, forKey: .hasLsblkJSON) ?? false
         hasIPJSON = try container.decodeIfPresent(Bool.self, forKey: .hasIPJSON) ?? false
+        hasSystemctl = try container.decodeIfPresent(Bool.self, forKey: .hasSystemctl) ?? false
+        hasJournalctl = try container.decodeIfPresent(Bool.self, forKey: .hasJournalctl) ?? false
+        hasSudo = try container.decodeIfPresent(Bool.self, forKey: .hasSudo) ?? false
+        passwordlessSudo = try container.decodeIfPresent(Bool.self, forKey: .passwordlessSudo) ?? false
+        packageManager = try container.decodeIfPresent(PackageManager.self, forKey: .packageManager)
         hasSysstat = try container.decodeIfPresent(Bool.self, forKey: .hasSysstat) ?? false
         hasSensors = try container.decodeIfPresent(Bool.self, forKey: .hasSensors) ?? false
         hasNvme = try container.decodeIfPresent(Bool.self, forKey: .hasNvme) ?? false
@@ -623,6 +664,7 @@ struct DockerContainer: Identifiable, Sendable, Equatable {
     let ports: [String]
     let composeProject: String?
     let composeService: String?
+    let podName: String?
     let createdAt: String
     let command: String
 
@@ -652,6 +694,14 @@ struct DockerImage: Identifiable, Sendable {
     let digest: String
     let createdSince: String
     let size: String
+}
+
+struct DockerContainerEvent: Identifiable, Sendable, Equatable {
+    let id: String
+    let timestamp: Date
+    let action: String
+    let actorName: String
+    let detail: String
 }
 
 // MARK: - Temperature Models
@@ -789,6 +839,7 @@ struct AlertItem: Identifiable, Equatable, Sendable {
     var lastSeen: Date
     var occurrenceCount: Int
     var relatedLogs: [String]
+    var localState: AlertLocalState? = nil
 
     var isResolved: Bool {
         switch currentServiceState {
@@ -803,10 +854,30 @@ struct AlertItem: Identifiable, Equatable, Sendable {
     }
 
     var statusLabel: String {
+        if localState?.isSnoozed(now: .now) == true {
+            return "Snoozed"
+        }
+        if localState?.isAcknowledged == true && !isResolved {
+            return "Acked"
+        }
         if currentServiceState == .failed {
             return "Failed"
         }
         return isResolved ? "Resolved" : "Active"
+    }
+}
+
+struct AlertLocalState: Codable, Equatable, Sendable {
+    var acknowledgedAt: Date?
+    var snoozedUntil: Date?
+
+    var isAcknowledged: Bool {
+        acknowledgedAt != nil
+    }
+
+    func isSnoozed(now: Date) -> Bool {
+        guard let snoozedUntil else { return false }
+        return snoozedUntil > now
     }
 }
 

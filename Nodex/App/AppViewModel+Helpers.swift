@@ -8,6 +8,9 @@ import NodexCore
 import SwiftData
 import SwiftUI
 import os
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 private let logger = Logger.lifecycle
 
@@ -73,6 +76,7 @@ extension AppViewModel {
         serverStore.add(server)
         servers = serverStore.servers
         selectServer(server.id)
+        updateSystemSurfaceCatalog()
     }
 
     func selectServer(_ id: UUID) {
@@ -84,6 +88,7 @@ extension AppViewModel {
             disconnect()
             selectedServerID = id
             serverStore.save()
+            updateSystemSurfaceCatalog()
         }
     }
 
@@ -103,6 +108,7 @@ extension AppViewModel {
             let previous = servers[idx]
             serverStore.update(server)
             servers = serverStore.servers
+            updateSystemSurfaceCatalog()
             guard server.id == selectedServerID else { return }
 
             if previous.publicIPEnabled != server.publicIPEnabled {
@@ -140,24 +146,32 @@ extension AppViewModel {
         
         // Remove alert history for this server
         alertHistoryByServerID.removeValue(forKey: id)
-        
+        alertOverridesByServerID.removeValue(forKey: id)
+        saveAlertOverrides()
+
         serverStore.delete(id, metricsStore: metricsStore)
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
-        
+        NodexShortcutServiceCatalogStore.removeServices(for: id)
+        NodexShortcutContainerCatalogStore.removeContainers(for: id)
+        NodexWidgetSnapshotStore.removeSnapshot(for: id)
+
         if selectedServerID == nil {
             selectedServerID = servers.first?.id
         }
+        updateSystemSurfaceCatalog()
     }
 
     func saveServers() {
         serverStore.save()
+        updateSystemSurfaceCatalog()
     }
 
     func loadServers() {
         serverStore.load()
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
+        updateSystemSurfaceCatalog()
     }
 
     /// Called from the app entry point to inject the SwiftData context
@@ -171,6 +185,7 @@ extension AppViewModel {
         if selectedServerID == nil {
             selectedServerID = servers.first?.id
         }
+        updateSystemSurfaceCatalog()
     }
 
     func saveAutoConnect() {
@@ -184,10 +199,15 @@ extension AppViewModel {
     func toggleFavoriteServer(_ id: UUID) {
         serverStore.toggleFavorite(id)
         favoriteServerIDs = serverStore.favoriteServerIDs
+        updateSystemSurfaceCatalog()
     }
 
     var serversSortedForSwitcher: [HostConfig] {
         return serverStore.serversSortedForSwitcher
+    }
+
+    var serverSectionsForSwitcher: [ServerGroupSection] {
+        serverStore.serverSectionsForSwitcher
     }
 
     func loadAutoConnect() {
@@ -198,6 +218,74 @@ extension AppViewModel {
         } else {
             autoConnect = defaults.bool(forKey: userDefaultsAutoConnectKey)
         }
+    }
+
+    func loadAlertOverrides() {
+        guard
+            let data = UserDefaults.standard.data(forKey: userDefaultsAlertOverridesKey),
+            let decoded = try? JSONDecoder().decode([UUID: [String: AlertLocalState]].self, from: data)
+        else {
+            alertOverridesByServerID = [:]
+            return
+        }
+        alertOverridesByServerID = decoded
+    }
+
+    func saveAlertOverrides() {
+        guard let data = try? JSONEncoder().encode(alertOverridesByServerID) else { return }
+        UserDefaults.standard.set(data, forKey: userDefaultsAlertOverridesKey)
+    }
+
+    func loadSavedLogSearches() {
+        guard
+            let data = UserDefaults.standard.data(forKey: userDefaultsSavedLogSearchesKey),
+            let decoded = try? JSONDecoder().decode([UUID: [SavedLogSearch]].self, from: data)
+        else {
+            savedLogSearchesByServerID = [:]
+            return
+        }
+        savedLogSearchesByServerID = decoded
+    }
+
+    func saveSavedLogSearches() {
+        guard let data = try? JSONEncoder().encode(savedLogSearchesByServerID) else { return }
+        UserDefaults.standard.set(data, forKey: userDefaultsSavedLogSearchesKey)
+    }
+
+    func savedLogSearches(
+        serverID: UUID? = nil,
+        kind: SavedLogSearchKind? = nil
+    ) -> [SavedLogSearch] {
+        let effectiveServerID = serverID ?? selectedServerID
+        guard let effectiveServerID else { return [] }
+        let searches = savedLogSearchesByServerID[effectiveServerID] ?? []
+        guard let kind else { return searches }
+        return searches.filter { $0.kind == kind }
+    }
+
+    func saveLogSearch(_ savedSearch: SavedLogSearch, serverID: UUID? = nil, maxCount: Int = 12) {
+        let effectiveServerID = serverID ?? selectedServerID
+        guard let effectiveServerID else { return }
+        let existing = savedLogSearchesByServerID[effectiveServerID] ?? []
+        savedLogSearchesByServerID[effectiveServerID] = SavedLogSearchPolicy.upsert(
+            savedSearch,
+            into: existing,
+            maxCount: maxCount
+        )
+        saveSavedLogSearches()
+    }
+
+    func deleteLogSearch(_ id: UUID, serverID: UUID? = nil) {
+        let effectiveServerID = serverID ?? selectedServerID
+        guard let effectiveServerID else { return }
+        guard var searches = savedLogSearchesByServerID[effectiveServerID] else { return }
+        searches.removeAll { $0.id == id }
+        if searches.isEmpty {
+            savedLogSearchesByServerID[effectiveServerID] = nil
+        } else {
+            savedLogSearchesByServerID[effectiveServerID] = searches
+        }
+        saveSavedLogSearches()
     }
 
     func startHeartbeat() {
@@ -278,17 +366,81 @@ extension AppViewModel {
 
     func updateWidgetData() {
         let snapshot = WidgetSnapshotPolicy.snapshot(
+            serverID: hostConfig.id,
             serverName: hostConfig.displayName,
             cpu: overview.cpuUsagePercent,
             memory: currentMemoryUsagePercent() ?? 0,
             disk: currentDiskUsagePercent() ?? 0,
             alerts: alerts.count,
-            updatedAt: lastUpdated ?? .now
+            updatedAt: lastUpdated ?? .now,
+            lastUpdatedAge: lastUpdated.map { Date.now.timeIntervalSince($0) },
+            expectedInterval: configuredPollInterval
         )
-        UserDefaults.standard.set(snapshot, forKey: "com.nodex.widget.snapshot")
+        NodexWidgetSnapshotStore.save(snapshot, for: hostConfig.id)
+#if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+#endif
+        updateSystemSurfaceCatalog()
+    }
+
+    func updateSystemSurfaceCatalog() {
         if let data = try? JSONEncoder().encode(ShortcutCatalogPolicy.defaultActions()) {
-            UserDefaults.standard.set(data, forKey: "com.nodex.shortcuts.catalog")
+            NodexSystemSurfaceStorage.defaults.set(data, forKey: NodexSystemSurfaceStorage.shortcutsCatalogKey)
         }
+
+        let catalog = servers.map { server in
+            NodexShortcutServerCatalogEntry(
+                id: server.id,
+                displayName: server.displayName,
+                groupName: server.groupName,
+                hostname: server.hostname,
+                tags: server.tags,
+                hasDocker: server.capabilities?.hasDocker == true,
+                isFavorite: favoriteServerIDs.contains(server.id)
+            )
+        }
+
+        NodexShortcutServerCatalogStore.save(
+            servers: catalog,
+            selectedServerID: selectedServerID
+        )
+    }
+
+    func updateServiceShortcutCatalog(for serverID: UUID, services: [ServiceInfo]) {
+        guard let server = servers.first(where: { $0.id == serverID }) else { return }
+        let catalog = services.map { service in
+            NodexShortcutServiceCatalogEntry(
+                id: NodexShortcutServiceCatalogEntry.makeID(serverID: serverID, unitName: service.name),
+                serverID: serverID,
+                serverDisplayName: server.displayName,
+                serverGroupName: server.groupName,
+                unitName: service.name,
+                unitDescription: service.description,
+                activeState: service.activeState,
+                isFailed: service.state == .failed || service.activeState == "failed" || service.subState == "failed"
+            )
+        }
+        NodexShortcutServiceCatalogStore.saveServices(catalog, for: serverID)
+    }
+
+    func updateContainerShortcutCatalog(for serverID: UUID, containers: [DockerContainer]) {
+        guard let server = servers.first(where: { $0.id == serverID }) else { return }
+        let catalog = containers.map { container in
+            NodexShortcutContainerCatalogEntry(
+                id: NodexShortcutContainerCatalogEntry.makeID(serverID: serverID, containerID: container.id),
+                serverID: serverID,
+                serverDisplayName: server.displayName,
+                serverGroupName: server.groupName,
+                containerID: container.id,
+                containerName: container.name,
+                image: container.image,
+                status: container.status.displayName,
+                composeProject: container.composeProject,
+                podName: container.podName,
+                isRunning: container.isRunning
+            )
+        }
+        NodexShortcutContainerCatalogStore.saveContainers(catalog, for: serverID)
     }
 
     func currentHealthFacts() -> HealthFacts {
@@ -369,9 +521,9 @@ extension AppViewModel {
             )
         }
 
-        let data: Data
+        let remoteArchiveData: Data?
         if isDemoMode {
-            data = Data("Nodex demo support bundle\n".utf8)
+            remoteArchiveData = nil
         } else {
             let base64 = try await monitoringService.fetchSupportBundleBase64(
                 host: hostConfig,
@@ -384,12 +536,21 @@ extension AppViewModel {
                     userInfo: [NSLocalizedDescriptionKey: "Remote bundle output could not be decoded."]
                 )
             }
-            data = decoded
+            remoteArchiveData = decoded
         }
 
-        let fileName = "nodex-support-\(safeFilenameComponent(hostConfig.displayName)).tgz"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-        try data.write(to: url, options: .atomic)
+        let diagnostics = await localDiagnosticsReport()
+        let attachments = SupportBundleAttachmentPolicy.attachments(
+            diagnosticsReport: diagnostics,
+            actionTranscripts: actionTranscripts
+        )
+        let fileName = "nodex-support-\(safeFilenameComponent(hostConfig.displayName)).nodexbundle"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName, isDirectory: true)
+        try assembleSupportBundle(
+            destinationURL: url,
+            remoteArchiveData: remoteArchiveData,
+            attachments: attachments
+        )
         return url
     }
 
@@ -402,6 +563,7 @@ extension AppViewModel {
         let recentMetrics = metrics.suffix(20).map {
             "\($0.timestamp.formatted(date: .abbreviated, time: .standard)) \($0.label) \(String(format: "%.2fs", $0.duration)) \($0.outputBytes)b fallback=\($0.fallbackUsed)"
         }.joined(separator: "\n")
+        let recentActions = actionTranscripts.suffix(20).map(ActionTranscriptFormatter.renderLine).joined(separator: "\n")
 
         let report = """
         Nodex Diagnostics
@@ -418,6 +580,9 @@ extension AppViewModel {
 
         Recent command metrics:
         \(recentMetrics.isEmpty ? "None" : recentMetrics)
+
+        Recent action transcripts:
+        \(recentActions.isEmpty ? "None" : recentActions)
 
         SSH diagnostics:
         \(SSHDiagnosticLog.shared.dump().isEmpty ? "None" : SSHDiagnosticLog.shared.dump())
@@ -542,7 +707,13 @@ extension AppViewModel {
         }
     }
 
-    func fetchDockerLogExplorer(containerID: String, lines: Int, sinceMinutes: Int, search: String?) async -> String {
+    func fetchDockerLogExplorer(
+        containerID: String,
+        lines: Int,
+        sinceMinutes: Int,
+        search: String?,
+        windowEnd: Date? = nil
+    ) async -> String {
         if isDemoMode {
             return "2026-05-06T19:30:00Z demo container log line\n2026-05-06T19:31:00Z request ok"
         }
@@ -553,7 +724,8 @@ extension AppViewModel {
                 containerID: containerID,
                 lines: lines,
                 sinceMinutes: sinceMinutes,
-                search: search
+                search: search,
+                windowEnd: windowEnd
             )
         } catch {
             return "Failed: \(error.localizedDescription)"
@@ -582,11 +754,12 @@ extension AppViewModel {
 
     func widgetShortcutReport() -> String {
         updateWidgetData()
+        let freshness = NodexWidgetSnapshotStore.loadSnapshot(for: hostConfig.id)?.freshnessTitle ?? "Waiting"
         let shortcuts = ShortcutCatalogPolicy.defaultActions()
             .map { "\($0.identifier) - \($0.title)" }
             .joined(separator: "\n")
         return """
-        Widget snapshot updated for \(hostConfig.displayName).
+        Widget snapshot updated for \(hostConfig.displayName) (\(freshness)).
 
         Shortcuts:
         \(shortcuts)
@@ -622,6 +795,110 @@ extension AppViewModel {
     func appendSSHLog(_ entry: SSHLogEntry) {
         sshLogs.append(entry)
         if sshLogs.count > maxSSHLogEntries { sshLogs.removeFirst() }
+    }
+
+    func appendActionTranscript(_ entry: ActionTranscriptEntry) {
+        actionTranscripts.append(entry)
+        if actionTranscripts.count > maxActionTranscriptEntries {
+            actionTranscripts.removeFirst(actionTranscripts.count - maxActionTranscriptEntries)
+        }
+    }
+
+    func recentActionTranscripts(for target: String? = nil, limit: Int = 12) -> [ActionTranscriptEntry] {
+        let filtered = actionTranscripts.filter { entry in
+            guard let target else { return true }
+            return entry.target == target
+        }
+        return Array(filtered.suffix(limit).reversed())
+    }
+
+    func acknowledgeAlert(_ alert: AlertItem, now: Date = .now) {
+        mutateAlertOverride(for: alert, now: now) { current in
+            let next = AlertLocalOverridePolicy.acknowledge(
+                current: current.map { .init(acknowledgedAt: $0.acknowledgedAt, snoozedUntil: $0.snoozedUntil) },
+                now: now
+            )
+            return AlertLocalState(acknowledgedAt: next.acknowledgedAt, snoozedUntil: next.snoozedUntil)
+        }
+    }
+
+    func snoozeAlert(_ alert: AlertItem, duration: TimeInterval, now: Date = .now) {
+        mutateAlertOverride(for: alert, now: now) { current in
+            let next = AlertLocalOverridePolicy.snooze(
+                current: current.map { .init(acknowledgedAt: $0.acknowledgedAt, snoozedUntil: $0.snoozedUntil) },
+                duration: duration,
+                now: now
+            )
+            return AlertLocalState(acknowledgedAt: next.acknowledgedAt, snoozedUntil: next.snoozedUntil)
+        }
+    }
+
+    func clearAlertOverride(_ alert: AlertItem) {
+        guard let serverID = selectedServerID else { return }
+        let key = Self.alertKey(for: alert)
+        alertOverridesByServerID[serverID]?[key] = nil
+        if alertOverridesByServerID[serverID]?.isEmpty == true {
+            alertOverridesByServerID[serverID] = nil
+        }
+        saveAlertOverrides()
+        applyAlertOverridesForSelectedServer(now: .now)
+    }
+
+    func applyAlertOverridesForSelectedServer(now: Date = .now) {
+        guard let serverID = selectedServerID else { return }
+        let overrides = alertOverridesByServerID[serverID] ?? [:]
+
+        if var history = alertHistoryByServerID[serverID] {
+            for key in history.keys {
+                history[key]?.localState = overrides[key]
+            }
+            alertHistoryByServerID[serverID] = history
+        }
+
+        alerts = alerts.compactMap { alert in
+            var copy = alert
+            copy.localState = overrides[Self.alertKey(for: alert)]
+            return copy.localState?.isSnoozed(now: now) == true ? nil : copy
+        }
+    }
+
+    private func mutateAlertOverride(
+        for alert: AlertItem,
+        now: Date,
+        update: (AlertLocalState?) -> AlertLocalState
+    ) {
+        guard let serverID = selectedServerID else { return }
+        let key = Self.alertKey(for: alert)
+        var overrides = alertOverridesByServerID[serverID] ?? [:]
+        overrides[key] = update(overrides[key])
+        alertOverridesByServerID[serverID] = overrides
+        saveAlertOverrides()
+        applyAlertOverridesForSelectedServer(now: now)
+    }
+
+    private func assembleSupportBundle(
+        destinationURL: URL,
+        remoteArchiveData: Data?,
+        attachments: [SupportBundleAttachment]
+    ) throws {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: destinationURL.path) {
+            try fileManager.removeItem(at: destinationURL)
+        }
+        try fileManager.createDirectory(at: destinationURL, withIntermediateDirectories: true)
+
+        if let remoteArchiveData {
+            let remoteURL = destinationURL.appendingPathComponent("remote-support.tgz")
+            try remoteArchiveData.write(to: remoteURL, options: .atomic)
+        } else {
+            let demoURL = destinationURL.appendingPathComponent("nodex-demo.txt")
+            try Data("Nodex demo support bundle\n".utf8).write(to: demoURL, options: .atomic)
+        }
+
+        for attachment in attachments {
+            let url = destinationURL.appendingPathComponent(attachment.relativePath)
+            try Data(attachment.contents.utf8).write(to: url, options: .atomic)
+        }
     }
 
     nonisolated static func alertKey(for alert: AlertItem) -> String {

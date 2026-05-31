@@ -13,12 +13,20 @@
 
 ## Code boundaries
 
+- `Packages/NodexCore/` holds pure Swift policies and logic that can be tested without an iOS runtime.
 - `Nodex/App/` owns app entry, assets, and launch wiring.
 - `Nodex/Core/` holds shared UI and utility code.
 - `Nodex/Models/Data/` and `Nodex/Models/Stores/` hold persisted state, known hosts, and local security decisions.
 - `Nodex/Services/SSH/` owns transport, remote command execution, and parsing helpers.
 - `Nodex/Services/Subscription/` owns StoreKit product lookup and entitlement state.
 - `Nodex/UI/` owns navigation, onboarding, dashboards, settings, and tool screens.
+
+Keep these boundaries explicit:
+
+- SSH transport, credential storage, host-key trust, and SwiftUI views should stay separated.
+- Logic-only policy changes should prefer `Packages/NodexCore/` with regression coverage in `QA/LogicChecks/`.
+- UI flow changes belong in the app targets and should use `NodexUITests/` when the flow itself changes.
+- StoreKit entitlement code belongs in `Nodex/Services/Subscription/`; keep both shared schemes on `Nodex/App/Resources/Products.storekit`.
 
 ## Security
 
@@ -32,3 +40,12 @@
 - `QA/LogicChecks/` covers logic-level checks through SwiftPM.
 - `NodexUITests/` covers app flows on the `Nodex Dev` scheme.
 - Changes to SSH, trust, or subscription behavior should keep those layers isolated enough to test without rewriting the UI tree.
+
+Primary proof commands:
+
+```bash
+swift test --package-path Packages/NodexCore
+swift test --package-path QA/LogicChecks
+```
+
+Run `QA/ReleaseSmokeChecklist.md` before TestFlight or App Store submission when SSH, billing, onboarding, or navigation changed.

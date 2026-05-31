@@ -170,7 +170,32 @@ final class ServerPersistenceStore {
             if leftFavorite != rightFavorite {
                 return leftFavorite && !rightFavorite
             }
+            let leftGroup = lhs.groupName ?? ""
+            let rightGroup = rhs.groupName ?? ""
+            let groupOrder = leftGroup.localizedCaseInsensitiveCompare(rightGroup)
+            if groupOrder != .orderedSame {
+                if leftGroup.isEmpty { return false }
+                if rightGroup.isEmpty { return true }
+                return groupOrder == .orderedAscending
+            }
             return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+    }
+
+    var serverSectionsForSwitcher: [ServerGroupSection] {
+        var grouped: [String: [HostConfig]] = [:]
+        for server in serversSortedForSwitcher {
+            let title = server.groupName ?? "Ungrouped"
+            grouped[title, default: []].append(server)
+        }
+
+        return grouped.keys.sorted { lhs, rhs in
+            if lhs == "Ungrouped" { return false }
+            if rhs == "Ungrouped" { return true }
+            return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
+        }
+        .map { title in
+            ServerGroupSection(title: title, servers: grouped[title] ?? [])
         }
     }
 

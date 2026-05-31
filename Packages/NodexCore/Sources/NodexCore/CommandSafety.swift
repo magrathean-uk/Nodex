@@ -191,6 +191,25 @@ public struct TmuxSessionName: Equatable, Hashable, Sendable, CustomStringConver
 }
 
 public enum HardenedCommandBuilder {
+    private static let journalDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss 'UTC'"
+        return formatter
+    }()
+
+    private static func journalDateString(_ date: Date) -> String {
+        journalDateFormatter.string(from: date)
+    }
+
+    private static func dockerDateString(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter.string(from: date)
+    }
+
     public static func recentJournal(minutesBack: Int, lines: Int, useRoot: Bool) throws -> String {
         let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
         let count = try BoundedRemoteInt.recentJournalLines(lines).value
@@ -198,10 +217,67 @@ public enum HardenedCommandBuilder {
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
+    public static func recentJournalWindow(
+        minutesBack: Int,
+        lines: Int,
+        useRoot: Bool,
+        windowEnd: Date?
+    ) throws -> String {
+        let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
+        let count = try BoundedRemoteInt.recentJournalLines(lines).value
+
+        let base: String
+        if let windowEnd {
+            let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
+            base =
+                "journalctl --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=json --no-pager --lines=\(count)"
+        } else {
+            base = "journalctl --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
+        }
+
+        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
+    }
+
     public static func serviceJournal(unit: String, lines: Int, useRoot: Bool) throws -> String {
         let validated = try SystemdUnitName(unit, requireService: true)
         let count = try BoundedRemoteInt.serviceLogLines(lines).value
         let base = "journalctl -xeu \(try ShellArgument.quote(validated.rawValue)) --no-pager --lines=\(count)"
+        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
+    }
+
+    public static func serviceJournalWindow(
+        unit: String,
+        minutesBack: Int,
+        lines: Int,
+        useRoot: Bool,
+        windowEnd: Date?
+    ) throws -> String {
+        let validated = try SystemdUnitName(unit, requireService: true)
+        let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
+        let count = try BoundedRemoteInt.serviceLogLines(lines).value
+
+        let base: String
+        if let windowEnd {
+            let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
+            base =
+                "journalctl -u \(try ShellArgument.quote(validated.rawValue)) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --no-pager --lines=\(count)"
+        } else {
+            base =
+                "journalctl -u \(try ShellArgument.quote(validated.rawValue)) --since='-\(lookback) minutes' --no-pager --lines=\(count)"
+        }
+
+        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
+    }
+
+    public static func serviceDetails(unit: String, useRoot: Bool) throws -> String {
+        let validated = try SystemdUnitName(unit, requireService: true)
+        let properties = [
+            "Id", "Description", "LoadState", "ActiveState", "SubState", "UnitFileState",
+            "Result", "MainPID", "ExecMainStatus", "ExecMainCode", "FragmentPath", "User",
+            "ActiveEnterTimestamp", "ExecMainStartTimestamp", "ExecMainExitTimestamp"
+        ].joined(separator: ",")
+        let base =
+            "systemctl show \(try ShellArgument.quote(validated.rawValue)) --no-pager --property=\(properties)"
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
@@ -234,6 +310,23 @@ public enum HardenedCommandBuilder {
         let ref = try DockerObjectReference(container)
         let count = try BoundedRemoteInt.dockerLogLines(lines).value
         return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) logs --tail \(count) --timestamps \(try ShellArgument.quote(ref.rawValue)) 2>&1"
+    }
+
+    public static func dockerEvents(
+        binary: ContainerRuntimeBinary,
+        container: String,
+        sinceMinutes: Int,
+        windowEnd: Date?
+    ) throws -> String {
+        let ref = try DockerObjectReference(container)
+        let lookback = BoundedRemoteInt.clamped(sinceMinutes, min: 1, max: 1_440).value
+        let base =
+            "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) events --filter type=container --filter container=\(try ShellArgument.quote(ref.rawValue)) --format '{{json .}}'"
+        if let windowEnd {
+            let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
+            return "\(base) --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker event date")) --until \(try ShellArgument.quote(dockerDateString(windowEnd), field: "Docker event date")) 2>/dev/null"
+        }
+        return "\(base) --since \(lookback)m 2>/dev/null"
     }
 
     public static func tmuxCapture(session: String, lines: Int) throws -> String {
