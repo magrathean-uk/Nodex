@@ -23,26 +23,12 @@ struct StaticPollResult: Sendable {
 internal enum Parsers {
     // MARK: - Section splitting
     static func splitSections(raw: String) -> SectionedSSHOutput {
-        var map: [String: String] = [:]
-        var currentKey: String?
-        var buffer: [String] = []
-
-        func flush() {
-            guard let key = currentKey else { return }
-            map[key] = buffer.joined(separator: "\n")
-        }
-
-        for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.hasPrefix("[") && line.hasSuffix("]") {
-                flush()
-                currentKey = String(line.dropFirst().dropLast())
-                buffer = []
-            } else {
-                buffer.append(String(line))
-            }
-        }
-        flush()
-        return SectionedSSHOutput(sections: map)
+        // Section-splitting logic lives in NodexCore (`SectionedOutputParser`)
+        // so it is unit-testable without an iOS runtime. The header rule there
+        // requires an uppercase token, so single-line JSON arrays like
+        // `[{"unit":...}]` from `systemctl --output=json` are NOT mistaken for
+        // section headers (which previously emptied the Services list).
+        SectionedSSHOutput(sections: SectionedOutputParser.split(raw))
     }
 
     /// Parse the static-poll SSH output into typed values off the main thread.

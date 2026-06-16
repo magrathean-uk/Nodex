@@ -572,16 +572,17 @@ struct FancyProgressBar: View {
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width.isFinite ? max(0, proxy.size.width) : 0
+            let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
 
             ZStack(alignment: .leading) {
-                Capsule()
+                shape
                     .fill(DS.surfaceSecondary.opacity(0.78))
 
                 switch style {
                 case .determinate(let value):
                     let safeValue = value.isFinite ? value : 0
                     let clamped = min(1, max(0, safeValue))
-                    Capsule()
+                    shape
                         .fill(gradient)
                         .frame(width: width > 0 ? max(2, width * clamped) : 0)
                         .shadow(color: DS.glowAccent, radius: 4, x: 0, y: 2)
@@ -589,7 +590,7 @@ struct FancyProgressBar: View {
 
                 case .indeterminate:
                     let barWidth = width > 0 ? max(18, width * 0.28) : 0
-                    Capsule()
+                    shape
                         .fill(gradient.opacity(0.92))
                         .frame(width: barWidth)
                         .offset(x: (width - barWidth) * shimmerPhase)
@@ -597,7 +598,7 @@ struct FancyProgressBar: View {
 
                 case .pingPong:
                     let barWidth = width > 0 ? max(30, width * 0.12) : 0
-                    Capsule()
+                    shape
                         .fill(gradient.opacity(0.92))
                         .frame(width: barWidth)
                         .offset(x: (width - barWidth) * shimmerPhase)

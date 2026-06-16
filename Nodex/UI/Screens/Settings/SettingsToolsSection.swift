@@ -337,7 +337,7 @@ private struct TmuxWorkspaceView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
-                                .disabled(isWorking || settings.connectionState != .connected)
+                                .disabled(isWorking || (!settings.isDemoMode && settings.connectionState != .connected))
                             }
                         )
                         if let statusMessage {
@@ -623,6 +623,14 @@ private struct HealthRulesToolView: View {
     @State private var didAutoRun = false
     @State private var pendingPack: HealthRulePack?
     @State private var showingApplyDialog = false
+    @State private var backgroundAlertsEnabled = false
+    @State private var backgroundAlertsNote: BackgroundAlertsNote = .none
+
+    private enum BackgroundAlertsNote: Equatable {
+        case none
+        case authorizationDenied
+        case unsupportedServer
+    }
 
     init(settings: SettingsState, initialAutoRun: Bool = false) {
         self.settings = settings
@@ -666,16 +674,53 @@ private struct HealthRulesToolView: View {
             }
 
             Card {
+                CardRow(
+                    title: "Background Alerts",
+                    subtitle: backgroundAlertsSubtitle,
+                    leadingIcon: "bell.badge",
+                    leadingIconColor: backgroundAlertsEnabled ? DS.success : DS.textSecondary,
+                    accessory: {
+                        Toggle("Background Alerts", isOn: backgroundAlertsBinding)
+                            .labelsHidden()
+                    }
+                )
+                if backgroundAlertsEnabled {
+                    CardDivider()
+                    CardRow(
+                        title: "Server reachability",
+                        subtitle: "Checked from this device — works even while it is locked.",
+                        leadingIcon: "dot.radiowaves.left.and.right",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: {
+                            DSChip(text: "Any time", style: .tagSecondary)
+                        }
+                    )
+                }
+            }
+
+            Card {
                 ForEach(Array(rules.enumerated()), id: \.element.id) { index, rule in
                     CardRow(
                         title: title(for: rule),
                         subtitle: subtitle(for: rule),
                         value: rule.enabled ? "On" : "Off",
                         leadingIcon: "checklist",
-                        leadingIconColor: rule.enabled ? DS.success : DS.textTertiary
+                        leadingIconColor: rule.enabled ? DS.success : DS.textTertiary,
+                        accessory: {
+                            if backgroundAlertsEnabled, rule.enabled {
+                                DSChip(text: backgroundChipText(for: rule), style: .tagSecondary)
+                            }
+                        }
                     )
                     if index < rules.count - 1 { CardDivider() }
                 }
+            }
+
+            if backgroundAlertsEnabled, hasOnHostRule {
+                Text("Rules marked “While unlocked” need an unlocked device and are skipped during a background check when this iPhone is locked.")
+                    .font(DS.metricLabelFont)
+                    .foregroundStyle(DS.textTertiary)
+                    .padding(.horizontal, DS.rowHorizontalPadding)
             }
 
             if !findings.isEmpty {
@@ -824,6 +869,71 @@ private struct HealthRulesToolView: View {
     private func reloadRules() {
         rules = HealthRuleStorage.load(for: settings.selectedServerID)
         findings = []
+        backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: settings.selectedServerID)
+        backgroundAlertsNote = .none
+    }
+
+    private var backgroundAlertsBinding: Binding<Bool> {
+        Binding(
+            get: { backgroundAlertsEnabled },
+            set: { newValue in
+                // Write the intended state synchronously so the switch tracks
+                // the gesture immediately, then reconcile from the source of
+                // truth after the async attempt. The optimistic write + truth
+                // re-read guarantees a value change even on a repeat denial,
+                // so the switch never sticks ON for a server that isn't armed.
+                backgroundAlertsEnabled = newValue
+                backgroundAlertsNote = .none
+                let serverID = settings.selectedServerID
+                Task {
+                    let result = await settings.setBackgroundAlerts(enabled: newValue, for: serverID)
+                    backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: serverID)
+                    switch result {
+                    case .applied: backgroundAlertsNote = .none
+                    case .authorizationDenied: backgroundAlertsNote = .authorizationDenied
+                    case .unsupportedServer: backgroundAlertsNote = .unsupportedServer
+                    }
+                }
+            }
+        )
+    }
+
+    private var backgroundAlertsSubtitle: String {
+        switch backgroundAlertsNote {
+        case .authorizationDenied:
+            return "Notifications are off. Allow them for Nodex in iOS Settings."
+        case .unsupportedServer:
+            return "Background alerts aren't available for the demo server."
+        case .none:
+            break
+        }
+        let serverName = selectedServer?.displayName
+        guard backgroundAlertsEnabled else {
+            if let serverName {
+                return "Notify when checks fail on \(serverName), even with Nodex closed."
+            }
+            return "Notify when checks fail, even with Nodex closed."
+        }
+        let scope = serverName.map { "For \($0). " } ?? ""
+        if let lastCheck = settings.backgroundAlertsLastCheck(for: settings.selectedServerID) {
+            let relative = lastCheck.formatted(.relative(presentation: .named))
+            return "\(scope)Last checked \(relative)."
+        }
+        return "\(scope)Waiting for iOS to grant the first background check."
+    }
+
+    /// Background-coverage label for a rule: phone-side probes run "Any time"
+    /// (even while locked); on-host SSH rules only run "While unlocked".
+    private func backgroundChipText(for rule: HealthRule) -> String {
+        let plan = BackgroundProbePlanner.plan(for: [rule])
+        return plan.externalHTTPProbes.isEmpty ? "While unlocked" : "Any time"
+    }
+
+    private var hasOnHostRule: Bool {
+        rules.contains { rule in
+            guard rule.enabled else { return false }
+            return BackgroundProbePlanner.plan(for: [rule]).externalHTTPProbes.isEmpty
+        }
     }
 
     private func title(for rule: HealthRule) -> String {
@@ -858,7 +968,11 @@ private struct HealthRulesToolView: View {
     }
 }
 
-private enum HealthRuleStorage {
+// Internal (not private): the background health-check cycle in
+// AppViewModel+BackgroundAlerts reads each opted-in server's rules through
+// this same storage, so foreground and background always evaluate one source
+// of truth.
+enum HealthRuleStorage {
     private static let key = "com.nodex.healthRulesByServer"
     private static let legacyKey = "com.nodex.healthRules"
 

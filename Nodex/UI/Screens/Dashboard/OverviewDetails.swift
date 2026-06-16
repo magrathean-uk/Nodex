@@ -143,10 +143,11 @@ private struct CoreUsageRow: View {
                 .frame(width: 52, alignment: .leading)
 
             GeometryReader { geo in
+                let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
                 ZStack(alignment: .leading) {
-                    Capsule()
+                    shape
                         .fill(DS.cardFillElevated)
-                    Capsule()
+                    shape
                         .fill(color(for: fraction))
                         .frame(width: max(0, min(geo.size.width * fraction, geo.size.width)))
                         .animation(DS.valueChange, value: fraction)
@@ -307,10 +308,11 @@ private struct VolumeRow: View {
             }
 
             GeometryReader { geo in
+                let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
                 ZStack(alignment: .leading) {
-                    Capsule()
+                    shape
                         .fill(DS.cardFillElevated)
-                    Capsule()
+                    shape
                         .fill(tint)
                         .frame(
                             width: max(

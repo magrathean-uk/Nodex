@@ -226,7 +226,10 @@ private struct NodexStatusWidgetView: View {
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(statusColor(for: snapshot).opacity(0.18), in: Capsule())
+                    .background(
+                        statusColor(for: snapshot).opacity(0.18),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
                     .foregroundStyle(statusColor(for: snapshot))
             }
 
@@ -280,11 +283,11 @@ private struct NodexStatusWidgetView: View {
                 .foregroundStyle(.secondary)
             Text(percentString(value))
                 .font(.title3.weight(.semibold))
-            Capsule()
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.secondary.opacity(0.15))
                 .frame(height: 6)
                 .overlay(alignment: .leading) {
-                    Capsule()
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(barColor(value))
                         .frame(width: max(8, min(100, value)))
                 }
@@ -298,11 +301,11 @@ private struct NodexStatusWidgetView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(width: 30, alignment: .leading)
-            Capsule()
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.secondary.opacity(0.15))
                 .frame(height: 6)
                 .overlay(alignment: .leading) {
-                    Capsule()
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(barColor(value))
                         .frame(width: max(8, min(90, value)))
                 }

@@ -1909,25 +1909,7 @@ private extension BoundedRemoteInt {
 }
 
 private func splitSections(_ raw: String) -> [String: String] {
-    var result: [String: String] = [:]
-    var key: String?
-    var buffer: [String] = []
-    func flush() {
-        guard let key else { return }
-        result[key] = buffer.joined(separator: "\n")
-    }
-    for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
-        let value = String(line)
-        if value.hasPrefix("[") && value.hasSuffix("]") {
-            flush()
-            key = String(value.dropFirst().dropLast())
-            buffer = []
-        } else {
-            buffer.append(value)
-        }
-    }
-    flush()
-    return result
+    SectionedOutputParser.split(raw)
 }
 
 private func percentValue(_ raw: String) -> Int? {

@@ -16,6 +16,7 @@ extension AppViewModel {
         serverStore.add(Self.demoServerConfig)
         servers = serverStore.servers
         selectServer(Self.demoServerConfig.id)
+        seedDemoMetricHistoryIfNeeded()
         Task { await connect(assumeConnected: true) }
     }
 
@@ -32,6 +33,7 @@ extension AppViewModel {
         if removeDemoServer {
             servers.removeAll { $0.id == demoID }
             alertHistoryByServerID.removeValue(forKey: demoID)
+            MetricsStore.shared.clearRecords(for: demoID)
         }
 
         if selectedServerID == nil {
@@ -114,6 +116,7 @@ extension AppViewModel {
     }
 
     func pollDemoOnce() async {
+        seedDemoMetricHistoryIfNeeded()
         let fastStart = Date()
         
         // Randomize CPU
@@ -236,6 +239,35 @@ extension AppViewModel {
                     relatedLogs: []
                 )
             ]
+        }
+    }
+
+    private func seedDemoMetricHistoryIfNeeded() {
+        let serverID = Self.demoServerConfig.id
+        guard MetricsStore.shared.records(for: serverID, lastHours: 24).count < 24 else { return }
+
+        MetricsStore.shared.clearRecords(for: serverID)
+        let now = Date()
+        for index in 0..<72 {
+            let progress = Double(index) / 71.0
+            let wave = sin(progress * .pi * 4)
+            let timestamp = now.addingTimeInterval(Double(index - 71) * 20 * 60)
+            let cpu = 24 + wave * 7 + Double(index % 5)
+            let memory = 49 + cos(progress * .pi * 3) * 5
+            let disk = 46 + progress * 3
+            let temperature = 44 + wave * 4
+            MetricsStore.shared.addRecord(
+                MetricRecord(
+                    serverId: serverID,
+                    timestamp: timestamp,
+                    cpuUsage: cpu,
+                    memoryUsage: memory,
+                    diskUsage: disk,
+                    cpuTemperature: temperature,
+                    networkRxBytes: Int64(1_500_000 + index * 48_000),
+                    networkTxBytes: Int64(600_000 + index * 27_000)
+                )
+            )
         }
     }
 

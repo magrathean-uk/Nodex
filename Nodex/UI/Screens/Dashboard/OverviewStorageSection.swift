@@ -111,11 +111,12 @@ struct DiskChart: View {
 
             GeometryReader { geo in
                 let width = geo.size.width.isFinite ? max(0, geo.size.width) : 0
+                let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
                 ZStack(alignment: .leading) {
-                    Capsule()
+                    shape
                         .fill(DS.cardFillElevated)
 
-                    Capsule()
+                    shape
                         .fill(tint)
                         .frame(width: width * percent)
                         .animation(DS.valueChange, value: percent)

@@ -414,6 +414,18 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
+    func storageHealthKeepsJSONLikeSmartPayloadInSection() {
+        let raw = """
+        [SMART]
+        [{"device":"/dev/nvme0n1","status":"failed"}]
+        """
+
+        let report = StorageHealthPolicy.parse(raw)
+
+        #expect(report.findings.contains { $0.title.contains("SMART") })
+    }
+
+    @Test
     func securityUpdateReportParsesPackagesOpenPortsAndFailedLogins() {
         let raw = """
         [UPDATES]

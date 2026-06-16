@@ -16,6 +16,7 @@ final class MarketingScreenshotTests: XCTestCase {
 
         captureOnboardingShots(to: outputDirectory)
         captureDemoShots(to: outputDirectory)
+        try assertNoExactDuplicateScreenshots(in: outputDirectory)
     }
 
     private func captureOnboardingShots(to outputDirectory: URL) {
@@ -30,6 +31,8 @@ final class MarketingScreenshotTests: XCTestCase {
         tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
 
         fillConnectionDetails(in: app)
+        try? saveScreenshot(named: "02-onboarding-details", to: outputDirectory)
+
         tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 10))
 
         waitFor(app.staticTexts["Authentication"], timeout: 10)
@@ -40,8 +43,6 @@ final class MarketingScreenshotTests: XCTestCase {
             .matching(identifier: "onboarding.importedKey")
             .firstMatch
         waitFor(importedKey, timeout: 10)
-        try? saveScreenshot(named: "02-onboarding-details", to: outputDirectory)
-
         try? saveScreenshot(named: "03-onboarding-auth", to: outputDirectory)
         app.terminate()
     }
@@ -79,6 +80,7 @@ final class MarketingScreenshotTests: XCTestCase {
         )
         tap(metricsHistory)
         settleAfterTabTransition()
+        waitForHistoryData(in: app, timeout: 10)
         try? saveScreenshot(named: "09-history", to: outputDirectory)
 
         app.terminate()
@@ -147,6 +149,25 @@ final class MarketingScreenshotTests: XCTestCase {
     private func resetOutputDirectory(_ directory: URL) throws {
         try? FileManager.default.removeItem(at: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    private func assertNoExactDuplicateScreenshots(in directory: URL) throws {
+        let files = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        )
+        .filter { $0.pathExtension == "png" }
+        .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var seen: [Data: String] = [:]
+        for file in files {
+            let data = try Data(contentsOf: file)
+            if let first = seen[data] {
+                XCTFail("Duplicate screenshot data: \(first) and \(file.lastPathComponent)")
+            } else {
+                seen[data] = file.lastPathComponent
+            }
+        }
     }
 
     private func saveScreenshot(named name: String, to directory: URL) throws {
@@ -289,11 +310,21 @@ final class MarketingScreenshotTests: XCTestCase {
     ) -> XCUIElement {
         let predicate = NSPredicate(format: "label == %@", title)
         let tabBarButton = app.tabBars.buttons.matching(predicate).firstMatch
+        let rootButton = app.buttons.matching(predicate).firstMatch
+        let rootText = app.staticTexts.matching(predicate).firstMatch
         let deadline = Date().addingTimeInterval(timeout)
 
         repeat {
             if tabBarButton.exists {
                 return tabBarButton
+            }
+
+            if rootButton.exists {
+                return rootButton
+            }
+
+            if rootText.exists {
+                return rootText
             }
 
             if let bottomCandidate = bottomAlignedElement(matching: predicate, in: app) {
@@ -326,6 +357,23 @@ final class MarketingScreenshotTests: XCTestCase {
         }
 
         return nil
+    }
+
+    private func waitForHistoryData(in app: XCUIApplication, timeout: TimeInterval) {
+        let populatedPoints = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label MATCHES %@", ".*[1-9][0-9]*( data)? points.*")
+        ).firstMatch
+        let emptyState = app.staticTexts["No data available"]
+        let deadline = Date().addingTimeInterval(timeout)
+
+        repeat {
+            if populatedPoints.exists, !emptyState.exists {
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+
+        XCTFail("History screenshot is missing demo metric data.\n\(app.debugDescription)")
     }
 
     private func launchIntoStableOnboarding(_ app: XCUIApplication) {

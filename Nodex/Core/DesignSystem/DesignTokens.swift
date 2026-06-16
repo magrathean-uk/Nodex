@@ -24,10 +24,10 @@ enum AppSpacing {
 
 enum AppCornerRadius {
     static let small: CGFloat = 10
-    static let compactCard: CGFloat = 14
-    static let card: CGFloat = 18
-    static let control: CGFloat = 14
-    static let button: CGFloat = 14
+    static let compactCard: CGFloat = 10
+    static let card: CGFloat = 10
+    static let control: CGFloat = 10
+    static let button: CGFloat = 10
     static let pill: CGFloat = 10
     static let sheet: CGFloat = 24
     static let chartBar: CGFloat = 5
@@ -69,10 +69,10 @@ enum AppTypography {
 }
 
 enum AppTracking {
-    static let tightTitle: CGFloat = -0.6
-    static let tightSection: CGFloat = -0.25
-    static let body: CGFloat = -0.05
-    static let eyebrow: CGFloat = 0.8
+    static let tightTitle: CGFloat = 0
+    static let tightSection: CGFloat = 0
+    static let body: CGFloat = 0
+    static let eyebrow: CGFloat = 0
 }
 
 struct DS {

@@ -22,6 +22,7 @@ extension AppViewModel {
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         BackgroundSessionKeeper.shared.end()
+        reconcileBackgroundAlertsWhenConnected()
 
         guard !isManuallyDisconnected, !servers.isEmpty else { return }
 
@@ -41,6 +42,7 @@ extension AppViewModel {
 
     func sceneDidEnterBackground() {
         isSceneActive = false
+        scheduleBackgroundHealthCheck()
         guard !isManuallyDisconnected, connectionState == .connected else { return }
 
         cancelAllTasks()

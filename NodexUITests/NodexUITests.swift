@@ -169,6 +169,127 @@ final class NodexUITests: XCTestCase {
         )
     }
 
+    /// Connects to the live host via SSH key through the real onboarding flow,
+    /// then captures a screenshot of every primary screen so the rendered live
+    /// data can be verified visually (most data screens have no a11y IDs to
+    /// assert against).
+    @MainActor
+    func testLiveConnectedScreenshotTour() throws {
+        let live = try requireLiveSSHConfiguration(
+            "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live screenshot tour."
+        )
+        let app = configuredApp()
+        app.launch()
+
+        liveConnectViaKey(app, live)
+
+        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 30).exists)
+        // Feature polls have staggered initial delays (services ~10s); tap
+        // Refresh to fetch immediately, then settle so the screenshot shows
+        // populated live data rather than the empty initial state.
+        settleConnectedScreen(in: app, seconds: 7)
+        liveSaveScreenshot("tour-01-overview")
+
+        for tab in ["Network", "Services", "Docker", "Settings"] {
+            openRootTab(tab, in: app)
+            // Services/Docker feature polls carry a ~10s initial delay and can
+            // lag further under host CPU contention; give them generous time.
+            settleConnectedScreen(in: app, seconds: (tab == "Services" || tab == "Docker") ? 24 : 7)
+            liveSaveScreenshot("tour-\(tab.lowercased())")
+        }
+
+        // Best-effort sub-screen (no failure if not reachable).
+        openRootTab("Settings", in: app)
+        if tapByLabelIfPresent("Health Rules", in: app, timeout: 6) {
+            RunLoop.current.run(until: Date().addingTimeInterval(2.0))
+            liveSaveScreenshot("tour-healthrules")
+        }
+    }
+
+    @MainActor
+    private func settleConnectedScreen(in app: XCUIApplication, seconds: TimeInterval) {
+        let refresh = app.buttons["Refresh"]
+        if refresh.waitForExistence(timeout: 3), refresh.isHittable {
+            tap(refresh)
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// Connects to the live host using PASSWORD auth (the key path is covered
+    /// by the onboarding test). Requires NODEX_UI_TEST_LIVE_PASSWORD.
+    @MainActor
+    func testLiveConnectWithPasswordAuth() throws {
+        let live = try requireLiveSSHConfiguration(
+            "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live password test."
+        )
+        guard let password = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_PASSWORD") else {
+            throw XCTSkip("Set NODEX_UI_TEST_LIVE_PASSWORD to run the live password test.")
+        }
+
+        let app = configuredApp(directImport: false)
+        app.launch()
+
+        tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
+        fillConnectionDetails(in: app, name: live.name, host: live.host, port: live.port)
+        tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 5))
+        fillAuthenticationDetails(in: app, username: live.username)
+
+        tap(waitForChoiceButton(in: app, title: "Password", timeout: 5))
+        let passwordField = app.secureTextFields["onboarding.password"]
+        XCTAssertTrue(passwordField.waitForExistence(timeout: 5))
+        scrollIntoViewIfNeeded(passwordField, in: app)
+        passwordField.tap()
+        app.typeText(password)
+        dismissKeyboardIfPresent(in: app)
+
+        tap(waitForPrimaryButton(in: app, title: "Test Connection", timeout: 5))
+        tap(waitForConnectedPrimaryButton(in: app, timeout: 50))
+        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 30).exists)
+        liveSaveScreenshot("password-01-overview")
+    }
+
+    @MainActor
+    private func liveConnectViaKey(_ app: XCUIApplication, _ live: LiveSSHTestConfiguration) {
+        tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
+        fillConnectionDetails(in: app, name: live.name, host: live.host, port: live.port)
+        tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 5))
+        fillAuthenticationDetails(in: app, username: live.username)
+        tap(waitForChoiceButton(in: app, title: "SSH Key", timeout: 5))
+
+        let importButton = app.buttons["onboarding.importKey"]
+        XCTAssertTrue(importButton.waitForExistence(timeout: 5))
+        importButton.tap()
+        let importedKey = app.descendants(matching: .any).matching(identifier: "onboarding.importedKey").firstMatch
+        _ = importedKey.waitForExistence(timeout: 5) || app.buttons["onboarding.removeKey"].waitForExistence(timeout: 5)
+
+        tap(waitForPrimaryButton(in: app, title: "Test Connection", timeout: 5))
+        tap(waitForConnectedPrimaryButton(in: app, timeout: 50))
+    }
+
+    @MainActor
+    private func liveSaveScreenshot(_ name: String) {
+        let dir = URL(fileURLWithPath: "/tmp/nodex-shots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let shot = XCUIScreen.main.screenshot()
+        try? shot.pngRepresentation.write(to: dir.appendingPathComponent("\(name).png"), options: .atomic)
+    }
+
+    @MainActor
+    @discardableResult
+    private func tapByLabelIfPresent(_ label: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            for candidate in [app.buttons[label], app.staticTexts[label], app.otherElements[label]]
+            where candidate.exists && candidate.isHittable {
+                tap(candidate)
+                return true
+            }
+            app.swipeUp()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        } while Date() < deadline
+        return false
+    }
+
     @MainActor
     private func configuredApp(directImport: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
@@ -419,7 +540,9 @@ final class NodexUITests: XCTestCase {
                     !label.isEmpty,
                     label != "Connecting…",
                     label.hasPrefix("Failed:")
-                        || label.localizedCaseInsensitiveContains("isn't supported yet")
+                        // Apostrophe-insensitive: match "supported yet" so a straight (U+0027)
+                        // vs curly (U+2019) apostrophe can never silently break the fast-fail.
+                        || label.localizedCaseInsensitiveContains("supported yet")
                 {
                     XCTFail("Live auth did not complete: \(label)")
                     return status

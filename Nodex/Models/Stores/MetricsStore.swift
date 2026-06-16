@@ -72,6 +72,7 @@ final class MetricsStore {
             bucket.removeFirst(excess)
         }
         recordsByServer[record.serverId] = bucket
+        loadedServers.insert(record.serverId)
         latestRecord = record
         
         // Debounce save
@@ -333,4 +334,3 @@ final class MetricsStore {
         }
     }
 }
-

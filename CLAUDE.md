@@ -51,6 +51,9 @@ SSH transport, credential storage, and host-key trust must not import or be impo
 - `Nodex/Services/Subscription/` — StoreKit 2 entitlement state.
 - `Nodex/Models/Data/` owns the SwiftData container + migration. `Nodex/Models/Stores/` holds SwiftData-backed stores (servers, credentials, known hosts, metrics, encrypted SSH keys, settings).
 - `Nodex/App/` — `NodexApp` → `ContentGate` (decides onboarding vs main vs paywall) → `RootTabShell`. `AppViewModel` is split across `AppViewModel+{Connection,Polling,Docker,Services,Demo,Helpers}.swift`. `PollingService` and `FeaturePollScheduler` drive cadence.
+- `Nodex/UI/` — navigation, onboarding, dashboards, settings screens. `Nodex/Core/` — design system, formatters, shared utils.
+- `NodexWidgets/` + `NodexAppIntents.swift` — the widget extension and Shortcuts never touch SSH. The app writes server/service/container snapshots to app-group UserDefaults (`group.com.magrathean.nodexApp`) via `Nodex/App/NodexSystemSurfaceStore.swift`; widgets and intents only read those.
+- Background alerting (`docs/BACKGROUND_ALERTING.md`) — a `BGAppRefreshTask` cycle probes opted-in servers and posts local notifications. Phone-side probes (`Nodex/Services/Monitoring/ExternalProbe.swift`) are credential-free and work while locked; on-host rules run over SSH only when the device is unlocked, because the Keychain tier stays `WhenUnlockedThisDeviceOnly` — never weaken it for this feature. Policy brains live in NodexCore `BackgroundAlertingPolicy.swift`.
 
 ### SSH pipeline invariants
 
@@ -67,6 +70,8 @@ Documented in full at `docs/SSH_COMMAND_PIPELINE.md`. The non-negotiable parts:
 - `QA/LogicChecks/Tests/NodexLogicChecksTests/` — cross-cutting regressions that depend on `NodexCore`. New logic regressions go here, not in the iOS test target.
 - `NodexUITests/` — UI flows on the `Nodex Dev` scheme. Use only when a UI flow changed.
 
+Gotcha: several LogicChecks tests are *source-scan* tests — via `SourceHarness.swift` they read (and some `swiftc`-compile) app source files under `Nodex/` by repo-relative path to lock in invariants (Keychain accessibility tiers, agent forwarding staying dormant, NIOSSH algorithm allowlist, redaction patterns, `__NODEX_STATUS__` marker shape). Renaming or moving app files can therefore fail `swift test --package-path QA/LogicChecks` even though nothing imports the app target — update the scan paths alongside the move, and expect these tests to fire when you deliberately change a guarded invariant.
+
 ## Conventions
 
 - Inspect `git status --short` before editing. The tree is often dirty; do not revert user changes.
@@ -75,6 +80,7 @@ Documented in full at `docs/SSH_COMMAND_PIPELINE.md`. The non-negotiable parts:
 - No external telemetry. Do not add Sentry, crash reporters, or analytics SDKs — diagnostics stay local (per `AGENTS.md`).
 - `NODEX_SUBSCRIPTION_PRODUCT_IDS` env var overrides StoreKit product IDs locally.
 - Release smoke lane lives at `QA/ReleaseSmokeChecklist.md` — run it before TestFlight when SSH, billing, onboarding, or navigation changed.
+- `docs/improvement/` holds past audit docs (keychain, agent forwarding, NIOSSH algorithms, dead code, dependencies, force unwraps) — check there before re-auditing; many findings are already locked in by LogicChecks source-scan tests.
 
 ## Agent done criteria
 

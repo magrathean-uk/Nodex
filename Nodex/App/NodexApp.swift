@@ -19,6 +19,7 @@ struct NodexApp: App {
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
         SSHKeyStore.shared.configure(context: context)
+        NotificationService.shared.activate()
     }
 
     var body: some Scene {
@@ -28,5 +29,8 @@ struct NodexApp: App {
                 .environmentObject(SubscriptionManager.shared)
                 .environment(HostKeyPromptCenter.shared)
                 .modelContainer(container)
+        }
+        .backgroundTask(.appRefresh(AppViewModel.backgroundHealthCheckTaskID)) { @MainActor in
+            await viewModel.runBackgroundHealthCheck()
         }
     }}

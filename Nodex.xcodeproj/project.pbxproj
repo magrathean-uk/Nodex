@@ -123,6 +123,10 @@
 		F2B0000F0000000000000001 /* SubscriptionProductIDSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000F0000000000000001 /* SubscriptionProductIDSource.swift */; };
 		F2B000100000000000000001 /* SubscriptionStoreKitFacade.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000100000000000000001 /* SubscriptionStoreKitFacade.swift */; };
 		FC784FADF51E4369A7C08AA2 /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F030D7DAD244E29407B0B3 /* PaywallView.swift */; };
+		BA10000120260611000000A1 /* ExternalProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001120260611000000A1 /* ExternalProbe.swift */; };
+		BA10000220260611000000A1 /* BackgroundAlertStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001220260611000000A1 /* BackgroundAlertStore.swift */; };
+		BA10000320260611000000A1 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001320260611000000A1 /* NotificationService.swift */; };
+		BA10000420260611000000A1 /* AppViewModel+BackgroundAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001420260611000000A1 /* AppViewModel+BackgroundAlerts.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -279,6 +283,10 @@
 		F2C0000E0000000000000001 /* InitialSyncOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/InitialSyncOverlay.swift; sourceTree = SOURCE_ROOT; };
 		F2C0000F0000000000000001 /* SubscriptionProductIDSource.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionProductIDSource.swift; sourceTree = SOURCE_ROOT; };
 		F2C000100000000000000001 /* SubscriptionStoreKitFacade.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift; sourceTree = SOURCE_ROOT; };
+		BA10001120260611000000A1 /* ExternalProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Monitoring/ExternalProbe.swift; sourceTree = SOURCE_ROOT; };
+		BA10001220260611000000A1 /* BackgroundAlertStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/BackgroundAlertStore.swift; sourceTree = SOURCE_ROOT; };
+		BA10001320260611000000A1 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/NotificationService.swift; sourceTree = SOURCE_ROOT; };
+		BA10001420260611000000A1 /* AppViewModel+BackgroundAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+BackgroundAlerts.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -321,6 +329,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		BA10002120260611000000A1 /* Monitoring */ = {
+			isa = PBXGroup;
+			children = (
+				BA10001120260611000000A1 /* ExternalProbe.swift */,
+			);
+			path = Monitoring;
+			sourceTree = "<group>";
+		};
 		02B82AEAC9F44F6A908D0BA1 /* Models */ = {
 			isa = PBXGroup;
 			children = (
@@ -347,6 +363,9 @@
 				4E58430B0000000000000001 /* ServerMonitorSession.swift */,
 				115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */,
 				3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */,
+				BA10001420260611000000A1 /* AppViewModel+BackgroundAlerts.swift */,
+				BA10001220260611000000A1 /* BackgroundAlertStore.swift */,
+				BA10001320260611000000A1 /* NotificationService.swift */,
 				A2B300012F90000000000001 /* BackgroundSessionKeeper.swift */,
 				A2B300052F90000000000001 /* UITestBootstrap.swift */,
 				C3D210022F93000000000001 /* Nodex.entitlements */,
@@ -374,6 +393,7 @@
 			isa = PBXGroup;
 			children = (
 				5066181B2F0E6F5B00DFEB4C /* SSH */,
+				BA10002120260611000000A1 /* Monitoring */,
 				BDE04357C1F94ABEB4CED616 /* Subscription */,
 			);
 			path = Services;
@@ -878,6 +898,10 @@
 				C3D100022F93000000000001 /* NodexAppIntents.swift in Sources */,
 				C3D200012F93000000000001 /* NodexSystemSurfaceStore.swift in Sources */,
 				C0AA00052F60000000000001 /* AppViewModel+Connection.swift in Sources */,
+				BA10000120260611000000A1 /* ExternalProbe.swift in Sources */,
+				BA10000220260611000000A1 /* BackgroundAlertStore.swift in Sources */,
+				BA10000320260611000000A1 /* NotificationService.swift in Sources */,
+				BA10000420260611000000A1 /* AppViewModel+BackgroundAlerts.swift in Sources */,
 				C0AA00062F60000000000001 /* AppViewModel+Polling.swift in Sources */,
 				C0AA00072F60000000000001 /* AppViewModel+Docker.swift in Sources */,
 				C0AA00082F60000000000001 /* AppViewModel+Services.swift in Sources */,
@@ -1158,6 +1182,7 @@
 					"$(SRCROOT)/Nodex/Services/SSH/Encryption/CBcrypt",
 					"$(SRCROOT)/Nodex/Services/SSH/Encryption/CBcrypt/include",
 				);
+				INFOPLIST_FILE = Nodex/App/Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1176,7 +1201,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Nodex/App/Nodex.entitlements;
@@ -1228,6 +1253,7 @@
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(inherited)";
+				INFOPLIST_FILE = Nodex/App/Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1246,7 +1272,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Nodex/App/Nodex.entitlements;
@@ -1302,6 +1328,7 @@
 					"$(SRCROOT)/Nodex/Services/SSH/Encryption/CBcrypt",
 					"$(SRCROOT)/Nodex/Services/SSH/Encryption/CBcrypt/include",
 				);
+				INFOPLIST_FILE = Nodex/App/Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1320,7 +1347,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Nodex/App/Nodex.entitlements;
@@ -1364,7 +1391,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -1395,7 +1422,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -1426,7 +1453,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -1512,7 +1539,7 @@
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.NodexUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1534,7 +1561,7 @@
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.NodexUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1556,7 +1583,7 @@
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.NodexUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;

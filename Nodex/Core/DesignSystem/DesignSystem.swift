@@ -186,18 +186,20 @@ struct GlassPillModifier: ViewModifier {
     var padding: CGFloat = DS.cardPadding
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
+
         content
             .padding(padding)
             .background(
-                Capsule(style: .continuous)
+                shape
                     .fill(.ultraThinMaterial)
                     .overlay(
-                        Capsule(style: .continuous)
+                        shape
                             .fill(colorScheme == .dark ? DS.surfacePrimary.opacity(0.45) : Color.white.opacity(0.30))
                     )
             )
             .overlay(
-                Capsule(style: .continuous)
+                shape
                     .strokeBorder(DS.strokeStrong, lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.20 : 0.06), radius: 8, x: 0, y: 4)

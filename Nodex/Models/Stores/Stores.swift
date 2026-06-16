@@ -551,6 +551,30 @@ actor MonitoringService {
         }.value
     }
 
+    /// Background-cycle variant of the health probe: one atomic composite
+    /// command gathers exactly the facts the on-host rules need (CPU, memory,
+    /// disk, failed services, ports, on-host HTTP, GPU). Command shape and
+    /// parsing live in `BackgroundHostFactsPolicy` (NodexCore) under
+    /// LogicChecks coverage. Throws when the device is locked (Keychain
+    /// credential read fails inside SSH auth) — callers treat that as
+    /// "no on-host facts this cycle", never as an error to surface.
+    func fetchBackgroundHostFacts(
+        host: HostConfig,
+        rules: [HealthRule]
+    ) async throws -> (facts: HealthFacts, coverage: BackgroundFactCoverage) {
+        guard let command = try BackgroundHostFactsPolicy.command(for: rules) else {
+            // Only reachable when no rule needs on-host data; callers guard on
+            // a non-empty on-host rule list, and every rule kind maps to a
+            // command section.
+            return (HealthFacts(), .none)
+        }
+        let raw = try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 25, channel: .ops)
+        )
+        return BackgroundHostFactsPolicy.parse(raw)
+    }
+
     func fetchHealthProbeFacts(host: HostConfig, rules: [HealthRule]) async throws -> HealthFacts {
         guard let command = try healthProbeCommand(for: rules) else {
             return HealthFacts()

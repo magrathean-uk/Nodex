@@ -1,0 +1,621 @@
+import Foundation
+
+// MARK: - Reachability rule identity
+
+/// The implicit "server unreachable" rule used by background checks. It has a
+/// fixed, well-known rule ID so firing state and snooze/acknowledge overrides
+/// survive across runs without any user-configured rule backing it.
+public enum BackgroundReachabilityRule {
+    /// Fixed identity for the implicit reachability rule (not user-editable).
+    public static let ruleID = UUID(
+        uuid: (0xB6, 0xAC, 0x4E, 0x55, 0x00, 0x00, 0x40, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01)
+    )
+
+    public static func finding(serverDisplayName: String) -> HealthFinding {
+        HealthFinding(
+            ruleID: ruleID,
+            title: "Server unreachable",
+            message: "\(serverDisplayName) did not answer on its SSH endpoint.",
+            severity: .critical
+        )
+    }
+}
+
+// MARK: - Probe planning
+
+/// An `httpCheck` rule whose URL is safe to probe from the phone itself.
+public struct ExternalHTTPProbe: Equatable, Sendable {
+    public var ruleID: UUID
+    public var name: String
+    public var url: String
+
+    public init(ruleID: UUID, name: String, url: String) {
+        self.ruleID = ruleID
+        self.name = name
+        self.url = url
+    }
+}
+
+/// Split of one server's enabled rules into what the phone can check directly
+/// (no SSH, works while the device is locked) versus what must run on the host
+/// over an authenticated SSH session (only possible while the device is
+/// unlocked, because credentials live in the WhenUnlockedThisDeviceOnly
+/// Keychain tier).
+public struct BackgroundProbePlan: Equatable, Sendable {
+    public var externalHTTPProbes: [ExternalHTTPProbe]
+    public var onHostRules: [HealthRule]
+
+    public init(externalHTTPProbes: [ExternalHTTPProbe], onHostRules: [HealthRule]) {
+        self.externalHTTPProbes = externalHTTPProbes
+        self.onHostRules = onHostRules
+    }
+
+    public var externallyCoveredRuleIDs: Set<UUID> {
+        Set(externalHTTPProbes.map(\.ruleID))
+    }
+}
+
+public enum BackgroundProbePlanner {
+    public static func plan(for rules: [HealthRule]) -> BackgroundProbePlan {
+        var external: [ExternalHTTPProbe] = []
+        var onHost: [HealthRule] = []
+
+        for rule in rules where rule.enabled {
+            if case .httpCheck(let id, let name, let url, _, _) = rule,
+               isExternallyProbeable(urlString: url) {
+                external.append(ExternalHTTPProbe(ruleID: id, name: name, url: url))
+            } else {
+                onHost.append(rule)
+            }
+        }
+
+        return BackgroundProbePlan(externalHTTPProbes: external, onHostRules: onHost)
+    }
+
+    /// A URL is externally probeable when it plausibly resolves from anywhere:
+    /// http(s) scheme and a public host. Loopback, RFC1918, link-local, CGNAT
+    /// (which covers Tailscale's 100.64/10), ULA/IPv6-local, bare hostnames,
+    /// and common internal DNS suffixes all stay on-host, where the check has
+    /// identical semantics to the foreground "Evaluate Now" path.
+    public static func isExternallyProbeable(urlString: String) -> Bool {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            let url = URL(string: trimmed),
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let rawHost = url.host,
+            !rawHost.isEmpty
+        else {
+            return false
+        }
+
+        let host = rawHost.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+
+        if host == "localhost" || host.hasSuffix(".localhost") { return false }
+
+        let internalSuffixes = [".local", ".internal", ".lan", ".home", ".home.arpa", ".corp", ".intranet"]
+        if internalSuffixes.contains(where: { host.hasSuffix($0) }) { return false }
+
+        if host.contains(":") {
+            // IPv6 literal.
+            if host == "::1" { return false }
+            if host.hasPrefix("fe80") { return false }
+            if host.hasPrefix("fc") || host.hasPrefix("fd") { return false }
+            return true
+        }
+
+        if let octets = ipv4Octets(host) {
+            if octets[0] == 0 || octets[0] == 127 { return false }
+            if octets[0] == 10 { return false }
+            if octets[0] == 192, octets[1] == 168 { return false }
+            if octets[0] == 172, (16...31).contains(octets[1]) { return false }
+            if octets[0] == 169, octets[1] == 254 { return false }
+            if octets[0] == 100, (64...127).contains(octets[1]) { return false }
+            if octets == [255, 255, 255, 255] { return false }
+            return true
+        }
+
+        // Bare single-label hostnames only resolve on the host's own resolver.
+        guard host.contains(".") else { return false }
+        return true
+    }
+
+    private static func ipv4Octets(_ host: String) -> [Int]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var octets: [Int] = []
+        for part in parts {
+            guard let value = Int(part), (0...255).contains(value) else { return nil }
+            octets.append(value)
+        }
+        return octets
+    }
+}
+
+// MARK: - Evaluation
+
+/// What the phone-side probes observed for one server during a wake cycle.
+public struct BackgroundProbeOutcome: Equatable, Sendable {
+    /// Whether the server's SSH endpoint accepted a TCP connection.
+    public var sshReachable: Bool
+    /// Results of phone-side HTTP probes, keyed by rule name (the key
+    /// `HealthRuleEngine` matches against `HealthFacts.httpResults`).
+    public var httpResults: [String: Bool]
+
+    public init(sshReachable: Bool, httpResults: [String: Bool] = [:]) {
+        self.sshReachable = sshReachable
+        self.httpResults = httpResults
+    }
+}
+
+/// Which on-host facts were gathered from a working tool this cycle. Needed
+/// only for rules that fire on the ABSENCE of evidence: `portClosed` fires
+/// when a port is missing from the open set, so a host lacking both `ss` and
+/// `netstat` would otherwise false-alarm. The other on-host rules are already
+/// fail-safe — `threshold`/`gpuThreshold` require a present value, and
+/// `serviceFailed` requires the unit to appear in the failed set — so absent
+/// data yields no finding without any coverage gate.
+public struct BackgroundFactCoverage: Equatable, Sendable {
+    /// True when a working `ss`/`netstat` produced the open-port list.
+    public var portsEnumerated: Bool
+
+    public init(portsEnumerated: Bool) {
+        self.portsEnumerated = portsEnumerated
+    }
+
+    /// Used when no on-host facts were gathered at all (locked device); every
+    /// absence-firing rule is then suppressed.
+    public static let none = BackgroundFactCoverage(portsEnumerated: false)
+}
+
+public enum BackgroundCheckEvaluator {
+    /// Produces findings for one server from one background wake cycle.
+    ///
+    /// Fail-safe by construction: when the SSH endpoint is unreachable only the
+    /// single reachability finding fires (no port/HTTP spam from a dead path),
+    /// on-host rules are evaluated only when on-host facts were actually
+    /// gathered, and absence-firing rules (`portClosed`) are dropped when their
+    /// backing tool was unavailable — a missing prober yields fewer findings,
+    /// never false ones.
+    public static func findings(
+        serverDisplayName: String,
+        rules: [HealthRule],
+        plan: BackgroundProbePlan,
+        outcome: BackgroundProbeOutcome,
+        onHostFacts: HealthFacts?,
+        onHostCoverage: BackgroundFactCoverage = .none
+    ) -> [HealthFinding] {
+        guard outcome.sshReachable else {
+            return [BackgroundReachabilityRule.finding(serverDisplayName: serverDisplayName)]
+        }
+
+        var findings: [HealthFinding] = []
+
+        let externallyCovered = plan.externallyCoveredRuleIDs
+        if !externallyCovered.isEmpty {
+            let externalRules = rules.filter { externallyCovered.contains($0.id) }
+            findings += HealthRuleEngine.evaluate(
+                rules: externalRules,
+                facts: HealthFacts(httpResults: outcome.httpResults)
+            )
+        }
+
+        if let onHostFacts, !plan.onHostRules.isEmpty {
+            let safeRules = plan.onHostRules.filter { rule in
+                if case .portClosed = rule, !onHostCoverage.portsEnumerated {
+                    return false
+                }
+                return true
+            }
+            findings += HealthRuleEngine.evaluate(rules: safeRules, facts: onHostFacts)
+        }
+
+        return findings
+    }
+}
+
+// MARK: - Delivery
+
+/// A finding that was active at the end of a wake cycle, persisted so the next
+/// cycle can distinguish new findings from ongoing ones.
+public struct FiringAlert: Codable, Equatable, Sendable {
+    public var ruleID: UUID
+    public var title: String
+    public var severity: HealthRuleSeverity
+
+    public init(ruleID: UUID, title: String, severity: HealthRuleSeverity) {
+        self.ruleID = ruleID
+        self.title = title
+        self.severity = severity
+    }
+}
+
+public struct BackgroundAlertDecision: Equatable, Sendable {
+    /// Findings that warrant a user-facing notification this cycle, sorted
+    /// critical-first then by title.
+    public var notify: [HealthFinding]
+    /// Previously firing alerts that are no longer present, keyed by finding
+    /// ID. Delivered notifications for these should always be cleared; whether
+    /// a "recovered" notification is posted is the caller's configuration.
+    public var recovered: [String: FiringAlert]
+    /// The firing state to persist for the next cycle.
+    public var newFiring: [String: FiringAlert]
+    /// Override state to persist: expired snoozes are dropped, and
+    /// acknowledgements clear automatically once their rule stops firing.
+    public var newOverrides: [UUID: AlertLocalOverrideState]
+
+    public init(
+        notify: [HealthFinding],
+        recovered: [String: FiringAlert],
+        newFiring: [String: FiringAlert],
+        newOverrides: [UUID: AlertLocalOverrideState]
+    ) {
+        self.notify = notify
+        self.recovered = recovered
+        self.newFiring = newFiring
+        self.newOverrides = newOverrides
+    }
+}
+
+public enum AlertDeliveryPolicy {
+    public static func severityRank(_ severity: HealthRuleSeverity) -> Int {
+        switch severity {
+        case .info: return 0
+        case .warning: return 1
+        case .critical: return 2
+        }
+    }
+
+    /// Decides which findings become notifications by comparing the current
+    /// cycle against the persisted firing state.
+    ///
+    /// Semantics:
+    /// - A finding notifies when it is new, or when its severity escalated.
+    /// - `.info` findings track in firing state but never notify.
+    /// - A snoozed rule is suppressed AND excluded from firing state, so a
+    ///   still-firing alert re-notifies on the first cycle after the snooze
+    ///   expires.
+    /// - An acknowledged rule is suppressed but stays in firing state ("I
+    ///   know, stop alerting until it clears"); the acknowledgement clears
+    ///   automatically once the rule stops firing.
+    public static func decide(
+        findings: [HealthFinding],
+        previouslyFiring: [String: FiringAlert],
+        overrides: [UUID: AlertLocalOverrideState],
+        now: Date = .now
+    ) -> BackgroundAlertDecision {
+        var notify: [HealthFinding] = []
+        var newFiring: [String: FiringAlert] = [:]
+        let currentIDs = Set(findings.map(\.id))
+        let currentRuleIDs = Set(findings.map(\.ruleID))
+
+        for finding in findings {
+            let override = overrides[finding.ruleID]
+            if AlertLocalOverridePolicy.isSnoozed(override, now: now) { continue }
+
+            let prior = previouslyFiring[finding.id]
+            let isNewOrEscalated = prior.map {
+                severityRank(finding.severity) > severityRank($0.severity)
+            } ?? true
+
+            newFiring[finding.id] = FiringAlert(
+                ruleID: finding.ruleID,
+                title: finding.title,
+                severity: finding.severity
+            )
+
+            guard
+                isNewOrEscalated,
+                finding.severity != .info,
+                !AlertLocalOverridePolicy.isAcknowledged(override)
+            else { continue }
+            notify.append(finding)
+        }
+
+        let recovered = previouslyFiring.filter { !currentIDs.contains($0.key) }
+
+        var newOverrides: [UUID: AlertLocalOverrideState] = [:]
+        for (ruleID, state) in overrides {
+            var kept = AlertLocalOverrideState()
+            if let until = state.snoozedUntil, until > now {
+                kept.snoozedUntil = until
+            }
+            if state.acknowledgedAt != nil, currentRuleIDs.contains(ruleID) {
+                kept.acknowledgedAt = state.acknowledgedAt
+            }
+            if kept != AlertLocalOverrideState() {
+                newOverrides[ruleID] = kept
+            }
+        }
+
+        notify.sort { lhs, rhs in
+            if lhs.severity != rhs.severity {
+                return severityRank(lhs.severity) > severityRank(rhs.severity)
+            }
+            return lhs.title < rhs.title
+        }
+
+        return BackgroundAlertDecision(
+            notify: notify,
+            recovered: recovered,
+            newFiring: newFiring,
+            newOverrides: newOverrides
+        )
+    }
+}
+
+// MARK: - Notification mapping
+
+public enum BackgroundNotificationInterruption: String, Equatable, Sendable {
+    case passive
+    case active
+    case timeSensitive
+}
+
+public enum BackgroundAlertSeverityMapping {
+    public static func interruption(for severity: HealthRuleSeverity) -> BackgroundNotificationInterruption {
+        switch severity {
+        case .info: return .passive
+        case .warning: return .active
+        case .critical: return .timeSensitive
+        }
+    }
+}
+
+// MARK: - Persisted state
+
+/// Cross-cycle background alerting state, persisted as JSON in app-group
+/// UserDefaults. Contains no credentials and no command output — only rule
+/// identities, titles, and severities.
+public struct BackgroundAlertState: Codable, Equatable, Sendable {
+    /// Active findings per server at the end of the last cycle.
+    public var firing: [UUID: [String: FiringAlert]]
+    /// Snooze/acknowledge overrides per server, keyed by rule ID.
+    public var overrides: [UUID: [UUID: AlertLocalOverrideState]]
+    /// When each server was last actually probed. Distinct from `lastRunAt`:
+    /// a cycle whose time budget expires may run without reaching every server,
+    /// so the UI must report this per-server time, not the global one.
+    public var lastCheckedAt: [UUID: Date]
+    public var lastRunAt: Date?
+
+    public init(
+        firing: [UUID: [String: FiringAlert]] = [:],
+        overrides: [UUID: [UUID: AlertLocalOverrideState]] = [:],
+        lastCheckedAt: [UUID: Date] = [:],
+        lastRunAt: Date? = nil
+    ) {
+        self.firing = firing
+        self.overrides = overrides
+        self.lastCheckedAt = lastCheckedAt
+        self.lastRunAt = lastRunAt
+    }
+}
+
+// MARK: - On-host facts gathering
+
+/// Builds and parses the single composite command a background cycle runs on
+/// the host (over the existing SSH transport) to gather exactly the facts the
+/// enabled on-host rules need. One atomic command means facts are either all
+/// gathered or all absent — `BackgroundCheckEvaluator` skips on-host rules
+/// entirely when facts are absent, so a partial fetch can never produce false
+/// "closed port" or "failed service" findings.
+public enum BackgroundHostFactsPolicy {
+    /// Returns nil when no enabled rule needs on-host facts.
+    public static func command(for rules: [HealthRule]) throws -> String? {
+        var needsCPU = false
+        var needsMemory = false
+        var needsDisk = false
+        var needsFailedServices = false
+        var needsGPU = false
+        var ports: Set<Int> = []
+        var httpChecks: [(name: String, url: String)] = []
+
+        for rule in rules where rule.enabled {
+            switch rule {
+            case .threshold(_, let metric, _, _, _):
+                switch metric {
+                case .cpu: needsCPU = true
+                case .memory: needsMemory = true
+                case .disk: needsDisk = true
+                }
+            case .serviceFailed:
+                needsFailedServices = true
+            case .portClosed(_, let port, _, _):
+                ports.insert(port)
+            case .httpCheck(_, let name, let url, _, _):
+                httpChecks.append((name, url))
+            case .gpuThreshold:
+                needsGPU = true
+            }
+        }
+
+        guard needsCPU || needsMemory || needsDisk || needsFailedServices
+            || needsGPU || !ports.isEmpty || !httpChecks.isEmpty
+        else {
+            return nil
+        }
+
+        var command = "set +e\n"
+
+        if needsCPU {
+            command += """
+            printf '[CPU1]\\n'; cat /proc/stat 2>/dev/null | head -n 1
+            sleep 1
+            printf '[CPU2]\\n'; cat /proc/stat 2>/dev/null | head -n 1
+            """
+            command += "\n"
+        }
+        if needsMemory {
+            command += "printf '[MEM]\\n'; cat /proc/meminfo 2>/dev/null\n"
+        }
+        if needsDisk {
+            command += "printf '[DISK]\\n'; df -B1 -P / 2>/dev/null\n"
+        }
+        if needsFailedServices {
+            command += "printf '[FAILED]\\n'; systemctl --failed --plain --no-legend --type=service 2>/dev/null\n"
+        }
+        if !ports.isEmpty {
+            // PORTS_UNAVAILABLE distinguishes "no listener-enumeration tool" from
+            // "tool ran, found these ports" so portClosed never false-fires on a
+            // host without ss/netstat.
+            command += """
+            printf '[PORTS]\\n'
+            if command -v ss >/dev/null 2>&1; then
+              ss -H -ltn 2>/dev/null | awk '{print $4}' | awk -F: '{print $NF}' | sort -nu
+            elif command -v netstat >/dev/null 2>&1; then
+              netstat -ltn 2>/dev/null | awk 'NR>2 {print $4}' | awk -F: '{print $NF}' | sort -nu
+            else
+              printf 'PORTS_UNAVAILABLE\\n'
+            fi
+            """
+            command += "\n"
+        }
+        if !httpChecks.isEmpty {
+            command += "printf '[HTTP]\\n'\n"
+            for check in httpChecks {
+                // 'unavailable' (no HTTP client) is parsed as "unknown", not a
+                // failure, so httpCheck never false-fires on a host without
+                // curl/wget.
+                command += """
+                printf '%s\\t' \(try ShellArgument.quote(check.name))
+                if command -v curl >/dev/null 2>&1; then
+                  curl -fsS --connect-timeout 3 --max-time 5 \(try ShellArgument.quote(check.url)) >/dev/null && printf 'ok\\n' || printf 'fail\\n'
+                elif command -v wget >/dev/null 2>&1; then
+                  wget -q --timeout=5 --spider \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
+                else
+                  printf 'unavailable\\n'
+                fi
+                """
+                command += "\n"
+            }
+        }
+        if needsGPU {
+            command += """
+            printf '[GPU]\\n'
+            if command -v nvidia-smi >/dev/null 2>&1; then
+              nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -n 1
+            fi
+            """
+            command += "\n"
+        }
+
+        return command
+    }
+
+    public static func parse(_ raw: String) -> (facts: HealthFacts, coverage: BackgroundFactCoverage) {
+        var section = ""
+        var cpu1: [Double] = []
+        var cpu2: [Double] = []
+        var memTotal: Double?
+        var memAvailable: Double?
+        var diskUsage: Double?
+        var failedServices: Set<String> = []
+        var ports: Set<Int> = []
+        var portsRequested = false
+        var portsUnavailable = false
+        var httpResults: [String: Bool] = [:]
+        var gpuUsage: Double?
+
+        let markers: Set<String> = ["[CPU1]", "[CPU2]", "[MEM]", "[DISK]", "[FAILED]", "[PORTS]", "[HTTP]", "[GPU]"]
+
+        for line in raw.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if markers.contains(trimmed) {
+                section = trimmed
+                if trimmed == "[PORTS]" { portsRequested = true }
+                continue
+            }
+
+            switch section {
+            case "[CPU1]":
+                if cpu1.isEmpty, let values = cpuStatValues(trimmed) { cpu1 = values }
+            case "[CPU2]":
+                if cpu2.isEmpty, let values = cpuStatValues(trimmed) { cpu2 = values }
+            case "[MEM]":
+                let parts = trimmed.split(separator: ":", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                let value = Double(
+                    parts[1].trimmingCharacters(in: .whitespaces)
+                        .split(separator: " ").first.map(String.init) ?? ""
+                )
+                if parts[0] == "MemTotal" { memTotal = value }
+                if parts[0] == "MemAvailable" { memAvailable = value }
+            case "[DISK]":
+                // df -P: Filesystem 1-blocks Used Available Capacity Mounted-on
+                let parts = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+                guard parts.count >= 6, parts[4].hasSuffix("%"),
+                      let percent = Double(parts[4].dropLast())
+                else { continue }
+                if diskUsage == nil { diskUsage = percent }
+            case "[FAILED]":
+                let parts = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+                // Some systemd versions prefix a bullet even with --plain.
+                let unit = parts.first(where: { $0.hasSuffix(".service") })
+                    ?? parts.first(where: { $0 != "●" && $0 != "*" })
+                if let unit { failedServices.insert(unit) }
+            case "[PORTS]":
+                if trimmed == "PORTS_UNAVAILABLE" {
+                    portsUnavailable = true
+                } else if let port = Int(trimmed) {
+                    ports.insert(port)
+                }
+            case "[HTTP]":
+                let parts = trimmed.split(separator: "\t", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                // 'unavailable' → unknown: leave the key absent so the engine,
+                // which only fires on an explicit `false`, stays silent.
+                switch parts[1] {
+                case "ok": httpResults[parts[0]] = true
+                case "fail": httpResults[parts[0]] = false
+                default: break
+                }
+            case "[GPU]":
+                if gpuUsage == nil, let value = Double(trimmed) { gpuUsage = value }
+            default:
+                continue
+            }
+        }
+
+        var cpuUsage: Double?
+        if cpu1.count >= 5, cpu2.count >= 5 {
+            let total1 = cpu1.reduce(0, +)
+            let total2 = cpu2.reduce(0, +)
+            // idle (index 3) + iowait (index 4) count as not-busy.
+            let idle1 = cpu1[3] + cpu1[4]
+            let idle2 = cpu2[3] + cpu2[4]
+            let totalDelta = total2 - total1
+            if totalDelta > 0 {
+                let busyDelta = totalDelta - (idle2 - idle1)
+                cpuUsage = min(max((busyDelta / totalDelta) * 100, 0), 100)
+            }
+        }
+
+        var memoryUsage: Double?
+        if let memTotal, let memAvailable, memTotal > 0 {
+            memoryUsage = min(max((1 - memAvailable / memTotal) * 100, 0), 100)
+        }
+
+        let facts = HealthFacts(
+            cpuUsage: cpuUsage,
+            memoryUsage: memoryUsage,
+            diskUsage: diskUsage,
+            failedServices: failedServices,
+            openPorts: ports,
+            httpResults: httpResults,
+            gpuUsage: gpuUsage
+        )
+        let coverage = BackgroundFactCoverage(
+            portsEnumerated: portsRequested && !portsUnavailable
+        )
+        return (facts, coverage)
+    }
+
+    private static func cpuStatValues(_ line: String) -> [Double]? {
+        let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let first = parts.first, first == "cpu" else { return nil }
+        let values = parts.dropFirst().compactMap(Double.init)
+        guard values.count >= 5 else { return nil }
+        return Array(values)
+    }
+}

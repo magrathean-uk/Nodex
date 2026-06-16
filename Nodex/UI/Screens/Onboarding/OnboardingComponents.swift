@@ -518,12 +518,13 @@ private struct OnboardingProgressPill: View {
             GeometryReader { proxy in
                 let availableWidth = proxy.size.width.isFinite ? max(0, proxy.size.width) : 0
                 let fillWidth = availableWidth > 0 ? max(8, availableWidth * fraction) : 0
+                let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
 
                 ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
+                    shape
                         .fill(DS.strokeSubtle.opacity(0.55))
 
-                    Capsule(style: .continuous)
+                    shape
                         .fill(
                             LinearGradient(
                                 colors: [DS.accentPrimary, DS.accentPrimary.opacity(0.78)],
