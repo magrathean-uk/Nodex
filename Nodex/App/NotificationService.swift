@@ -122,7 +122,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         switch BackgroundAlertSeverityMapping.interruption(for: severity) {
         case .passive: return .passive
         case .active: return .active
-        case .timeSensitive: return .timeSensitive
+        case .timeSensitive: return .active
         }
     }
 

@@ -55,7 +55,7 @@ rules entirely when on-host facts were not gathered.
   clears automatically when the rule recovers.
 - Recoveries always clear the delivered notification; a passive "Recovered"
   note posts when `notifyRecoveries` is on.
-- Severity → interruption level: warning = active, critical = time-sensitive
+- Severity → interruption level: warning = active, critical = active
   (entitlement in `Nodex.entitlements`).
 
 ## Honest cadence

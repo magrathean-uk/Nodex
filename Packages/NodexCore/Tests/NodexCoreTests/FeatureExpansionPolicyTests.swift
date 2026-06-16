@@ -670,23 +670,9 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
-    func widgetSnapshotAndShortcutCatalogStayLocal() {
-        let snapshot = WidgetSnapshotPolicy.snapshot(
-            serverID: UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID(),
-            serverName: "prod",
-            cpu: 12.4,
-            memory: 55.6,
-            disk: 70.1,
-            alerts: 2,
-            updatedAt: Date(timeIntervalSince1970: 2_000),
-            lastUpdatedAge: 90,
-            expectedInterval: 30
-        )
+    func shortcutCatalogStaysLocal() {
         let shortcuts = ShortcutCatalogPolicy.defaultActions()
 
-        #expect(snapshot.serverName == "prod")
-        #expect(snapshot.alerts == 2)
-        #expect(snapshot.freshnessTitle == "Delayed")
         #expect(shortcuts.contains { $0.identifier == "nodex.refresh" })
         #expect(shortcuts.contains { $0.identifier == "nodex.runHealthChecks" })
     }

@@ -8,9 +8,6 @@ import NodexCore
 import SwiftData
 import SwiftUI
 import os
-#if canImport(WidgetKit)
-import WidgetKit
-#endif
 
 private let logger = Logger.lifecycle
 
@@ -156,7 +153,6 @@ extension AppViewModel {
         favoriteServerIDs = serverStore.favoriteServerIDs
         NodexShortcutServiceCatalogStore.removeServices(for: id)
         NodexShortcutContainerCatalogStore.removeContainers(for: id)
-        NodexWidgetSnapshotStore.removeSnapshot(for: id)
 
         if selectedServerID == nil {
             selectedServerID = servers.first?.id
@@ -364,25 +360,6 @@ extension AppViewModel {
         )
         lastMetricPersistedAt = now
         lastMetricPersistenceSnapshot = currentSnapshot
-    }
-
-    func updateWidgetData() {
-        let snapshot = WidgetSnapshotPolicy.snapshot(
-            serverID: hostConfig.id,
-            serverName: hostConfig.displayName,
-            cpu: overview.cpuUsagePercent,
-            memory: currentMemoryUsagePercent() ?? 0,
-            disk: currentDiskUsagePercent() ?? 0,
-            alerts: alerts.count,
-            updatedAt: lastUpdated ?? .now,
-            lastUpdatedAge: lastUpdated.map { Date.now.timeIntervalSince($0) },
-            expectedInterval: configuredPollInterval
-        )
-        NodexWidgetSnapshotStore.save(snapshot, for: hostConfig.id)
-#if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
-#endif
-        updateSystemSurfaceCatalog()
     }
 
     func updateSystemSurfaceCatalog() {
@@ -754,15 +731,12 @@ extension AppViewModel {
         return formatFindings(findings, empty: "No anomalies with current local history.")
     }
 
-    func widgetShortcutReport() -> String {
-        updateWidgetData()
-        let freshness = NodexWidgetSnapshotStore.loadSnapshot(for: hostConfig.id)?.freshnessTitle ?? "Waiting"
+    func shortcutCatalogReport() -> String {
+        updateSystemSurfaceCatalog()
         let shortcuts = ShortcutCatalogPolicy.defaultActions()
             .map { "\($0.identifier) - \($0.title)" }
             .joined(separator: "\n")
         return """
-        Widget snapshot updated for \(hostConfig.displayName) (\(freshness)).
-
         Shortcuts:
         \(shortcuts)
         """

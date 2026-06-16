@@ -25,7 +25,7 @@ struct FeatureExpansionSourceTests {
             "Uptime Checks",
             "Docker Logs",
             "Integrations",
-            "Widgets & Shortcuts"
+            "Shortcuts"
         ] {
             #expect(text.contains(required), "Missing settings tool: \(required)")
         }
@@ -639,23 +639,6 @@ struct FeatureExpansionSourceTests {
     }
 
     @Test
-    func widgetSupportsChosenServerConfiguration() throws {
-        let widget = try String(
-            contentsOf: SourceHarness.repoFile("NodexWidgets/NodexStatusWidget.swift"),
-            encoding: .utf8
-        )
-
-        #expect(widget.contains("import AppIntents"))
-        #expect(widget.contains("struct WidgetServerEntity"))
-        #expect(widget.contains("struct WidgetServerQuery"))
-        #expect(widget.contains("struct NodexWidgetConfigurationIntent"))
-        #expect(widget.contains("WidgetConfigurationIntent"))
-        #expect(widget.contains("AppIntentConfiguration"))
-        #expect(widget.contains("NodexWidgetSnapshotStore.loadSnapshot(for: serverID)"))
-        #expect(widget.contains("requestedServerName"))
-    }
-
-    @Test
     func servicesCanOpenPendingShortcutRoute() throws {
         let services = try String(
             contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Services/ServicesView.swift"),
@@ -720,9 +703,6 @@ struct FeatureExpansionSourceTests {
             #expect(stores.contains(required) || helpers.contains(required) || settings.contains(required), "Missing hook: \(required)")
         }
 
-        #expect(helpers.contains("WidgetSnapshotPolicy"))
         #expect(helpers.contains("ShortcutCatalogPolicy"))
-        #expect(helpers.contains("NodexWidgetSnapshotStore"))
-        #expect(helpers.contains("WidgetCenter.shared.reloadAllTimelines"))
     }
 }

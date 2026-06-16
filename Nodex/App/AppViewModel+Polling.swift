@@ -300,7 +300,7 @@ extension AppViewModel {
         }
         overview = newOverview
         persistMetricSnapshot(fullSnapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage, now: fastStart)
-        updateWidgetData()
+        updateSystemSurfaceCatalog()
         lastUpdated = fastStart
         featurePollCoordinator.recordSuccess(.overview, at: fastStart)
     }

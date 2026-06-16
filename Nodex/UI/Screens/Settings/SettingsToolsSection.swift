@@ -1264,7 +1264,7 @@ private enum MonitorToolKind: CaseIterable, Hashable {
     case uptime
     case dockerLogs
     case integrations
-    case widgets
+    case shortcuts
 
     var title: String {
         switch self {
@@ -1277,7 +1277,7 @@ private enum MonitorToolKind: CaseIterable, Hashable {
         case .uptime: return "Uptime Checks"
         case .dockerLogs: return "Docker Logs"
         case .integrations: return "Integrations"
-        case .widgets: return "Widgets & Shortcuts"
+        case .shortcuts: return "Shortcuts"
         }
     }
 
@@ -1292,7 +1292,7 @@ private enum MonitorToolKind: CaseIterable, Hashable {
         case .uptime: return "Run HTTP, TCP, DNS, and ping checks."
         case .dockerLogs: return "Search container logs by ID or name."
         case .integrations: return "Read local Prometheus, Glances, or Netdata endpoints."
-        case .widgets: return "Refresh local widget snapshot and shortcut catalog."
+        case .shortcuts: return "Refresh the local shortcut catalog."
         }
     }
 
@@ -1307,7 +1307,7 @@ private enum MonitorToolKind: CaseIterable, Hashable {
         case .uptime: return "network"
         case .dockerLogs: return "shippingbox"
         case .integrations: return "point.3.connected.trianglepath.dotted"
-        case .widgets: return "square.grid.2x2"
+        case .shortcuts: return "link"
         }
     }
 }
@@ -1632,8 +1632,8 @@ private struct MonitorToolView: View {
             )
         case .integrations:
             output = await settings.fetchIntegrationMetrics()
-        case .widgets:
-            output = settings.widgetShortcutReport()
+        case .shortcuts:
+            output = settings.shortcutCatalogReport()
         }
     }
 

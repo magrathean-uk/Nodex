@@ -52,7 +52,7 @@ SSH transport, credential storage, and host-key trust must not import or be impo
 - `Nodex/Models/Data/` owns the SwiftData container + migration. `Nodex/Models/Stores/` holds SwiftData-backed stores (servers, credentials, known hosts, metrics, encrypted SSH keys, settings).
 - `Nodex/App/` — `NodexApp` → `ContentGate` (decides onboarding vs main vs paywall) → `RootTabShell`. `AppViewModel` is split across `AppViewModel+{Connection,Polling,Docker,Services,Demo,Helpers}.swift`. `PollingService` and `FeaturePollScheduler` drive cadence.
 - `Nodex/UI/` — navigation, onboarding, dashboards, settings screens. `Nodex/Core/` — design system, formatters, shared utils.
-- `NodexWidgets/` + `NodexAppIntents.swift` — the widget extension and Shortcuts never touch SSH. The app writes server/service/container snapshots to app-group UserDefaults (`group.com.magrathean.nodexApp`) via `Nodex/App/NodexSystemSurfaceStore.swift`; widgets and intents only read those.
+- `NodexAppIntents.swift` — Shortcuts never touch SSH. The app writes server/service/container catalogs through `Nodex/App/NodexSystemSurfaceStore.swift`; intents only read those.
 - Background alerting (`docs/BACKGROUND_ALERTING.md`) — a `BGAppRefreshTask` cycle probes opted-in servers and posts local notifications. Phone-side probes (`Nodex/Services/Monitoring/ExternalProbe.swift`) are credential-free and work while locked; on-host rules run over SSH only when the device is unlocked, because the Keychain tier stays `WhenUnlockedThisDeviceOnly` — never weaken it for this feature. Policy brains live in NodexCore `BackgroundAlertingPolicy.swift`.
 
 ### SSH pipeline invariants

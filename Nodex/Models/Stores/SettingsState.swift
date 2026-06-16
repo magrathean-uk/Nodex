@@ -240,8 +240,8 @@ final class SettingsState {
         viewModel.anomalyReport()
     }
 
-    func widgetShortcutReport() -> String {
-        viewModel.widgetShortcutReport()
+    func shortcutCatalogReport() -> String {
+        viewModel.shortcutCatalogReport()
     }
 
     func getSudoPassword() async -> String? {
