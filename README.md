@@ -8,7 +8,6 @@ Built by [Magrathean UK](https://magrathean.uk).
 
 - [Agent guide](./AGENTS.md)
 - [Architecture](./ARCHITECTURE.md)
-- [Claude guide](./CLAUDE.md)
 - [SSH command pipeline](./docs/SSH_COMMAND_PIPELINE.md)
 - [Release smoke checklist](./QA/ReleaseSmokeChecklist.md)
 
@@ -65,7 +64,7 @@ No standalone lint, format, or typecheck command is configured in this repo. Swi
 
 Copyright © 2026 Magrathean UK Ltd. All rights reserved.
 
-Nodex is proprietary software. See [`LICENSE`](./LICENSE) for the full licence text. Third-party components and their licences are listed in [`LICENSE.md`](./LICENSE.md). Public availability of this repository does not grant any right to copy, modify, redistribute, or use the software outside the licence terms.
+Nodex is proprietary software. See [`LICENSE`](./LICENSE) for the full licence text. Third-party components and their licences are listed in [`license.md`](./license.md). Public availability of this repository does not grant any right to copy, modify, redistribute, or use the software outside the licence terms.
 
 The published Nodex application (iOS) is governed by the user-facing terms published at:
 

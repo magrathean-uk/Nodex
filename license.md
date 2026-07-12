@@ -7,7 +7,7 @@ Nodex is **proprietary software** owned by Magrathean UK Ltd.
 > See [`LICENSE`](./LICENSE) for the full proprietary licence text.
 > Copyright © 2026 Magrathean UK Ltd. All rights reserved.
 
-This file (`LICENSE.md`) is the **third-party notice and component inventory** for Nodex. It does not grant any licence to the Nodex source itself; the Nodex source is governed exclusively by [`LICENSE`](./LICENSE).
+This file (`license.md`) is the **third-party notice and component inventory** for Nodex. It does not grant any licence to the Nodex source itself; the Nodex source is governed exclusively by [`LICENSE`](./LICENSE).
 
 ---
 

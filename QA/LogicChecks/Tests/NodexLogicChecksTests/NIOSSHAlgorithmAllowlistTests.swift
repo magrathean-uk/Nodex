@@ -18,9 +18,6 @@ import Testing
 ///      ships the modern-only defaults (catches a regression on bump).
 ///   2. `RealSSHExecutor` does NOT override the allowlists with weaker
 ///      sets (catches a future "let me add legacy support" mistake).
-///
-/// See `docs/improvement/nioshh-algorithm-audit.md` for rationale and
-/// the full inherited posture.
 struct NIOSSHAlgorithmAllowlistTests {
     private static let connectionStateMachinePath =
         "Packages/swift-nio-ssh/Sources/NIOSSH/Connection State Machine/SSHConnectionStateMachine.swift"

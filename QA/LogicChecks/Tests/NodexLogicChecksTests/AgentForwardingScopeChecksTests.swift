@@ -19,10 +19,7 @@ import Testing
 /// leak the user's local SSH agent identities to a remote server
 /// because the handler is never installed. The flag is reserved for a
 /// future per-host opt-in surface — when that lands, these tests will
-/// fail and force the author to update both the assertion and
-/// `docs/improvement/agent-forwarding-audit.md`.
-///
-/// See also `docs/improvement/agent-forwarding-audit.md`.
+/// fail and force an explicit security review plus regression updates.
 struct AgentForwardingScopeChecksTests {
     /// Production source roots scanned by the audit.
     private static let productionRoots = [

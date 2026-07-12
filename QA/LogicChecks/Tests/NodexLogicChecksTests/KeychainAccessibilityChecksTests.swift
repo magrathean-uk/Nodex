@@ -21,7 +21,7 @@ import Testing
 /// These tests are tripwires: any future change that broadens Keychain
 /// accessibility, enables iCloud sync, or adds a Keychain access path
 /// outside `KeychainHelper` will fail one of these tests and force the
-/// author to update both the source and `docs/improvement/keychain-audit.md`.
+/// author to update the source and regression contract together.
 struct KeychainAccessibilityChecksTests {
     /// Production source roots scanned by the audit. Tests directories,
     /// vendored SwiftPM checkouts, and DerivedData live elsewhere.

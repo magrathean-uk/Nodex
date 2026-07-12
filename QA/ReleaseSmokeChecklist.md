@@ -60,11 +60,10 @@ Local fast proof mirrors CI:
 - Refresh screenshots only when UI or store-facing flows changed.
 - Re-check deployment target and release metadata before archiving.
 
-## Regression guards (2026-05-09 polish loop)
+## Regression guards
 
-The autonomous polish loop established sacred-rule guards and
-functional-perf invariants. Each check is a test suite, source-scan,
-or code-shape contract; treat any failure as a blocker.
+Each check is a test suite, source scan, or code-shape contract; treat any
+failure as a blocker.
 
 - NodexCore tests:
   - `CommandStatusParserTests` — `__NODEX_STATUS__` marker contract.
@@ -98,9 +97,4 @@ or code-shape contract; treat any failure as a blocker.
   - `MetricsStore.clearAllRecords` / `resetAll` / `saveRecords` use
     `context.delete(model:where:)`, not fetch + loop-delete (O(1)
     Swift-side memory on long histories).
-  - Production sources have zero `try!` / `as!` / `!!` per the
-    force-unwrap audit (`docs/improvement/force-unwrap-audit.md`).
-
-Audit docs under `docs/improvement/` capture the rationale and the
-gating UX for each guard. Consult them when touching the relevant
-subsystem.
+  - Production sources keep zero `try!`, `as!`, or `!!` occurrences.

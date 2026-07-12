@@ -37,7 +37,7 @@ Copyright (c) 2026 Magrathean UK Ltd. All rights reserved.
 5. Third-Party Components.
    The Software may incorporate or be distributed alongside third-party
    components governed by their own licences. Those third-party components are
-   listed in `LICENSE.md` (and, where applicable, in `NOTICE`,
+   listed in `license.md` (and, where applicable, in `NOTICE`,
    `THIRD_PARTY_NOTICES.md`, or in-tree licence files). Nothing in this Licence
    limits, modifies, or supersedes the rights granted directly by those
    third-party licences for those third-party components, nor the obligations
