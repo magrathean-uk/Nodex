@@ -38,13 +38,15 @@ Focused logic test:
 swift test --package-path QA/LogicChecks --filter <regex>
 ```
 
-App build when `/Users/bolyki/dev/source/build-env.sh` is available:
+For app builds, source the shared environment from a sibling file or override it with `NODEX_BUILD_ENV`:
 
 ```bash
-source /Users/bolyki/dev/source/build-env.sh
+source "${NODEX_BUILD_ENV:-../build-env.sh}"
 xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath "$XCODE_DERIVED_DATA_PATH" -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
 xcodebuild -project Nodex.xcodeproj -scheme Nodex -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath "$XCODE_DERIVED_DATA_PATH" -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
 ```
+
+The external build environment must define `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE`. Keep workstation-specific paths outside the repository.
 
 CI builds `Nodex Dev` with `CODE_SIGNING_ALLOWED=NO`, `generic/platform=iOS Simulator`, and explicit temporary DerivedData and SwiftPM cache paths. See `.github/workflows/fast-checks.yml` for the exact hosted-runner command.
 
