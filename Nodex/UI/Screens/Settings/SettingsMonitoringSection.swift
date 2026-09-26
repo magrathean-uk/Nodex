@@ -20,6 +20,7 @@ extension SettingsView {
                             )
                         )
                         .labelsHidden()
+                        .accessibilityLabel("Auto-connect")
                         .tint(DS.accentPrimary)
                     }
                 )
@@ -28,16 +29,15 @@ extension SettingsView {
                     CardDivider()
                     CardRow(
                         title: "Poll interval",
-                        value: "\(active.wrappedValue.pollIntervalSeconds)s",
                         leadingIcon: "timer",
                         leadingIconColor: DS.textSecondary,
-                        isMonospaced: true,
                         accessory: {
                             StepperControl(
                                 value: active.pollIntervalSeconds,
                                 range: 2...120,
                                 step: 1,
-                                unitSuffix: "s"
+                                unitSuffix: "s",
+                                accessibilityLabel: "poll interval"
                             )
                         }
                     )
@@ -51,6 +51,7 @@ extension SettingsView {
                             Text("60 min").tag(60)
                             Text("120 min").tag(120)
                         }
+                        .accessibilityLabel("Alert window")
                     } label: {
                         CardRow(
                             title: "Alert window",
@@ -78,6 +79,7 @@ extension SettingsView {
                         accessory: {
                             Toggle("", isOn: active.publicIPEnabled)
                                 .labelsHidden()
+                                .accessibilityLabel("Public IP lookup")
                                 .tint(DS.accentPrimary)
                         }
                     )

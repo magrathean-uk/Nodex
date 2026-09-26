@@ -132,7 +132,8 @@ struct HistoryView: View {
                         Label("Clear History", systemImage: "trash")
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Label("History options", systemImage: "ellipsis.circle")
+                        .labelStyle(.iconOnly)
                 }
             }
         }
@@ -410,12 +411,6 @@ struct HistoryChart: View {
             .foregroundStyle(color)
             .interpolationMethod(.catmullRom)
 
-            AreaMark(
-                x: .value("Time", point.date),
-                y: .value(title.isEmpty ? "Value" : title, point.value)
-            )
-            .foregroundStyle(color.opacity(0.1))
-            .interpolationMethod(.catmullRom)
         }
         .chartYAxis {
             AxisMarks(position: .leading) { value in

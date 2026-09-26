@@ -17,8 +17,8 @@ import Testing
 ///   5. ssh-rsa / ssh-ed25519 / ecdsa-... public-key lines
 ///   6. SHA256:<base64> fingerprints
 ///
-/// Plus: idempotency, non-secret content preservation, sweep "no leak", and
-/// documented gaps (URL-embedded creds, cookies, cloud access keys).
+/// Plus: quoted values, URL credentials, cookie headers, AWS access-key IDs,
+/// idempotency, non-secret content preservation, and sweep "no leak".
 struct RedactionPropertyTests {
     private func redact(_ s: String) -> String {
         RedactionLogic.redactedSSHLogMessage(s)
@@ -99,6 +99,15 @@ struct RedactionPropertyTests {
         #expect(redact("password=secret cmd=foo") == "password=[redacted] cmd=foo")
         #expect(redact("password=secret,user=bob") == "password=[redacted],user=[redacted]")
         #expect(redact("password=secret;next=1") == "password=[redacted];next=1")
+    }
+
+    @Test
+    func redactsQuotedSecretValuesWithSpaces() {
+        let doubleQuoted = "password=\"correct horse battery staple\" next=1"
+        #expect(redact(doubleQuoted) == "password=[redacted] next=1")
+
+        let singleQuoted = "passphrase: 'a secret with spaces'; next=1"
+        #expect(redact(singleQuoted) == "passphrase=[redacted]; next=1")
     }
 
     // MARK: - Pattern 2: username / user
@@ -239,6 +248,10 @@ struct RedactionPropertyTests {
         let inputs: [String] = [
             "password=topsecret",
             "Authorization: Bearer abc.def.ghi",
+            "password=\"correct horse battery staple\"",
+            "fetching from https://alice:secret123@example.com/path",
+            "Cookie: session=abc123-xyz; theme=dark",
+            "aws config: AKIAIOSFODNN7EXAMPLE",
             "ssh-rsa \(String(repeating: "X", count: 50)) user@host",
             "user=alice password=hunter2 token=tok123",
             "no secrets here, just a regular log line",
@@ -282,6 +295,22 @@ struct RedactionPropertyTests {
             Case(input: "user=bob password=hunter2", secret: "hunter2"),
             Case(input: "user=bob password=hunter2", secret: "bob"),
             Case(
+                input: "password=\"correct horse battery staple\"",
+                secret: "correct horse battery staple"
+            ),
+            Case(
+                input: "fetching from https://alice:secret123@example.com/path",
+                secret: "alice:secret123"
+            ),
+            Case(
+                input: "Cookie: session=abc123-xyz; theme=dark",
+                secret: "abc123-xyz"
+            ),
+            Case(
+                input: "aws config: AKIAIOSFODNN7EXAMPLE",
+                secret: "AKIAIOSFODNN7EXAMPLE"
+            ),
+            Case(
                 input: "ssh-rsa \(String(repeating: "S", count: 50)) comment",
                 secret: String(repeating: "S", count: 50)
             ),
@@ -303,40 +332,29 @@ struct RedactionPropertyTests {
         }
     }
 
-    // MARK: - Documented gaps (current behavior pinned)
-    //
-    // These tests assert what redactedSSHLogMessage does TODAY for inputs that
-    // are NOT yet covered by the regex set. They serve as tripwires: if/when
-    // RedactionLogic is extended to handle these, the test will fail and the
-    // author must update both the assertion and the gap doc.
-
     @Test
-    func documentsGap_URLEmbeddedCredentialsAreNotYetRedacted() {
-        // `https://user:pass@host` URL-embedded creds slip through — none of
-        // the regex keywords match. This is a known gap; consider adding a
-        // dedicated pattern in a future iteration.
+    func redactsURLEmbeddedCredentials() {
         let input = "fetching from https://alice:secret123@example.com/path"
         let output = redact(input)
-        // Currently: secret IS preserved (gap). When fixed, this assertion flips.
-        #expect(output.contains("secret123"))
+        #expect(output == "fetching from https://[redacted]@example.com/path")
+        #expect(!output.contains("alice"))
+        #expect(!output.contains("secret123"))
     }
 
     @Test
-    func documentsGap_HTTPCookieHeadersAreNotYetRedacted() {
-        // Cookies often carry session tokens. Current regex doesn't cover
-        // `Cookie:` header values.
-        let input = "Cookie: session=abc123-xyz; theme=dark"
+    func redactsHTTPCookieHeadersWithoutAffectingOtherLines() {
+        let input = "Cookie: session=abc123-xyz; theme=dark\nHost: example.com"
         let output = redact(input)
-        // Currently leaks the session value. When fixed, flip this assertion.
-        #expect(output.contains("abc123-xyz"))
+        #expect(output == "Cookie: [redacted]\nHost: example.com")
+        #expect(!output.contains("abc123-xyz"))
     }
 
     @Test
-    func documentsGap_AWSAccessKeysAreNotYetRedacted() {
-        // AWS access keys (AKIA[0-9A-Z]{16}) and secret keys (40 chars) are
-        // not covered. They appear as bare values without a keyword prefix.
+    func redactsAWSAccessKeyIDs() {
         let input = "aws config: AKIAIOSFODNN7EXAMPLE / wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
         let output = redact(input)
-        #expect(output.contains("AKIAIOSFODNN7EXAMPLE"))  // not redacted today
+        #expect(output.contains("[redacted AWS access key]"))
+        #expect(!output.contains("AKIAIOSFODNN7EXAMPLE"))
+        #expect(output.contains("aws config:"))
     }
 }

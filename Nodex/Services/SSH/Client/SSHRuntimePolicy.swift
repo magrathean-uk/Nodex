@@ -112,7 +112,6 @@ struct SudoSession {
 
     func prime(password: String, channel: SSHClient.CommandChannel) async throws {
         if server.username.lowercased() == "root" { return }
-        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
         let check = try await client.executeWithStatus(
             on: server,
             rawCommand: "sudo -n true",
@@ -129,7 +128,7 @@ struct SudoSession {
             rawCommand: "sudo -S -p '' -v",
             timeout: 10,
             channel: channel,
-            input: trimmed
+            input: password
         )
         guard result.exitCode == 0 else {
             throw SSHError.commandFailed("sudo -v failed: \(result.output)")

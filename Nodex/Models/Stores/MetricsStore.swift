@@ -58,13 +58,14 @@ final class MetricsStore {
     private let maxRecordsPerServer = 2880 // ~24 hours at 30 second intervals or ~7 days at 5 min intervals
     private var saveTask: Task<Void, Never>?
     private var modelContext: ModelContext?
-    private var latestRecord: MetricRecord?
+    private var pendingRecords: [UUID: MetricRecord] = [:]
     
     private init() {}
     
     // MARK: - Add Records
     
     func addRecord(_ record: MetricRecord) {
+        ensureLoaded(record.serverId)
         var bucket = recordsByServer[record.serverId] ?? []
         bucket.append(record)
         if bucket.count > maxRecordsPerServer {
@@ -73,16 +74,9 @@ final class MetricsStore {
         }
         recordsByServer[record.serverId] = bucket
         loadedServers.insert(record.serverId)
-        latestRecord = record
+        pendingRecords[record.id] = record
         
-        // Debounce save
-        saveTask?.cancel()
-        saveTask = Task {
-            try? await Task.sleep(nanoseconds: 5 * 1_000_000_000) // 5 seconds
-            if !Task.isCancelled {
-                saveRecords()
-            }
-        }
+        scheduleSave()
     }
     
     func addRecord(
@@ -198,32 +192,35 @@ final class MetricsStore {
     
     func clearRecords(for serverId: UUID) {
         saveTask?.cancel()
+        saveTask = nil
         recordsByServer.removeValue(forKey: serverId)
         loadedServers.remove(serverId)
+        pendingRecords = pendingRecords.filter { $0.value.serverId != serverId }
         if let context = modelContext {
             let serverIdValue = serverId
-            let descriptor = FetchDescriptor<MetricRecordData>(
-                predicate: #Predicate { $0.serverId == serverIdValue }
-            )
-            if let records = try? context.fetch(descriptor) {
-                for record in records {
-                    context.delete(record)
-                }
-                try? context.save()
+            do {
+                try context.delete(
+                    model: MetricRecordData.self,
+                    where: #Predicate { $0.serverId == serverIdValue }
+                )
+                try context.save()
+            } catch {
+                context.rollback()
             }
         } else {
             rewriteFallbackStore(excludingServerID: serverId)
         }
-        if latestRecord?.serverId == serverId {
-            latestRecord = nil
+        if !pendingRecords.isEmpty {
+            scheduleSave()
         }
     }
     
     func clearAllRecords() {
         saveTask?.cancel()
+        saveTask = nil
         recordsByServer.removeAll()
         loadedServers.removeAll()
-        latestRecord = nil
+        pendingRecords.removeAll()
         if let context = modelContext {
             // C1: bulk delete via SQL — avoids materializing every row.
             // Previously: fetch-all + loop-delete (O(N) memory for O(N) rows).
@@ -237,9 +234,10 @@ final class MetricsStore {
 
     func resetAll() {
         saveTask?.cancel()
+        saveTask = nil
         recordsByServer.removeAll()
         loadedServers.removeAll()
-        latestRecord = nil
+        pendingRecords.removeAll()
 
         if let context = modelContext {
             // C1: same bulk-delete optimization as `clearAllRecords`.
@@ -251,6 +249,16 @@ final class MetricsStore {
     }
     
     // MARK: - Persistence
+
+    private func scheduleSave() {
+        guard saveTask == nil else { return }
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5 * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveTask = nil
+            self?.saveRecords()
+        }
+    }
     
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
@@ -260,18 +268,24 @@ final class MetricsStore {
     
     private func saveRecords() {
         guard let context = modelContext else {
-            // Fallback to UserDefaults
-            let flattened = recordsByServer.values.flatMap { $0 }.sorted { $0.timestamp < $1.timestamp }
-            if let encoded = try? JSONEncoder().encode(flattened) {
+            let cached = recordsByServer.values.flatMap { $0 }
+            let persisted = (UserDefaults.standard.data(forKey: storageKey))
+                .flatMap { try? JSONDecoder().decode([MetricRecord].self, from: $0) }
+                ?? []
+            let unloaded = persisted.filter { !loadedServers.contains($0.serverId) }
+            let merged = (unloaded + cached).sorted { $0.timestamp < $1.timestamp }
+            if let encoded = try? JSONEncoder().encode(merged) {
                 UserDefaults.standard.set(encoded, forKey: storageKey)
+                pendingRecords.removeAll()
             }
             return
         }
         
-        // Insert only the latest record to SwiftData
-        guard let latest = latestRecord else { return }
-        let record = MetricRecordData(from: latest)
-        context.insert(record)
+        guard !pendingRecords.isEmpty else { return }
+        let recordsToPersist = pendingRecords.values
+        for record in recordsToPersist {
+            context.insert(MetricRecordData(from: record))
+        }
         
         // Trim old records in SwiftData. C1: bulk delete by predicate
         // instead of fetch + loop-delete. The predicate matches the new
@@ -283,7 +297,12 @@ final class MetricsStore {
             where: #Predicate { $0.timestamp < cutoff }
         )
 
-        try? context.save()
+        do {
+            try context.save()
+            pendingRecords.removeAll()
+        } catch {
+            context.rollback()
+        }
     }
     
     private func rewriteFallbackStore(excludingServerID serverId: UUID?) {

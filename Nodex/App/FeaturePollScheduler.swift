@@ -1,5 +1,8 @@
 import Foundation
+import Observation
+#if canImport(NodexCore)
 import NodexCore
+#endif
 
 enum ServerMonitorFeature: String, CaseIterable, Hashable, Sendable {
     case overview
@@ -101,6 +104,7 @@ final class FeaturePollCoordinator {
 
     private let scheduler: FeaturePollScheduler
     private var tasks: [ServerMonitorFeature: Task<Void, Never>] = [:]
+    private var taskTokens: [ServerMonitorFeature: UUID] = [:]
     private(set) var snapshots: [ServerMonitorFeature: FeaturePollSnapshot] = [:]
 
     init(scheduler: FeaturePollScheduler = FeaturePollScheduler()) {
@@ -121,8 +125,20 @@ final class FeaturePollCoordinator {
     ) {
         guard tasks[feature] == nil else { return }
         setReadiness(.scheduled, for: feature)
+        let token = UUID()
+        taskTokens[feature] = token
         tasks[feature] = Task { [weak self] in
             guard let self else { return }
+
+            defer {
+                // A cancelled task may finish after a replacement was started.
+                // Only the task that still owns this feature may clear its state.
+                if self.taskTokens[feature] == token {
+                    self.tasks[feature] = nil
+                    self.taskTokens[feature] = nil
+                    self.setReadiness(.idle, for: feature)
+                }
+            }
 
             if runImmediately {
                 await self.runPoll(feature: feature, poll: poll)
@@ -141,14 +157,13 @@ final class FeaturePollCoordinator {
                 try? await Task.sleep(nanoseconds: Self.nanoseconds(for: interval))
             }
 
-            self.tasks[feature] = nil
-            self.setReadiness(.idle, for: feature)
         }
     }
 
     func stop(feature: ServerMonitorFeature) {
         tasks[feature]?.cancel()
         tasks[feature] = nil
+        taskTokens[feature] = nil
         setReadiness(.idle, for: feature)
     }
 
@@ -157,6 +172,7 @@ final class FeaturePollCoordinator {
             task.cancel()
         }
         tasks.removeAll()
+        taskTokens.removeAll()
         for feature in ServerMonitorFeature.allCases {
             setReadiness(.idle, for: feature)
         }
@@ -222,7 +238,9 @@ final class FeaturePollCoordinator {
     ) async {
         let startedAt = Date()
         setReadiness(.refreshing, for: feature, startedAt: startedAt)
-        switch await poll() {
+        let result = await poll()
+        guard !Task.isCancelled else { return }
+        switch result {
         case .success(let date):
             recordSuccess(feature, at: date)
         case .failure(let message, let date):

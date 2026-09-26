@@ -20,6 +20,85 @@ final class NodexUITests: XCTestCase {
     }
 
     @MainActor
+    func testOnboardingWithAccessibilityTextSize() throws {
+        let app = configuredApp(directImport: false)
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            "UICTContentSizeCategoryAccessibilityXXXL",
+        ]
+        app.launch()
+        let start = waitForPrimaryButton(in: app, title: "Get Started", timeout: 10)
+        XCTAssertTrue(start.isHittable)
+        let welcome = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        welcome.name = "accessibility-onboarding-welcome"
+        welcome.lifetime = .keepAlways
+        add(welcome)
+        tap(start)
+        XCTAssertTrue(app.textFields["onboarding.serverName"].waitForExistence(timeout: 5))
+        let details = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        details.name = "accessibility-onboarding-details"
+        details.lifetime = .keepAlways
+        add(details)
+    }
+
+    @MainActor
+    func testOnboardingBackPreservesConnectionDetails() throws {
+        let app = configuredApp(directImport: false)
+        app.launch()
+        tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
+        fillConnectionDetails(in: app, name: "Saved draft", host: "example.invalid", port: "2222")
+        tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 5))
+        let back = app.buttons["onboarding.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        tap(back)
+        XCTAssertEqual(app.textFields["onboarding.serverName"].value as? String, "Saved draft")
+        XCTAssertEqual(app.textFields["onboarding.host"].value as? String, "example.invalid")
+        tap(back)
+        XCTAssertTrue(app.buttons["onboarding.tryDemo"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testDemoSearchCanBeCleared() throws {
+        let app = configuredApp(directImport: false)
+        launchIntoDemoMode(app)
+
+        for (tab, placeholder) in [("Services", "Search services"), ("Docker", "Search containers")] {
+            openRootTab(tab, in: app)
+            let search = app.textFields[placeholder]
+            XCTAssertTrue(search.waitForExistence(timeout: 10))
+            tap(search)
+            search.typeText("no-matching-nodex-item")
+            let clear = app.buttons["Clear search"]
+            XCTAssertTrue(clear.waitForExistence(timeout: 5))
+            tap(clear)
+            XCTAssertTrue((search.value as? String) == placeholder || (search.value as? String) == "")
+            XCTAssertFalse(clear.exists)
+            dismissKeyboardIfPresent(in: app)
+        }
+    }
+
+    @MainActor
+    func testPollIntervalControlsAnnounceAndChangeValue() throws {
+        let app = configuredApp(directImport: false)
+        launchIntoDemoMode(app)
+        openRootTab("Settings", in: app)
+        let increase = scrollToElement(
+            in: app,
+            identifier: "Increase poll interval",
+            fallbackLabel: "Increase poll interval",
+            timeout: 15
+        )
+        let decrease = app.buttons["Decrease poll interval"]
+        XCTAssertTrue(decrease.exists)
+        let initialValue = increase.value as? String
+        XCTAssertNotNil(initialValue)
+        tap(increase)
+        XCTAssertNotEqual(increase.value as? String, initialValue)
+        tap(decrease)
+        XCTAssertEqual(increase.value as? String, initialValue)
+    }
+
+    @MainActor
     func testDemoModeSettingsToolsOpen() throws {
         let app = configuredApp(directImport: false)
         launchIntoDemoMode(app)
@@ -34,6 +113,11 @@ final class NodexUITests: XCTestCase {
         )
         tap(metricsHistory)
         XCTAssertTrue(waitForScreenTitle("History", in: app, timeout: 10))
+        XCTAssertTrue(app.staticTexts["CPU Usage"].waitForExistence(timeout: 5))
+        tap(app.buttons["1h"])
+        XCTAssertTrue(app.staticTexts["Summary (1h)"].waitForExistence(timeout: 5))
+        tap(app.buttons["24h"])
+        XCTAssertTrue(app.staticTexts["Summary (24h)"].waitForExistence(timeout: 5))
         navigateBack(in: app)
 
         let knownHosts = scrollToElement(

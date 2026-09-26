@@ -31,7 +31,7 @@ struct DockerView: View {
                 container.status.displayName,
             ]
             .joined(separator: " ")
-            return terms.localizedCaseInsensitiveContains(searchText)
+            return terms.localizedStandardContains(searchText)
         }
     }
 
@@ -793,6 +793,7 @@ struct DockerContainerDetailView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .accessibilityLabel("Refresh container activity")
                 .disabled(isLoadingEvents)
             }
 
@@ -1166,6 +1167,7 @@ struct DockerLogsView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
+                    .accessibilityLabel("Refresh container logs")
                 }
             }
             .task {

@@ -40,14 +40,29 @@ extension AppViewModel {
         return PollingCadencePolicy.coreInterval(input)
     }
 
-    func pollLoop() async {
-        defer { pollTask = nil }
-        while !Task.isCancelled && !isManuallyDisconnected {
+    func startPolling() {
+        pollTask?.cancel()
+        let token = UUID()
+        let serverID = hostConfig.id
+        pollTaskToken = token
+        pollTask = Task { [weak self] in
+            await self?.pollLoop(serverID: serverID, token: token)
+        }
+    }
+
+    func pollLoop(serverID: UUID, token: UUID) async {
+        defer {
+            if pollTaskToken == token {
+                pollTask = nil
+            }
+        }
+        while !Task.isCancelled && !isManuallyDisconnected && selectedServerID == serverID {
             if isDemoMode {
                 await pollDemoOnce()
             } else {
                 do {
                     try await performPollOnce()
+                    guard !Task.isCancelled, selectedServerID == serverID else { return }
                     consecutiveFailures = 0
                     if connectionState != .connected {
                         connectionState = .connected
@@ -58,7 +73,7 @@ extension AppViewModel {
                         await refreshCapabilities()
                     }
                 } catch {
-                    if Task.isCancelled { return }
+                    if Task.isCancelled || selectedServerID != serverID { return }
                     handlePollError(error)
                     if consecutiveFailures >= maxConsecutiveFailures {
                         await reconnectWithBackoff()
@@ -82,12 +97,18 @@ extension AppViewModel {
             return
         }
 
+        let token = UUID()
+        inFlightPollOnceToken = token
         let task = Task { [weak self] in
             guard let self else { return }
             try await self.pollOnce()
         }
         inFlightPollOnceTask = task
-        defer { inFlightPollOnceTask = nil }
+        defer {
+            if inFlightPollOnceToken == token {
+                inFlightPollOnceTask = nil
+            }
+        }
         try await task.value
     }
 
@@ -115,6 +136,7 @@ extension AppViewModel {
         }.value
         guard selectedServerID == config.id else { return }
         await applyFastPollResult(
+            for: config.id,
             snapshot: res.0,
             cpuSummary: res.1,
             tempReading: res.2,
@@ -122,6 +144,7 @@ extension AppViewModel {
             netDevRaw: res.5,
             fastStart: fastStart
         )
+        guard !Task.isCancelled, selectedServerID == config.id else { return }
 
         // Slow-changing metrics (mounts, addresses, interface speeds, thermal).
         if pollingService.shouldRunSlowPoll(now: fastStart) {
@@ -133,7 +156,8 @@ extension AppViewModel {
                 let parsed = await Task.detached(priority: .medium) { [staticRaw] in
                     Parsers.parseStaticPollSections(raw: staticRaw)
                 }.value
-                applyStaticPollEnrichment(parsed: parsed)
+                guard !Task.isCancelled, selectedServerID == config.id else { return }
+                applyStaticPollEnrichment(parsed: parsed, for: config.id)
             } catch {
                 logger.warning("Static poll fetch failed: \(error.localizedDescription)")
             }
@@ -148,25 +172,26 @@ extension AppViewModel {
                 && (publicIPAge ?? .infinity) >= 300
             if shouldFetchPublicIP {
                 publicIPTask?.cancel()
+                let token = UUID()
+                publicIPTaskToken = token
                 publicIPTask = Task { [weak self] in
                     guard let self else { return }
                     defer {
-                        Task { @MainActor in
+                        if self.publicIPTaskToken == token {
                             self.publicIPTask = nil
                         }
                     }
                     let ip = try? await self.monitoringService.fetchPublicIP(host: config)
-                    await MainActor.run {
-                        guard self.selectedServerID == config.id else { return }
-                        self.publicIP = ip ?? self.publicIP
-                        self.pollingService.lastPublicIPUpdated = Date()
-                    }
+                    guard !Task.isCancelled, self.selectedServerID == config.id else { return }
+                    self.publicIP = ip ?? self.publicIP
+                    self.pollingService.lastPublicIPUpdated = Date()
                 }
             }
         }
     }
 
-    func applyStaticPollEnrichment(parsed: StaticPollResult) {
+    func applyStaticPollEnrichment(parsed: StaticPollResult, for serverID: UUID) {
+        guard selectedServerID == serverID else { return }
         let mounts = parsed.mounts
         if !mounts.isEmpty {
             let rootVolume = mounts.first(where: { $0.mountPoint == "/" })
@@ -234,6 +259,7 @@ extension AppViewModel {
     }
 
     func applyFastPollResult(
+        for serverID: UUID,
         snapshot: SystemSnapshot,
         cpuSummary: CPUSummary,
         tempReading: Double?,
@@ -241,6 +267,7 @@ extension AppViewModel {
         netDevRaw: String,
         fastStart: Date
     ) async {
+        guard selectedServerID == serverID, !Task.isCancelled else { return }
         previousCPUSummary = cpuSummary
         cpuHistory.append(cpuSummary.totalUsage)
         if cpuHistory.count > 360 { cpuHistory.removeFirst() }
@@ -262,7 +289,7 @@ extension AppViewModel {
             )
             return (updatedInterfaces, currentDiskstats)
         }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, selectedServerID == serverID else { return }
 
         network = computed.0
         pollingService.previousNetDevRaw = netDevRaw
@@ -299,7 +326,12 @@ extension AppViewModel {
             newOverview.rootTotalBytes = overview.rootTotalBytes
         }
         overview = newOverview
-        persistMetricSnapshot(fullSnapshot: fullSnapshot, cpuUsage: cpuSummary.totalUsage, now: fastStart)
+        persistMetricSnapshot(
+            fullSnapshot: fullSnapshot,
+            cpuUsage: cpuSummary.totalUsage,
+            now: fastStart,
+            serverID: serverID
+        )
         updateSystemSurfaceCatalog()
         lastUpdated = fastStart
         featurePollCoordinator.recordSuccess(.overview, at: fastStart)
@@ -370,15 +402,18 @@ extension AppViewModel {
 
     func refreshCapabilities() async {
         guard connectionState == .connected else { return }
+        let config = hostConfig
         do {
-            let caps = try await monitoringService.fetchCapabilities(host: hostConfig)
+            let caps = try await monitoringService.fetchCapabilities(host: config)
+            guard !Task.isCancelled, selectedServerID == config.id else { return }
             capabilities = caps
-            var updated = hostConfig
+            var updated = config
             updated.capabilities = caps
             updateServer(updated)
             capabilitiesReady = true
             capabilityDetectionError = nil
         } catch {
+            guard !Task.isCancelled, selectedServerID == config.id else { return }
             capabilitiesReady = true
             capabilityDetectionError = error.localizedDescription
         }
@@ -387,12 +422,14 @@ extension AppViewModel {
     // MARK: - Distro Detection
 
     func detectAndUpdateDistro() async {
+        let config = hostConfig
         do {
             let osRelease = try await sshClient.execute(
-                on: hostConfig, command: .detectDistro, timeout: 5, channel: .ops)
+                on: config, command: .detectDistro, timeout: 5, channel: .ops)
+            guard !Task.isCancelled, selectedServerID == config.id else { return }
             guard let detected = detectDistro(from: osRelease) else { return }
-            if detected != hostConfig.distro {
-                var updated = hostConfig
+            if detected != config.distro {
+                var updated = config
                 updated.distro = detected
                 updateServer(updated)
             }
@@ -485,10 +522,14 @@ extension AppViewModel {
 
     func refreshMetricsNow() async {
         guard connectionState == .connected else { return }
+        let config = hostConfig
         do {
             try await performPollOnce()
-            if hostConfig.publicIPEnabled, publicIP == nil {
-                publicIP = try? await monitoringService.fetchPublicIP(host: hostConfig)
+            guard !Task.isCancelled, selectedServerID == config.id else { return }
+            if config.publicIPEnabled, publicIP == nil {
+                let ip = try? await monitoringService.fetchPublicIP(host: config)
+                guard !Task.isCancelled, selectedServerID == config.id else { return }
+                publicIP = ip
                 pollingService.lastPublicIPUpdated = Date()
             }
         } catch {
@@ -500,10 +541,13 @@ extension AppViewModel {
     func refreshTemperatures() async {
 
         guard connectionState == .connected else { return }
+        let config = hostConfig
 
         do {
 
-            temperatures = try await monitoringService.fetchTemperatures(host: hostConfig)
+            let readings = try await monitoringService.fetchTemperatures(host: config)
+            guard !Task.isCancelled, selectedServerID == config.id else { return }
+            temperatures = readings
 
         } catch {
 

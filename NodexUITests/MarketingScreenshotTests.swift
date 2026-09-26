@@ -14,63 +14,64 @@ final class MarketingScreenshotTests: XCTestCase {
         let outputDirectory = try screenshotDirectory()
         try resetOutputDirectory(outputDirectory)
 
-        captureOnboardingShots(to: outputDirectory)
-        captureDemoShots(to: outputDirectory)
+        try captureOnboardingShots(to: outputDirectory)
+        try captureDemoShots(to: outputDirectory)
         try assertNoExactDuplicateScreenshots(in: outputDirectory)
     }
 
-    private func captureOnboardingShots(to outputDirectory: URL) {
-        guard keyFixture() != nil else { return }
+    private func captureOnboardingShots(to outputDirectory: URL) throws {
         let app = configuredApp(directImport: true)
         XCUIDevice.shared.orientation = .portrait
         launchIntoStableOnboarding(app)
 
         _ = waitForPrimaryButton(in: app, title: "Get Started", timeout: 10)
-        try? saveScreenshot(named: "01-onboarding-welcome", to: outputDirectory)
+        try saveScreenshot(named: "01-onboarding-welcome", to: outputDirectory)
 
         tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
 
         fillConnectionDetails(in: app)
-        try? saveScreenshot(named: "02-onboarding-details", to: outputDirectory)
+        try saveScreenshot(named: "02-onboarding-details", to: outputDirectory)
 
         tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 10))
 
         waitFor(app.staticTexts["Authentication"], timeout: 10)
         fillAuthenticationDetails(in: app)
-        tap(app.buttons["onboarding.importKey"])
-
-        let importedKey = app.descendants(matching: .any)
-            .matching(identifier: "onboarding.importedKey")
-            .firstMatch
-        waitFor(importedKey, timeout: 10)
-        try? saveScreenshot(named: "03-onboarding-auth", to: outputDirectory)
+        if keyFixture() != nil {
+            tap(app.buttons["onboarding.importKey"])
+            let importedKey = app.descendants(matching: .any)
+                .matching(identifier: "onboarding.importedKey")
+                .firstMatch
+            waitFor(importedKey, timeout: 10)
+        }
+        settleAfterTabTransition()
+        try saveScreenshot(named: "03-onboarding-auth", to: outputDirectory)
         app.terminate()
     }
 
-    private func captureDemoShots(to outputDirectory: URL) {
+    private func captureDemoShots(to outputDirectory: URL) throws {
         let app = configuredApp(directImport: false)
         XCUIDevice.shared.orientation = .portrait
         launchIntoDemoMode(app)
 
         waitFor(app.staticTexts["Demo Server"], timeout: 15)
         XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
-        try? saveScreenshot(named: "04-overview", to: outputDirectory)
+        try saveScreenshot(named: "04-overview", to: outputDirectory)
 
         tapRootTab("Network", in: app)
         settleAfterTabTransition()
-        try? saveScreenshot(named: "05-network", to: outputDirectory)
+        try saveScreenshot(named: "05-network", to: outputDirectory)
 
         tapRootTab("Services", in: app)
         settleAfterTabTransition()
-        try? saveScreenshot(named: "06-services", to: outputDirectory)
+        try saveScreenshot(named: "06-services", to: outputDirectory)
 
         tapRootTab("Docker", in: app)
         settleAfterTabTransition()
-        try? saveScreenshot(named: "07-docker", to: outputDirectory)
+        try saveScreenshot(named: "07-docker", to: outputDirectory)
 
         tapRootTab("Settings", in: app)
         settleAfterTabTransition()
-        try? saveScreenshot(named: "08-settings", to: outputDirectory)
+        try saveScreenshot(named: "08-settings", to: outputDirectory)
 
         let metricsHistory = scrollToElement(
             in: app,
@@ -81,7 +82,7 @@ final class MarketingScreenshotTests: XCTestCase {
         tap(metricsHistory)
         settleAfterTabTransition()
         waitForHistoryData(in: app, timeout: 10)
-        try? saveScreenshot(named: "09-history", to: outputDirectory)
+        try saveScreenshot(named: "09-history", to: outputDirectory)
 
         app.terminate()
     }
@@ -159,6 +160,7 @@ final class MarketingScreenshotTests: XCTestCase {
         .filter { $0.pathExtension == "png" }
         .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
+        XCTAssertEqual(files.count, 9, "Every screen in the tour must produce a screenshot")
         var seen: [Data: String] = [:]
         for file in files {
             let data = try Data(contentsOf: file)
@@ -174,6 +176,10 @@ final class MarketingScreenshotTests: XCTestCase {
         let screenshot = XCUIScreen.main.screenshot()
         let destination = directory.appendingPathComponent(name).appendingPathExtension("png")
         try screenshot.pngRepresentation.write(to: destination, options: .atomic)
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func waitFor(_ element: XCUIElement, timeout: TimeInterval) {

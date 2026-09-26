@@ -15,11 +15,14 @@ extension AppViewModel {
     // (Network, Services, Docker, etc.)
 
     func startServicesPolling() {
+        let serverID = hostConfig.id
         featurePollCoordinator.start(
             feature: .services,
             configuredPollInterval: { self.configuredPollInterval },
             serverPollInterval: { self.hostConfig.pollIntervalSeconds },
-            canContinue: { !self.isManuallyDisconnected },
+            canContinue: {
+                !self.isManuallyDisconnected && self.isSceneActive && self.selectedServerID == serverID
+            },
             poll: { await self.refreshServicesForPolling() }
         )
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
@@ -31,11 +34,14 @@ extension AppViewModel {
     }
 
     func startAlertsPolling() {
+        let serverID = hostConfig.id
         featurePollCoordinator.start(
             feature: .alerts,
             configuredPollInterval: { self.configuredPollInterval },
             serverPollInterval: { self.hostConfig.pollIntervalSeconds },
-            canContinue: { !self.isManuallyDisconnected },
+            canContinue: {
+                !self.isManuallyDisconnected && self.isSceneActive && self.selectedServerID == serverID
+            },
             poll: { await self.refreshAlertsForPolling() }
         )
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
@@ -54,20 +60,23 @@ extension AppViewModel {
     func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult {
         if isDemoMode { return .success() }
         guard connectionState == .connected else { return .skipped }
+        let host = hostConfig
+        let serverID = host.id
+        let lookbackMinutes = host.alertLookbackMinutes
+        let useRoot = journalUseRoot
         do {
             let now = Date()
             // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
             let lineCount = alertsExpanded ? 400 : 50
             let events = try await monitoringService.fetchRecentLogs(
-                host: hostConfig,
-                minutesBack: hostConfig.alertLookbackMinutes,
+                host: host,
+                minutesBack: lookbackMinutes,
                 lines: lineCount,
-                useRoot: journalUseRoot
+                useRoot: useRoot
             )
-            let serverID = hostConfig.id
+            guard !Task.isCancelled, selectedServerID == serverID else { return .skipped }
             let servicesSnapshot = services
             let historySnapshot = alertHistoryByServerID[serverID] ?? [:]
-            let lookbackMinutes = hostConfig.alertLookbackMinutes
             let retentionSeconds = alertRetentionSeconds
             let alertEngine = alertEngine
 
@@ -129,12 +138,14 @@ extension AppViewModel {
                     return AlertsAggregationResult(history: history, alerts: sortedAlerts)
             }.value
 
+            guard !Task.isCancelled, selectedServerID == serverID else { return .skipped }
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
             applyAlertOverridesForSelectedServer(now: now)
             featurePollCoordinator.recordSuccess(.alerts)
             return .success()
         } catch {
+            guard !Task.isCancelled, selectedServerID == serverID else { return .skipped }
             featurePollCoordinator.recordError(.alerts, message: error.localizedDescription)
             return .failure(error.localizedDescription)
         }
@@ -334,9 +345,11 @@ extension AppViewModel {
             return .skipped
         }
         servicesError = nil
+        let host = hostConfig
         do {
-            let host = hostConfig
-            services = try await monitoringService.fetchServices(host: host)
+            let fetchedServices = try await monitoringService.fetchServices(host: host)
+            guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
+            services = fetchedServices
             updateServiceShortcutCatalog(for: host.id, services: services)
             servicesError = nil
             lastServicesUpdated = Date()
@@ -346,6 +359,7 @@ extension AppViewModel {
             }
             return .success(lastServicesUpdated ?? .now)
         } catch {
+            guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
             servicesError = error.localizedDescription
             lastServicesUpdated = Date()
             featurePollCoordinator.recordError(.services, message: error.localizedDescription, at: lastServicesUpdated ?? .now)
@@ -369,8 +383,11 @@ extension AppViewModel {
             }
             return
         }
+        let host = hostConfig
         do {
-            processes = try await monitoringService.fetchTopProcesses(host: hostConfig)
+            let fetchedProcesses = try await monitoringService.fetchTopProcesses(host: host)
+            guard !Task.isCancelled, selectedServerID == host.id else { return }
+            processes = fetchedProcesses
         } catch {
             // log error
         }

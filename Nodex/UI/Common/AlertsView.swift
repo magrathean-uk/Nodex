@@ -249,8 +249,10 @@ struct AlertsView: View {
                 Button {
                     withAnimation(DS.springSnappy) { searchText = "" }
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Label("Clear search", systemImage: "xmark.circle.fill")
                         .foregroundStyle(DS.textTertiary)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
                 }
                 .transition(.opacity.combined(with: .scale))
             }
@@ -387,8 +389,8 @@ struct AlertsView: View {
         let sorted = viewModel.services.sorted { $0.name < $1.name }
         guard !searchText.isEmpty else { return sorted }
         return sorted.filter {
-            $0.name.localizedCaseInsensitiveContains(searchText)
-                || $0.description.localizedCaseInsensitiveContains(searchText)
+            $0.name.localizedStandardContains(searchText)
+                || $0.description.localizedStandardContains(searchText)
         }
     }
 }

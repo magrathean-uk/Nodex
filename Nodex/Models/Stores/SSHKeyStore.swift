@@ -43,6 +43,12 @@ final class SSHKeyStore {
 
         let id = UUID()
         let keychainID = KeychainID.sshKey(for: id)
+        var didPersistRecord = false
+        defer {
+            if !didPersistRecord {
+                credentialVault.clearAuthSecret(id: keychainID)
+            }
+        }
         try credentialVault.saveData(data, id: keychainID)
         try credentialVault.savePassphrase(normalizedPassphrase, companionFor: keychainID)
 
@@ -54,7 +60,13 @@ final class SSHKeyStore {
             keyType: keyType
         )
         context.insert(record)
-        try? context.save()
+        do {
+            try context.save()
+            didPersistRecord = true
+        } catch {
+            context.rollback()
+            throw error
+        }
         reload()
         return record
     }
@@ -110,9 +122,8 @@ final class SSHKeyStore {
     }
 
     private func normalizedPassphrase(_ passphrase: String?) -> String? {
-        guard let passphrase else { return nil }
-        let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        guard let passphrase, !passphrase.isEmpty else { return nil }
+        return passphrase
     }
 }
 

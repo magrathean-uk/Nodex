@@ -183,6 +183,7 @@ struct ServerDetailView: View {
                             }
                         }
                         .pickerStyle(.menu)
+                        .accessibilityLabel("Distribution")
                         .opacity(0.02)
                     }
                 }
@@ -297,6 +298,7 @@ struct ServerDetailView: View {
                     .overlay(alignment: .trailing) {
                         Toggle("", isOn: $passwordlessSudo)
                             .labelsHidden()
+                            .accessibilityLabel("Passwordless sudo")
                             .padding(.trailing, DS.rowHorizontalPadding)
                             .onChange(of: passwordlessSudo) { _, enabled in
                                 if enabled {
@@ -341,6 +343,7 @@ struct ServerDetailView: View {
                         title: "Connected",
                         accessory: {
                             Toggle("", isOn: connectionBinding).labelsHidden()
+                                .accessibilityLabel("Connected")
                                 .tint(DS.accentPrimary)
                         }
                     )
@@ -354,6 +357,7 @@ struct ServerDetailView: View {
                         accessory: {
                             Toggle("", isOn: favoriteBinding)
                                 .labelsHidden()
+                                .accessibilityLabel("Favorite")
                                 .tint(DS.accentPrimary)
                         }
                     )
@@ -578,8 +582,7 @@ struct ServerDetailView: View {
     }
 
     private func normalizedSSHKeyPassphrase() -> String? {
-        let trimmed = sshKeyPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        sshKeyPassphrase.isEmpty ? nil : sshKeyPassphrase
     }
 
     private var statusText: String {

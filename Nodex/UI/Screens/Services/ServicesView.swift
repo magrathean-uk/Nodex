@@ -31,8 +31,8 @@ struct ServicesView: View {
         }
         guard !searchText.isEmpty else { return base }
         return base.filter {
-            $0.name.localizedCaseInsensitiveContains(searchText) ||
-            $0.description.localizedCaseInsensitiveContains(searchText)
+            $0.name.localizedStandardContains(searchText) ||
+            $0.description.localizedStandardContains(searchText)
         }
     }
 
@@ -740,6 +740,7 @@ private struct ServiceDetailView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .accessibilityLabel("Refresh service timeline")
                 .disabled(isLoadingTimeline)
             }
 

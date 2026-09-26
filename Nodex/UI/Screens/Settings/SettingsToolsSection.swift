@@ -1044,6 +1044,7 @@ private struct AppLockSettingsToolView: View {
                     accessory: {
                         Toggle("", isOn: $enabled)
                             .labelsHidden()
+                            .accessibilityLabel("Require device authentication")
                             .tint(DS.accentPrimary)
                     }
                 )
@@ -1083,7 +1084,9 @@ private struct SupportBundleToolView: View {
                     leadingIcon: "shippingbox",
                     leadingIconColor: DS.textSecondary,
                     accessory: {
-                        Toggle("", isOn: $includeDocker).labelsHidden()
+                        Toggle("", isOn: $includeDocker)
+                            .labelsHidden()
+                            .accessibilityLabel("Include Docker or Podman")
                     }
                 )
                 CardDivider()

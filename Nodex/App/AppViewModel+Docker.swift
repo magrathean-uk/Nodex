@@ -7,12 +7,15 @@ import SwiftUI
 extension AppViewModel {
 
     func startDockerPolling() {
+        let serverID = hostConfig.id
         featurePollCoordinator.start(
             feature: .docker,
             runImmediately: true,
             configuredPollInterval: { self.configuredPollInterval },
             serverPollInterval: { self.hostConfig.pollIntervalSeconds },
-            canContinue: { !self.isManuallyDisconnected },
+            canContinue: {
+                !self.isManuallyDisconnected && self.isSceneActive && self.selectedServerID == serverID
+            },
             poll: { await self.refreshDockerForPolling() }
         )
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
@@ -54,16 +57,24 @@ extension AppViewModel {
             updateContainerShortcutCatalog(for: host.id, containers: [])
             return .skipped
         }
+        let refreshToken = UUID()
+        dockerRefreshToken = refreshToken
         isRefreshingDocker = true
-        defer { isRefreshingDocker = false }
+        defer {
+            if dockerRefreshToken == refreshToken {
+                isRefreshingDocker = false
+            }
+        }
         do {
             let containers = try await monitoringService.fetchDockerContainers(host: host)
+            guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
             self.dockerContainers = containers
             updateContainerShortcutCatalog(for: host.id, containers: containers)
             self.dockerError = nil
             // Only fetch stats when tab is active (avoids extra load)
             if dockerTabActive {
                 let stats = try await monitoringService.fetchDockerStats(host: host)
+                guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
                 var statsMap: [String: DockerContainerStats] = [:]
                 for stat in stats {
                     statsMap[stat.id] = stat
@@ -75,6 +86,7 @@ extension AppViewModel {
             featurePollCoordinator.recordSuccess(.docker)
             return .success()
         } catch {
+            guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
             self.dockerError = error.localizedDescription
             featurePollCoordinator.recordError(.docker, message: error.localizedDescription)
             return .failure(error.localizedDescription)

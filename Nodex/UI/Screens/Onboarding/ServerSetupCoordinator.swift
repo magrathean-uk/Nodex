@@ -405,8 +405,7 @@ struct ServerSetupCoordinator {
     }
 
     private func normalizedPassphrase(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        raw.isEmpty ? nil : raw
     }
 
     private func authMethod(for authChoice: ServerDraft.AuthChoice, secretID: String) -> AuthMethod {

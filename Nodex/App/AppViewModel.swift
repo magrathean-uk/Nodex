@@ -66,6 +66,7 @@ final class AppViewModel {
     var dockerStats: [String: DockerContainerStats] = [:]
     var dockerTabActive: Bool = false
     var isRefreshingDocker: Bool = false
+    var dockerRefreshToken = UUID()
     var dockerError: String? = nil
 
     var journalUseRoot: Bool = false
@@ -126,14 +127,23 @@ final class AppViewModel {
 
     // MARK: - Internal State
     var pollTask: Task<Void, Never>?
+    var pollTaskToken = UUID()
     var inFlightPollOnceTask: Task<Void, Error>?
+    var inFlightPollOnceToken = UUID()
     var heartbeatTask: Task<Void, Never>?
     var reconnectTask: Task<Void, Never>?
+    var reconnectTaskToken = UUID()
+    var connectionAttemptToken = UUID()
     var seedTask: Task<Void, Never>?
+    var seedTaskToken = UUID()
     var servicesSeedTask: Task<Void, Never>?
+    var servicesSeedTaskToken = UUID()
     var publicIPTask: Task<Void, Never>?
+    var publicIPTaskToken = UUID()
     var networkStreamTask: Task<Void, Never>?
     var networkStreamToken = UUID()
+    var pendingDisconnectTeardownTask: Task<Void, Never>?
+    var pendingDisconnectTeardownToken = UUID()
     var backgroundDisconnectTask: Task<Void, Never>?
     var isSceneActive = true
 

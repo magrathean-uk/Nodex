@@ -19,6 +19,7 @@ final class SSHActiveConnection: @unchecked Sendable {
     let group: MultiThreadedEventLoopGroup
     var channel: Channel?
     var connectionTask: Task<Channel, Error>?
+    var connectionAttemptID: UUID?
     let authTracker: AuthAttemptTracker?
 
     init(
@@ -33,8 +34,13 @@ final class SSHActiveConnection: @unchecked Sendable {
 
     func close() async {
         connectionTask?.cancel()
-        channel?.close(promise: nil)
+        connectionTask = nil
+        connectionAttemptID = nil
+        let oldChannel = channel
         channel = nil
+        if let oldChannel {
+            try? await oldChannel.close()
+        }
     }
 
     deinit {

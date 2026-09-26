@@ -8,6 +8,7 @@ import NodexCore
 struct OnboardingFlow: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onComplete: (ServerSetupResult) -> Void
     private let hasExistingServers: Bool
     private let setup = ServerSetupCoordinator()
@@ -47,20 +48,15 @@ struct OnboardingFlow: View {
             stepContent
                 .transition(stepTransition)
                 .animation(stepAnimation, value: step)
-        }
-
-        let withToolbar = base.toolbar {
-            toolbarContent
-        }
-
 #if os(iOS)
-        let withNavChrome = withToolbar
-            .navigationBarTitleDisplayMode(.inline)
-#else
-        let withNavChrome = withToolbar
+                .navigationBarTitleDisplayMode(.inline)
 #endif
+                .toolbar {
+                    toolbarContent
+                }
+        }
 
-        return withNavChrome
+        return base
             .fileImporter(
                 isPresented: $isDocumentPickerPresented,
                 allowedContentTypes: [.data, .item, .text],
@@ -206,11 +202,11 @@ Verify the server before trusting the new key. Remove saved host key only after 
     }
 
     private var stepTransition: AnyTransition {
-        .opacity.combined(with: .move(edge: .trailing))
+        reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing))
     }
 
     private var stepAnimation: Animation {
-        .spring(response: 0.45, dampingFraction: 0.9)
+        reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.45, dampingFraction: 0.9)
     }
 
     private func backButton(to destination: Step) -> some View {
@@ -222,11 +218,11 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 Text("Back")
             }
         }
+        .accessibilityIdentifier("onboarding.back")
     }
 
     private func normalizedSSHKeyPassphrase() -> String? {
-        let trimmed = draft.sshKeyPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        draft.sshKeyPassphrase.isEmpty ? nil : draft.sshKeyPassphrase
     }
 
     private func testAuthentication() async {

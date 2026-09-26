@@ -66,6 +66,7 @@ actor SSHClient {
     ) async throws -> String {
         var lastError: Error?
         for attempt in 0...maxRetries {
+            try Task.checkCancellation()
             do {
                 return try await execute(
                     on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
@@ -82,11 +83,13 @@ actor SSHClient {
                     // These are retriable
                     if attempt < maxRetries {
                         let delay = pow(2.0, Double(attempt)) * 0.5  // 0.5s, 1s, 2s...
-                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     }
                 default:
                     throw error
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 lastError = error
                 throw error
@@ -241,11 +244,13 @@ actor SSHClient {
     ) async throws -> String {
         var lastError: Error?
         for attempt in 0...maxRetries {
+            try Task.checkCancellation()
             do {
                 return try await executeDirect(
                     on: server, rawCommand: rawCommand, timeout: timeout)
             } catch let error as SSHError {
                 lastError = error
+                try Task.checkCancellation()
                 switch error {
                 case .authenticationFailed, .parseError:
                     throw error
@@ -256,9 +261,12 @@ actor SSHClient {
                     }
                     throw error
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 lastError = error
                 await disconnect(server: server)
+                try Task.checkCancellation()
                 if attempt < maxRetries {
                     continue
                 }
@@ -329,14 +337,17 @@ actor SSHClient {
 
     func disconnect(server: HostConfig) async {
         let id = SSHServerID(server)
-        if let runners = shellRunners.removeValue(forKey: id) {
+        let runners = shellRunners.removeValue(forKey: id)
+        let connection = connections.removeValue(forKey: id)
+        authTrackers.removeValue(forKey: id)
+
+        await sudoSessions.clear(for: id)
+        if let runners {
             for runner in runners.values {
-                Task { await runner.close() }
+                await runner.close()
             }
         }
-        authTrackers.removeValue(forKey: id)
-        await sudoSessions.clear(for: id)
-        if let connection = connections.removeValue(forKey: id) {
+        if let connection {
             await connection.close()
         }
     }
@@ -370,17 +381,19 @@ actor SSHClient {
         }
 
         // If a connection attempt is already in progress, await it
-        if let task = connection.connectionTask {
-            do {
-                let _ = try await task.value
-                return connection
-            } catch {
-                // If previous attempt failed, clear task and retry below
-                connection.connectionTask = nil
-            }
+        if let task = connection.connectionTask,
+            let attemptID = connection.connectionAttemptID
+        {
+            return try await finishConnectionAttempt(
+                task,
+                attemptID: attemptID,
+                connection: connection,
+                serverID: id
+            )
         }
 
         // Start new connection task
+        let attemptID = UUID()
         let task = Task<Channel, Error> {
             return try await performConnect(
                 to: server,
@@ -390,16 +403,41 @@ actor SSHClient {
         }
 
         connection.connectionTask = task
+        connection.connectionAttemptID = attemptID
+        return try await finishConnectionAttempt(
+            task,
+            attemptID: attemptID,
+            connection: connection,
+            serverID: id
+        )
+    }
 
+    private func finishConnectionAttempt(
+        _ task: Task<Channel, Error>,
+        attemptID: UUID,
+        connection: SSHActiveConnection,
+        serverID: SSHServerID
+    ) async throws -> SSHActiveConnection {
         do {
             let channel = try await task.value
-            connection.channel = channel
-            connection.connectionTask = nil
+            guard connections[serverID] === connection else {
+                try? await channel.close()
+                throw CancellationError()
+            }
+            if connection.connectionAttemptID == attemptID {
+                connection.channel = channel
+                connection.connectionTask = nil
+                connection.connectionAttemptID = nil
+            }
             return connection
         } catch {
-            connection.connectionTask = nil
-            connections.removeValue(forKey: id)
-            await connection.close()
+            if connections[serverID] === connection,
+                connection.connectionAttemptID == attemptID
+            {
+                connections.removeValue(forKey: serverID)
+                authTrackers.removeValue(forKey: serverID)
+                await connection.close()
+            }
             throw error
         }
     }
@@ -545,9 +583,11 @@ actor SSHClient {
 
         if let authPromise = authBox.promise {
             do {
-                try await withSSHTimeout(seconds: 30) {
-                    try await authPromise.futureResult.get()
-                }
+                try await withSSHTimeout(
+                    seconds: 30,
+                    future: authPromise.futureResult,
+                    onCancel: { channel.close(promise: nil) }
+                )
                 timing.markEnd(.auth)
                 SSHDiagnosticLog.shared.log("performConnect: SSH auth SUCCEEDED")
             } catch {

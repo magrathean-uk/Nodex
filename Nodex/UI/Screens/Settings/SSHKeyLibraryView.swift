@@ -202,8 +202,7 @@ struct SSHKeyLibraryView: View {
         guard let data = pendingKeyData else { return }
         let finalName = keyName.trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty ? "Imported Key" : keyName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedPassphrase = keyPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        let passphrase = normalizedPassphrase.isEmpty ? nil : normalizedPassphrase
+        let passphrase = keyPassphrase.isEmpty ? nil : keyPassphrase
         do {
             try validatePrivateKeyData(data, passphrase: passphrase)
             try keyStore.importKey(name: finalName, data: data, passphrase: passphrase)

@@ -100,7 +100,7 @@ extension AppViewModel {
         var staleServerIDs: Set<UUID> = []
 
         for serverID in config.serverIDs {
-            guard Date().timeIntervalSince(started) < Self.backgroundRunTimeBudget else { break }
+            guard !Task.isCancelled, Date().timeIntervalSince(started) < Self.backgroundRunTimeBudget else { break }
             guard let host = servers.first(where: { $0.id == serverID }) else {
                 staleServerIDs.insert(serverID)
                 state.firing[serverID] = nil
@@ -115,16 +115,19 @@ extension AppViewModel {
 
             var reachable = await ExternalProbe.tcpReachable(
                 host: host.hostname, port: host.port, timeout: Self.reachabilityTimeout)
+            guard !Task.isCancelled else { return }
             if !reachable {
                 // One retry guards against a transient blip becoming a page.
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 reachable = await ExternalProbe.tcpReachable(
                     host: host.hostname, port: host.port, timeout: Self.reachabilityTimeout)
+                guard !Task.isCancelled else { return }
             }
 
             var httpResults: [String: Bool] = [:]
             if reachable, !plan.externalHTTPProbes.isEmpty {
                 httpResults = await Self.probeExternalHTTP(plan.externalHTTPProbes)
+                guard !Task.isCancelled else { return }
             }
 
             var onHostFacts: HealthFacts?
@@ -135,6 +138,7 @@ extension AppViewModel {
                 // prompt, never weaken the credential tier.
                 if let gathered = try? await monitoringService.fetchBackgroundHostFacts(
                     host: host, rules: plan.onHostRules) {
+                    guard !Task.isCancelled else { return }
                     onHostFacts = gathered.facts
                     onHostCoverage = gathered.coverage
                 }
@@ -154,10 +158,12 @@ extension AppViewModel {
                 overrides: state.overrides[serverID] ?? [:],
                 now: now
             )
+            guard !Task.isCancelled else { return }
 
             for finding in decision.notify {
                 await NotificationService.shared.postAlert(
                     serverID: serverID, serverName: host.displayName, finding: finding)
+                guard !Task.isCancelled else { return }
             }
             if !decision.recovered.isEmpty {
                 NotificationService.shared.clearDelivered(
@@ -166,6 +172,7 @@ extension AppViewModel {
                     for alert in decision.recovered.values where alert.severity != .info {
                         await NotificationService.shared.postRecovery(
                             serverID: serverID, serverName: host.displayName, alert: alert)
+                        guard !Task.isCancelled else { return }
                     }
                 }
             }
@@ -175,6 +182,7 @@ extension AppViewModel {
             state.lastCheckedAt[serverID] = Date()
         }
 
+        guard !Task.isCancelled else { return }
         if !staleServerIDs.isEmpty {
             var updated = config
             updated.serverIDs.removeAll(where: staleServerIDs.contains)
@@ -196,6 +204,10 @@ extension AppViewModel {
             }
             var results: [String: Bool] = [:]
             for await (name, healthy) in group {
+                guard !Task.isCancelled else {
+                    group.cancelAll()
+                    return [:]
+                }
                 results[name] = healthy
             }
             return results
@@ -229,6 +241,7 @@ extension AppViewModel {
         guard !rules.isEmpty else { return }
 
         let findings = await evaluateHealthRules(rules)
+        guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
         var state = BackgroundAlertStore.loadState()
         let decision = AlertDeliveryPolicy.decide(
             findings: findings,

@@ -4,7 +4,7 @@ public enum RedactionLogic {
     public static func redactedSSHLogMessage(_ message: String) -> String {
         var value = message
         value = redactingRegex(
-            pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*([^\s,;]+)"#,
+            pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)"#,
             in: value,
             template: "$1=[redacted]"
         )
@@ -17,6 +17,21 @@ public enum RedactionLogic {
             pattern: #"(?i)\b(authorization)\s*:\s*bearer\s+[^\s,;]+"#,
             in: value,
             template: "Authorization: Bearer [redacted]"
+        )
+        value = redactingRegex(
+            pattern: #"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]*:[^/\s@]*@"#,
+            in: value,
+            template: "$1[redacted]@"
+        )
+        value = redactingRegex(
+            pattern: #"(?im)^(\s*(?:cookie|set-cookie)\s*:\s*)[^\r\n]*"#,
+            in: value,
+            template: "$1[redacted]"
+        )
+        value = redactingRegex(
+            pattern: #"\b(?:A3T[A-Z]|AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b"#,
+            in: value,
+            template: "[redacted AWS access key]"
         )
         value = redactingRegex(
             pattern: #"-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----"#,

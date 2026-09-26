@@ -165,6 +165,13 @@ struct NodexCorePolicyTests {
         #expect(store.readString(id: CredentialIdentifiers.passphraseCompanion(for: newID)) == "phrase")
         #expect(store.readData(id: oldID) == nil)
 
+        let whitespacePassphrase = "  SSH key passphrase \n"
+        try store.savePassphrase(whitespacePassphrase, companionFor: newID)
+        #expect(
+            store.readString(id: CredentialIdentifiers.passphraseCompanion(for: newID))
+                == whitespacePassphrase
+        )
+
         let sudoID = try store.saveSudoPassword("sudo", serverID: serverID)
         #expect(store.resolution(authSecretID: newID, sudoSecretID: sudoID).hasSudoSecret)
 

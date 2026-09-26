@@ -116,6 +116,8 @@ extension AppViewModel {
     }
 
     func pollDemoOnce() async {
+        let serverID = Self.demoServerConfig.id
+        guard isDemoMode, selectedServerID == serverID else { return }
         seedDemoMetricHistoryIfNeeded()
         let fastStart = Date()
         
@@ -176,6 +178,7 @@ extension AppViewModel {
         )
         
         await applyFastPollResult(
+            for: serverID,
             snapshot: snapshot,
             cpuSummary: cpuSummary,
             tempReading: Double.random(in: 40...55),
@@ -183,6 +186,7 @@ extension AppViewModel {
             netDevRaw: "",
             fastStart: fastStart
         )
+        guard isDemoMode, selectedServerID == serverID, !Task.isCancelled else { return }
         
         // Demo public IP
         if publicIP == nil {

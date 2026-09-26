@@ -170,7 +170,7 @@ final class SubscriptionManager: ObservableObject {
                 return match
             }
         }
-        return products.first(where: { $0.type == .autoRenewable }) ?? products.first
+        return nil
     }
 
     private func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {

@@ -6,6 +6,33 @@ public struct BoundedOutputResult: Equatable, Sendable {
     public let wasTruncated: Bool
 }
 
+public struct IncrementalUTF8Decoder: Sendable {
+    private var pendingBytes: [UInt8] = []
+
+    public init() {}
+
+    public mutating func decode(_ bytes: [UInt8]) -> String {
+        pendingBytes.append(contentsOf: bytes)
+        let maximumIncompleteSuffix = min(3, pendingBytes.count)
+
+        for suffixCount in 0...maximumIncompleteSuffix {
+            let end = pendingBytes.count - suffixCount
+            if let text = String(bytes: pendingBytes[..<end], encoding: .utf8) {
+                pendingBytes = Array(pendingBytes[end...])
+                return text
+            }
+        }
+
+        let text = String(decoding: pendingBytes, as: UTF8.self)
+        pendingBytes.removeAll(keepingCapacity: true)
+        return text
+    }
+
+    public mutating func reset() {
+        pendingBytes.removeAll(keepingCapacity: true)
+    }
+}
+
 public struct BoundedOutputBuffer: Sendable {
     public let maxBytes: Int
     public let truncationMarker: String
@@ -40,25 +67,11 @@ public struct BoundedOutputBuffer: Sendable {
     public var wasTruncated: Bool { truncated }
 
     public func result() -> BoundedOutputResult {
-        let validData = validUTF8Prefix(storage)
-        var text = String(data: validData, encoding: .utf8) ?? String(decoding: validData, as: UTF8.self)
+        var text = String(decoding: storage, as: UTF8.self)
         if truncated {
             text += truncationMarker
         }
         return BoundedOutputResult(text: text, byteCount: storage.count, wasTruncated: truncated)
-    }
-
-    private func validUTF8Prefix(_ data: Data) -> Data {
-        if String(data: data, encoding: .utf8) != nil { return data }
-        var end = data.count
-        while end > 0 {
-            let candidate = data.prefix(end)
-            if String(data: candidate, encoding: .utf8) != nil {
-                return Data(candidate)
-            }
-            end -= 1
-        }
-        return Data()
     }
 }
 

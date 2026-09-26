@@ -21,6 +21,8 @@ actor PTYCommandRunner {
     private let setupCommand = "set +e; stty -echo 2>/dev/null; set +v +x 2>/dev/null; set +o verbose +o xtrace 2>/dev/null; unsetopt verbose xtrace 2>/dev/null; export PS1=''; export PS2=''; export PROMPT=''; export RPROMPT=''; export PROMPT_COMMAND=''; export TERM=xterm-256color"
 
     private var session: PTYShellSession?
+    private var sessionTask: Task<PTYShellSession, Error>?
+    private var sessionAttemptID: UUID?
     private var outputTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
 
@@ -29,6 +31,7 @@ actor PTYCommandRunner {
     private var needsSetup = false
 
     private var buffer = ""
+    private var utf8Decoder = IncrementalUTF8Decoder()
     private var collecting = false
     private var activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
 
@@ -50,15 +53,21 @@ actor PTYCommandRunner {
         input: String? = nil
     ) async throws -> PTYCommandResult {
         try await ensureSession()
-        return try await withCheckedThrowingContinuation { continuation in
-            let pending = PendingCommand(
-                id: UUID().uuidString,
-                command: command,
-                timeout: timeout,
-                input: input,
-                continuation: continuation
-            )
-            enqueue(pending)
+        try Task.checkCancellation()
+        let id = UUID().uuidString
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let pending = PendingCommand(
+                    id: id,
+                    command: command,
+                    timeout: timeout,
+                    input: input,
+                    continuation: continuation
+                )
+                enqueue(pending)
+            }
+        } onCancel: {
+            Task { await self.cancel(commandID: id) }
         }
     }
 
@@ -67,31 +76,72 @@ actor PTYCommandRunner {
         timeoutTask = nil
         outputTask?.cancel()
         outputTask = nil
-        queue.removeAll()
-        active = nil
+        sessionTask?.cancel()
+        sessionTask = nil
+        sessionAttemptID = nil
+        failQueue(error: SSHError.connectionFailed("Shell session closed"))
         collecting = false
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
-        if let session {
-            await session.close()
-        }
+        utf8Decoder.reset()
+        let oldSession = session
         session = nil
+        if let oldSession {
+            await oldSession.close()
+        }
     }
 
     private func ensureSession() async throws {
         guard session == nil else { return }
-        let newSession = try await openSession()
-        session = newSession
-        needsSetup = true
-        startOutputTask(session: newSession)
+        if let sessionTask, let sessionAttemptID {
+            try await finishSessionAttempt(sessionTask, attemptID: sessionAttemptID)
+            return
+        }
+
+        let attemptID = UUID()
+        let task = Task { try await openSession() }
+        sessionTask = task
+        sessionAttemptID = attemptID
+        try await finishSessionAttempt(task, attemptID: attemptID)
+    }
+
+    private func finishSessionAttempt(
+        _ task: Task<PTYShellSession, Error>,
+        attemptID: UUID
+    ) async throws {
+        do {
+            let newSession = try await task.value
+            if let session, session === newSession {
+                return
+            }
+            guard sessionAttemptID == attemptID else {
+                await newSession.close()
+                throw CancellationError()
+            }
+            sessionTask = nil
+            sessionAttemptID = nil
+            if session == nil {
+                session = newSession
+                needsSetup = true
+                startOutputTask(session: newSession)
+            } else {
+                await newSession.close()
+            }
+        } catch {
+            if sessionAttemptID == attemptID {
+                sessionTask = nil
+                sessionAttemptID = nil
+            }
+            throw error
+        }
     }
 
     private func startOutputTask(session: PTYShellSession) {
         outputTask = Task {
             for await chunk in session.output {
-                await handleOutput(chunk)
+                await handleOutput(chunk, from: session)
             }
-            await handleSessionClosed()
+            await handleSessionClosed(session)
         }
     }
 
@@ -121,6 +171,7 @@ actor PTYCommandRunner {
                 return
             }
         }
+        guard active == nil, !queue.isEmpty else { return }
         if needsSetup {
             needsSetup = false
             let setup = PendingCommand(
@@ -142,13 +193,17 @@ actor PTYCommandRunner {
         let wrapped = wrap(command: next.command, id: next.id)
         do {
             try await session.send(wrapped + "\n")
+            guard active?.id == next.id, self.session === session else { return }
             if let input = next.input, !input.isEmpty {
                 try await session.send(input + "\n")
             }
         } catch {
+            guard active?.id == next.id, self.session === session else { return }
             finishActive(result: .failure(error))
             return
         }
+
+        guard active?.id == next.id, self.session === session else { return }
 
         timeoutTask?.cancel()
         timeoutTask = Task {
@@ -160,14 +215,30 @@ actor PTYCommandRunner {
 
     private func handleTimeout(expectedID: String) async {
         guard let active, active.id == expectedID else { return }
-        if let session {
-            try? await session.send("\u{03}")
+        if let timedOutSession = session {
+            try? await timedOutSession.send("\u{03}")
+            guard self.active?.id == expectedID, self.session === timedOutSession else { return }
         }
-        finishActive(result: .failure(SSHError.timeout))
+        finishActive(result: .failure(SSHError.timeout), startNext: false)
         await resetSession()
+        await startNextIfIdle()
     }
 
-    private func handleSessionClosed() async {
+    private func cancel(commandID: String) async {
+        if let active, active.id == commandID {
+            finishActive(result: .failure(CancellationError()), startNext: false)
+            await resetSession()
+            await startNextIfIdle()
+            return
+        }
+
+        guard let index = queue.firstIndex(where: { $0.id == commandID }) else { return }
+        let pending = queue.remove(at: index)
+        pending.continuation?.resume(throwing: CancellationError())
+    }
+
+    private func handleSessionClosed(_ closedSession: PTYShellSession) async {
+        guard let session, session === closedSession else { return }
         finishActive(result: .failure(SSHError.connectionFailed("Shell session closed")))
         for pending in queue {
             pending.continuation?.resume(throwing: SSHError.connectionFailed("Shell session closed"))
@@ -181,15 +252,20 @@ actor PTYCommandRunner {
         timeoutTask = nil
         outputTask?.cancel()
         outputTask = nil
+        sessionTask?.cancel()
+        sessionTask = nil
+        sessionAttemptID = nil
         collecting = false
         active = nil
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
+        utf8Decoder.reset()
         needsSetup = true
-        if let session {
-            await session.close()
-        }
+        let oldSession = session
         session = nil
+        if let oldSession {
+            await oldSession.close()
+        }
     }
 
     private func failQueue(error: Error) {
@@ -202,7 +278,8 @@ actor PTYCommandRunner {
         queue.removeAll()
     }
 
-    private func handleOutput(_ bytes: [UInt8]) async {
+    private func handleOutput(_ bytes: [UInt8], from sourceSession: PTYShellSession) async {
+        guard let session, session === sourceSession else { return }
         guard let active else {
             buffer = trimBuffer(buffer + decode(bytes))
             return
@@ -246,7 +323,10 @@ actor PTYCommandRunner {
         }
     }
 
-    private func finishActive(result: Result<PTYCommandResult, Error>) {
+    private func finishActive(
+        result: Result<PTYCommandResult, Error>,
+        startNext: Bool = true
+    ) {
         timeoutTask?.cancel()
         timeoutTask = nil
         let pending = active
@@ -260,18 +340,20 @@ actor PTYCommandRunner {
             pending?.continuation?.resume(throwing: error)
         }
 
-        Task { await startNextIfIdle() }
+        if startNext {
+            Task { await startNextIfIdle() }
+        }
     }
 
     private func wrap(command: String, id: String) -> String {
         let begin = "__NODEX_BEGIN__\(id)__"
         let end = "__NODEX_END__\(id)__"
         let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null"
-        return "\(quiet); printf '%s\\n' '\(begin)'; \(command); _ns=$?; printf '%s:%d\\n' '\(end)' \"$_ns\""
+        return "\(quiet); printf '%s\\n' '\(begin)'\n\(command)\n_ns=$?\nprintf '%s:%d\\n' '\(end)' \"$_ns\""
     }
 
     private func decode(_ bytes: [UInt8]) -> String {
-        let text = String(decoding: bytes, as: UTF8.self)
+        let text = utf8Decoder.decode(bytes)
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
         return normalized.replacingOccurrences(of: "\r", with: "\n")
     }

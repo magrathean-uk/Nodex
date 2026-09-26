@@ -393,6 +393,7 @@ private struct NetworkInterfaceRow: View {
             }
         }
         .padding(.horizontal, DS.cardPadding)
+        .padding(.vertical, DS.rowVerticalPadding)
         .frame(minHeight: DS.rowMinHeight)
         .contentShape(Rectangle())
     }

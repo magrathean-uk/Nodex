@@ -9,7 +9,7 @@ import Testing
 /// Two halves must agree on the marker shape:
 ///   - Producer: `Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift`
 ///     constructs `__NODEX_STATUS__<UUID>__` and wraps the command as
-///     `<cmd>; printf '\n<marker>%d\n' "$?"`.
+///     `<cmd>\n_ns=$?\nprintf '\n<marker>%d\n' "$_ns"`.
 ///   - Consumer: `Packages/NodexCore/Sources/NodexCore/BoundedOutputBuffer.swift`
 ///     defines `CommandStatusParser` with default prefix `__NODEX_STATUS__`.
 ///
@@ -24,31 +24,30 @@ struct SSHStatusMarkerCheckTests {
                 "Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift"),
             encoding: .utf8
         )
-        // The producer constructs the marker as
-        // `"__NODEX_STATUS__\(UUID().uuidString)__"`. Asserting the
-        // literal prefix string appears verbatim catches a typo or
-        // accidental rename.
+        // Asserting the literal prefix string appears verbatim catches a typo
+        // or accidental rename.
         #expect(
             runner.contains("__NODEX_STATUS__"),
             "SSHDirectCommandRunner missing canonical __NODEX_STATUS__ marker"
         )
-        // The marker is interpolated with a UUID string and capped with
+        // The marker is interpolated with a per-command ID and capped with
         // `__` — pin the construction shape.
         #expect(
-            runner.contains("__NODEX_STATUS__\\(UUID().uuidString)__"),
+            runner.contains("let id = UUID().uuidString")
+                && runner.contains("__NODEX_STATUS__\\(id)__"),
             "marker construction shape changed in SSHDirectCommandRunner"
         )
-        // The wrap pattern `printf '\n<marker>%d\n' "$?"` must remain so
-        // the parser's exit-code regex still matches.
+        // Capture `$?` on a new line so a trailing shell comment in the raw
+        // command cannot comment out the status trailer.
         #expect(
-            runner.contains("printf"),
-            "expected printf-based status trailer in SSHDirectCommandRunner"
+            runner.contains(#"\n_ns=$?\nprintf"#),
+            "expected newline-delimited status capture in SSHDirectCommandRunner"
         )
-        // The runner source escapes the surrounding quotes (Swift source
-        // contains `\"$?\"`), so match the raw escaped sequence.
+        // Runtime parsing must use the range-validating shared parser rather
+        // than a second, weaker marker implementation.
         #expect(
-            runner.contains(#"\"$?\""#),
-            #"expected escaped `\"$?\"` exit-code reference in SSHDirectCommandRunner"#
+            runner.contains("CommandStatusParser().parse(output: output, id: id)"),
+            "direct runner must use the shared CommandStatusParser"
         )
     }
 

@@ -4,9 +4,8 @@ import Foundation
 
 enum SSHKeyMaterialParser {
     static func normalizedPassphrase(_ passphrase: String?) -> String? {
-        guard let passphrase else { return nil }
-        let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        guard let passphrase, !passphrase.isEmpty else { return nil }
+        return passphrase
     }
 
     static func parseKeyVariants(_ data: Data, passphrase: String?) throws -> [NIOSSHPrivateKey] {

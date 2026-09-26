@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock access to your saved servers and SSH sessions.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to servers on your local network over SSH to monitor and manage them.</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.magrathean.nodexApp.healthcheck</string>

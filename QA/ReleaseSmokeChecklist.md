@@ -18,7 +18,7 @@ Local fast proof mirrors CI:
 - Build the app target in Xcode for a current iOS simulator.
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.
-- Confirm no SSH diagnostic output contains raw password, token, passphrase, or private-key blocks.
+- Confirm no SSH diagnostic output contains raw password, token, passphrase, private-key blocks, URL user-info credentials, HTTP cookie values, or AWS access-key IDs.
 
 ## First-run and onboarding
 
@@ -77,9 +77,9 @@ failure as a blocker.
   - `SSHRuntimePolicyLogicTests` — shell-runner reset + sudo-wrap
     formula; `-S`/`-A`/`--password` must NEVER appear in wrapped
     output; auth/parse failures must NEVER trip a reset.
-  - `RedactionPropertyTests` — 27 secret-shape coverage; gap tripwires
-    flag URL-embedded creds, Cookie headers, and AWS keys (these
-    aren't redacted yet — when they are, the tripwires must update).
+  - `RedactionPropertyTests` — covered secret-shape redaction, including
+    quoted values, URL user-info credentials, HTTP cookie headers, and AWS
+    access-key IDs; each case remains idempotent and leak-free.
   - `KeychainAccessibilityChecksTests` — single-surface Keychain
     access in Models.swift, strict accessibility tier, iCloud-sync
     disabled, no weaker tier anywhere.

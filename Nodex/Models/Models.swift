@@ -106,6 +106,7 @@ enum KeychainHelper {
         SecItemDelete(scopedQuery as CFDictionary)
 
         #if targetEnvironment(simulator)
+            simulatorFallbackState.deleteAll()
             let defaults = UserDefaults.standard
             for key in defaults.dictionaryRepresentation().keys {
                 if key.hasPrefix(simulatorFallbackPrefix) {
@@ -175,6 +176,12 @@ enum KeychainHelper {
         func delete(_ key: String) {
             lock.lock()
             storage.removeValue(forKey: key)
+            lock.unlock()
+        }
+
+        func deleteAll() {
+            lock.lock()
+            storage.removeAll()
             lock.unlock()
         }
 

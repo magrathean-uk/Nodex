@@ -703,6 +703,7 @@ struct StepperControl: View {
     let range: ClosedRange<Int>
     let step: Int
     let unitSuffix: String
+    var accessibilityLabel: String? = nil
 
     var body: some View {
         HStack(spacing: AppSpacing.s) {
@@ -711,8 +712,10 @@ struct StepperControl: View {
             } label: {
                 Image(systemName: "minus")
                     .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 26, height: 26)
+                    .frame(width: 44, height: 44)
             }
+            .accessibilityLabel("Decrease \(adjustmentSubject)")
+            .accessibilityValue("\(value)\(unitSuffix)")
             .disabled(value <= range.lowerBound)
 
             Text("\(value)\(unitSuffix)")
@@ -727,8 +730,10 @@ struct StepperControl: View {
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 26, height: 26)
+                    .frame(width: 44, height: 44)
             }
+            .accessibilityLabel("Increase \(adjustmentSubject)")
+            .accessibilityValue("\(value)\(unitSuffix)")
             .disabled(value >= range.upperBound)
         }
         .padding(.horizontal, AppSpacing.s)
@@ -738,6 +743,10 @@ struct StepperControl: View {
             RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
                 .strokeBorder(DS.strokeSubtle, lineWidth: 0.5)
         )
+    }
+
+    private var adjustmentSubject: String {
+        accessibilityLabel ?? (unitSuffix.isEmpty ? "value" : unitSuffix)
     }
 }
 
@@ -849,16 +858,18 @@ struct SearchField: View {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Label("Clear search", systemImage: "xmark.circle.fill")
                         .font(.system(size: 14))
                         .foregroundStyle(DS.textTertiary)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .transition(.opacity)
             }
         }
         .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, AppSpacing.m)
+        .frame(minHeight: 44)
         .background(.ultraThinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         .overlay(

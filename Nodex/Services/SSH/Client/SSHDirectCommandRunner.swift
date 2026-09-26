@@ -83,17 +83,12 @@ extension SSHClient {
         rawCommand: String,
         timeout: TimeInterval
     ) async throws -> PTYCommandResult {
-        let marker = "__NODEX_STATUS__\(UUID().uuidString)__"
-        let wrapped = "\(rawCommand); printf '\n\(marker)%d\n' \"$?\""
+        let id = UUID().uuidString
+        let marker = "__NODEX_STATUS__\(id)__"
+        let wrapped = "\(rawCommand)\n_ns=$?\nprintf '\n\(marker)%d\n' \"$_ns\""
         let output = try await executeDirect(on: server, rawCommand: wrapped, timeout: timeout)
-        if let range = output.range(of: marker, options: .backwards) {
-            let after = output[range.upperBound...]
-            if let newlineIndex = after.firstIndex(of: "\n") {
-                let statusRaw = String(after[..<newlineIndex])
-                let status = Int(statusRaw.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
-                let trimmedOutput = String(output[..<range.lowerBound])
-                return PTYCommandResult(output: trimmedOutput, exitCode: status)
-            }
+        if let parsed = CommandStatusParser().parse(output: output, id: id) {
+            return PTYCommandResult(output: parsed.body, exitCode: parsed.exitCode)
         }
         return PTYCommandResult(output: output, exitCode: -1)
     }

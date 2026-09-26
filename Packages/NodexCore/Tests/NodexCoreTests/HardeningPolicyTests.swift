@@ -31,6 +31,43 @@ struct HardeningPolicyTests {
     }
 
     @Test
+    func boundedOutputBufferDecodesInvalidBytesWithoutDiscardingFollowingOutput() {
+        var buffer = BoundedOutputBuffer(maxBytes: 16)
+        buffer.append([0xFF, 0x68, 0x69])
+
+        let result = buffer.result()
+
+        #expect(result.byteCount == 3)
+        #expect(result.text.contains("\u{FFFD}"))
+        #expect(result.text.hasSuffix("hi"))
+    }
+
+    @Test
+    func boundedOutputBufferMarksScalarCutByByteLimit() {
+        var buffer = BoundedOutputBuffer(maxBytes: 3)
+        buffer.append(Array("😀".utf8))
+
+        let result = buffer.result()
+
+        #expect(result.byteCount == 3)
+        #expect(result.wasTruncated)
+        #expect(result.text.hasPrefix("\u{FFFD}"))
+        #expect(result.text.contains("truncated"))
+    }
+
+    @Test
+    func incrementalUTF8DecoderReconstructsScalarSplitAcrossChunks() {
+        var decoder = IncrementalUTF8Decoder()
+        let bytes = Array("A😀B".utf8)
+
+        let first = decoder.decode(Array(bytes[...2]))
+        let second = decoder.decode(Array(bytes[3...]))
+
+        #expect(first == "A")
+        #expect(second == "😀B")
+    }
+
+    @Test
     func pollingCadencePolicyBacksOffForLowPowerAndBackground() {
         let active = PollingPolicyInput(serverPollIntervalSeconds: 2, lowPowerMode: true, sceneActive: true)
         #expect(PollingCadencePolicy.coreInterval(active) >= 5)

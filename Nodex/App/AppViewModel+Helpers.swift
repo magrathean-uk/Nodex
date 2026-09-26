@@ -25,7 +25,7 @@ extension AppViewModel {
 
         if connectionState == .connected {
             if pollTask == nil {
-                pollTask = Task { await self.pollLoop() }
+                startPolling()
             }
             if heartbeatTask == nil {
                 startHeartbeat()
@@ -288,15 +288,18 @@ extension AppViewModel {
 
     func startHeartbeat() {
         heartbeatTask?.cancel()
+        let target = hostConfig
         heartbeatTask = Task {
-            while !Task.isCancelled && !isManuallyDisconnected {
+            while !Task.isCancelled && !isManuallyDisconnected && selectedServerID == target.id {
                 // TCP keepalive handles OS-level probing; this just measures round-trip latency.
                 try? await Task.sleep(nanoseconds: 60 * 1_000_000_000)
+                guard !Task.isCancelled, selectedServerID == target.id else { return }
                 if connectionState == .connected {
                     let start = Date()
                     do {
                         _ = try await sshClient.execute(
-                            on: hostConfig, rawCommand: "echo ok", timeout: 10, channel: .ops)
+                            on: target, rawCommand: "echo ok", timeout: 10, channel: .ops)
+                        guard !Task.isCancelled, selectedServerID == target.id else { return }
                         let latency = Date().timeIntervalSince(start)
                         updateConnectionQuality(latency: latency)
                     } catch {
@@ -316,8 +319,13 @@ extension AppViewModel {
             avg < 0.2 ? .excellent : (avg < 0.5 ? .good : (avg < 1.0 ? .fair : .poor))
     }
 
-    func persistMetricSnapshot(fullSnapshot: SystemSnapshot, cpuUsage: Double, now: Date = Date()) {
-        guard !isDemoMode else { return }
+    func persistMetricSnapshot(
+        fullSnapshot: SystemSnapshot,
+        cpuUsage: Double,
+        now: Date = Date(),
+        serverID: UUID
+    ) {
+        guard !isDemoMode, selectedServerID == serverID else { return }
 
         let memPercent =
             fullSnapshot.memory.totalBytes > 0
@@ -350,7 +358,7 @@ extension AppViewModel {
         ) else { return }
 
         metricsStore.addRecord(
-            serverId: hostConfig.id,
+            serverId: serverID,
             cpu: cpuUsage,
             memory: memPercent,
             disk: diskPercent,
@@ -446,9 +454,11 @@ extension AppViewModel {
     }
 
     func evaluateHealthRules(_ rules: [HealthRule]) async -> [HealthFinding] {
+        let host = hostConfig
         var facts = currentHealthFacts()
         if connectionState == .connected {
-            if let probeFacts = try? await monitoringService.fetchHealthProbeFacts(host: hostConfig, rules: rules) {
+            if let probeFacts = try? await monitoringService.fetchHealthProbeFacts(host: host, rules: rules) {
+                guard !Task.isCancelled, selectedServerID == host.id else { return [] }
                 facts.openPorts.formUnion(probeFacts.openPorts)
                 facts.httpResults.merge(probeFacts.httpResults) { _, new in new }
                 facts.gpuUsage = probeFacts.gpuUsage ?? facts.gpuUsage
