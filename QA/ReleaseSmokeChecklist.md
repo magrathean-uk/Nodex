@@ -1,12 +1,12 @@
 # Nodex Release Smoke Checklist
 
-Run this lane before TestFlight or App Store submission when SSH, billing, onboarding, or navigation changed.
+Run this checklist before TestFlight or App Store submission. Record the revision, build configuration, device or simulator, results, and skipped checks with blockers in the release record.
 
 ## Release proof interface
 
 Local fast proof mirrors CI:
 
-- Check `/Users/bolyki/dev/source/build-env.sh`; source it when present.
+- Check `${NODEX_BUILD_ENV:-../build-env.sh}`; source it when present. See [CONTRIBUTING.md](../CONTRIBUTING.md) for commands and cache requirements.
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.
 - Build the `Nodex Dev` scheme with `Nodex/App/Resources/Products.storekit`.
@@ -69,35 +69,42 @@ Each check is a test suite, source scan, or code-shape contract; treat any
 failure as a blocker.
 
 - NodexCore tests:
-  - `CommandStatusParserTests` — `__NODEX_STATUS__` marker contract.
-  - `CommandSafetyClampedTests` — `BoundedRemoteInt.clamped` and
-    `TmuxSessionName.defaultName` round-trip safely (post-`try!`-elimination).
-  - `MetricPersistencePolicyTests` — `shouldPersist` interval/delta
+  - `CommandStatusParserTests`; `__NODEX_STATUS__` marker contract.
+  - `CommandSafetyClampedTests`; `BoundedRemoteInt.clamped` and
+    `TmuxSessionName.defaultName` round-trip safely.
+  - `MetricPersistencePolicyTests`; `shouldPersist` interval/delta
     semantics + `HistoryDecimationPolicy` bucket boundaries.
-  - `SSHConnectTimingLogicTests` — connect-phase timing aggregator
+  - `SSHConnectTimingLogicTests`; connect-phase timing aggregator
     (used when `NODEX_SSH_CONNECT_TIMING=1`).
 - QA/LogicChecks suites:
-  - `SSHRuntimePolicyLogicTests` — shell-runner reset + sudo-wrap
-    formula; `-S`/`-A`/`--password` must NEVER appear in wrapped
-    output; auth/parse failures must NEVER trip a reset.
-  - `RedactionPropertyTests` — covered secret-shape redaction, including
+  - `SSHRuntimePolicyLogicTests`; shell-runner reset + sudo-wrap
+    formula; `-S`/`-A`/`--password` must never appear in wrapped
+    output; auth/parse failures must never trip a reset.
+  - `RedactionPropertyTests`; covered secret-shape redaction, including
     quoted values, URL user-info credentials, HTTP cookie headers, and AWS
     access-key IDs; each case remains idempotent and leak-free.
-  - `KeychainAccessibilityChecksTests` — single-surface Keychain
+  - `KeychainAccessibilityChecksTests`; single-surface Keychain
     access in Models.swift, strict accessibility tier, iCloud-sync
     disabled, no weaker tier anywhere.
-  - `AgentForwardingScopeChecksTests` — agent forwarding is dormant;
+  - `AgentForwardingScopeChecksTests`; agent forwarding is dormant;
     zero `AgentServerHandler` instantiations or pipeline wiring.
-  - `NIOSSHAlgorithmAllowlistTests` — vendored NIOSSH bundles only
+  - `NIOSSHAlgorithmAllowlistTests`; vendored NIOSSH bundles only
     modern AEAD ciphers + elliptic-curve KEX. Tripwire on a vendored
     checkout bump that adds a weak scheme.
-  - `SSHStatusMarkerCheckTests` — producer (`SSHDirectCommandRunner`)
+  - `SSHStatusMarkerCheckTests`; producer (`SSHDirectCommandRunner`)
     and consumer (`CommandStatusParser`) marker shape stay in sync.
 - Code-shape invariants:
   - `MetricRecordData` retains
     `#Index<MetricRecordData>([\.serverId, \.timestamp], [\.timestamp])`
-    — chart and eviction queries remain index-driven.
+    so chart and eviction queries remain index-driven.
   - `MetricsStore.clearAllRecords` / `resetAll` / `saveRecords` use
     `context.delete(model:where:)`, not fetch + loop-delete (O(1)
     Swift-side memory on long histories).
   - Production sources keep zero `try!`, `as!`, or `!!` occurrences.
+
+## Background alerts
+
+- Check notification permission denial and per-server opt-in.
+- Confirm phone-side probes and unavailable on-host facts produce the expected findings without weakening Keychain access.
+- Check new findings, severity escalation, snooze, acknowledgement, recovery, and the per-server last-check display.
+- Record real-device scheduling observations separately from policy tests. Background refresh has no guaranteed interval.

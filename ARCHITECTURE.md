@@ -1,51 +1,43 @@
-# Architecture
+# Nodex architecture
 
-## App shell
+## App and data flow
 
-`NodexApp` launches the app and hands off to `ContentGate`, which decides whether the user sees onboarding, the main app shell, or subscription gating. Local development usually runs through the shared `Nodex Dev` scheme with the checked-in StoreKit config.
+`NodexApp` launches the SwiftUI application. Navigation and onboarding live under `Nodex/UI/`; `AppViewModel` and its extensions coordinate connections, polling, services, containers, demo data, and background checks.
 
-## Data flow
+1. The SSH client verifies host identity and authenticates to a selected Linux host.
+2. Remote commands collect metrics and tool output. Parsers convert output into app models.
+3. Polling updates observable state and local metric history.
+4. SwiftUI renders status, stale data, alerts, history, and available actions.
+5. StoreKit entitlement policy determines access to premium actions and exports.
 
-1. SSH sessions collect data from Linux tools such as `/proc`, `systemctl`, `journalctl`, and container CLIs.
-2. Parsers normalize that output into local models and stores under `Nodex/Models/`.
-3. Polling and entitlement checks update observable state.
-4. SwiftUI screens render live status, stale-data state, alerts, and history.
+Background alerting also performs credential-free TCP and public HTTP probes from the phone. It is not an always-running server-side monitoring service.
 
-## Code boundaries
+## Ownership
 
-- `Packages/NodexCore/` holds pure Swift policies and logic that can be tested without an iOS runtime.
-- `Nodex/App/` owns app entry, assets, and launch wiring.
-- `Nodex/Core/` holds shared UI and utility code.
-- `Nodex/Models/Data/` and `Nodex/Models/Stores/` hold persisted state, known hosts, and local security decisions.
-- `Nodex/Services/SSH/` owns transport, remote command execution, and parsing helpers.
-- `Nodex/Services/Subscription/` owns StoreKit product lookup and entitlement state.
-- `Nodex/UI/` owns navigation, onboarding, dashboards, settings, and tool screens.
+| Location | Responsibility |
+|---|---|
+| `Packages/NodexCore/` | Pure policies, command safety, parsers, scheduling and alert decisions |
+| `Nodex/App/` | App lifecycle, polling coordination, background tasks, notifications, resources |
+| `Nodex/Core/` | Shared utilities, logging and design system |
+| `Nodex/Models/Data/` | SwiftData models and migration |
+| `Nodex/Models/Stores/` | Credentials, keys, known hosts, settings and metric persistence |
+| `Nodex/Models/Models.swift` | Shared models and the Keychain helper |
+| `Nodex/Services/SSH/` | Transport, authentication, PTY sessions, remote commands and parsers |
+| `Nodex/Services/Monitoring/` | Phone-side external probes |
+| `Nodex/Services/Subscription/` | Product lookup, purchase and entitlement state |
+| `Nodex/UI/` | Navigation, onboarding, dashboards, settings and tools |
+| `Packages/swift-nio-ssh/` | Vendored SSH dependency |
 
-Keep these boundaries explicit:
+Keep security decisions out of view code and pure policies independent of the iOS runtime. The vendored dependency is a separate update surface, not a place for routine app changes.
 
-- SSH transport, credential storage, host-key trust, and SwiftUI views should stay separated.
-- Logic-only policy changes should prefer `Packages/NodexCore/` with regression coverage in `QA/LogicChecks/`.
-- UI flow changes belong in the app targets and should use `NodexUITests/` when the flow itself changes.
-- StoreKit entitlement code belongs in `Nodex/Services/Subscription/`; keep both shared schemes on `Nodex/App/Resources/Products.storekit`.
+## Security and persistence
 
-## Security
+Host-key verification gates new SSH connections. Known-host decisions can be reviewed in the app. Credentials use device-only Keychain storage that requires an unlocked device; private-key storage uses encryption. Keep trust decisions, credential access, and transport responsibilities separate. Diagnostics stay local and must redact secrets.
 
-- The app stays agentless. It talks directly to the target host over SSH.
-- Host-key trust is enforced before connect and can be reviewed later.
-- SSH private keys are encrypted at rest.
-- Do not put local credential paths, signing material, or secret-bearing setup details in docs or source.
+The [SSH pipeline](docs/SSH_COMMAND_PIPELINE.md) describes connection reuse, status markers and sudo. [Background alerting](docs/BACKGROUND_ALERTING.md) describes what can run without credentials and how missing facts affect notifications. [SECURITY.md](SECURITY.md) covers reporting and security boundaries.
 
-## Test surfaces
+## Validation surfaces
 
-- `QA/LogicChecks/` covers logic-level checks through SwiftPM.
-- `NodexUITests/` covers app flows on the `Nodex Dev` scheme.
-- Changes to SSH, trust, or subscription behavior should keep those layers isolated enough to test without rewriting the UI tree.
+`Packages/NodexCore/Tests/` covers pure logic. `QA/LogicChecks/` adds runtime and source-contract checks. `NodexUITests/` covers app flows on the `Nodex Dev` scheme. Both shared schemes must retain the checked-in StoreKit configuration.
 
-Primary proof commands:
-
-```bash
-swift test --package-path Packages/NodexCore
-swift test --package-path QA/LogicChecks
-```
-
-Run `QA/ReleaseSmokeChecklist.md` before TestFlight or App Store submission when SSH, billing, onboarding, or navigation changed.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for commands and [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) for release acceptance. A source-contract check cannot replace a simulator, device, StoreKit, or live SSH check.

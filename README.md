@@ -1,102 +1,73 @@
 # Nodex
 
-Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH. It stays agentless: metrics, services, alerts, history, and container status all come from the target host over SSH.
+Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH. It is agentless: the app reads host metrics, services, logs, and container state through SSH commands run on the target host.
 
-Built by [Magrathean UK](https://magrathean.uk).
+Nodex is built by [Magrathean UK](https://magrathean.uk).
 
-## Canonical docs
+## What it does
 
-- [Agent guide](./AGENTS.md)
+- Connects to a server with password or imported private-key authentication.
+- Verifies the SSH host key before authentication. Unknown keys require an explicit trust decision and mismatches block the connection.
+- Shows overview metrics, network data, services, service logs, alerts, and metric history.
+- Detects Docker or Podman when available and exposes container status, images, logs, events, and guarded container actions.
+- Supports sudo-backed operations through a separate PTY password step. Passwords are not included in command text.
+- Provides background health checks and local notifications when enabled.
+- Keeps core monitoring available while premium gates protect container actions, service actions, and history export.
+
+The remote host needs SSH access. Optional features depend on commands available on that host, including `systemctl`, `journalctl`, Docker or Podman, `sudo`, and common Linux interfaces under `/proc` and `/sys`. Nodex does not install an agent on the host.
+
+## Documentation
+
 - [Architecture](./ARCHITECTURE.md)
 - [SSH command pipeline](./docs/SSH_COMMAND_PIPELINE.md)
+- [Background alerting](./docs/BACKGROUND_ALERTING.md)
 - [Release smoke checklist](./QA/ReleaseSmokeChecklist.md)
+- [Security policy](./SECURITY.md)
+- [Development and contributions](./CONTRIBUTING.md)
+- [Support](./SUPPORT.md)
+- [Agent guide](./AGENTS.md)
 
-## Repo map
+## Repository layout
 
-- `Nodex/App/` - app entry, scenes, assets, StoreKit config
-- `Nodex/Core/` - shared utilities and design system
-- `Nodex/Models/` - persisted models and local stores
-- `Nodex/Services/SSH/` - SSH transport, PTY, parsers
-- `Nodex/Services/Subscription/` - StoreKit entitlement logic
-- `Nodex/UI/` - onboarding, server screens, settings, navigation
-- `NodexUITests/` - UI flow coverage for the `Nodex Dev` scheme
-- `QA/LogicChecks/` - SwiftPM logic checks
-- `Packages/swift-nio-ssh/` - vendored SSH dependency
+- `Nodex/App/`: app entry, polling, background alerts, resources, and StoreKit configuration
+- `Nodex/Models/`: persisted server state, credentials, known-host trust, and metric stores
+- `Nodex/Services/SSH/`: SSH transport, authentication, host-key verification, PTY sessions, commands, and parsers
+- `Nodex/Services/Subscription/`: StoreKit product and entitlement handling
+- `Nodex/UI/`: onboarding, navigation, dashboards, services, Docker, history, and settings
+- `Packages/NodexCore/`: pure Swift policies and logic
+- `QA/LogicChecks/`: SwiftPM logic checks for app behavior and source invariants
+- `NodexUITests/`: UI flow and marketing screenshot tests
+- `Packages/swift-nio-ssh/`: checked-in SSH dependency snapshot; change it only for explicit dependency work
 
-## Local build
+## Development
 
-The custom SSH dependency is checked in at `Packages/swift-nio-ssh/` so fresh
-checkouts can build. It is restored unchanged from the vendored tree in
-`magrathean-uk/Termex` commit `1ba40348a8ed6a642713c250329c2133ffab52c9`
-(2026-01-05). This snapshot provides the custom RSA registration APIs used by
-Nodex and supports the pinned Swift Crypto 3.x dependency. Its Apache 2.0
-licence is included in that directory. Update this fork only as an explicit
-dependency change.
+The project uses Swift 6.0. The app project declares iOS 26.0 as its deployment target. `NodexCore` declares iOS 17 and macOS 13; the logic-check package declares macOS 13.
 
-Fast proof mirrors CI:
+Run the fast checks from the repository root:
 
-```bash
+```sh
 swift test --package-path Packages/NodexCore
 swift test --package-path QA/LogicChecks
 ```
 
-Focused logic test:
+Run a focused logic check with a SwiftPM test filter:
 
-```bash
-swift test --package-path QA/LogicChecks --filter <regex>
+```sh
+swift test --package-path QA/LogicChecks --filter 'SSHRuntimePolicyLogicTests'
 ```
 
-For app builds, source the shared environment from a sibling file or override it with `NODEX_BUILD_ENV`:
+For local build setup, the simulator build command, and UI tests, see [CONTRIBUTING.md](CONTRIBUTING.md). Source the shared environment helper when available and preserve its cache settings. Both shared schemes use `Nodex/App/Resources/Products.storekit`.
 
-```bash
-source "${NODEX_BUILD_ENV:-../build-env.sh}"
-xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath "$XCODE_DERIVED_DATA_PATH" -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
-xcodebuild -project Nodex.xcodeproj -scheme Nodex -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath "$XCODE_DERIVED_DATA_PATH" -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" build
-```
+Complete [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) before a TestFlight or App Store submission. Background checks depend on iOS scheduling and available credentials; they do not guarantee a monitoring interval.
 
-The external build environment must define `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE`. Keep workstation-specific paths outside the repository.
+## Configuration
 
-CI builds `Nodex Dev` with `CODE_SIGNING_ALLOWED=NO`, `generic/platform=iOS Simulator`, and explicit temporary DerivedData and SwiftPM cache paths. See `.github/workflows/fast-checks.yml` for the exact hosted-runner command.
+`NODEX_SUBSCRIPTION_PRODUCT_IDS` can override the local StoreKit product IDs. The StoreKit configuration and entitlement code are kept in the app project and `Nodex/Services/Subscription/`.
 
-No standalone lint, format, or typecheck command is configured in this repo. SwiftPM tests and Xcode builds are the documented compiler/typecheck gates.
+## Licensing and authorised use
 
-## Notes
+Nodex is proprietary software. Read [`LICENSE`](./LICENSE) for the complete licence text and [`license.md`](./license.md) for the third-party component inventory. See [TRADEMARKS.md](TRADEMARKS.md) for the Nodex trade-mark notice. Public source availability does not grant permission to copy, modify, redistribute, or use Nodex outside the licence terms.
 
-- Shared schemes are `Nodex Dev` and `Nodex`.
-- Both shared schemes point at `Nodex/App/Resources/Products.storekit`.
-- `NODEX_SUBSCRIPTION_PRODUCT_IDS` overrides local StoreKit product IDs.
-- Core diagnostics stay outside the paywall. Premium unlocks container controls, remote actions, and history export.
-- Known host trust decisions stay visible in Settings -> Tools -> Known Hosts.
-- Keep SSH transport, credential storage, host-key trust, StoreKit entitlement logic, and SwiftUI screens in their documented layers.
-- Keep the tracked `Packages/swift-nio-ssh/` snapshot unchanged except for explicit dependency work. Treat `.build/`, `.swiftpm/`, DerivedData, logs, local overrides, and signing material as generated or local state.
+Only connect to systems you own or are explicitly authorised to access. Operational commands can affect services, containers, data, and availability. You are responsible for the systems you access and the commands you issue.
 
-## Legal
-
-Copyright © 2026 Magrathean UK Ltd. All rights reserved.
-
-Nodex is proprietary software. See [`LICENSE`](./LICENSE) for the full licence text. Third-party components and their licences are listed in [`license.md`](./license.md). Public availability of this repository does not grant any right to copy, modify, redistribute, or use the software outside the licence terms.
-
-The published Nodex application (iOS) is governed by the user-facing terms published at:
-
-- Privacy Policy — <https://nodexapp.eu/privacy/>
-- Terms of Service — <https://nodexapp.eu/terms/>
-
-### Authorised use only
-
-Nodex enables connections to remote computer systems over SSH and the issuance of operational commands on those systems. **You may use Nodex only to access systems that you own, or to which you have explicit authorisation from the lawful owner.** Unauthorised access to a computer system is a criminal offence under the **Computer Misuse Act 1990** in the United Kingdom, the **Computer Fraud and Abuse Act** in the United States, and equivalent laws in other jurisdictions. You bear sole responsibility for ensuring that all use of Nodex complies with applicable law and with any contractual or organisational obligations to system owners.
-
-Nodex enables operational commands (start, stop, restart, container control). You bear sole responsibility for the consequences of any command issued through Nodex, including downtime, data loss, service disruption, or breach of any service-level agreement.
-
-### Trademarks and disclaimers
-
-Linux is a registered trademark of Linus Torvalds. Docker is a trademark of Docker, Inc. Podman is a project of Red Hat, Inc. systemd is a project led by the systemd contributors. SSH and OpenSSH are projects of the OpenBSD project and others. tmux is a project by Nicholas Marriott and contributors. Apple, the Apple logo, iPhone, iPad, iOS, and Swift are trademarks of Apple Inc.
-
-Nodex is **not affiliated with, endorsed by, sponsored by, or in any way officially connected to** any of these projects, companies, or rights holders. References to these names exist solely for descriptive interoperability. All trademarks remain the property of their respective owners.
-
-### Reporting
-
-For security issues, see [`SECURITY.md`](./SECURITY.md). For licensing or commercial enquiries, email <contact@magrathean.uk>.
-
----
-
-Magrathean UK Ltd. is a company registered in England and Wales (Company No. 16955343) with registered office at 16 Caledonian Court West Street, Watford, England, WD17 1RY.
+For security issues, follow [`SECURITY.md`](./SECURITY.md). The published app terms and privacy policy are available at [nodexapp.eu/terms](https://nodexapp.eu/terms/) and [nodexapp.eu/privacy](https://nodexapp.eu/privacy/).

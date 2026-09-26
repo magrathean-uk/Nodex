@@ -1,116 +1,51 @@
 # Background alerting
 
-Nodex evaluates health rules in the background via `BGAppRefreshTask` and
-delivers local notifications. No backend, no remote push, no telemetry — the
-phone itself is the prober.
+Nodex uses iOS background app refresh to evaluate opted-in servers and deliver local notifications. The phone runs these checks. No server-side monitoring agent or remote push service is part of this path.
 
-## The security constraint that shapes the design
+## Credential boundary
 
-SSH credentials live at `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
-(`Nodex/Models/Models.swift`, guarded by `KeychainAccessibilityChecksTests`).
-A background wake on a locked device **cannot** read them, so it cannot
-authenticate. This is deliberate and must never be weakened for this feature.
+SSH credentials use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` in `Nodex/Models/Models.swift`. A locked-device Keychain read cannot supply those credentials. Do not weaken that tier to enable background SSH checks.
 
-Rules therefore split into two tiers (`BackgroundProbePlanner` in NodexCore):
+`BackgroundProbePlanner` separates the work:
 
-| Tier | Rules | How it runs | Locked device |
-|---|---|---|---|
-| Phone-side | implicit SSH reachability; `httpCheck` with a public URL | TCP dial / URLSession from the phone (`ExternalProbe`) | works |
-| On-host | `threshold`, `serviceFailed`, `portClosed`, `gpuThreshold`, `httpCheck` with loopback/private URL | one composite SSH command (`BackgroundHostFactsPolicy`) | silently skipped |
+| Check | Execution | Credential requirement |
+|---|---|---|
+| SSH endpoint reachability | TCP connection from the phone | None |
+| Public-URL HTTP check | HTTP request from the phone | None |
+| Threshold, service, port and GPU rules | Composite command on the host over SSH | SSH authentication |
+| Private or loopback HTTP check | Command on the host over SSH | SSH authentication |
 
-Private/loopback URL detection is conservative: RFC1918, loopback,
-link-local, CGNAT (covers Tailscale), IPv6 ULA/link-local, `.local`-style
-suffixes, and bare hostnames all stay on-host, where semantics match the
-foreground "Evaluate Now" path exactly.
+The planner treats private address ranges, loopback, link-local addresses, local-style suffixes, and bare hostnames conservatively as on-host checks. Public HTTP checks use the phone's network vantage in the background and the host's vantage in the foreground, so results can differ.
 
-Fail-safe invariant: **fewer facts mean fewer findings, never false ones.**
-`BackgroundCheckEvaluator` emits only the single reachability finding when the
-SSH endpoint is down (no port/HTTP spam from a dead path) and skips on-host
-rules entirely when on-host facts were not gathered.
+## Wake cycle
 
-## One wake cycle
+`AppViewModel.runBackgroundHealthCheck()` re-arms the next request, skips when there is no network path, and processes opted-in servers sequentially. The loop checks a 22-second run budget before starting another server; this is not a per-server budget or a hard deadline for an operation already running.
 
-`AppViewModel.runBackgroundHealthCheck()`:
+For each server, it probes SSH reachability with an 8-second timeout and one retry after 2 seconds. When reachable, it runs planned public HTTP probes concurrently and attempts on-host facts through the existing SSH transport. An unsuccessful facts fetch supplies no on-host facts for that cycle. It does not prompt for credentials or use sudo.
 
-1. Re-arm the next `BGAppRefreshTask` first (a failure below never kills the chain).
-2. Skip silently when the phone has no network path (`NWPathMonitor` one-shot).
-3. Per opted-in server (sequential, ~22 s budget):
-   - TCP-dial the SSH endpoint (8 s timeout, one retry after 2 s to keep
-     transient blips from paging).
-   - Run phone-side HTTP probes concurrently.
-   - If reachable and on-host rules exist, attempt the composite facts command
-     over the existing SSH transport (`MonitoringService.fetchBackgroundHostFacts`).
-     A locked Keychain makes auth throw → treated as "no facts this cycle".
-   - `BackgroundCheckEvaluator` → `AlertDeliveryPolicy.decide` → post/clear
-     notifications.
-4. Persist firing/override state (`BackgroundAlertStore`, app-group defaults).
+The evaluator suppresses findings for unavailable facts. An unreachable SSH endpoint produces the reachability finding instead of a cascade of port and HTTP failures. Delivery decisions and per-server check times are persisted through `BackgroundAlertStore`.
 
-## Delivery semantics (`AlertDeliveryPolicy`, fully unit-tested)
+## Notifications
 
-- Notify on **new** findings and **severity escalations**; ongoing findings
-  stay quiet. `.info` tracks but never notifies.
-- **Snooze** (notification action, 1 h): suppressed and dropped from firing
-  state, so a still-firing alert re-notifies once the snooze expires.
-- **Acknowledge** (notification action): suppressed but kept in firing state;
-  clears automatically when the rule recovers.
-- Recoveries always clear the delivered notification; a passive "Recovered"
-  note posts when `notifyRecoveries` is on.
-- Severity → interruption level: warning = active, critical = active
-  (entitlement in `Nodex.entitlements`).
+`AlertDeliveryPolicy` notifies for new findings and severity escalation. Ongoing findings stay quiet and informational findings do not notify. A one-hour snooze allows a still-firing alert to notify after expiry. Acknowledgement suppresses notification until recovery. Recoveries clear delivered notifications and can post a passive recovery note when enabled.
 
-## Honest cadence
+The pure policy maps critical severity to a time-sensitive category, but `NotificationService` currently delivers that category as active. The app entitlements file contains no time-sensitive notification entitlement. Do not describe the current app as delivering critical or time-sensitive alerts.
 
-`BGAppRefreshTask` is opportunistic: iOS typically grants slots every one to a
-few hours depending on usage patterns. This is periodic checking, not paging.
-The UI says so ("works even while it is locked" only for phone-side checks)
-and shows the last background check time.
+Foreground reconciliation uses the same delivery policy to update state and clear recovered notifications without posting new alerts.
 
-## Pieces
+## Scheduling limits
 
-- NodexCore: `BackgroundAlertingPolicy.swift` (planner, evaluator, delivery
-  policy, severity mapping, persisted state, host-facts command/parser).
-- App: `Nodex/Services/Monitoring/ExternalProbe.swift` (credential-free; no
-  SwiftUI/NIOSSH — source-scan-guarded), `Nodex/App/BackgroundAlertStore.swift`,
-  `Nodex/App/NotificationService.swift`, `Nodex/App/AppViewModel+BackgroundAlerts.swift`.
-- Registration: `.backgroundTask(.appRefresh(...))` in `NodexApp`; identifier
-  in `Nodex/App/Info.plist` (merged with the generated Info.plist via
-  `INFOPLIST_FILE` + `GENERATE_INFOPLIST_FILE=YES`).
-- Foreground catch-up: `sceneDidBecomeActive` reconciles the current server's
-  state through the same policy without posting notifications.
-- Rules UI (`HealthRulesToolView`): per-server toggle, per-rule
-  "Background"/"Unlocked" chips, last-run line.
-- Tests: `BackgroundAlertingPolicyTests` (52) + `BackgroundAlertingChecksTests`
-  (source scans: identifier consistency, probe-layer purity, no sudo in the
-  background cycle).
+The app requests an earliest start 15 minutes later. That value is a request, not a promised interval. iOS controls background execution, and device conditions can delay or prevent a wake. Check the per-server last-check time to determine what was actually probed.
 
-## Distro validation
+Phone-side probes do not require SSH secrets. On-host checks depend on available authentication and host tools. Large server lists may exhaust the loop budget before every server is checked. Missing tools can make facts unavailable, which must not be treated as a measured failure. Background checks do not provide continuous paging or a guaranteed response time.
 
-`BackgroundHostFactsPolicy.command`/`.parse` were exercised end-to-end against
-real Linux userlands (Docker via colima, host kernel — so `/proc` and `df` are
-real), running the *actual* generated command and feeding raw output back
-through the *actual* parser:
+## Code and validation
 
-| Userland | cpu | mem | disk | ports | systemctl |
-|---|---|---|---|---|---|
-| Debian 12, Ubuntu 24.04, Fedora 41, AlmaLinux 9, openSUSE Leap 15 (GNU coreutils) | ✓ | ✓ | ✓ | base images ship neither `ss` nor `netstat` → `PORTS_UNAVAILABLE` → `portClosed` suppressed (fail-safe) | absent on minimal images → empty → no false alarm |
-| Alpine 3.20, busybox (busybox coreutils) | ✓ | ✓ | ✓ (`busybox df -B1 -P` honored) | busybox `netstat` present; with a real listener, `openPorts` correctly captured (443 parsed, 22 → closed) | n/a |
-| Alpine + `iproute2` | ✓ | ✓ | ✓ | `ss -H -ltn` path: listener on 443 correctly parsed | n/a |
-| AlmaLinux 9 + systemd PID1 (`--privileged`) | ✓ | ✓ | ✓ | — | real `systemctl --failed` with an injected failed unit → `failedServices` parsed |
+- `Packages/NodexCore/Sources/NodexCore/BackgroundAlertingPolicy.swift`: planning, fact parsing, evaluation and delivery decisions.
+- `Nodex/Services/Monitoring/ExternalProbe.swift`: credential-free phone-side probes.
+- `Nodex/App/AppViewModel+BackgroundAlerts.swift`: scheduling and the wake cycle.
+- `Nodex/App/BackgroundAlertStore.swift` and `NotificationService.swift`: local state and delivery.
+- `Nodex/App/NodexApp.swift` and `Info.plist`: background task registration.
+- `QA/LogicChecks/Tests/NodexLogicChecksTests/BackgroundAlertingPolicyTests.swift` and `BackgroundAlertingChecksTests.swift`: policy and source-contract checks.
 
-The fail-safe coverage logic (ports/HTTP) demonstrably prevented false alarms
-on minimal images. Notably Debian/Ubuntu base images ship neither curl nor
-wget, so on-host `httpCheck` returns `unavailable` (omitted, not a false fail);
-prefer phone-side (public-URL) HTTP checks, which the planner already routes
-externally.
-
-## Known limits (v1)
-
-- On-host rules check only while the device happens to be unlocked at wake;
-  the foreground catch-up closes the gap on return.
-- Multi-server checks run sequentially within the ~30 s window; very large
-  fleets may not all be probed every cycle (time-budget guard stops cleanly).
-- Public-URL HTTP checks run from the phone's vantage in the background and
-  from the server's vantage in the foreground; geo/firewall differences can
-  differ between the two. The per-rule chip marks which applies.
-- Background alerting is not premium-gated yet; that boundary is a product
-  decision (`PremiumGatePolicy`) deliberately left unchanged.
+Run the fast checks in [CONTRIBUTING.md](../CONTRIBUTING.md), then the background-alert steps in [the release checklist](../QA/ReleaseSmokeChecklist.md). Tests of policies and source shape do not establish real-device scheduling or host compatibility.

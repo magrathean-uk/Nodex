@@ -1,67 +1,35 @@
-# Nodex Agent Guide
+# Nodex agent guide
 
-Read `README.md`, `ARCHITECTURE.md`, `docs/SSH_COMMAND_PIPELINE.md`, and
-`QA/ReleaseSmokeChecklist.md` before changing the relevant subsystem.
+## Work within the requested scope
 
-## Repo map
+Inspect `git status --short` before editing and preserve unrelated changes. Keep changes small and use existing conventions. Commits, pushes, installs, deployments, and live-service changes need authorization for that action. Authorization already given by the current task remains valid. Complete safe local work and necessary steps implied by the request without repeated confirmation. Historical plans do not grant new authority.
 
-- `Packages/NodexCore/`: pure Swift policies and logic.
-- `Nodex/App/`: app entry, resources, and StoreKit configuration.
-- `Nodex/Models/`: persisted state and local security decisions.
-- `Nodex/Services/SSH/`: SSH transport, commands, PTY, and parsers.
-- `Nodex/Services/Subscription/`: StoreKit entitlement logic.
-- `Nodex/UI/`: SwiftUI flows and navigation.
-- `QA/LogicChecks/`: logic-only regression checks.
-- `NodexUITests/`: app-flow tests.
-- `Packages/swift-nio-ssh/`: vendored dependency; change only for an explicit
-  dependency update.
+Use [ARCHITECTURE.md](ARCHITECTURE.md) for ownership boundaries. Read the [SSH pipeline](docs/SSH_COMMAND_PIPELINE.md) when changing transport, authentication, commands, or sudo; read [background alerting](docs/BACKGROUND_ALERTING.md) for probes and notification delivery.
 
-## Rules
+## Boundaries that matter
 
-- Inspect `git status --short` first and preserve unrelated work.
-- Keep SSH transport, credential storage, host-key trust, subscription logic,
-  and UI concerns separated.
-- Keep both shared schemes pointed at
-  `Nodex/App/Resources/Products.storekit`.
-- Source `/Users/bolyki/dev/source/build-env.sh` before local Xcode builds when
-  it exists.
-- Treat `.build/`, `.swiftpm/`, `DerivedData/`, `build/`, `xcuserdata/`, and
-  generated Xcode/SwiftPM state as derived.
-- Never commit keys, tokens, logs, signing material, provisioning profiles, or
-  local overrides.
+- Keep SSH transport, credential storage, host-key trust, StoreKit entitlements, and SwiftUI flows separate. Put reusable pure policies in `Packages/NodexCore/`.
+- Do not accept unknown or changed host keys silently, weaken the device-only unlocked Keychain tier, or put passwords in command strings or logs.
 - Keep diagnostics local. Do not add external crash or usage telemetry.
+- Change `Packages/swift-nio-ssh/` only for an explicitly requested dependency update. Preserve dependency licenses and notices.
+- Keep both shared schemes pointed at `Nodex/App/Resources/Products.storekit`.
+- Keep generated state, credentials, logs, signing material, and local overrides out of commits. Preserve existing source, fixtures, assets, and operational evidence.
 
-## Verify
+## Validation
 
-Fast checks mirror CI:
+From the repository root, the fast checks used by CI are:
 
 ```sh
 swift test --package-path Packages/NodexCore
 swift test --package-path QA/LogicChecks
 ```
 
-App build:
+Use `swift test --package-path QA/LogicChecks --filter <regex>` for focused regression work. There is no separate configured lint or formatter gate.
 
-```sh
-xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
-```
+For local Xcode builds, source the shared build environment when available, using `NODEX_BUILD_ENV` or the sibling `../build-env.sh`. Use its existing cache paths; see [CONTRIBUTING.md](CONTRIBUTING.md) for the build command and missing-helper behavior.
 
-Run `NodexUITests` on the `Nodex Dev` scheme when a UI flow changes. Use
-`swift test --package-path QA/LogicChecks --filter <regex>` for a focused logic
-test. No standalone lint, formatter, or static typecheck command is configured;
-SwiftPM tests and Xcode builds are the compiler gates.
+Run `NodexUITests` on `Nodex Dev` for UI flow changes. Complete [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) before release. Report skipped checks and their blockers. Source inspection, automated checks, simulator results, and device or live SSH acceptance are different evidence.
 
-Before release, run `QA/ReleaseSmokeChecklist.md`. Report any skipped check and
-its blocker.
+## Handoffs
 
-## Working guidance — GPT-6 Astra
-
-Based on [OpenAI's Astra prompting guidance](https://developers.openai.com/api/docs/guides/latest-model#prompting-best-practices), reviewed 2026-09-19. These are working instructions, not a change to model or API settings.
-
-- Complete the authorized task through implementation and relevant verification. Make routine choices yourself; ask only when a missing decision materially changes the result or requires new authority. Prepare reviewable work before requesting any necessary final approval.
-- Current user instructions take precedence over repository and skill guidance within system and tool constraints. Preserve explicit exclusions and owner holds. Historical plans and session notes do not grant current authorization. If a file or skill blocks progress, identify its exact path and rule.
-- Keep changes small and practical. Inspect current source and Git status, preserve unrelated work, and use existing conventions. Do not add speculative abstractions, dependencies, or unrelated cleanup. Commit, push, deploy, install, and live-service changes require authorization for that action.
-- Use the reasoning effort the task needs. Follow explicit project delegation rules; otherwise use subagents only when requested, with bounded independent tasks and distinct file ownership. Batch independent reads; serialize dependent operations and conflicting edits.
-- Run meaningful checks for the changed behavior and required project gates. Avoid tests that merely repeat low-impact edits. Broaden or repeat verification only after changes, failures, or unresolved concerns. Distinguish local checks from device, browser, and live-service evidence.
-- Write concise, plain, outcome-first updates. State what changed, why, verification, and material gaps. Avoid filler and unnecessary formatting.
-- Keep durable instructions in AGENTS.md and maintained product documentation. Do not create duplicate assistant instruction files or disposable plans, transcripts, status reports, and screenshots in source directories unless requested. Preserve source, tests, fixtures, assets, licences, and operational evidence regardless of who created them.
+Finish authorized implementation and relevant checks before reporting completion. State changed behavior, validation, and remaining gaps. Keep durable project guidance here and in the linked docs; do not add parallel instruction files or disposable reports to the source tree. Use bounded delegation when independent work benefits from it. Give workers distinct file ownership and concise tasks; handle simple work directly.
