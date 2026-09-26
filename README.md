@@ -25,6 +25,14 @@ Built by [Magrathean UK](https://magrathean.uk).
 
 ## Local build
 
+The custom SSH dependency is checked in at `Packages/swift-nio-ssh/` so fresh
+checkouts can build. It is restored unchanged from the vendored tree in
+`magrathean-uk/Termex` commit `1ba40348a8ed6a642713c250329c2133ffab52c9`
+(2026-01-05). This snapshot provides the custom RSA registration APIs used by
+Nodex and supports the pinned Swift Crypto 3.x dependency. Its Apache 2.0
+licence is included in that directory. Update this fork only as an explicit
+dependency change.
+
 Fast proof mirrors CI:
 
 ```bash
@@ -60,7 +68,7 @@ No standalone lint, format, or typecheck command is configured in this repo. Swi
 - Core diagnostics stay outside the paywall. Premium unlocks container controls, remote actions, and history export.
 - Known host trust decisions stay visible in Settings -> Tools -> Known Hosts.
 - Keep SSH transport, credential storage, host-key trust, StoreKit entitlement logic, and SwiftUI screens in their documented layers.
-- Treat `Packages/swift-nio-ssh/`, `.build/`, `.swiftpm/`, DerivedData, logs, local overrides, and signing material as generated or local state unless the task explicitly targets them.
+- Keep the tracked `Packages/swift-nio-ssh/` snapshot unchanged except for explicit dependency work. Treat `.build/`, `.swiftpm/`, DerivedData, logs, local overrides, and signing material as generated or local state.
 
 ## Legal
 

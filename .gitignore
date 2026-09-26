@@ -30,6 +30,8 @@ Packages/
 Packages/*
 !Packages/NodexCore/
 !Packages/NodexCore/**
+!Packages/swift-nio-ssh/
+!Packages/swift-nio-ssh/**
 .swiftpm/
 
 # Logs
