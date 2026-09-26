@@ -401,6 +401,12 @@ extension AppViewModel {
     // MARK: - Capabilities
 
     func refreshCapabilities() async {
+        if isDemoMode {
+            capabilitiesReady = true
+            capabilityDetectionError = nil
+            return
+        }
+
         guard connectionState == .connected else { return }
         let config = hostConfig
         do {
@@ -521,6 +527,11 @@ extension AppViewModel {
     }
 
     func refreshMetricsNow() async {
+        if isDemoMode {
+            await pollDemoOnce()
+            return
+        }
+
         guard connectionState == .connected else { return }
         let config = hostConfig
         do {

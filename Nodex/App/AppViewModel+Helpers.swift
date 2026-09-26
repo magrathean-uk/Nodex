@@ -288,6 +288,9 @@ extension AppViewModel {
 
     func startHeartbeat() {
         heartbeatTask?.cancel()
+        heartbeatTask = nil
+        guard !isDemoMode else { return }
+
         let target = hostConfig
         heartbeatTask = Task {
             while !Task.isCancelled && !isManuallyDisconnected && selectedServerID == target.id {

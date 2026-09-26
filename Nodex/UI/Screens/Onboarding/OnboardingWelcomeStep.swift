@@ -11,7 +11,7 @@ struct WelcomeStep: View {
         OnboardingContainer(
             title: "",
             subtitle: nil,
-            scrolls: false,
+            scrolls: true,
             ignoreKeyboard: true,
             content: {
                 VStack(spacing: DS.cardSpacingOuter) {
@@ -66,7 +66,7 @@ struct WelcomeStep: View {
                         }
                         .foregroundStyle(DS.textSecondary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .frame(minHeight: 44)
                     }
                     .staggeredReveal(index: 3, trigger: animationTrigger)
                     .accessibilityElement(children: .combine)

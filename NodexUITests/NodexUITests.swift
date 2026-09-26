@@ -17,6 +17,17 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(waitForRootTab("Services", in: app, timeout: 2).exists)
         XCTAssertTrue(waitForRootTab("Docker", in: app, timeout: 2).exists)
         XCTAssertTrue(waitForRootTab("Settings", in: app, timeout: 2).exists)
+
+        XCTAssertTrue(app.staticTexts["Live"].waitForExistence(timeout: 10))
+        app.scrollViews.firstMatch.swipeDown()
+        openRootTab("Network", in: app)
+        app.scrollViews.firstMatch.swipeDown()
+        openRootTab("Docker", in: app)
+        XCTAssertTrue(app.staticTexts["nginx-proxy"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["redis-cache"].exists)
+        openRootTab("Overview", in: app)
+        XCTAssertTrue(app.staticTexts["Live"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Negotiating SSH session."].exists)
     }
 
     @MainActor
@@ -29,6 +40,9 @@ final class NodexUITests: XCTestCase {
         app.launch()
         let start = waitForPrimaryButton(in: app, title: "Get Started", timeout: 10)
         XCTAssertTrue(start.isHittable)
+        let demo = app.buttons["onboarding.tryDemo"]
+        XCTAssertTrue(demo.isHittable)
+        XCTAssertLessThanOrEqual(start.frame.maxY, demo.frame.minY)
         let welcome = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         welcome.name = "accessibility-onboarding-welcome"
         welcome.lifetime = .keepAlways

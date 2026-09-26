@@ -58,6 +58,9 @@ Local fast proof mirrors CI:
 ## Store assets
 
 - Refresh screenshots only when UI or store-facing flows changed.
+- `MarketingScreenshotTests` saves nine named PNG attachments in the test result
+  bundle. Export them to the approved artifact drive with
+  `xcrun xcresulttool export attachments --path <run.xcresult> --output-path <screenshots-directory> --filter '*.png'`.
 - Re-check deployment target and release metadata before archiving.
 
 ## Regression guards

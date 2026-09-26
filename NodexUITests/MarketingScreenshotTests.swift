@@ -5,32 +5,36 @@ import XCTest
 final class MarketingScreenshotTests: XCTestCase {
     private let runtimeConfiguration = UITestRuntimeConfigurationSource()
 
+    private struct CapturedScreenshot {
+        let name: String
+        let pngData: Data
+    }
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testMarketingScreenshots() throws {
-        let outputDirectory = try screenshotDirectory()
-        try resetOutputDirectory(outputDirectory)
+    func testMarketingScreenshots() {
+        var captures: [CapturedScreenshot] = []
 
-        try captureOnboardingShots(to: outputDirectory)
-        try captureDemoShots(to: outputDirectory)
-        try assertNoExactDuplicateScreenshots(in: outputDirectory)
+        captureOnboardingShots(into: &captures)
+        captureDemoShots(into: &captures)
+        assertNoExactDuplicateScreenshots(in: captures)
     }
 
-    private func captureOnboardingShots(to outputDirectory: URL) throws {
+    private func captureOnboardingShots(into captures: inout [CapturedScreenshot]) {
         let app = configuredApp(directImport: true)
         XCUIDevice.shared.orientation = .portrait
         launchIntoStableOnboarding(app)
 
         _ = waitForPrimaryButton(in: app, title: "Get Started", timeout: 10)
-        try saveScreenshot(named: "01-onboarding-welcome", to: outputDirectory)
+        saveScreenshot(named: "01-onboarding-welcome", into: &captures)
 
         tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
 
         fillConnectionDetails(in: app)
-        try saveScreenshot(named: "02-onboarding-details", to: outputDirectory)
+        saveScreenshot(named: "02-onboarding-details", into: &captures)
 
         tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 10))
 
@@ -44,34 +48,36 @@ final class MarketingScreenshotTests: XCTestCase {
             waitFor(importedKey, timeout: 10)
         }
         settleAfterTabTransition()
-        try saveScreenshot(named: "03-onboarding-auth", to: outputDirectory)
+        saveScreenshot(named: "03-onboarding-auth", into: &captures)
         app.terminate()
     }
 
-    private func captureDemoShots(to outputDirectory: URL) throws {
+    private func captureDemoShots(into captures: inout [CapturedScreenshot]) {
         let app = configuredApp(directImport: false)
         XCUIDevice.shared.orientation = .portrait
         launchIntoDemoMode(app)
 
         waitFor(app.staticTexts["Demo Server"], timeout: 15)
         XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
-        try saveScreenshot(named: "04-overview", to: outputDirectory)
+        waitFor(app.staticTexts["Live"], timeout: 10)
+        saveScreenshot(named: "04-overview", into: &captures)
 
         tapRootTab("Network", in: app)
         settleAfterTabTransition()
-        try saveScreenshot(named: "05-network", to: outputDirectory)
+        saveScreenshot(named: "05-network", into: &captures)
 
         tapRootTab("Services", in: app)
         settleAfterTabTransition()
-        try saveScreenshot(named: "06-services", to: outputDirectory)
+        saveScreenshot(named: "06-services", into: &captures)
 
         tapRootTab("Docker", in: app)
+        waitFor(app.staticTexts["nginx-proxy"], timeout: 10)
         settleAfterTabTransition()
-        try saveScreenshot(named: "07-docker", to: outputDirectory)
+        saveScreenshot(named: "07-docker", into: &captures)
 
         tapRootTab("Settings", in: app)
         settleAfterTabTransition()
-        try saveScreenshot(named: "08-settings", to: outputDirectory)
+        saveScreenshot(named: "08-settings", into: &captures)
 
         let metricsHistory = scrollToElement(
             in: app,
@@ -82,7 +88,7 @@ final class MarketingScreenshotTests: XCTestCase {
         tap(metricsHistory)
         settleAfterTabTransition()
         waitForHistoryData(in: app, timeout: 10)
-        try saveScreenshot(named: "09-history", to: outputDirectory)
+        saveScreenshot(named: "09-history", into: &captures)
 
         app.terminate()
     }
@@ -132,50 +138,21 @@ final class MarketingScreenshotTests: XCTestCase {
         tap(sshKeyButton)
     }
 
-    private func screenshotDirectory() throws -> URL {
-        guard let homePath = ProcessInfo.processInfo.environment["HOME"], !homePath.isEmpty else {
-            throw NSError(domain: "NodexMarketingScreenshots", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Missing HOME environment variable."
-            ])
-        }
-
-        let home = URL(fileURLWithPath: homePath)
-        let family = UIDevice.current.userInterfaceIdiom == .pad ? "iPad13" : "iPhone17ProMax"
-        return home
-            .appendingPathComponent("Desktop", isDirectory: true)
-            .appendingPathComponent("NodexScreenshots", isDirectory: true)
-            .appendingPathComponent(family, isDirectory: true)
-    }
-
-    private func resetOutputDirectory(_ directory: URL) throws {
-        try? FileManager.default.removeItem(at: directory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    private func assertNoExactDuplicateScreenshots(in directory: URL) throws {
-        let files = try FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: nil
-        )
-        .filter { $0.pathExtension == "png" }
-        .sorted { $0.lastPathComponent < $1.lastPathComponent }
-
-        XCTAssertEqual(files.count, 9, "Every screen in the tour must produce a screenshot")
+    private func assertNoExactDuplicateScreenshots(in captures: [CapturedScreenshot]) {
+        XCTAssertEqual(captures.count, 9, "Every screen in the tour must produce a screenshot")
         var seen: [Data: String] = [:]
-        for file in files {
-            let data = try Data(contentsOf: file)
-            if let first = seen[data] {
-                XCTFail("Duplicate screenshot data: \(first) and \(file.lastPathComponent)")
+        for capture in captures {
+            if let first = seen[capture.pngData] {
+                XCTFail("Duplicate screenshot data: \(first) and \(capture.name)")
             } else {
-                seen[data] = file.lastPathComponent
+                seen[capture.pngData] = capture.name
             }
         }
     }
 
-    private func saveScreenshot(named name: String, to directory: URL) throws {
+    private func saveScreenshot(named name: String, into captures: inout [CapturedScreenshot]) {
         let screenshot = XCUIScreen.main.screenshot()
-        let destination = directory.appendingPathComponent(name).appendingPathExtension("png")
-        try screenshot.pngRepresentation.write(to: destination, options: .atomic)
+        captures.append(CapturedScreenshot(name: name, pngData: screenshot.pngRepresentation))
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
