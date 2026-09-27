@@ -6,7 +6,7 @@ labels: ''
 assignees: ''
 ---
 
-Do not post security vulnerabilities here. Follow [SECURITY.md](../../SECURITY.md).
+Do not post security vulnerabilities here. Follow [SECURITY.md](../SECURITY.md).
 Remove credentials, host identifiers and private command output.
 
 ## Expected and actual behavior

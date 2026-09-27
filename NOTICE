@@ -1,0 +1,18 @@
+Nodex
+Copyright © 2026 MAGRATHEAN UK LTD
+
+Nodex is proprietary software. See LICENSE.
+
+This product includes third-party material:
+
+Packages/swift-nio-ssh/ (a vendored SwiftNIO SSH snapshot), Swift Crypto, SwiftNIO, Swift
+Atomics, Swift Collections, Swift System and Swift ASN.1 — Apache License, Version 2.0. See
+Packages/swift-nio-ssh/LICENSE.txt and docs/legal/third-party-notices.md for the full
+inventory.
+
+Nodex/Services/SSH/Encryption/CBcrypt/ (bcrypt and Blowfish, OpenBSD-derived) — this
+product includes software developed by Niels Provos. The original copyright, conditions
+and disclaimer notices are retained in blf.c, blf.h and bcrypt.c.
+
+Nodex is independent. It is not affiliated with, endorsed by or supported by the Linux,
+Docker, Podman, systemd, OpenSSH or tmux projects, or by Apple Inc.

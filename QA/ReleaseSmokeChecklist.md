@@ -6,7 +6,7 @@ Run this checklist before TestFlight or App Store submission. Record the revisio
 
 Local fast proof mirrors CI:
 
-- Check `${NODEX_BUILD_ENV:-../build-env.sh}`; source it when present. See [CONTRIBUTING.md](../CONTRIBUTING.md) for commands and cache requirements.
+- Check `${NODEX_BUILD_ENV:-../build-env.sh}`; source it when present. See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for commands and cache requirements.
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.
 - Build the `Nodex Dev` scheme with `Nodex/App/Resources/Products.storekit`.

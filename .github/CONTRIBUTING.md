@@ -1,10 +1,10 @@
 # Working on Nodex
 
-Nodex is proprietary. Read [LICENSE](LICENSE) before using or proposing changes to the source. This guide describes the development workflow and does not grant additional rights.
+Nodex is proprietary. Read [LICENSE](../LICENSE) before using or proposing changes to the source. This guide describes the development workflow and does not grant additional rights.
 
 ## Before changing code
 
-Check the working tree and preserve unrelated work. Follow [AGENTS.md](AGENTS.md) and the relevant subsystem document linked from [ARCHITECTURE.md](ARCHITECTURE.md). Keep a change focused on one behavior. Discuss broad changes with the maintainer through an existing project conversation before investing in them.
+Check the working tree and preserve unrelated work. Follow [AGENTS.md](../AGENTS.md) and the relevant subsystem document linked from [the architecture overview](../docs/architecture/overview.md). Keep a change focused on one behavior. Discuss broad changes with the maintainer through an existing project conversation before investing in them.
 
 Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and an iOS 26 deployment target; the pure Swift packages declare Swift tools 6.0. The app's minimum deployment target differs from the packages' platform declarations.
 
@@ -23,7 +23,7 @@ For example, focus the SSH runtime policy checks:
 swift test --package-path QA/LogicChecks --filter 'SSHRuntimePolicyLogicTests'
 ```
 
-The [Fast Checks workflow](.github/workflows/fast-checks.yml) also checks StoreKit scheme references and tracked generated or secret files. There is no separate configured lint, formatting, or static typecheck command.
+The [Fast Checks workflow](workflows/fast-checks.yml) also checks StoreKit scheme references and tracked generated or secret files. There is no separate configured lint, formatting, or static typecheck command.
 
 ## Simulator build
 
@@ -50,7 +50,7 @@ The maintainer's local workflow uses [Clean Development](https://github.com/magr
 
 Run `NodexUITests` through Xcode's Test action with the `Nodex Dev` scheme and an iOS 27 simulator. The test action includes the UI test target. Tests that need imported keys or a live SSH host use opt-in local configuration from `NodexUITests/LiveSSHTestConfiguration.swift`; missing fixtures may skip those tests. A live sudo test additionally requires `NODEX_UI_TEST_LIVE_SUDO_SERVICE` and optionally `NODEX_UI_TEST_LIVE_SUDO_PASSWORD`; set `NODEX_UI_TEST_LIVE_REQUIRE_SUDO_PASSWORD=1` only for a password-protected sudo account. Use an isolated host you are authorized to test and a disposable systemd unit for restart checks. Never commit fixture credentials or test-runner configuration containing them. For the four-VM release matrix, run live tests against each guest and verify the unit's `InvocationID` changes after the UI reports success.
 
-Complete [the release smoke checklist](QA/ReleaseSmokeChecklist.md) and follow [the release workflow](docs/RELEASE.md) before submission. Record the revision, configuration, device or simulator, checks performed, and skips in the review or release record. Passing logic checks does not establish device, purchase, or live-server acceptance.
+Complete [the release smoke checklist](../QA/ReleaseSmokeChecklist.md) and follow [the release workflow](../docs/development/release.md) before submission. Record the revision, configuration, device or simulator, checks performed, and skips in the review or release record. Passing logic checks does not establish device, purchase, or live-server acceptance.
 
 ## Review material
 

@@ -34,10 +34,10 @@ Keep security decisions out of view code and pure policies independent of the iO
 
 Host-key verification gates new SSH connections. Known-host decisions can be reviewed in the app. Credentials use device-only Keychain storage that requires an unlocked device; private-key storage uses encryption. Keep trust decisions, credential access, and transport responsibilities separate. Diagnostics stay local and must redact secrets.
 
-The [SSH pipeline](docs/SSH_COMMAND_PIPELINE.md) describes connection reuse, status markers and sudo. [Background alerting](docs/BACKGROUND_ALERTING.md) describes what can run without credentials and how missing facts affect notifications. [SECURITY.md](SECURITY.md) covers reporting and security boundaries.
+The [SSH pipeline](ssh-command-pipeline.md) describes connection reuse, status markers and sudo. [Background alerting](background-alerting.md) describes what can run without credentials and how missing facts affect notifications. [SECURITY.md](../../.github/SECURITY.md) covers reporting and security boundaries.
 
 ## Validation surfaces
 
 `Packages/NodexCore/Tests/` covers pure logic. `QA/LogicChecks/` adds runtime and source-contract checks. `NodexUITests/` covers app flows on the `Nodex Dev` scheme. Both shared schemes must retain the checked-in StoreKit configuration.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for commands and [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) for release acceptance. A source-contract check cannot replace a simulator, device, StoreKit, or live SSH check.
+See [CONTRIBUTING.md](../../.github/CONTRIBUTING.md) for commands and [QA/ReleaseSmokeChecklist.md](../../QA/ReleaseSmokeChecklist.md) for release acceptance. A source-contract check cannot replace a simulator, device, StoreKit, or live SSH check.

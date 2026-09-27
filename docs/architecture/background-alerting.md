@@ -48,4 +48,4 @@ Phone-side probes do not require SSH secrets. On-host checks depend on available
 - `Nodex/App/NodexApp.swift` and `Info.plist`: background task registration.
 - `QA/LogicChecks/Tests/NodexLogicChecksTests/BackgroundAlertingPolicyTests.swift` and `BackgroundAlertingChecksTests.swift`: policy and source-contract checks.
 
-Run the fast checks in [CONTRIBUTING.md](../CONTRIBUTING.md), then the background-alert steps in [the release checklist](../QA/ReleaseSmokeChecklist.md). Tests of policies and source shape do not establish real-device scheduling or host compatibility.
+Run the fast checks in [CONTRIBUTING.md](../../.github/CONTRIBUTING.md), then the background-alert steps in [the release checklist](../../QA/ReleaseSmokeChecklist.md). Tests of policies and source shape do not establish real-device scheduling or host compatibility.

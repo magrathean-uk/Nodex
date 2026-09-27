@@ -1,32 +1,56 @@
-# Nodex
+<p align="center">
+  <img src="https://raw.githubusercontent.com/magrathean-uk/magrathean-uk/main/assets/icons/nodex.png" width="96" height="96" alt="">
+</p>
 
-Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH. It is agentless: the app reads host metrics, services, logs, and container state through SSH commands run on the target host.
+<h1 align="center">Nodex</h1>
 
-Nodex is built by [Magrathean UK](https://magrathean.uk).
+<p align="center">Agentless Linux server monitoring over direct SSH, for iPhone and iPad.</p>
 
-## What it does
+<p align="center">
+  <a href="https://nodexapp.eu">Website</a> ·
+  <a href="docs/index.md">Documentation</a> ·
+  <a href="https://nodexapp.eu/privacy/">Privacy</a>
+</p>
+
+## Overview
+
+Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH. It is agentless: the app
+reads host metrics, services, logs, and container state through SSH commands run on the
+target host. It does not install an agent on the host.
+
+## Features
 
 - Connects to a server with password or imported private-key authentication.
-- Verifies the SSH host key before authentication. Unknown keys require an explicit trust decision and mismatches block the connection.
+- Verifies the SSH host key before authentication. Unknown keys require an explicit trust
+  decision and mismatches block the connection.
 - Shows overview metrics, network data, services, service logs, alerts, and metric history.
-- Detects Docker or Podman when available and exposes container status, images, logs, events, and guarded container actions.
-- Supports sudo-backed operations through a separate PTY password step. Passwords are not included in command text.
+- Detects Docker or Podman when available and exposes container status, images, logs,
+  events, and guarded container actions.
+- Supports sudo-backed operations through a separate PTY password step. Passwords are not
+  included in command text.
 - Provides background health checks and local notifications when enabled.
-- Keeps core monitoring available while premium gates protect container actions, service actions, and history export.
+- Keeps core monitoring available while premium gates protect container actions, service
+  actions, and history export.
 
-The remote host needs SSH access. Optional features depend on commands available on that host, including `systemctl`, `journalctl`, Docker or Podman, `sudo`, and common Linux interfaces under `/proc` and `/sys`. Nodex does not install an agent on the host.
+The remote host needs SSH access. Optional features depend on commands available on that
+host, including `systemctl`, `journalctl`, Docker or Podman, `sudo`, and common Linux
+interfaces under `/proc` and `/sys`.
 
-## Documentation
+## Getting started
 
-- [Architecture](./ARCHITECTURE.md)
-- [SSH command pipeline](./docs/SSH_COMMAND_PIPELINE.md)
-- [Background alerting](./docs/BACKGROUND_ALERTING.md)
-- [Release smoke checklist](./QA/ReleaseSmokeChecklist.md)
-- [Release workflow](./docs/RELEASE.md)
-- [Development and live-VM verification](./CONTRIBUTING.md)
-- [Security policy](./SECURITY.md)
-- [Support](./SUPPORT.md)
-- [Agent guide](./AGENTS.md)
+Run the fast checks from the repository root:
+
+```sh
+swift test --package-path Packages/NodexCore
+swift test --package-path QA/LogicChecks
+```
+
+For local build setup, the simulator build command, and UI tests, see
+[.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The current App Store release candidate
+is **Nodex 5.0.0 (3)**; its listing and "What's New" copy are in
+[`marketing/app-store/5.0.0/metadata`](marketing/app-store/5.0.0/metadata), and the
+[release workflow](docs/development/release.md) identifies the matching build and
+verification evidence.
 
 ## Repository layout
 
@@ -40,37 +64,23 @@ The remote host needs SSH access. Optional features depend on commands available
 - `NodexUITests/`: UI flow and marketing screenshot tests
 - `Packages/swift-nio-ssh/`: checked-in SSH dependency snapshot; change it only for explicit dependency work
 
-## Development
+## Documentation
 
-The project uses Swift 6.0. The app project declares iOS 26.0 as its deployment target. `NodexCore` declares iOS 17 and macOS 13; the logic-check package declares macOS 13.
-
-Run the fast checks from the repository root:
-
-```sh
-swift test --package-path Packages/NodexCore
-swift test --package-path QA/LogicChecks
-```
-
-Run a focused logic check with a SwiftPM test filter:
-
-```sh
-swift test --package-path QA/LogicChecks --filter 'SSHRuntimePolicyLogicTests'
-```
-
-For local build setup, the simulator build command, and UI tests, see [CONTRIBUTING.md](CONTRIBUTING.md). Source the shared environment helper when available and preserve its cache settings. Both shared schemes use `Nodex/App/Resources/Products.storekit`. Release verification uses Xcode 27, an iOS 27 simulator, and four isolated Linux VMs for real SSH and sudo checks; keep VM credentials and results outside the repository.
-
-Complete [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) before a TestFlight or App Store submission. Background checks depend on iOS scheduling and available credentials; they do not guarantee a monitoring interval.
-
-The current App Store release candidate is **Nodex 5.0.0 (3)**. Its listing and “What’s New” copy are in [`marketing/app-store/5.0.0/metadata`](marketing/app-store/5.0.0/metadata); the [release workflow](docs/RELEASE.md) identifies the matching build and verification evidence.
-
-## Configuration
-
-`NODEX_SUBSCRIPTION_PRODUCT_IDS` can override the local StoreKit product IDs. The StoreKit configuration and entitlement code are kept in the app project and `Nodex/Services/Subscription/`.
+- [docs/index.md](docs/index.md) — documentation index.
+- [AGENTS.md](./AGENTS.md) — agent guide and ownership boundaries.
+- [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) — development and live-VM verification.
+- [.github/SECURITY.md](.github/SECURITY.md) — security policy.
+- [.github/SUPPORT.md](.github/SUPPORT.md) — support.
 
 ## Licensing and authorised use
 
-Nodex is proprietary software. Read [`LICENSE`](./LICENSE) for the complete licence text and [`license.md`](./license.md) for the third-party component inventory. See [TRADEMARKS.md](TRADEMARKS.md) for the Nodex trade-mark notice. Public source availability does not grant permission to copy, modify, redistribute, or use Nodex outside the licence terms.
+Only connect to systems you own or are explicitly authorised to access. Operational
+commands can affect services, containers, data, and availability. You are responsible for
+the systems you access and the commands you issue. See the
+[terms of use](https://nodexapp.eu/terms/) for the full conditions.
 
-Only connect to systems you own or are explicitly authorised to access. Operational commands can affect services, containers, data, and availability. You are responsible for the systems you access and the commands you issue.
+## Licence
 
-For security issues, follow [`SECURITY.md`](./SECURITY.md). The published app terms and privacy policy are available at [nodexapp.eu/terms](https://nodexapp.eu/terms/) and [nodexapp.eu/privacy](https://nodexapp.eu/privacy/).
+Nodex is proprietary; all rights reserved. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+<sub>© 2026 MAGRATHEAN UK LTD · [Legal](https://github.com/magrathean-uk/.github/blob/main/LEGAL.md)</sub>

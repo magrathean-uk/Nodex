@@ -10,4 +10,4 @@ Describe what you expected, what happened, and the smallest steps that reproduce
 
 Remove passwords, private keys, tokens, hostnames, IP addresses, usernames, and private command output before sharing logs or screenshots. Do not post a production server configuration.
 
-Background checks depend on iOS scheduling and may be delayed. Phone-side reachability is different from successful SSH authentication; on-host background checks may be unavailable while the device is locked. See [background alerting](docs/BACKGROUND_ALERTING.md) for these limits.
+Background checks depend on iOS scheduling and may be delayed. Phone-side reachability is different from successful SSH authentication; on-host background checks may be unavailable while the device is locked. See [background alerting](../docs/architecture/background-alerting.md) for these limits.

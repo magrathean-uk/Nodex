@@ -4,7 +4,7 @@
 
 Inspect `git status --short` before editing and preserve unrelated changes. Keep changes small and use existing conventions. Commits, pushes, installs, deployments, and live-service changes need authorization for that action. Authorization already given by the current task remains valid. Complete safe local work and necessary steps implied by the request without repeated confirmation. Historical plans do not grant new authority.
 
-Use [ARCHITECTURE.md](ARCHITECTURE.md) for ownership boundaries. Read the [SSH pipeline](docs/SSH_COMMAND_PIPELINE.md) when changing transport, authentication, commands, or sudo; read [background alerting](docs/BACKGROUND_ALERTING.md) for probes and notification delivery.
+Use [the architecture overview](docs/architecture/overview.md) for ownership boundaries. Read the [SSH pipeline](docs/architecture/ssh-command-pipeline.md) when changing transport, authentication, commands, or sudo; read [background alerting](docs/architecture/background-alerting.md) for probes and notification delivery.
 
 ## Boundaries that matter
 
@@ -14,6 +14,9 @@ Use [ARCHITECTURE.md](ARCHITECTURE.md) for ownership boundaries. Read the [SSH p
 - Change `Packages/swift-nio-ssh/` only for an explicitly requested dependency update. Preserve dependency licenses and notices.
 - Keep both shared schemes pointed at `Nodex/App/Resources/Products.storekit`.
 - Keep generated state, credentials, logs, signing material, and local overrides out of commits. Preserve existing source, fixtures, assets, and operational evidence.
+- Legal files (`LICENSE`, `NOTICE`, `docs/legal/`, contributor terms, copyright and
+  attribution strings) are owner-controlled: change them only on the owner's explicit
+  instruction.
 
 ## Validation
 
@@ -26,7 +29,7 @@ swift test --package-path QA/LogicChecks
 
 Use `swift test --package-path QA/LogicChecks --filter <regex>` for focused regression work. There is no separate configured lint or formatter gate.
 
-For local Xcode builds, source the shared build environment when available, using `NODEX_BUILD_ENV` or the sibling `../build-env.sh`. Use its existing cache paths; see [CONTRIBUTING.md](CONTRIBUTING.md) for the build command and missing-helper behavior.
+For local Xcode builds, source the shared build environment when available, using `NODEX_BUILD_ENV` or the sibling `../build-env.sh`. Use its existing cache paths; see [CONTRIBUTING.md](.github/CONTRIBUTING.md) for the build command and missing-helper behavior.
 
 Run `NodexUITests` on `Nodex Dev` for UI flow changes. Complete [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) before release. Report skipped checks and their blockers. Source inspection, automated checks, simulator results, and device or live SSH acceptance are different evidence.
 
