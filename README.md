@@ -61,6 +61,8 @@ For local build setup, the simulator build command, and UI tests, see [CONTRIBUT
 
 Complete [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) before a TestFlight or App Store submission. Background checks depend on iOS scheduling and available credentials; they do not guarantee a monitoring interval.
 
+The current App Store release candidate is **Nodex 5.0.0 (3)**. Its listing and “What’s New” copy are in [`marketing/app-store/5.0.0/metadata`](marketing/app-store/5.0.0/metadata); the [release workflow](docs/RELEASE.md) identifies the matching build and verification evidence.
+
 ## Configuration
 
 `NODEX_SUBSCRIPTION_PRODUCT_IDS` can override the local StoreKit product IDs. The StoreKit configuration and entitlement code are kept in the app project and `Nodex/Services/Subscription/`.

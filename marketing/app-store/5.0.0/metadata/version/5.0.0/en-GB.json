@@ -1,0 +1,7 @@
+{
+  "description": "Nodex is an SSH-first server monitoring app for Linux hosts.\n\nNo agent required. Connect directly over SSH and get the operational data you need in seconds.\n\n- Monitor system health in real time. Track CPU, memory, disk, swap, uptime, and network activity across your servers.\n\n- Manage services quickly. View service states and run common systemd actions like start, stop, restart, enable, and disable.\n\n- Review alerts and logs. Spot failed services and recent journal events to troubleshoot issues faster.\n\n- Work across multiple servers. Save multiple hosts, switch quickly, and keep your favorite systems one tap away.\n\n- Keep credentials protected. Authentication secrets are stored in iOS Keychain, and host key trust checks help prevent MITM surprises.\n\nNodex is built for developers, operators, and self-hosters who want practical server visibility from mobile without unnecessary complexity.\n\nEULA: https://nodexapp.eu/terms/",
+  "keywords": "linux,ssh,server,monitoring,devops,sysadmin,systemd,terminal,uptime,infrastructure",
+  "marketingUrl": "https://nodexapp.eu/",
+  "supportUrl": "https://nodexapp.eu/",
+  "whatsNew": "Nodex 5 improves server monitoring on iOS 27.\n\n- SSH connections and sudo-backed service actions are more reliable.\n- Services load consistently on Fedora and other supported Linux hosts.\n- Network addresses stay visible during live refreshes, and metric history is steadier.\n- Onboarding, navigation, charts, and large-text controls are clearer."
+}

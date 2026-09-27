@@ -2,6 +2,8 @@
 
 Use [the release smoke checklist](../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, screenshots, and result bundles on the approved development drive outside this repository. A passing simulator test does not establish physical-device, StoreKit transaction, or production-server behavior.
 
+For the current v5 submission, use marketing version `5.0.0`, build number `3`, and [`marketing/app-store/5.0.0/metadata`](../marketing/app-store/5.0.0/metadata). The v5 “What’s New” text is in the version's `en-GB.json`. The earlier 4.0.1 review submission was canceled and its binary must not be selected for v5.
+
 ## Verify before archiving
 
 1. Check `git status --short`, the version and build number in `Nodex.xcodeproj`, both shared schemes' `Products.storekit` reference, and the matching `marketing/app-store/<version>/metadata` directory.
