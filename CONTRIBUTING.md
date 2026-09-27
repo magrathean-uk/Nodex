@@ -6,7 +6,7 @@ Nodex is proprietary. Read [LICENSE](LICENSE) before using or proposing changes 
 
 Check the working tree and preserve unrelated work. Follow [AGENTS.md](AGENTS.md) and the relevant subsystem document linked from [ARCHITECTURE.md](ARCHITECTURE.md). Keep a change focused on one behavior. Discuss broad changes with the maintainer through an existing project conversation before investing in them.
 
-Use an Xcode installation with the iOS 26 SDK. The app target uses Swift 6 and an iOS 26 deployment target; the pure Swift packages declare Swift tools 6.0. The app's minimum deployment target differs from the packages' platform declarations.
+Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and an iOS 26 deployment target; the pure Swift packages declare Swift tools 6.0. The app's minimum deployment target differs from the packages' platform declarations.
 
 ## Fast checks
 
@@ -40,17 +40,17 @@ xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-If the helper is missing, run the SwiftPM checks and report the missing helper as a blocker for local Xcode cache parity. Do not invent workstation cache paths. Hosted CI supplies its own temporary paths in the workflow.
+If the helper is missing, set `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` to explicit, writable locations on the approved development drive. Supply `-resultBundlePath` for tests and `-archivePath`/`-exportPath` for release work on that drive too. Hosted CI supplies its own temporary paths in the workflow.
 
 Both `Nodex Dev` and `Nodex` use `Nodex/App/Resources/Products.storekit`. Use the Dev scheme for local StoreKit scenarios and UI tests.
 
-For managing local development caches, consider [Clean Development](https://github.com/magrathean-uk/clean-development). It is optional; no setup or command routing is required by this guide.
+The maintainer's local workflow uses [Clean Development](https://github.com/magrathean-uk/clean-development) with `CLEAN_DEVELOPMENT_ROOT` on the approved 4TB drive. Route child commands through it and give Xcode and SwiftPM explicit native output paths; Clean Development does not replace `-derivedDataPath`, `-clonedSourcePackagesDirPath`, or SwiftPM's `--scratch-path`.
 
 ## UI and release checks
 
-Run `NodexUITests` through Xcode's Test action with the `Nodex Dev` scheme and an available iOS simulator. The test action includes the UI test target. Tests that need imported keys or a live SSH host use opt-in local configuration from `NodexUITests/LiveSSHTestConfiguration.swift`; missing fixtures may skip those tests. Use only a host you are authorized to test. Never commit the fixture or its credentials.
+Run `NodexUITests` through Xcode's Test action with the `Nodex Dev` scheme and an iOS 27 simulator. The test action includes the UI test target. Tests that need imported keys or a live SSH host use opt-in local configuration from `NodexUITests/LiveSSHTestConfiguration.swift`; missing fixtures may skip those tests. A live sudo test additionally requires `NODEX_UI_TEST_LIVE_SUDO_SERVICE` and optionally `NODEX_UI_TEST_LIVE_SUDO_PASSWORD`; set `NODEX_UI_TEST_LIVE_REQUIRE_SUDO_PASSWORD=1` only for a password-protected sudo account. Use an isolated host you are authorized to test and a disposable systemd unit for restart checks. Never commit fixture credentials or test-runner configuration containing them. For the four-VM release matrix, run live tests against each guest and verify the unit's `InvocationID` changes after the UI reports success.
 
-Complete [the release smoke checklist](QA/ReleaseSmokeChecklist.md) before submission. Record the revision, configuration, device or simulator, checks performed, and skips in the review or release record. Passing logic checks does not establish device, purchase, or live-server acceptance.
+Complete [the release smoke checklist](QA/ReleaseSmokeChecklist.md) and follow [the release workflow](docs/RELEASE.md) before submission. Record the revision, configuration, device or simulator, checks performed, and skips in the review or release record. Passing logic checks does not establish device, purchase, or live-server acceptance.
 
 ## Review material
 

@@ -11,7 +11,7 @@ Local fast proof mirrors CI:
 - Run `swift test --package-path QA/LogicChecks`.
 - Build the `Nodex Dev` scheme with `Nodex/App/Resources/Products.storekit`.
 - Keep `DerivedData`, `.build`, runtime logs, keys, provisioning profiles, and local plist overrides untracked.
-- If the env helper is missing, do not invent replacement cache paths. Run the SwiftPM proof above and list the helper as a blocker for local Xcode cache parity.
+- If the env helper is missing, use explicit build, package-cache, scratch, result-bundle, and archive paths on the approved development drive.
 
 ## Local build and fast checks
 
@@ -32,15 +32,20 @@ Local fast proof mirrors CI:
 
 - Successful connect loads overview metrics.
 - Manual refresh works from Overview, Network, Services, Docker, and Settings tabs.
+- Network interface addresses remain readable after repeated fast refreshes; no ANSI control text appears in the IPv4/IPv6 fields.
 - Disconnect/reconnect does not leave stale shell runners blocked.
 - Simulated stale data is visibly different from live data.
 - Host-key mismatch blocks connection and shows the mismatch alert.
 
 ## Sudo-required actions
 
+- On four isolated Linux VMs, complete real iOS 27 simulator onboarding with explicit host-key trust. Record guest OS/version, SSH auth method, and each live test result separately.
+- For each VM, restart a disposable `nodex-smoke.service` from the app and confirm the systemd `InvocationID` changes on the guest. A UI success chip alone is insufficient.
 - Prime sudo with a valid password and confirm a sudo-required service/container action succeeds.
 - Prime sudo with an invalid password and confirm failure copy is clear.
 - Confirm surfaced command text never includes the sudo password.
+
+- Confirm the Services list is populated on Fedora when systemctl JSON runs through the app's interactive PTY.
 
 ## Docker and premium gates
 
@@ -62,6 +67,7 @@ Local fast proof mirrors CI:
   bundle. Export them to the approved artifact drive with
   `xcrun xcresulttool export attachments --path <run.xcresult> --output-path <screenshots-directory> --filter '*.png'`.
 - Re-check deployment target and release metadata before archiving.
+- Build and export a signed Release archive before upload. Upload the verified build to App Store Connect, then confirm its version, build number, and processing state there. Upload does not imply submission for review.
 
 ## Regression guards
 

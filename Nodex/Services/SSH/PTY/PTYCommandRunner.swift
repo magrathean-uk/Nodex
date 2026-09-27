@@ -190,7 +190,7 @@ actor PTYCommandRunner {
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
 
-        let wrapped = wrap(command: next.command, id: next.id)
+        let wrapped = wrap(command: next.command, id: next.id, expectsInput: next.input != nil)
         do {
             try await session.send(wrapped + "\n")
             guard active?.id == next.id, self.session === session else { return }
@@ -312,7 +312,7 @@ actor PTYCommandRunner {
                     let statusRaw = String(afterToken[..<newlineRange.lowerBound])
                     let status = parseExitStatus(statusRaw)
                     buffer = String(afterToken[newlineRange.upperBound...])
-                    let output = activeOutputBuffer.result().text
+                    let output = stripBracketedPasteControls(activeOutputBuffer.result().text)
                     finishActive(result: .success(PTYCommandResult(output: output, exitCode: status)))
                 } else {
                     buffer = String(buffer[range.lowerBound...])
@@ -345,10 +345,16 @@ actor PTYCommandRunner {
         }
     }
 
-    private func wrap(command: String, id: String) -> String {
+    private func wrap(command: String, id: String, expectsInput: Bool = false) -> String {
         let begin = "__NODEX_BEGIN__\(id)__"
         let end = "__NODEX_END__\(id)__"
         let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null"
+        if expectsInput || (command.hasPrefix("sudo -n sh -c ") && !command.contains("\n")) {
+            // Sudo may consume queued PTY input. Keep its command and status
+            // marker on one shell line; for ticket priming, the next line is
+            // then the password rather than another part of our wrapper.
+            return "\(quiet); printf '%s\\n' '\(begin)'; \(command); _ns=$?; printf '%s:%d\\n' '\(end)' \"$_ns\""
+        }
         return "\(quiet); printf '%s\\n' '\(begin)'\n\(command)\n_ns=$?\nprintf '%s:%d\\n' '\(end)' \"$_ns\""
     }
 
@@ -383,5 +389,12 @@ actor PTYCommandRunner {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let number = trimmed.prefix { $0 == "-" || $0.isNumber }
         return Int(number) ?? -1
+    }
+
+    private func stripBracketedPasteControls(_ text: String) -> String {
+        guard text.contains("\u{1B}[?2004") else { return text }
+        return text
+            .replacingOccurrences(of: "\u{1B}[?2004h", with: "")
+            .replacingOccurrences(of: "\u{1B}[?2004l", with: "")
     }
 }

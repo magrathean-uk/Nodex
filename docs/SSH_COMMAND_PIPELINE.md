@@ -20,10 +20,12 @@ Nodex keeps the direct-SSH trust model: new SSH connections pass a host-key veri
 
 For non-root users, `executeWithSudo` wraps commands as `sudo -n sh -c '<escaped command>'`. `primeSudoTicket` sends the sudo password as PTY input to `sudo -S -p '' -v`; passwords are not placed in command text, SwiftData, or logs.
 
+The services command sets SYSTEMD_COLORS=0 because some systemd versions emit ANSI-coloured JSON in an interactive PTY. Network commands use `ip -color=never` for the same reason. The PTY runner also strips Bash bracketed-paste framing from completed command output. Parsers must receive plain text. Sudo ticket priming and single-line privileged actions use a single shell input line so sudo cannot consume the following status-marker lines; for ticket priming, the next line carries the password.
+
 ## File boundaries
 
 `RealSSHExecutor.swift` owns the public SSH client surface, connection lifecycle, shell session creation, and sudo-ticket flow. Focused runtime helpers own diagnostics, auth coordination, host-key verification, direct command channels, streaming channels, retry/reset policy, key material parsing, and timeout handling.
 
 ## Validation
 
-Run the two SwiftPM suites in [CONTRIBUTING.md](../CONTRIBUTING.md) for command and trust policy changes. Exercise unknown-key rejection, explicit trust, mismatch blocking, authentication, reconnect, status markers, and sudo through [the release checklist](../QA/ReleaseSmokeChecklist.md) on an authorized host.
+Run the two SwiftPM suites in [CONTRIBUTING.md](../CONTRIBUTING.md) for command and trust policy changes. Exercise unknown-key rejection, explicit trust, mismatch blocking, authentication, reconnect, status markers, and sudo through [the release checklist](../QA/ReleaseSmokeChecklist.md) on authorized, isolated hosts. The opt-in `NodexUITests` live configuration accepts `NODEX_UI_TEST_LIVE_HOST`, `_USERNAME`, `_NAME`, `_PORT`, and `NODEX_UI_TEST_KEY_TEXT` for key onboarding. `NODEX_UI_TEST_KEY_PATH` also works when the UI test runner can read that path; a host-only path on the Mac is not available inside an iOS simulator. Add `NODEX_UI_TEST_LIVE_PASSWORD` for password authentication and `NODEX_UI_TEST_LIVE_SUDO_SERVICE` for a disposable systemd restart test; `NODEX_UI_TEST_LIVE_SUDO_PASSWORD` covers valid password-protected sudo, `NODEX_UI_TEST_LIVE_USE_SAVED_SUDO=1` tests the saved-credential route, and `NODEX_UI_TEST_LIVE_REQUIRE_SUDO_PASSWORD=1` enables the wrong-password regression on that fixture. Keep these values and any patched `.xctestrun` file outside Git. Compare the guest unit's `InvocationID` before and after each UI restart to prove the command took effect.

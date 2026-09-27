@@ -346,8 +346,100 @@ final class NodexUITests: XCTestCase {
         liveSaveScreenshot("password-01-overview")
     }
 
+    /// Runs a real privileged systemd action on an isolated VM fixture.
+    /// The host-side matrix also compares the unit's invocation ID before
+    /// and after this test, so a green UI status alone is not the sole proof.
     @MainActor
-    private func liveConnectViaKey(_ app: XCUIApplication, _ live: LiveSSHTestConfiguration) {
+    func testLiveSudoRestartsFixtureService() throws {
+        let live = try requireLiveSSHConfiguration(
+            "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live sudo test."
+        )
+        guard let service = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_SUDO_SERVICE") else {
+            throw XCTSkip("Set NODEX_UI_TEST_LIVE_SUDO_SERVICE to run the live sudo test.")
+        }
+
+        let app = configuredApp()
+        app.launch()
+        let sudoPassword = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_SUDO_PASSWORD")
+        let useSavedSudo = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_USE_SAVED_SUDO") == "1"
+        openLiveFixtureService(service, in: app, live: live, includeSudoPassword: useSavedSudo)
+
+        let restart = scrollToElement(in: app, identifier: "Restart", fallbackLabel: "Restart", timeout: 15)
+        tap(restart)
+        if let sudoPassword, !useSavedSudo {
+            XCTAssertTrue(app.staticTexts["Enter Sudo Password"].waitForExistence(timeout: 10))
+            let passwordField = app.secureTextFields["Password"]
+            XCTAssertTrue(passwordField.waitForExistence(timeout: 5))
+            tap(passwordField)
+            app.typeText(sudoPassword)
+            dismissKeyboardIfPresent(in: app)
+            tap(app.buttons["Execute"])
+        }
+        let success = scrollToElement(in: app, identifier: "Success", fallbackLabel: "Success", timeout: 45)
+        XCTAssertTrue(success.isHittable, "Sudo restart did not succeed")
+        liveSaveScreenshot("sudo-restart-\(live.name)")
+    }
+
+    @MainActor
+    func testLiveSudoRejectsWrongPassword() throws {
+        let live = try requireLiveSSHConfiguration(
+            "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live sudo test."
+        )
+        guard let service = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_SUDO_SERVICE"),
+              runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_REQUIRE_SUDO_PASSWORD") == "1"
+        else {
+            throw XCTSkip("Requires a password-protected sudo fixture service.")
+        }
+
+        let app = configuredApp()
+        app.launch()
+        openLiveFixtureService(service, in: app, live: live, includeSudoPassword: false)
+
+        let restart = scrollToElement(in: app, identifier: "Restart", fallbackLabel: "Restart", timeout: 15)
+        tap(restart)
+        let prompt = app.staticTexts["Enter Sudo Password"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10))
+        let passwordField = app.secureTextFields["Password"]
+        XCTAssertTrue(passwordField.waitForExistence(timeout: 5))
+        tap(passwordField)
+        app.typeText("definitely-wrong-nodex-test")
+        dismissKeyboardIfPresent(in: app)
+        tap(app.buttons["Execute"])
+        XCTAssertTrue(app.staticTexts["Failed"].waitForExistence(timeout: 25), "Wrong sudo password was accepted")
+        liveSaveScreenshot("sudo-wrong-password-\(live.name)")
+    }
+
+    @MainActor
+    private func openLiveFixtureService(
+        _ service: String,
+        in app: XCUIApplication,
+        live: LiveSSHTestConfiguration,
+        includeSudoPassword: Bool = true
+    ) {
+        liveConnectViaKey(app, live, includeSudoPassword: includeSudoPassword)
+        openRootTab("Services", in: app)
+        settleConnectedScreen(in: app, seconds: 12)
+
+        let search = app.textFields["Search services"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        tap(search)
+        search.typeText(service)
+        dismissKeyboardIfPresent(in: app)
+
+        let serviceRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", service)
+        ).firstMatch
+        XCTAssertTrue(serviceRow.waitForExistence(timeout: 20), "Fixture service was not listed")
+        tap(serviceRow)
+        XCTAssertTrue(waitForScreenTitle(service, in: app, timeout: 10))
+    }
+
+    @MainActor
+    private func liveConnectViaKey(
+        _ app: XCUIApplication,
+        _ live: LiveSSHTestConfiguration,
+        includeSudoPassword: Bool = true
+    ) {
         tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
         fillConnectionDetails(in: app, name: live.name, host: live.host, port: live.port)
         tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 5))
@@ -360,16 +452,27 @@ final class NodexUITests: XCTestCase {
         let importedKey = app.descendants(matching: .any).matching(identifier: "onboarding.importedKey").firstMatch
         _ = importedKey.waitForExistence(timeout: 5) || app.buttons["onboarding.removeKey"].waitForExistence(timeout: 5)
 
+        if includeSudoPassword,
+           let sudoPassword = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_SUDO_PASSWORD")
+        {
+            let sudoField = app.secureTextFields["onboarding.sudoPassword"]
+            XCTAssertTrue(sudoField.waitForExistence(timeout: 5))
+            scrollIntoViewIfNeeded(sudoField, in: app)
+            sudoField.tap()
+            app.typeText(sudoPassword)
+            dismissKeyboardIfPresent(in: app)
+        }
+
         tap(waitForPrimaryButton(in: app, title: "Test Connection", timeout: 5))
         tap(waitForConnectedPrimaryButton(in: app, timeout: 50))
     }
 
     @MainActor
     private func liveSaveScreenshot(_ name: String) {
-        let dir = URL(fileURLWithPath: "/tmp/nodex-shots", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let shot = XCUIScreen.main.screenshot()
-        try? shot.pngRepresentation.write(to: dir.appendingPathComponent("\(name).png"), options: .atomic)
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor

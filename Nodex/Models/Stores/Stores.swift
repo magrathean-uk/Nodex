@@ -205,8 +205,8 @@ actor MonitoringService {
     func fetchNetworkStats(host: HostConfig) async throws -> ([NetworkInterfaceSample], String) {
         let command = """
             printf '[NET_DEV]\\n';   cat /proc/net/dev;
-            printf '\\n[IP_ADDR]\\n'; ip -o addr show;
-            printf '\\n[IP_ROUTE]\\n'; ip route show default;
+            printf '\\n[IP_ADDR]\\n'; ip -color=never -o addr show;
+            printf '\\n[IP_ROUTE]\\n'; ip -color=never route show default;
             """
 
         let raw = try await sshClient.execute(

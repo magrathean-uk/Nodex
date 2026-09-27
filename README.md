@@ -22,8 +22,9 @@ The remote host needs SSH access. Optional features depend on commands available
 - [SSH command pipeline](./docs/SSH_COMMAND_PIPELINE.md)
 - [Background alerting](./docs/BACKGROUND_ALERTING.md)
 - [Release smoke checklist](./QA/ReleaseSmokeChecklist.md)
+- [Release workflow](./docs/RELEASE.md)
+- [Development and live-VM verification](./CONTRIBUTING.md)
 - [Security policy](./SECURITY.md)
-- [Development and contributions](./CONTRIBUTING.md)
 - [Support](./SUPPORT.md)
 - [Agent guide](./AGENTS.md)
 
@@ -56,7 +57,7 @@ Run a focused logic check with a SwiftPM test filter:
 swift test --package-path QA/LogicChecks --filter 'SSHRuntimePolicyLogicTests'
 ```
 
-For local build setup, the simulator build command, and UI tests, see [CONTRIBUTING.md](CONTRIBUTING.md). Source the shared environment helper when available and preserve its cache settings. Both shared schemes use `Nodex/App/Resources/Products.storekit`.
+For local build setup, the simulator build command, and UI tests, see [CONTRIBUTING.md](CONTRIBUTING.md). Source the shared environment helper when available and preserve its cache settings. Both shared schemes use `Nodex/App/Resources/Products.storekit`. Release verification uses Xcode 27, an iOS 27 simulator, and four isolated Linux VMs for real SSH and sudo checks; keep VM credentials and results outside the repository.
 
 Complete [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) before a TestFlight or App Store submission. Background checks depend on iOS scheduling and available credentials; they do not guarantee a monitoring interval.
 

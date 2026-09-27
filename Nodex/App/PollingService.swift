@@ -63,15 +63,17 @@ final class PollingService {
             let sample = NetworkInterfaceSample(
                 id: interface.id,
                 name: interface.name,
-                ipv4: interface.ipv4Address,
-                ipv6: interface.ipv6Address,
+                // Fast polls only include counters. Keep addresses and other
+                // static fields until the next static poll refreshes them.
+                ipv4: interface.ipv4Address ?? previousSample?.ipv4Address,
+                ipv6: interface.ipv6Address ?? previousSample?.ipv6Address,
                 rxBytesPerSec: interface.rxBytesPerSec,
                 txBytesPerSec: interface.txBytesPerSec,
                 rxTotalBytes: interface.rxTotalBytes,
                 txTotalBytes: interface.txTotalBytes,
                 isUp: interface.isUp,
-                isDefaultRoute: interface.isDefaultRoute,
-                speed: interface.speed,
+                isDefaultRoute: interface.isDefaultRoute || (previousSample?.isDefaultRoute ?? false),
+                speed: interface.speed ?? previousSample?.speed,
                 rxHistory: rxHist,
                 txHistory: txHist
             )

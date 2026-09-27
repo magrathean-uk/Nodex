@@ -32,8 +32,8 @@ enum SSHCommand {
         printf '\\n[MEMINFO]\\n';     cat /proc/meminfo;
         printf '\\n[CPU_STAT]\\n';    cat /proc/stat;
         printf '\\n[NET_DEV]\\n';     cat /proc/net/dev;
-        printf '\\n[IP_ADDR]\\n';     ip -o addr show;
-        printf '\\n[IP_ROUTE]\\n';    ip route show default;
+        printf '\\n[IP_ADDR]\\n';     ip -color=never -o addr show;
+        printf '\\n[IP_ROUTE]\\n';    ip -color=never route show default;
         printf '\\n[DISKSTATS]\\n';   cat /proc/diskstats;
         printf '\\n[DF]\\n';          df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';     cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null || true;
@@ -52,8 +52,8 @@ enum SSHCommand {
     case .staticPoll:
       return """
         export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
-        printf '[IP_ADDR]\\n';     ip -o addr show;
-        printf '\\n[IP_ROUTE]\\n';  ip route show default;
+        printf '[IP_ADDR]\\n';     ip -color=never -o addr show;
+        printf '\\n[IP_ROUTE]\\n';  ip -color=never route show default;
         printf '\\n[DF]\\n';        df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';   cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n'; grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
@@ -84,7 +84,9 @@ enum SSHCommand {
         printf '%s\\n' "${ip:-}";
         """
     case .services:
+      // Interactive PTYs otherwise make some systemd versions colour JSON.
       return """
+        export SYSTEMD_COLORS=0
         printf '[SERVICES]\\n';
         if systemctl list-units --type=service --all --output=json --no-pager >/dev/null 2>&1; then
           systemctl list-units --type=service --all --output=json --no-pager || true;
