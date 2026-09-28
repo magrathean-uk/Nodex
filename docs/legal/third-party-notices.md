@@ -67,7 +67,35 @@ header.
 | --- | --- | --- |
 | OpenBSD-derived Blowfish code | `Nodex/Services/SSH/Encryption/CBcrypt/blf.c`, `blf.h` | BSD-style licence, Copyright 1997 Niels Provos, with the acknowledgement "This product includes software developed by Niels Provos." The notices are retained in both files. |
 | OpenBSD-derived bcrypt code | `Nodex/Services/SSH/Encryption/CBcrypt/bcrypt.c` | ISC licence, Copyright (c) 2014 Ted Unangst and Copyright (c) 1997 Niels Provos. The notice is retained in the file. |
-| bcrypt PBKDF code | `Nodex/Services/SSH/Encryption/CBcrypt/bcrypt-kdf.c`, `bcrypt.h`, `include/bcrypt-kdf.h` | These files carry no licence header. Their origin and licence must be confirmed before distribution. |
+| OpenBSD-derived bcrypt PBKDF code | `Nodex/Services/SSH/Encryption/CBcrypt/bcrypt-kdf.c` | ISC licence, Copyright (c) 2013 Ted Unangst. It is OpenBSD's `lib/libutil/bcrypt_pbkdf.c`; the Citadel copy it came from had dropped the notice, which is restored in the file. |
+| bcrypt definitions | `Nodex/Services/SSH/Encryption/CBcrypt/bcrypt.h` | Definitions taken from OpenBSD's `bcrypt.c`, covered by that file's notice. |
+| Citadel's bcrypt adaptation | The whole `CBcrypt` directory, including `include/bcrypt-kdf.h` | MIT License, Copyright (c) 2022 Orlandos. The directory was copied from `Sources/CCitadelBcrypt` of Citadel (https://github.com/orlandos-nl/Citadel); `bcrypt.h`, `blf.c`, `blf.h` and `include/bcrypt-kdf.h` are unchanged, and `bcrypt.c` and `bcrypt-kdf.c` were reformatted. The licence text is below. |
+
+Citadel's licence:
+
+```text
+MIT License
+
+Copyright (c) 2022 Orlandos
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 `Packages/NodexCore/` and `QA/LogicChecks/` are first-party internal packages. Apple system
 frameworks used by the app are governed by the applicable Apple SDK agreement.

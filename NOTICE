@@ -20,9 +20,10 @@ License, Version 2.0 — Apple Inc. and the SwiftNIO project authors. See
 Packages/swift-nio-ssh/LICENSE.txt. Magrathean's changes are marked in each changed file
 and listed in docs/legal/third-party-notices.md.
 
-Nodex/Services/SSH/Encryption/CBcrypt/ (bcrypt and Blowfish, OpenBSD-derived) — this
-product includes software developed by Niels Provos. The original copyright, conditions
-and disclaimer notices are retained in blf.c, blf.h and bcrypt.c.
+Nodex/Services/SSH/Encryption/CBcrypt/ (bcrypt and Blowfish, OpenBSD-derived, copied
+from the Citadel project, MIT License, Copyright (c) 2022 Orlandos) — this product
+includes software developed by Niels Provos. The original copyright, conditions and
+disclaimer notices are retained in blf.c, blf.h, bcrypt.c and bcrypt-kdf.c.
 
 Nodex is independent. It is not affiliated with, endorsed by or supported by the Linux,
 Docker, Podman, systemd, OpenSSH or tmux projects, or by Apple Inc.
