@@ -5,10 +5,20 @@ Nodex is proprietary software. See LICENSE.
 
 This product includes third-party material:
 
-Packages/swift-nio-ssh/ (a vendored SwiftNIO SSH snapshot), Swift Crypto, SwiftNIO, Swift
-Atomics, Swift Collections, Swift System and Swift ASN.1 — Apache License, Version 2.0. See
-Packages/swift-nio-ssh/LICENSE.txt and docs/legal/third-party-notices.md for the full
+SwiftNIO, Swift Crypto (including BoringSSL), Swift ASN.1, Swift Atomics, Swift
+Collections and Swift System — Apache License, Version 2.0 (Swift Atomics, Swift
+Collections and Swift System with the Swift Runtime Library Exception) — Apple Inc. and
+the Swift, SwiftNIO, SwiftCrypto and SwiftASN1 project authors; for BoringSSL, The OpenSSL
+Project Authors, The BoringSSL Authors, the fiat-crypto authors and the other contributors
+named in the individual file headers. The NOTICE contents of SwiftNIO, Swift Crypto and Swift ASN.1 are
+reproduced in docs/legal/third-party-notices.md, with the versions and the full
 inventory.
+
+Packages/swift-nio-ssh/ — a modified copy of SwiftNIO SSH 0.3.5
+(https://github.com/Joannis/swift-nio-ssh, a fork of Apple's SwiftNIO SSH) — Apache
+License, Version 2.0 — Apple Inc. and the SwiftNIO project authors. See
+Packages/swift-nio-ssh/LICENSE.txt. Magrathean's changes are marked in each changed file
+and listed in docs/legal/third-party-notices.md.
 
 Nodex/Services/SSH/Encryption/CBcrypt/ (bcrypt and Blowfish, OpenBSD-derived) — this
 product includes software developed by Niels Provos. The original copyright, conditions

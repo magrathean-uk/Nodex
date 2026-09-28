@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: the example server rejects auth-agent@openssh.com channels.
 
 import Crypto
 import Dispatch

@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: taken from swift-nio-ssh 0.14.1 by Apple; one comment reworded.
 
 import NIOCore
 import XCTest

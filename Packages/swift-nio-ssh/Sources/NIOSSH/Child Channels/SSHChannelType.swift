@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added the auth-agent@openssh.com channel type for SSH agent forwarding.
 
 import NIOCore
 

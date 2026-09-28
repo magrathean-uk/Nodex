@@ -26,7 +26,7 @@ Background alerting also performs credential-free TCP and public HTTP probes fro
 | `Nodex/Services/Monitoring/` | Phone-side external probes |
 | `Nodex/Services/Subscription/` | Product lookup, purchase and entitlement state |
 | `Nodex/UI/` | Navigation, onboarding, dashboards, settings and tools |
-| `Packages/swift-nio-ssh/` | Vendored SSH dependency |
+| `Packages/swift-nio-ssh/` | Modified copy of SwiftNIO SSH (Apache-2.0); see `docs/legal/third-party-notices.md` |
 
 Keep security decisions out of view code and pure policies independent of the iOS runtime. The vendored dependency is a separate update surface, not a place for routine app changes.
 

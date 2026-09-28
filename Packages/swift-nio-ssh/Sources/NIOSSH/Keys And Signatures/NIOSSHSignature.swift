@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: ECDSA signatures whose r or s value exceeds the curve point size are rejected (GHSA-998x-vgvp-xwpc).
 
 import Crypto
 import Foundation

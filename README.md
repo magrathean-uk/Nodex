@@ -62,7 +62,7 @@ verification evidence.
 - `Packages/NodexCore/`: pure Swift policies and logic
 - `QA/LogicChecks/`: SwiftPM logic checks for app behavior and source invariants
 - `NodexUITests/`: UI flow and marketing screenshot tests
-- `Packages/swift-nio-ssh/`: checked-in SSH dependency snapshot; change it only for explicit dependency work
+- `Packages/swift-nio-ssh/`: modified copy of SwiftNIO SSH (Apache-2.0; see `docs/legal/third-party-notices.md`); change it only for explicit dependency work
 
 ## Documentation
 
