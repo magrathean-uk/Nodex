@@ -6,6 +6,7 @@ Run this checklist before TestFlight or App Store submission. Record the revisio
 
 Local fast proof mirrors CI:
 
+- Run every command below through Clean Development (`clean-development run --session session-only -- <command>`) on the maintainer's machine.
 - Check `${NODEX_BUILD_ENV:-../build-env.sh}`; source it when present. See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for commands and cache requirements.
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.

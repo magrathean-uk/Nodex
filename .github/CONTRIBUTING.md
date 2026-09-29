@@ -10,7 +10,7 @@ Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and
 
 ## Fast checks
 
-Run from the repository root:
+Run from the repository root. Hosted CI runs these commands directly; on the maintainer's machine run them through Clean Development (`clean-development run --session session-only -- <command>`) so SwiftPM's shared cache stays on the approved development drive:
 
 ```sh
 swift test --package-path Packages/NodexCore
@@ -33,11 +33,12 @@ For the maintainer's shared environment, set `NODEX_BUILD_ENV` to a local helper
 source "${NODEX_BUILD_ENV:-../build-env.sh}"
 : "${XCODE_DERIVED_DATA_PATH:?Set in the local build environment}"
 : "${SWIFTPM_SHARED_CACHE:?Set in the local build environment}"
-xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
-  -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath "$XCODE_DERIVED_DATA_PATH" \
-  -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" \
-  CODE_SIGNING_ALLOWED=NO build
+clean-development run --session session-only -- \
+  xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
+    -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "$XCODE_DERIVED_DATA_PATH" \
+    -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" \
+    CODE_SIGNING_ALLOWED=NO build
 ```
 
 If the helper is missing, set `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` to explicit, writable locations on the approved development drive. Supply `-resultBundlePath` for tests and `-archivePath`/`-exportPath` for release work on that drive too. Hosted CI supplies its own temporary paths in the workflow.

@@ -45,6 +45,9 @@ swift test --package-path Packages/NodexCore
 swift test --package-path QA/LogicChecks
 ```
 
+On the maintainer's machine, run these and every other build or test command through Clean Development
+(`clean-development run --session session-only -- <command>`).
+
 For local build setup, the simulator build command, and UI tests, see
 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The current App Store release candidate
 is **Nodex 5.0.0 (3)**; its listing and "What's New" copy are in
