@@ -2,14 +2,27 @@
 
 Use [the release smoke checklist](../../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, screenshots, and result bundles on the approved development drive outside this repository. A passing simulator test does not establish physical-device, StoreKit transaction, or production-server behavior.
 
-For the current v5 submission, use marketing version `5.0.0`, build number `3`, and [`marketing/app-store/5.0.0/metadata`](../../marketing/app-store/5.0.0/metadata). The v5 “What’s New” text is in the version's `en-GB.json`. The earlier 4.0.1 review submission was canceled and its binary must not be selected for v5.
+For the current v6 release candidate, use marketing version `6.0.0`, build number `1`, and [`marketing/app-store/6.0.0/metadata`](../../marketing/app-store/6.0.0/metadata). The v6 “What’s New” text is in `metadata/version/6.0.0/en-GB.json`. Keep the earlier v5 metadata as release history and do not select a v5 or 4.0.1 binary for v6.
+
+V6 replaces new yearly purchases with a US $9.99 one-time Full Access product and an
+optional free seven-day trial of every app feature. The trial ends automatically without
+a charge. The purchase screen uses the Termex layout with Nodex branding and feature
+copy; the localized price, purchase and trial actions, and restore controls stay together.
+Existing permanent purchases remain restorable, and legacy yearly purchases retain
+access through their verified expiry.
+
+Trial restoration depends on the original verified purchase history from the same Apple
+purchase account. Local StoreKit checks must cover the original seven-day boundary,
+expired trial restoration, and app data reset/reinstall without a new trial. Record real
+Apple sandbox/device reinstall and account restoration separately; local tests alone do
+not establish behavior for every Apple account or StoreKit condition.
 
 ## Verify before archiving
 
 1. Check `git status --short`, the version and build number in `Nodex.xcodeproj`, both shared schemes' `Products.storekit` reference, and the matching `marketing/app-store/<version>/metadata` directory.
-2. Run the NodexCore and QA/LogicChecks SwiftPM suites, the Release simulator build, and the complete `Nodex Dev` UI suite on an iOS 27 simulator. Use explicit external SwiftPM scratch, Xcode DerivedData, package-cache, temporary, log, and result-bundle paths. The maintainer's 4TB workflow routes commands through Clean Development and the shared heavy-build lock with one compiler job.
+2. Run the NodexCore and QA/LogicChecks SwiftPM suites, the Release simulator build, and the complete `Nodex Dev` UI suite on an iOS 27 simulator. Use explicit external SwiftPM scratch, Xcode DerivedData, package-cache, temporary, log, and result-bundle paths. Keep Xcode's package checkouts at `$SWIFTPM_SHARED_CACHE/Nodex` for both resolution and builds, preserving the routed environment variable and locked dependency versions. The maintainer's 4TB workflow routes commands through Clean Development and the shared heavy-build lock with one compiler job.
 3. Run the opt-in live key, password, and sudo UI checks against four isolated Linux VMs, one guest at a time. Record each guest's OS/version, host-key trust decision, SSH result, UI action result, and the `nodex-smoke.service` `InvocationID` before and after restart. Use a password-protected sudo account for valid and invalid password checks. Keep credentials out of the repository and review any failed run before retrying.
-4. Review the named UI and marketing screenshot attachments in the external `.xcresult` bundle. Complete any physical-device, real StoreKit purchase/restore, background-scheduling, and production-host checks separately, or list the exact blocker in the release record.
+4. Run the focused commerce UI checks with the local StoreKit configuration, including price/trial disclosure, both pinned actions, dismissal, trial-to-lifetime upgrade, restoration, and expired-trial restoration. Review the named light and dark paywall attachments in the external `.xcresult` bundles and use the matching final screen for each product's ASC review screenshot. Complete any physical-device, Apple sandbox purchase/restore/reinstall, background-scheduling, and production-host checks separately, or list the exact blocker in the release record.
 
 ## Archive and upload
 

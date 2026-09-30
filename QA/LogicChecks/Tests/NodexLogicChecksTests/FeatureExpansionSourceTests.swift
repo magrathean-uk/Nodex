@@ -347,7 +347,8 @@ struct FeatureExpansionSourceTests {
         #expect(docker.contains(".dockerActions"))
         #expect(docker.contains("View Logs"))
         #expect(!docker.contains("lockedDockerView"))
-        #expect(paywall.contains("Container start, stop, restart, and remove actions"))
+        #expect(paywall.contains("Container controls"))
+        #expect(paywall.contains("Core diagnostics remain free. Container and service controls, and CSV export require Full Access."))
         #expect(settings.contains("container reads"))
     }
 

@@ -1,3 +1,4 @@
+import StoreKitTest
 import XCTest
 
 final class NodexUITests: XCTestCase {
@@ -5,6 +6,178 @@ final class NodexUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+    }
+
+    @MainActor
+    func testPremiumPaywallDisclosesOneTimePriceAndFullAccessTrial() throws {
+        let session = try freshStoreKitSession()
+        defer { session.clearTransactions() }
+        let app = configuredApp(directImport: false)
+        try openPremiumPaywall(in: app)
+
+        let unlock = app.buttons["paywall.unlock"]
+        XCTAssertTrue(unlock.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForEnabled(unlock, timeout: 15))
+        XCTAssertEqual(unlock.label, "Unlock Full Access")
+        let price = app.staticTexts["paywall.price"]
+        XCTAssertEqual(price.label, "$9.99")
+        XCTAssertEqual(app.staticTexts["paywall.purchaseTerms"].label, "One payment. No subscription.")
+        XCTAssertEqual(app.staticTexts["paywall.brand"].label, "Nodex")
+        XCTAssertEqual(app.staticTexts["paywall.title"].label, "Unlock Full Access")
+        XCTAssertTrue(app.buttons["paywall.close"].isHittable)
+        XCTAssertFalse(app.buttons["Subscribe"].exists)
+        XCTAssertFalse(app.buttons["Manage Existing Subscription"].exists)
+        XCTAssertTrue(app.staticTexts["paywall.trialDisclosure"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForEnabled(app.buttons["paywall.startTrial"], timeout: 15))
+        let pinnedUnlockFrame = unlock.frame
+        let pinnedTrialFrame = app.buttons["paywall.startTrial"].frame
+        let initialScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        initialScreenshot.name = "nodex-lifetime-trial-paywall"
+        initialScreenshot.lifetime = .keepAlways
+        add(initialScreenshot)
+
+        let afterTrialDisclosure = scrollToElement(
+            in: app,
+            identifier: "paywall.afterTrialDisclosure",
+            fallbackLabel: "The trial ends automatically. Core diagnostics remain free. Container and service controls, and CSV export require Full Access. Your saved data stays on your device.",
+            timeout: 10
+        )
+        let trialButton = app.buttons["paywall.startTrial"]
+        XCTAssertTrue(afterTrialDisclosure.isHittable)
+        XCTAssertTrue(trialButton.isEnabled)
+        XCTAssertEqual(trialButton.label, "Start 7-day Free Trial")
+        XCTAssertTrue(trialButton.isHittable)
+        XCTAssertTrue(unlock.isHittable)
+        XCTAssertGreaterThanOrEqual(trialButton.frame.minY, unlock.frame.maxY)
+        XCTAssertEqual(unlock.frame.minY, pinnedUnlockFrame.minY, accuracy: 1)
+        XCTAssertEqual(trialButton.frame.minY, pinnedTrialFrame.minY, accuracy: 1)
+        XCTAssertEqual(
+            app.staticTexts["paywall.trialDisclosure"].label,
+            "Try the entire app free for 7 days"
+        )
+        XCTAssertEqual(
+            app.staticTexts["paywall.afterTrialDisclosure"].label,
+            "The trial ends automatically. Core diagnostics remain free. Container and service controls, and CSV export require Full Access. Your saved data stays on your device."
+        )
+        XCTAssertEqual(app.staticTexts["paywall.trialChargeDisclosure"].label, "The free trial never charges you automatically.")
+        XCTAssertTrue(app.staticTexts["paywall.brand"].isHittable)
+        XCTAssertTrue(price.isHittable)
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "nodex-lifetime-trial-paywall-details"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        tap(app.buttons["paywall.close"])
+        XCTAssertFalse(app.buttons["paywall.unlock"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["settings.restorePurchases"].exists)
+    }
+
+    @MainActor
+    func testFreeTrialCanUpgradeToRestorableLifetimeUnlock() throws {
+        let session = try freshStoreKitSession()
+        defer { session.clearTransactions() }
+        let app = configuredApp(directImport: false)
+        try openPremiumPaywall(in: app)
+        let startTrial = scrollToElement(
+            in: app,
+            identifier: "paywall.startTrial",
+            fallbackLabel: "Start 7-day Free Trial",
+            timeout: 15
+        )
+        XCTAssertTrue(waitForEnabled(startTrial, timeout: 15))
+        tap(startTrial)
+        XCTAssertTrue(app.staticTexts["Full-access trial"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["settings.manageLegacySubscription"].exists)
+
+        tap(scrollToElement(
+            in: app,
+            identifier: "settings.unlockPremium",
+            fallbackLabel: "Unlock Premium",
+            timeout: 10
+        ))
+        XCTAssertTrue(app.staticTexts["paywall.trialStatus"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["paywall.trialStatus"].label.hasPrefix("Full-access trial ends "))
+        XCTAssertFalse(app.buttons["paywall.startTrial"].exists)
+        let unlock = app.buttons["paywall.unlock"]
+        XCTAssertTrue(waitForEnabled(unlock, timeout: 15))
+        tap(unlock)
+        XCTAssertTrue(app.staticTexts["Premium unlocked"].waitForExistence(timeout: 15))
+
+        // The launch fixture resets app preferences, while the StoreKit purchase survives.
+        app.terminate()
+        launchIntoDemoMode(app)
+        openRootTab("Settings", in: app)
+        _ = scrollToElement(
+            in: app,
+            identifier: "settings.restorePurchases",
+            fallbackLabel: "Restore Purchases",
+            timeout: 15
+        )
+        XCTAssertTrue(app.staticTexts["Premium unlocked"].exists)
+        tap(app.buttons["settings.restorePurchases"])
+        XCTAssertFalse(app.alerts["Purchases"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["Premium unlocked"].exists)
+        XCTAssertFalse(app.buttons["settings.manageLegacySubscription"].exists)
+        XCTAssertFalse(app.buttons["settings.unlockPremium"].exists)
+    }
+
+    @MainActor
+    func testExpiredTrialCannotRestartAfterAppResetOrRestore() async throws {
+        let session = try freshStoreKitSession()
+        defer { session.clearTransactions() }
+        try await session.buyProduct(
+            identifier: "com.magrathean.nodex.trial7days",
+            options: [.purchaseDate(Date().addingTimeInterval(-8 * 24 * 60 * 60))]
+        )
+        let app = configuredApp(directImport: false)
+        try openPremiumPaywall(in: app)
+        XCTAssertTrue(app.staticTexts["paywall.trialStatus"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["paywall.trialStatus"].label, "Your 7-day trial has ended")
+        XCTAssertFalse(app.buttons["paywall.startTrial"].exists)
+        tap(app.buttons["paywall.restore"])
+        XCTAssertTrue(app.staticTexts["paywall.purchaseError"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["paywall.purchaseError"].label, "No Premium unlock or active trial was found.")
+        XCTAssertFalse(app.buttons["paywall.startTrial"].exists)
+        XCTAssertTrue(app.buttons["paywall.unlock"].isEnabled)
+    }
+
+    @MainActor
+    private func freshStoreKitSession() throws -> SKTestSession {
+        let session = try SKTestSession(configurationFileNamed: "Products")
+        session.resetToDefaultState()
+        session.clearTransactions()
+        session.disableDialogs = true
+        session.locale = Locale(identifier: "en_US")
+        session.storefront = "USA"
+        return session
+    }
+
+    @MainActor
+    private func openPremiumPaywall(in app: XCUIApplication) throws {
+        app.launchArguments.append("-NODEX_UI_TEST_STOREKIT")
+        launchIntoDemoMode(app)
+        openRootTab("Settings", in: app)
+        let restore = scrollToElement(
+            in: app,
+            identifier: "settings.restorePurchases",
+            fallbackLabel: "Restore Purchases",
+            timeout: 15
+        )
+        XCTAssertTrue(restore.exists)
+        let unlock = app.buttons["settings.unlockPremium"]
+        if !unlock.exists, app.staticTexts["Premium unlocked"].exists {
+            throw XCTSkip("StoreKit UI checks require a Debug or Dev build with the UI test purchase override enabled.")
+        }
+        XCTAssertTrue(unlock.waitForExistence(timeout: 10))
+        scrollIntoViewIfNeeded(unlock, in: app)
+        tap(unlock)
+        XCTAssertTrue(app.buttons["paywall.unlock"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func waitForEnabled(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let predicate = NSPredicate(format: "exists == true AND enabled == true")
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
     @MainActor
@@ -632,33 +805,43 @@ final class NodexUITests: XCTestCase {
         fallbackLabel: String,
         timeout: TimeInterval
     ) -> XCUIElement {
-        let deadline = Date().addingTimeInterval(timeout)
         let scrollCandidates = [
             app.scrollViews.firstMatch,
             app.collectionViews.firstMatch,
             app.tables.firstMatch
         ]
+        let identified = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        let labeled = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", fallbackLabel))
+            .firstMatch
+        // Snapshot and gesture latency varies with simulator load. A wall-clock
+        // deadline can expire during a swipe before its result is inspected.
+        let maximumScrolls = max(1, min(14, Int(ceil(timeout / 2))))
 
-        repeat {
-            let identified = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-            if identified.exists, identified.isHittable {
+        for scrollCount in 0...maximumScrolls {
+            let identifiedExists = identified.exists
+            if identifiedExists, identified.isHittable {
                 return identified
             }
 
-            let labeled = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label == %@", fallbackLabel))
-                .firstMatch
-            if labeled.exists, labeled.isHittable {
+            let labeledExists = !identifiedExists && labeled.exists
+            if labeledExists, labeled.isHittable {
                 return labeled
             }
 
+            guard scrollCount < maximumScrolls else { break }
             if let scrollable = scrollCandidates.first(where: { $0.exists }) {
-                scrollable.swipeUp()
+                let target = identifiedExists ? identified : (labeledExists ? labeled : nil)
+                if let target, target.frame.midY < scrollable.frame.midY {
+                    scrollable.swipeDown()
+                } else {
+                    scrollable.swipeUp()
+                }
             } else {
                 app.swipeUp()
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        } while Date() < deadline
+        }
 
         XCTContext.runActivity(named: "App hierarchy") { activity in
             let attachment = XCTAttachment(string: app.debugDescription)

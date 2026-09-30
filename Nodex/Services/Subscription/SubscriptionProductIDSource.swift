@@ -2,7 +2,7 @@ import Foundation
 import NodexCore
 
 enum SubscriptionProductIDSource {
-    static let defaultProductIDs = ["11"]
+    static let defaultProductIDs = [FullAccessProductCatalog.lifetimeProductID]
 
     static func resolve(
         environment: [String: String] = Foundation.ProcessInfo.processInfo.environment,

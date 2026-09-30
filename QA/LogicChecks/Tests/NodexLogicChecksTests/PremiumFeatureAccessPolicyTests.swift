@@ -16,14 +16,16 @@ struct PremiumFeatureAccessPolicyTests {
 
     @Test
     func trialUnlocksPremiumFeatures() {
-        #expect(
-            PremiumFeatureAccessPolicy.isUnlocked(
-                .serviceActions,
-                status: .trial,
-                isDemoMode: false,
-                isDevUnlocked: false
+        for feature in PremiumFeature.allCasesForTest {
+            #expect(
+                PremiumFeatureAccessPolicy.isUnlocked(
+                    feature,
+                    status: .trial,
+                    isDemoMode: false,
+                    isDevUnlocked: false
+                )
             )
-        )
+        }
     }
 
     @Test

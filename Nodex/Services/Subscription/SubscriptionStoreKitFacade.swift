@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 import StoreKit
 
 protocol SubscriptionProductResolving {
@@ -12,41 +13,50 @@ struct StoreKitSubscriptionProductResolver: SubscriptionProductResolving {
 }
 
 protocol SubscriptionEntitlementResolving {
-    func status(forProductIDs productIDSet: Set<String>) async -> SubscriptionManager.Status
+    func snapshot() async -> FullAccessEntitlementSnapshot
 }
 
 struct StoreKitSubscriptionEntitlementResolver: SubscriptionEntitlementResolving {
-    func status(forProductIDs productIDSet: Set<String>) async -> SubscriptionManager.Status {
-        var matchingTransactions: [Transaction] = []
+    func snapshot() async -> FullAccessEntitlementSnapshot {
+        var currentTransactions: [FullAccessTransaction] = []
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result else { continue }
-            guard productIDSet.contains(transaction.productID) else { continue }
-            guard transaction.revocationDate == nil else { continue }
-            if let expirationDate = transaction.expirationDate, expirationDate < Date() {
-                continue
-            }
-            matchingTransactions.append(transaction)
+            guard FullAccessProductCatalog.entitlementProductIDs.contains(transaction.productID) else { continue }
+            currentTransactions.append(record(transaction))
         }
 
-        guard let transaction = matchingTransactions.max(by: entitlementSort) else {
-            return .inactive
+        // Non-consumables remain in history after trial expiry or revocation. Use the original
+        // purchase date so neither restoring nor reinstalling grants a second trial.
+        var trialHistory: [FullAccessTransaction] = []
+        for await result in Transaction.all {
+            guard case .verified(let transaction) = result else { continue }
+            guard transaction.productID == FullAccessProductCatalog.trialProductID else { continue }
+            trialHistory.append(record(transaction))
         }
 
-        if transaction.offer?.type == .introductory,
-            let expirationDate = transaction.expirationDate
-        {
-            return .trial(endDate: expirationDate)
-        }
-        return .active(renewalDate: transaction.expirationDate)
+        return FullAccessPurchasePolicy.evaluate(
+            currentTransactions: currentTransactions,
+            trialHistory: trialHistory,
+            now: Date()
+        )
     }
 
-    private func entitlementSort(_ lhs: Transaction, _ rhs: Transaction) -> Bool {
-        let lhsExpiry = lhs.expirationDate ?? .distantFuture
-        let rhsExpiry = rhs.expirationDate ?? .distantFuture
-        if lhsExpiry != rhsExpiry {
-            return lhsExpiry < rhsExpiry
+    private func record(_ transaction: Transaction) -> FullAccessTransaction {
+        let productType: FullAccessProductType
+        switch transaction.productType {
+        case .nonConsumable: productType = .nonConsumable
+        case .autoRenewable: productType = .autoRenewable
+        default: productType = .other
         }
-        return lhs.purchaseDate < rhs.purchaseDate
+        return FullAccessTransaction(
+            productID: transaction.productID,
+            productType: productType,
+            originalPurchaseDate: transaction.originalPurchaseDate,
+            expirationDate: transaction.expirationDate,
+            isRevoked: transaction.revocationDate != nil,
+            isFamilyShared: transaction.ownershipType == .familyShared,
+            isFreeTrial: transaction.offer?.paymentMode == .freeTrial
+        )
     }
 }
 

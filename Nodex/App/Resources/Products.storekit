@@ -1,84 +1,228 @@
 {
-  "identifier" : "E2F3G4H5-I6J7-K8L9-M0N1-O2P3Q4R5S6T7",
-  "type" : "Default",
-  "name" : "Products",
-  "products" : [
+  "identifier": "E2F3G4H5-I6J7-K8L9-M0N1-O2P3Q4R5S6T7",
+  "nonRenewingSubscriptions": [],
+  "products": [
     {
-      "displayPrice" : "9.99",
-      "familyShareable" : true,
-      "internalID" : "11",
-      "introductoryOffer" : {
-        "internalID" : "NODEXTRIAL7",
-        "paymentMode" : "free",
-        "subscriptionPeriod" : "P1W"
-      },
-      "localizations" : [
+      "displayPrice": "9.99",
+      "familyShareable": true,
+      "internalID": "NODEXLIFETIME",
+      "localizations": [
         {
-          "description" : "Unlimited access to all Nodex features for one year. Start with a 7-day free trial.",
-          "displayName" : "Nodex Yearly",
-          "locale" : "en_US"
+          "description": "Unlock every Nodex feature with one payment. No subscription.",
+          "displayName": "Full Access",
+          "locale": "en_US"
         },
         {
-          "description" : "Unlimited access to all Nodex features for one year. Start with a 7-day free trial.",
-          "displayName" : "Nodex Yearly",
-          "locale" : "en_GB"
+          "description": "Unlock every Nodex feature with one payment. No subscription.",
+          "displayName": "Full Access",
+          "locale": "en_GB"
         },
         {
-          "description" : "Accès illimité à toutes les fonctionnalités de Nodex pendant un an. Commencez par un essai gratuit de 7 jours.",
-          "displayName" : "Nodex Annuel",
-          "locale" : "fr_FR"
+          "description": "Débloquez toutes les fonctionnalités de Nodex en un paiement. Sans abonnement.",
+          "displayName": "Accès complet",
+          "locale": "fr_FR"
         },
         {
-          "description" : "Unbegrenzter Zugang zu allen Nodex-Funktionen für ein Jahr. Beginnen Sie mit einer 7-tägigen kostenlosen Testversion.",
-          "displayName" : "Nodex Jährlich",
-          "locale" : "de_DE"
+          "description": "Alle Nodex-Funktionen mit einer Zahlung freischalten. Kein Abonnement.",
+          "displayName": "Voller Zugriff",
+          "locale": "de_DE"
         },
         {
-          "description" : "Acceso ilimitado a todas las funciones de Nodex durante un año. Comience con una prueba gratuita de 7 días.",
-          "displayName" : "Nodex Anual",
-          "locale" : "es_ES"
+          "description": "Desbloquea todas las funciones de Nodex con un pago. Sin suscripción.",
+          "displayName": "Acceso completo",
+          "locale": "es_ES"
         },
         {
-          "description" : "Nodexのすべての機能に1年間無制限にアクセスできます。7日間の無料トライアルから始めましょう。",
-          "displayName" : "Nodex年間プラン",
-          "locale" : "ja_JP"
+          "description": "1回の購入でNodexの全機能を利用できます。サブスクリプションは不要です。",
+          "displayName": "フルアクセス",
+          "locale": "ja_JP"
         },
         {
-          "description" : "无限访问Nodex的所有功能一年。从7天免费试用开始。",
-          "displayName" : "Nodex年度订阅",
-          "locale" : "zh_CN"
+          "description": "一次购买即可解锁Nodex的所有功能。无需订阅。",
+          "displayName": "完整访问",
+          "locale": "zh_CN"
         }
       ],
-      "productID" : "11",
-      "recurringSubscriptionPeriod" : "P1Y",
-      "referenceName" : "Nodex Yearly",
-      "subscriptionGroupID" : "21952908",
-      "type" : "RecurringSubscription"
+      "productID": "com.magrathean.nodex.lifetime",
+      "referenceName": "Nodex Full Access Lifetime",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "0",
+      "familyShareable": false,
+      "internalID": "NODEXTRIAL7DAYS",
+      "localizations": [
+        {
+          "description": "Try every Nodex feature free for 7 days. No automatic charge.",
+          "displayName": "7-day Trial",
+          "locale": "en_US"
+        },
+        {
+          "description": "Try every Nodex feature free for 7 days. No automatic charge.",
+          "displayName": "7-day Trial",
+          "locale": "en_GB"
+        },
+        {
+          "description": "Essayez toutes les fonctionnalités gratuitement pendant 7 jours. Aucun paiement automatique.",
+          "displayName": "Essai de 7 jours",
+          "locale": "fr_FR"
+        },
+        {
+          "description": "Alle Nodex-Funktionen 7 Tage kostenlos testen. Keine automatische Zahlung.",
+          "displayName": "7-Tage-Testversion",
+          "locale": "de_DE"
+        },
+        {
+          "description": "Prueba todas las funciones gratis durante 7 días. Sin cobros automáticos.",
+          "displayName": "Prueba de 7 días",
+          "locale": "es_ES"
+        },
+        {
+          "description": "Nodexの全機能を7日間無料で試せます。自動課金はありません。",
+          "displayName": "7日間トライアル",
+          "locale": "ja_JP"
+        },
+        {
+          "description": "免费试用Nodex的所有功能7天。不会自动扣费。",
+          "displayName": "7天试用",
+          "locale": "zh_CN"
+        }
+      ],
+      "productID": "com.magrathean.nodex.trial7days",
+      "referenceName": "7-day Trial",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "9.99",
+      "familyShareable": true,
+      "internalID": "02",
+      "localizations": [
+        {
+          "description": "Unlock every Nodex feature with one payment. No subscription.",
+          "displayName": "Full Access",
+          "locale": "en_US"
+        },
+        {
+          "description": "Unlock every Nodex feature with one payment. No subscription.",
+          "displayName": "Full Access",
+          "locale": "en_GB"
+        },
+        {
+          "description": "Débloquez toutes les fonctionnalités de Nodex en un paiement. Sans abonnement.",
+          "displayName": "Accès complet",
+          "locale": "fr_FR"
+        },
+        {
+          "description": "Alle Nodex-Funktionen mit einer Zahlung freischalten. Kein Abonnement.",
+          "displayName": "Voller Zugriff",
+          "locale": "de_DE"
+        },
+        {
+          "description": "Desbloquea todas las funciones de Nodex con un pago. Sin suscripción.",
+          "displayName": "Acceso completo",
+          "locale": "es_ES"
+        },
+        {
+          "description": "1回の購入でNodexの全機能を利用できます。サブスクリプションは不要です。",
+          "displayName": "フルアクセス",
+          "locale": "ja_JP"
+        },
+        {
+          "description": "一次购买即可解锁Nodex的所有功能。无需订阅。",
+          "displayName": "完整访问",
+          "locale": "zh_CN"
+        }
+      ],
+      "productID": "02",
+      "referenceName": "Nodex Yearly (Legacy Non-Consumable)",
+      "type": "NonConsumable"
     }
   ],
-  "subscriptionGroups" : [
+  "settings": {
+    "_failTransactionsEnabled": false,
+    "_locale": "en_US",
+    "_storefront": "USA"
+  },
+  "subscriptionGroups": [
     {
-      "id" : "21952908",
-      "localizations" : [
+      "id": "21952908",
+      "localizations": [
         {
-          "description" : "Nodex subscription options",
-          "displayName" : "Nodex Yearly",
-          "locale" : "en_US"
+          "description": "Nodex subscription options",
+          "displayName": "Nodex Yearly",
+          "locale": "en_US"
         },
         {
-          "description" : "Nodex subscription options",
-          "displayName" : "Nodex Yearly",
-          "locale" : "en_GB"
+          "description": "Nodex subscription options",
+          "displayName": "Nodex Yearly",
+          "locale": "en_GB"
         }
       ],
-      "name" : "Nodex Yearly",
-      "subscriptions" : [
-        "11"
+      "name": "Nodex Yearly (Legacy)",
+      "subscriptions": [
+        {
+          "displayPrice": "9.99",
+          "familyShareable": true,
+          "internalID": "11",
+          "introductoryOffer": {
+            "internalID": "NODEXTRIAL7",
+            "paymentMode": "free",
+            "subscriptionPeriod": "P1W",
+            "displayPrice": "0",
+            "numberOfPeriods": 1
+          },
+          "localizations": [
+            {
+              "description": "Unlimited access to all Nodex features for one year. Start with a 7-day free trial.",
+              "displayName": "Nodex Yearly",
+              "locale": "en_US"
+            },
+            {
+              "description": "Unlimited access to all Nodex features for one year. Start with a 7-day free trial.",
+              "displayName": "Nodex Yearly",
+              "locale": "en_GB"
+            },
+            {
+              "description": "Accès illimité à toutes les fonctionnalités de Nodex pendant un an. Commencez par un essai gratuit de 7 jours.",
+              "displayName": "Nodex Annuel",
+              "locale": "fr_FR"
+            },
+            {
+              "description": "Unbegrenzter Zugang zu allen Nodex-Funktionen für ein Jahr. Beginnen Sie mit einer 7-tägigen kostenlosen Testversion.",
+              "displayName": "Nodex Jährlich",
+              "locale": "de_DE"
+            },
+            {
+              "description": "Acceso ilimitado a todas las funciones de Nodex durante un año. Comience con una prueba gratuita de 7 días.",
+              "displayName": "Nodex Anual",
+              "locale": "es_ES"
+            },
+            {
+              "description": "Nodexのすべての機能に1年間無制限にアクセスできます。7日間の無料トライアルから始めましょう。",
+              "displayName": "Nodex年間プラン",
+              "locale": "ja_JP"
+            },
+            {
+              "description": "无限访问Nodex的所有功能一年。从7天免费试用开始。",
+              "displayName": "Nodex年度订阅",
+              "locale": "zh_CN"
+            }
+          ],
+          "productID": "11",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Nodex Yearly",
+          "subscriptionGroupID": "21952908",
+          "type": "RecurringSubscription",
+          "adHocOffers": [],
+          "codeOffers": [],
+          "winbackOffers": [],
+          "groupNumber": 1
+        }
       ]
     }
   ],
-  "version" : {
-    "major" : 3,
-    "minor" : 0
+  "version": {
+    "major": 4,
+    "minor": 0
   }
 }

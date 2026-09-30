@@ -334,10 +334,10 @@ private extension SubscriptionManager.Status {
         switch self {
         case .unknown:
             return .unknown
-        case .active:
-            return .active
-        case .trial:
-            return .trial
+        case .active(let renewalDate):
+            return (renewalDate.map { $0 > Date() } ?? true) ? .active : .inactive
+        case .trial(let endDate):
+            return endDate > Date() ? .trial : .inactive
         case .inactive:
             return .inactive
         }

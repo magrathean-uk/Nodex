@@ -12,6 +12,35 @@
 
 Background alerting also performs credential-free TCP and public HTTP probes from the phone. It is not an always-running server-side monitoring service.
 
+## Full Access purchases
+
+Nodex 6 uses two non-consumable StoreKit products: `com.magrathean.nodex.lifetime` for
+the one-time Full Access purchase (US $9.99 base price, displayed with StoreKit's localized
+price), and the free `com.magrathean.nodex.trial7days` for seven days of access to every
+app feature. The trial never converts into a paid purchase. Core diagnostics remain free
+after it ends; container controls, service controls, and history CSV export require Full
+Access.
+
+`FullAccessPurchasePolicy` in `Packages/NodexCore/` evaluates verified entitlement and
+trial history. The StoreKit adapter reads `Transaction.all` and uses the earliest verified
+original trial purchase date, including expired or revoked trial history. Local app
+preferences do not start or reset the trial. When StoreKit restores that verified history
+for the same Apple purchase account, reinstall and restore retain the original end date.
+Apple sandbox/device checks remain separate evidence from local StoreKit and app-reset
+tests.
+
+Expiry comparisons use the device clock. The accepted v6 protection preserves the
+original trial window for the same Apple purchase account; a client-only policy
+does not guarantee enforcement after clock rollback, changing purchase accounts,
+or modifying the app binary. No trusted-time service or external telemetry is used.
+
+Legacy non-consumable `02` restores permanent access. Legacy yearly product `11` is
+restore-only and grants access through its verified expiry; subscription management is
+shown only for an active legacy subscription. The purchase screen follows Termex's
+layout and typography with Nodex branding, plain trial details, and pinned purchase/trial
+actions. Product lookup and entitlement decisions stay in the StoreKit service; the view
+only presents that state and starts purchases or restore.
+
 ## Ownership
 
 | Location | Responsibility |

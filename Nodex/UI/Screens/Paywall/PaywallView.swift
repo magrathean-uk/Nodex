@@ -2,293 +2,335 @@ import NodexCore
 import StoreKit
 import SwiftUI
 
-/// Subscription paywall screen
+/// Optional full-access trial and one-time unlock.
 struct PaywallView: View {
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.openURL) private var openURL
-
+    @Environment(\.dismiss) private var dismiss
     let onSubscribed: () -> Void
     var isAccessGatePresentation = false
     var onDemoMode: (() -> Void)? = nil
 
     @State private var errorMessage: String?
     @State private var showingError = false
+    @State private var isRetryingProducts = false
     #if DEV_UNLOCK
         @State private var devTapCount = 0
     #endif
-
-    private var product: Product? { subscriptionManager.product }
 
     private let termsURL = URL(string: "https://nodexapp.eu/terms/")!
     private let privacyURL = URL(string: "https://nodexapp.eu/privacy/")!
     private let manageSubscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions")!
 
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                BackgroundGradient.animatedDefault
+    private var product: Product? { subscriptionManager.product }
+    private var offersTrial: Bool {
+        subscriptionManager.canStartTrial && subscriptionManager.trialProduct != nil && product != nil
+    }
 
-                if prefersScrollableLayout(for: proxy.size.height) {
-                    scrollingPage(
-                        isTight: usesTightLayout(for: proxy.size.height),
-                        availableWidth: proxy.size.width
-                    )
-                } else {
-                    fixedPage(
-                        isTight: usesTightLayout(for: proxy.size.height),
-                        availableWidth: proxy.size.width
-                    )
+    var body: some View {
+        ZStack {
+            Color(.systemGroupedBackground).ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: NodexPaywallDesign.Spacing.m) {
+                    heroCopy
+                    capabilitiesCard
+                    trialDetails
+                    if showsDemoAction, let onDemoMode {
+                        Button("Enter Demo Mode") {
+                            clearTransientError()
+                            onDemoMode()
+                        }
+                        .font(NodexPaywallDesign.Typography.action)
+                        .frame(minHeight: NodexPaywallDesign.Control.minTapSize)
+                    }
                 }
+                .frame(maxWidth: NodexPaywallDesign.contentMaxWidth, alignment: .leading)
+                .padding(.horizontal, NodexPaywallDesign.Spacing.m)
+                .padding(.top, NodexPaywallDesign.Spacing.s)
+                .padding(.bottom, NodexPaywallDesign.Spacing.m)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("paywall.content")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                premiumHeader
+                    .padding(.horizontal, NodexPaywallDesign.Spacing.m)
+                    .padding(.vertical, NodexPaywallDesign.Spacing.s)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(.systemGroupedBackground))
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                actionBar
+                    .frame(maxWidth: NodexPaywallDesign.contentMaxWidth)
+                    .padding(.horizontal, NodexPaywallDesign.Spacing.m)
+                    .padding(.vertical, NodexPaywallDesign.Spacing.s)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(.systemGroupedBackground))
+            }
         }
         .task {
             await subscriptionManager.bootstrap()
         }
         .onChange(of: subscriptionManager.status) { _, _ in
-            if subscriptionManager.isSubscribed {
-                onSubscribed()
-                dismiss()
-            }
+            if isAccessGatePresentation && subscriptionManager.isSubscribed { completeUnlock() }
         }
     }
 
-    private func fixedPage(isTight: Bool, availableWidth: CGFloat) -> some View {
-        VStack(spacing: isTight ? AppSpacing.s : AppSpacing.m) {
-            pageContent(isTight: isTight, availableWidth: availableWidth)
-            Spacer(minLength: isTight ? AppSpacing.s : AppSpacing.m)
-            insetActionBar(isTight: isTight, availableWidth: availableWidth)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, isTight ? AppSpacing.l : AppSpacing.xxl)
-        .safeAreaPadding(.bottom, isTight ? AppSpacing.m : DS.screenPadding)
-    }
-
-    private func scrollingPage(isTight: Bool, availableWidth: CGFloat) -> some View {
-        ScrollView(showsIndicators: false) {
-            pageContent(isTight: isTight, availableWidth: availableWidth)
-                .padding(.top, isTight ? AppSpacing.l : AppSpacing.xxl)
-                .padding(.bottom, isTight ? AppSpacing.m : DS.sectionSpacing)
-        }
-        .safeAreaInset(edge: .bottom) {
-            insetActionBar(isTight: isTight, availableWidth: availableWidth)
-        }
-    }
-
-    private func pageContent(isTight: Bool, availableWidth: CGFloat) -> some View {
-        let horizontalInset = isTight ? AppSpacing.l : DS.screenPadding
-        let contentWidth = PaywallPresentationPolicy.contentColumnWidth(
-            availableWidth: availableWidth,
-            horizontalInset: horizontalInset,
-            maxRegularWidth: sizeClass == .regular ? DS.contentMaxWidth : nil
-        )
-        let horizontalNudge = PaywallPresentationPolicy.compactHorizontalNudge(
-            availableWidth: availableWidth,
-            isRegularWidth: sizeClass == .regular
-        )
-
-        return VStack(spacing: isTight ? AppSpacing.s : AppSpacing.m) {
-            centered {
-                heroCard(isTight: isTight, contentWidth: contentWidth)
-            }
-            centered {
-                featuresCard(isTight: isTight, contentWidth: contentWidth)
-            }
-        }
-        .offset(x: horizontalNudge)
-        .frame(maxWidth: .infinity, alignment: .top)
-    }
-
-    private func heroCard(isTight: Bool, contentWidth: CGFloat) -> some View {
-        Card {
-            VStack(spacing: isTight ? AppSpacing.s : AppSpacing.m) {
-                AppIconView(
-                    size: isTight ? 60 : 72,
-                    cornerRadius: isTight ? AppCornerRadius.compactCard : AppCornerRadius.card,
-                    shadowRadius: isTight ? 12 : 14,
-                    shadowOffset: CGSize(width: 0, height: 8)
-                )
+    private var premiumHeader: some View {
+        HStack(spacing: NodexPaywallDesign.Spacing.m) {
+            AppIconView(size: 54, cornerRadius: NodexPaywallDesign.Radius.card)
                 .onTapGesture { handleDevTap() }
-
-                VStack(spacing: isTight ? AppSpacing.xs : AppSpacing.s) {
-                    Text("Upgrade to Premium")
-                        .font(isTight ? DS.titleFont : DS.largeTitleFont)
-                        .tracking(AppTracking.tightTitle)
-                        .multilineTextAlignment(.center)
-                        .onTapGesture { handleDevTap() }
-
-                    Text("Overview, network, and core diagnostics stay available. Premium unlocks control surfaces and export tools.")
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Text("7 day free trial for new users")
-                    .font(DS.chipFont)
-                    .foregroundStyle(DS.accentPrimary)
-                    .padding(.horizontal, AppSpacing.m)
-                    .padding(.vertical, AppSpacing.xs + 2)
-                    .background(
-                        DS.accentPrimary.opacity(0.14),
-                        in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-                            .strokeBorder(DS.accentPrimary.opacity(0.20), lineWidth: 0.75)
-                    )
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Nodex")
+                    .font(NodexPaywallDesign.Typography.display)
+                    .onTapGesture { handleDevTap() }
+                    .accessibilityIdentifier("paywall.brand")
+                Text("Full Access")
+                    .font(NodexPaywallDesign.Typography.body)
+                    .foregroundStyle(.secondary)
             }
-            .padding(isTight ? AppSpacing.m : AppSpacing.l)
-            .frame(width: contentWidth)
+            Spacer(minLength: NodexPaywallDesign.Spacing.s)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(NodexPaywallDesign.Typography.action)
+                    .foregroundStyle(.secondary)
+                    .frame(width: NodexPaywallDesign.Control.minTapSize, height: NodexPaywallDesign.Control.minTapSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+            .accessibilityIdentifier("paywall.close")
+        }
+        .frame(maxWidth: NodexPaywallDesign.contentMaxWidth)
+    }
+
+    private var heroCopy: some View {
+        VStack(alignment: .leading, spacing: NodexPaywallDesign.Spacing.s) {
+            Text("Unlock Full Access")
+                .font(.title2.weight(.semibold))
+                .accessibilityIdentifier("paywall.title")
+            Text("Every feature. One purchase. Yours forever.")
+                .font(NodexPaywallDesign.Typography.body)
+                .foregroundStyle(.secondary)
+            Text("Control containers and services with Full Access.")
+                .font(NodexPaywallDesign.Typography.helper)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("paywall.featureReason")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var capabilitiesCard: some View {
+        VStack(alignment: .leading, spacing: NodexPaywallDesign.Spacing.s) {
+            PaywallFeature(systemImage: "server.rack", tint: .blue,
+                           text: "Live system diagnostics")
+            PaywallFeature(systemImage: "network", tint: .cyan,
+                           text: "Network monitoring")
+            PaywallFeature(systemImage: "shippingbox.fill", tint: .green,
+                           text: "Container controls")
+            PaywallFeature(systemImage: "power.circle.fill", tint: .orange,
+                           text: "Service controls")
+            PaywallFeature(systemImage: "chart.xyaxis.line", tint: .purple,
+                           text: "History and CSV export")
+            PaywallFeature(systemImage: "lock.shield.fill", tint: .blue,
+                           text: "Secure SSH connections")
+            PaywallFeature(systemImage: "sparkles", tint: .purple,
+                           text: "Every app feature and future updates")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(NodexPaywallDesign.Spacing.m)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: NodexPaywallDesign.Radius.card, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var trialDetails: some View {
+        if case .trial(let endDate) = subscriptionManager.status {
+            Label(subscriptionManager.hasLegacySubscription
+                  ? "Legacy subscription trial ends \(endDate.formatted(date: .abbreviated, time: .shortened))."
+                  : "Full-access trial ends \(endDate.formatted(date: .abbreviated, time: .shortened)).",
+                  systemImage: "clock")
+                .font(NodexPaywallDesign.Typography.body)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("paywall.trialStatus")
+        } else if subscriptionManager.isSubscribed {
+            Label("Full Access is active", systemImage: "checkmark.seal.fill")
+                .font(NodexPaywallDesign.Typography.body)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("paywall.trialStatus")
+        } else if subscriptionManager.hasUsedTrial {
+            Text("Your 7-day trial has ended")
+                .font(NodexPaywallDesign.Typography.body)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("paywall.trialStatus")
+            Text("Core diagnostics remain free. Container and service controls, and CSV export require Full Access.")
+                .font(NodexPaywallDesign.Typography.helper)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if offersTrial {
+            VStack(alignment: .leading, spacing: NodexPaywallDesign.Spacing.xs) {
+                Text("Try the entire app free for 7 days")
+                    .font(NodexPaywallDesign.Typography.rowTitle)
+                    .accessibilityIdentifier("paywall.trialDisclosure")
+                Text("The trial ends automatically. Core diagnostics remain free. Container and service controls, and CSV export require Full Access. Your saved data stays on your device.")
+                    .font(NodexPaywallDesign.Typography.helper)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("paywall.afterTrialDisclosure")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        if let trialError = subscriptionManager.trialLoadError, !subscriptionManager.hasUsedTrial, !subscriptionManager.isSubscribed {
+            Text(verbatim: trialError)
+                .font(NodexPaywallDesign.Typography.helper)
+                .foregroundStyle(.red)
+            Button("Retry Trial") { retryProducts() }
+                .font(NodexPaywallDesign.Typography.action)
+                .frame(minHeight: NodexPaywallDesign.Control.minTapSize)
+                .disabled(isBusy)
+                .accessibilityIdentifier("paywall.retryTrial")
         }
     }
 
-    private func featuresCard(isTight: Bool, contentWidth: CGFloat) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: isTight ? AppSpacing.s : AppSpacing.l) {
-                Text("Premium unlocks")
-                    .font(DS.sectionFont)
-                    .foregroundStyle(DS.textPrimary)
-
-                VStack(alignment: .leading, spacing: isTight ? AppSpacing.s : AppSpacing.s + 2) {
-                    PaywallFeature(icon: "shippingbox.fill", text: "Container start, stop, restart, and remove actions")
-                    PaywallFeature(icon: "power.circle.fill", text: "Service start, stop, restart, enable, and disable")
-                    PaywallFeature(icon: "square.and.arrow.up", text: "CSV export for captured history")
-                    PaywallFeature(icon: "sparkles", text: "New premium tools as they ship")
+    private var actionBar: some View {
+        VStack(spacing: NodexPaywallDesign.Spacing.xs) {
+            priceStrip
+            Button {
+                unlock()
+            } label: {
+                Group {
+                    if isBusy {
+                        ProgressView().tint(.white)
+                    } else {
+                        Text("Unlock Full Access")
+                    }
                 }
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: NodexPaywallDesign.Control.fullButtonMinHeight)
             }
-            .padding(isTight ? AppSpacing.m : AppSpacing.l)
-            .frame(width: contentWidth, alignment: .leading)
-        }
-    }
-
-    private func actionBar(isTight: Bool, availableWidth: CGFloat) -> some View {
-        Card {
-            VStack(spacing: isTight ? AppSpacing.s : AppSpacing.s + 2) {
+            .buttonStyle(PaywallPrimaryButtonStyle())
+            .disabled(isBusy || product == nil)
+            .accessibilityIdentifier("paywall.unlock")
+            if offersTrial {
                 Button {
-                    subscribe()
+                    startTrial()
                 } label: {
-                    Group {
-                        if subscriptionManager.isLoading {
-                            ProgressView().tint(.white)
-                        } else {
-                            Text("Subscribe")
-                        }
-                    }
-                    .font(DS.rowTitleFont)
-                    .frame(maxWidth: .infinity)
+                    Text("Start 7-day Free Trial")
                 }
-                .buttonStyle(PaywallPrimaryButtonStyle())
-                .disabled(subscriptionManager.isLoading || product == nil)
-
-                if stacksSecondaryActions(for: availableWidth) {
-                    VStack(spacing: isTight ? AppSpacing.s + 2 : DS.contentSpacing) {
-                        restoreButton
-                        manageButton
-                    }
-                } else {
-                    HStack(spacing: isTight ? AppSpacing.s + 2 : DS.contentSpacing) {
-                        restoreButton
-                        manageButton
-                    }
-                }
-
-                if showsDemoAction, let onDemoMode {
-                    Divider()
-                        .opacity(0.4)
-                    Button {
-                        clearTransientError()
-                        onDemoMode()
-                    } label: {
-                        HStack(spacing: AppSpacing.xs + 2) {
-                            Image(systemName: "sparkles")
-                                .font(DS.rowTitleFont)
-                            Text("Try Demo")
-                                .font(DS.rowTitleFont)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(DSSecondaryButtonStyle())
-                }
-
-                if showingError, let errorMessage {
-                    Text(verbatim: errorMessage)
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.destructive)
-                        .multilineTextAlignment(.center)
-                        .transition(.opacity)
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AppSpacing.s + 2) {
-                        Link("Terms of Use", destination: termsURL)
-                        Text("·")
-                            .foregroundStyle(DS.textTertiary)
-                        Link("Privacy Policy", destination: privacyURL)
-                    }
-
-                    VStack(spacing: AppSpacing.xs) {
-                        Link("Terms of Use", destination: termsURL)
-                        Link("Privacy Policy", destination: privacyURL)
-                    }
-                }
-                .font(DS.captionWeakFont)
-                .foregroundStyle(DS.textTertiary)
-                .multilineTextAlignment(.center)
+                .buttonStyle(PaywallSecondaryButtonStyle())
+                .disabled(isBusy)
+                .accessibilityIdentifier("paywall.startTrial")
             }
-            .padding(isTight ? AppSpacing.s + 2 : AppSpacing.m)
+            Text(subscriptionManager.hasLegacySubscription
+                 ? "Review renewal details in Manage Existing Subscription."
+                 : "The free trial never charges you automatically.")
+                .font(NodexPaywallDesign.Typography.helper)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("paywall.trialChargeDisclosure")
+            if showingError, let errorMessage {
+                Text(verbatim: errorMessage)
+                    .font(NodexPaywallDesign.Typography.helper)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("paywall.purchaseError")
+            }
+            legalAndRestoreRow
         }
     }
 
-    private func insetActionBar(isTight: Bool, availableWidth: CGFloat) -> some View {
-        let horizontalPadding = isTight ? AppSpacing.l : DS.screenPadding
-        let compactGuardRail = sizeClass == .regular ? CGFloat(0) : AppSpacing.m
-        let targetWidth = min(
-            sizeClass == .regular ? DS.contentMaxWidth : .greatestFiniteMagnitude,
-            max(0, availableWidth - (horizontalPadding * 2) - compactGuardRail)
-        )
-        let horizontalNudge = PaywallPresentationPolicy.compactHorizontalNudge(
-            availableWidth: availableWidth,
-            isRegularWidth: sizeClass == .regular
-        )
-
-        return centered {
-            actionBar(isTight: isTight, availableWidth: availableWidth)
-                .frame(width: targetWidth)
+    @ViewBuilder
+    private var priceStrip: some View {
+        if let product {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: NodexPaywallDesign.Spacing.m) {
+                    purchasePromise.fixedSize()
+                    Spacer(minLength: NodexPaywallDesign.Spacing.xs)
+                    priceLabel(product.displayPrice)
+                }
+                VStack(alignment: .leading, spacing: NodexPaywallDesign.Spacing.xs) {
+                    purchasePromise
+                    priceLabel(product.displayPrice)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(NodexPaywallDesign.Spacing.m)
+            .background(NodexPaywallDesign.Brand.accent.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: NodexPaywallDesign.Radius.card, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: NodexPaywallDesign.Radius.card, style: .continuous)
+                    .strokeBorder(NodexPaywallDesign.Brand.accent.opacity(0.25), lineWidth: 1)
+            }
+        } else if let loadError = subscriptionManager.loadError, !isRetryingProducts {
+            Text(verbatim: loadError)
+                .font(NodexPaywallDesign.Typography.body)
+                .accessibilityIdentifier("paywall.productError")
+            Button("Try Again") { retryProducts() }
+                .frame(minHeight: NodexPaywallDesign.Control.minTapSize)
+                .disabled(isBusy)
+                .accessibilityIdentifier("paywall.retry")
+        } else {
+            ProgressView("Loading purchases")
+                .frame(minHeight: NodexPaywallDesign.Control.minTapSize)
+                .accessibilityIdentifier("paywall.loadingPrice")
         }
-        .offset(x: horizontalNudge)
-        .padding(.top, isTight ? AppSpacing.s : DS.sectionSpacing)
-        .padding(.bottom, isTight ? 0 : AppSpacing.xs + 2)
     }
 
-    private var restoreButton: some View {
-        Button("Restore Purchases") {
-            restore()
-        }
-        .buttonStyle(PaywallSecondaryButtonStyle())
-        .disabled(subscriptionManager.isLoading)
+    private var purchasePromise: some View {
+        Text("One payment. No subscription.")
+            .font(NodexPaywallDesign.Typography.rowTitle)
+            .accessibilityIdentifier("paywall.purchaseTerms")
     }
 
-    private var manageButton: some View {
-        Button("Manage Subscription") {
-            clearTransientError()
-            openURL(manageSubscriptionsURL)
+    private func priceLabel(_ price: String) -> some View {
+        Text(price)
+            .font(NodexPaywallDesign.Typography.display)
+            .foregroundStyle(NodexPaywallDesign.Brand.accent)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityIdentifier("paywall.price")
+    }
+
+    private var legalAndRestoreRow: some View {
+        VStack(spacing: 0) {
+            Button("Restore Purchases") {
+                restore()
+            }
+            .font(NodexPaywallDesign.Typography.action)
+            .frame(minHeight: NodexPaywallDesign.Control.minTapSize)
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+            .accessibilityIdentifier("paywall.restore")
+            if subscriptionManager.hasLegacySubscription {
+                Button("Manage Existing Subscription") {
+                    clearTransientError()
+                    openURL(manageSubscriptionsURL)
+                }
+                .font(NodexPaywallDesign.Typography.action)
+                .frame(minHeight: NodexPaywallDesign.Control.minTapSize)
+                .buttonStyle(.plain)
+            }
+            HStack(spacing: NodexPaywallDesign.Spacing.m) {
+                Link("Terms of Use (EULA)", destination: termsURL)
+                    .frame(minHeight: NodexPaywallDesign.Control.minTapSize)
+                Text("·").foregroundStyle(.tertiary)
+                Link("Privacy Policy", destination: privacyURL)
+                    .frame(minHeight: NodexPaywallDesign.Control.minTapSize)
+            }
+            .font(NodexPaywallDesign.Typography.caption)
         }
-        .buttonStyle(PaywallSecondaryButtonStyle())
+        .foregroundStyle(NodexPaywallDesign.Brand.accent)
     }
 
     // MARK: - Actions
 
-    private func subscribe() {
+    private func unlock() {
         clearTransientError()
         Task {
             do {
                 try await subscriptionManager.purchase()
                 if subscriptionManager.isSubscribed {
-                    onSubscribed()
+                    completeUnlock()
                 }
             } catch {
                 if let e = error as? SubscriptionError, case .userCancelled = e { return }
@@ -298,15 +340,39 @@ struct PaywallView: View {
         }
     }
 
+    private func startTrial() {
+        clearTransientError()
+        Task {
+            do {
+                try await subscriptionManager.startTrial()
+                if subscriptionManager.isSubscribed { completeUnlock() }
+            } catch {
+                if let error = error as? SubscriptionError, case .userCancelled = error { return }
+                errorMessage = error.localizedDescription
+                showingError = true
+            }
+        }
+    }
+
+    private func retryProducts() {
+        clearTransientError()
+        isRetryingProducts = true
+        Task {
+            await subscriptionManager.loadProduct()
+            await subscriptionManager.loadTrialProduct()
+            isRetryingProducts = false
+        }
+    }
+
     private func restore() {
         clearTransientError()
         Task {
             do {
                 try await subscriptionManager.restore()
                 if subscriptionManager.isSubscribed {
-                    onSubscribed()
+                    completeUnlock()
                 } else {
-                    errorMessage = "No active subscription found"
+                    errorMessage = "No Premium unlock or active trial was found."
                     showingError = true
                 }
             } catch {
@@ -318,37 +384,23 @@ struct PaywallView: View {
 
     // MARK: - Helpers
 
-    private func clearTransientError() {
-        showingError = false
-        errorMessage = nil
-    }
-
-    private func usesTightLayout(for availableHeight: CGFloat) -> Bool {
-        PaywallPresentationPolicy.usesTightSpacing(
-            availableHeight: availableHeight,
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
-        )
-    }
-
-    private func prefersScrollableLayout(for availableHeight: CGFloat) -> Bool {
-        PaywallPresentationPolicy.prefersScrollableLayout(
-            availableHeight: availableHeight,
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
-        )
-    }
+    private var isBusy: Bool { subscriptionManager.isLoading || isRetryingProducts }
 
     private var showsDemoAction: Bool {
-        PaywallPresentationPolicy.showsDemoAction(
+        NodexCore.PaywallPresentationPolicy.showsDemoAction(
             hasDemoHandler: onDemoMode != nil,
             isAccessGate: isAccessGatePresentation
         )
     }
 
-    private func stacksSecondaryActions(for availableWidth: CGFloat) -> Bool {
-        PaywallPresentationPolicy.stacksSecondaryActions(
-            availableWidth: availableWidth,
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
-        )
+    private func clearTransientError() {
+        showingError = false
+        errorMessage = nil
+    }
+
+    private func completeUnlock() {
+        onSubscribed()
+        dismiss()
     }
 
     private func handleDevTap() {
@@ -358,161 +410,105 @@ struct PaywallView: View {
                 UserDefaults.standard.set(true, forKey: BuildGate.devUnlockKey)
                 Task {
                     await subscriptionManager.refreshStatus()
-                    if subscriptionManager.isSubscribed {
-                        onSubscribed()
-                        dismiss()
-                    }
+                    if subscriptionManager.isSubscribed { completeUnlock() }
                 }
             }
         #endif
     }
-
-    private func centered<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            content()
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity)
-    }
 }
 
-private enum PaywallPresentationPolicy {
-    static func prefersScrollableLayout(
-        availableHeight: CGFloat,
-        isAccessibilitySize: Bool
-    ) -> Bool {
-        NodexCore.PaywallPresentationPolicy.prefersScrollableLayout(
-            availableHeight: Double(availableHeight),
-            isAccessibilitySize: isAccessibilitySize
-        )
-    }
-
-    static func usesTightSpacing(
-        availableHeight: CGFloat,
-        isAccessibilitySize: Bool
-    ) -> Bool {
-        NodexCore.PaywallPresentationPolicy.usesTightSpacing(
-            availableHeight: Double(availableHeight),
-            isAccessibilitySize: isAccessibilitySize
-        )
-    }
-
-    static func showsDemoAction(
-        hasDemoHandler: Bool,
-        isAccessGate: Bool
-    ) -> Bool {
-        NodexCore.PaywallPresentationPolicy.showsDemoAction(
-            hasDemoHandler: hasDemoHandler,
-            isAccessGate: isAccessGate
-        )
-    }
-
-    static func stacksSecondaryActions(
-        availableWidth: CGFloat,
-        isAccessibilitySize: Bool
-    ) -> Bool {
-        NodexCore.PaywallPresentationPolicy.stacksSecondaryActions(
-            availableWidth: Double(availableWidth),
-            isAccessibilitySize: isAccessibilitySize
-        )
-    }
-
-    static func contentColumnWidth(
-        availableWidth: CGFloat,
-        horizontalInset: CGFloat,
-        maxRegularWidth: CGFloat?
-    ) -> CGFloat {
-        CGFloat(
-            NodexCore.PaywallPresentationPolicy.contentColumnWidth(
-                availableWidth: Double(availableWidth),
-                horizontalInset: Double(horizontalInset),
-                maxRegularWidth: maxRegularWidth.map(Double.init)
-            )
-        )
-    }
-
-    static func compactHorizontalNudge(
-        availableWidth: CGFloat,
-        isRegularWidth: Bool
-    ) -> CGFloat {
-        CGFloat(
-            NodexCore.PaywallPresentationPolicy.compactHorizontalNudge(
-                availableWidth: Double(availableWidth),
-                isRegularWidth: isRegularWidth
-            )
-        )
-    }
-}
-
-struct PaywallFeature: View {
-    let icon: String
+private struct PaywallFeature: View {
+    let systemImage: String
+    let tint: Color
     let text: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: AppSpacing.s + 2) {
-            Image(systemName: icon)
-                .font(DS.rowTitleFont)
-                .foregroundStyle(DS.accentPrimary)
-                .frame(width: 22)
-            Text(verbatim: text)
-                .font(DS.rowTitleFont)
-                .foregroundStyle(DS.textPrimary)
+        HStack(spacing: NodexPaywallDesign.Spacing.s) {
+            Image(systemName: systemImage)
+                .font(.system(size: NodexPaywallDesign.Icon.feature, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(NodexPaywallDesign.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
 private struct PaywallPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .font(NodexPaywallDesign.Typography.action)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: NodexPaywallDesign.Control.fullButtonMinHeight)
+            .padding(.horizontal, NodexPaywallDesign.Spacing.m)
             .foregroundStyle(.white)
-            .padding(.horizontal, DS.cardPadding)
-            .frame(height: AppLayout.buttonHeight)
-            .background(
-                LinearGradient(
-                    colors: [Color.drivingBlue, Color.superchargingPurple.opacity(0.88)],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                ),
-                in: RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-            )
-            .shadow(color: Color.drivingBlue.opacity(0.32), radius: 12, x: 0, y: 6)
+            .background {
+                RoundedRectangle(cornerRadius: NodexPaywallDesign.Radius.control, style: .continuous)
+                    .fill(NodexPaywallDesign.Brand.gradient)
+            }
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: NodexPaywallDesign.Radius.control))
+            .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.92 : 1)
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
+            .animation(NodexPaywallDesign.Motion.quick, value: configuration.isPressed)
     }
 }
 
 private struct PaywallSecondaryButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var isEmphasized: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(DS.rowSubtitleFont.weight(.semibold))
-            .foregroundStyle(DS.textPrimary)
-            .lineLimit(2)
-            .minimumScaleFactor(0.82)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, AppSpacing.s + 2)
+            .font(NodexPaywallDesign.Typography.action)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: AppLayout.buttonHeight - 4)
-            .background(
-                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
-                    .fill(.thinMaterial)
-            )
+            .frame(minHeight: NodexPaywallDesign.Control.fullButtonMinHeight)
+            .padding(.horizontal, NodexPaywallDesign.Spacing.m)
+            .foregroundStyle(isEmphasized ? Color.green : .primary)
+            .glassEffect(.regular.tint(Color(.secondarySystemBackground)).interactive(true), in: .rect(cornerRadius: NodexPaywallDesign.Radius.control))
             .overlay {
-                RoundedRectangle(cornerRadius: DS.buttonRadius, style: .continuous)
-                    .strokeBorder(DS.strokeStrong, lineWidth: 1)
+                RoundedRectangle(cornerRadius: NodexPaywallDesign.Radius.control, style: .continuous)
+                    .stroke(Color(.separator).opacity(0.22), lineWidth: 1)
             }
-            .opacity(configuration.isPressed ? 0.9 : 1)
-            .scaleEffect(configuration.isPressed ? 0.99 : 1)
-            .animation(reduceMotion ? nil : DS.pressFeedback, value: configuration.isPressed)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(NodexPaywallDesign.Motion.quick, value: configuration.isPressed)
     }
+}
+
+// Exact paywall geometry and typography shared with the Termex reference.
+private enum NodexPaywallDesign {
+    enum Typography {
+        static let display: Font = .title3.weight(.semibold)
+        static let body: Font = .subheadline
+        static let caption: Font = .caption
+        static let rowTitle: Font = body.weight(.semibold)
+        static let helper: Font = caption
+        static let action: Font = body.weight(.semibold)
+    }
+    enum Icon { static let feature: CGFloat = 18 }
+    enum Control {
+        static let minTapSize: CGFloat = 44
+        static let fullButtonMinHeight: CGFloat = 44
+    }
+    enum Spacing {
+        static let xs: CGFloat = 8
+        static let s: CGFloat = 12
+        static let m: CGFloat = 16
+    }
+    enum Radius {
+        static let card: CGFloat = 10
+        static let control: CGFloat = 8
+    }
+    enum Brand {
+        static let accent = Color.accentColor
+        static let violet = Color(red: 0.46, green: 0.40, blue: 0.96)
+        static var gradient: LinearGradient {
+            LinearGradient(colors: [accent, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+    enum Motion { static let quick: Animation = .spring(response: 0.22, dampingFraction: 0.78) }
+    static let contentMaxWidth: CGFloat = 560
 }

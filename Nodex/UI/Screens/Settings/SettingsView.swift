@@ -1,4 +1,3 @@
-import StoreKit
 import SwiftUI
 
 struct SettingsView: View {
@@ -7,8 +6,8 @@ struct SettingsView: View {
     @State var settings: SettingsState
     @State var showingOnboarding = false
     @State var editingServer: HostConfig?
-    @State var subscriptionErrorMessage = ""
-    @State var showSubscriptionError = false
+    @State var purchaseErrorMessage = ""
+    @State var showPurchaseError = false
     @State var showDemoModeAlert = false
     @State var showResetConfirmation = false
     @State var showPaywall = false
@@ -37,7 +36,7 @@ struct SettingsView: View {
 
                 appearanceSection
 
-                subscriptionSection
+                premiumSection
 
                 aboutSection
 
@@ -72,10 +71,10 @@ struct SettingsView: View {
             }
             .presentationDetents([.large])
         }
-        .alert("Subscription", isPresented: $showSubscriptionError) {
+        .alert("Purchases", isPresented: $showPurchaseError) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(subscriptionErrorMessage)
+            Text(purchaseErrorMessage)
         }
         .alert("Demo Mode", isPresented: $showDemoModeAlert) {
             Button("OK", role: .cancel) {}
@@ -236,15 +235,6 @@ extension SettingsView {
         return server
     }
 
-    func periodDescription(_ period: Product.SubscriptionPeriod) -> String {
-        switch period.unit {
-        case .day: return period.value == 1 ? "day" : "\(period.value) days"
-        case .week: return period.value == 1 ? "week" : "\(period.value) weeks"
-        case .month: return period.value == 1 ? "month" : "\(period.value) months"
-        case .year: return period.value == 1 ? "year" : "\(period.value) years"
-        @unknown default: return "period"
-        }
-    }
 }
 
 // MARK: - Section Header

@@ -37,13 +37,23 @@ clean-development run --session session-only -- \
   xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$XCODE_DERIVED_DATA_PATH" \
-    -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE" \
+    -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE/Nodex" \
     CODE_SIGNING_ALLOWED=NO build
 ```
 
 If the helper is missing, set `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` to explicit, writable locations on the approved development drive. Supply `-resultBundlePath` for tests and `-archivePath`/`-exportPath` for release work on that drive too. Hosted CI supplies its own temporary paths in the workflow.
 
+Keep Nodex's package checkouts in the `Nodex` subdirectory of the routed
+`SWIFTPM_SHARED_CACHE`; leave the environment variable intact. Different apps can
+resolve different versions of the same package, so sharing the checkout directory
+itself can replace source files during another app's build. Resolve and build with
+the same checkout path and preserve the versions in `Package.resolved`.
+
 Both `Nodex Dev` and `Nodex` use `Nodex/App/Resources/Products.storekit`. Use the Dev scheme for local StoreKit scenarios and UI tests.
+
+The commerce UI tests disable the development purchase bypass with `-NODEX_UI_TEST_STOREKIT` together with the existing UI test bootstrap. Keep dependency compiler flags intact; replacing `SWIFT_ACTIVE_COMPILATION_CONDITIONS` globally also replaces Swift package defines.
+
+For ASC pricing, use explicit price point IDs from `asc iap pricing price-points list`. The installed ASC CLI's `--price`/`--tier` resolver writes a tier cache to `~/.asc/cache` despite `ASC_CONFIG_PATH`; preserve any resulting cache under `$XDG_CACHE_HOME/asc` and remove empty home directories before the final audit.
 
 The maintainer's local workflow uses [Clean Development](https://github.com/magrathean-uk/clean-development) with `CLEAN_DEVELOPMENT_ROOT` on the approved 4TB drive. Route child commands through it and give Xcode and SwiftPM explicit native output paths; Clean Development does not replace `-derivedDataPath`, `-clonedSourcePackagesDirPath`, or SwiftPM's `--scratch-path`.
 

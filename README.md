@@ -36,6 +36,18 @@ The remote host needs SSH access. Optional features depend on commands available
 host, including `systemctl`, `journalctl`, Docker or Podman, `sudo`, and common Linux
 interfaces under `/proc` and `/sys`.
 
+## Full Access
+
+Nodex 6 offers Full Access as a one-time purchase at US $9.99, with localized App Store
+pricing. Start an optional free seven-day trial to use every app feature. The trial ends
+automatically and never charges you. Core diagnostics stay free afterward; container
+controls, service controls, and CSV history export require Full Access.
+
+Restore Purchases recovers eligible existing purchases. When StoreKit returns the original
+verified trial purchase for the same Apple purchase account, restore or reinstall keeps
+its original seven-day end date. Existing yearly purchases retain access through their
+verified expiry, and previous permanent purchases remain restorable.
+
 ## Getting started
 
 Run the fast checks from the repository root:
@@ -50,8 +62,8 @@ On the maintainer's machine, run these and every other build or test command thr
 
 For local build setup, the simulator build command, and UI tests, see
 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The current App Store release candidate
-is **Nodex 5.0.0 (3)**; its listing and "What's New" copy are in
-[`marketing/app-store/5.0.0/metadata`](marketing/app-store/5.0.0/metadata), and the
+is **Nodex 6.0.0 (1)**; its listing and "What's New" copy are in
+[`marketing/app-store/6.0.0/metadata`](marketing/app-store/6.0.0/metadata), and the
 [release workflow](docs/development/release.md) identifies the matching build and
 verification evidence.
 
