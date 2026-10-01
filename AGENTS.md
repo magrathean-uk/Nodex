@@ -46,3 +46,7 @@ This project follows [Clean Development](https://github.com/magrathean-uk/clean-
 ## Handoffs
 
 Finish authorized implementation and relevant checks before reporting completion. State changed behavior, validation, and remaining gaps. Keep durable project guidance here and in the linked docs; do not add parallel instruction files or disposable reports to the source tree. Use bounded delegation when independent work benefits from it. Give workers distinct file ownership and concise tasks; handle simple work directly.
+
+## Pending URL migration
+
+The next release must apply [NEXT-RELEASE-URLS.md](NEXT-RELEASE-URLS.md): product sites moved to `https://magrathean.uk/solutions/<slug>/` and support addresses to `contact+<slug>@magrathean.uk`. Remove this section with that file once released.
