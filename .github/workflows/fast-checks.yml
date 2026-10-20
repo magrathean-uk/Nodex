@@ -10,7 +10,7 @@ jobs:
   logic:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Local release proof parity
         run: |
           swift test --package-path Packages/NodexCore
@@ -26,7 +26,7 @@ jobs:
   xcode-build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build Nodex Dev
         run: |
           xcodebuild \
