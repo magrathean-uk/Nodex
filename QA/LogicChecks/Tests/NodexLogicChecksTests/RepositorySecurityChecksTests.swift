@@ -37,6 +37,8 @@ struct RepositorySecurityChecksTests {
         let files = Set(requiredFiles)
             .union(markdownFiles(under: ["docs", ".github"]))
             .sorted()
+        // Secrets live only in 1Password now; the retired ~/dev/creds folder (and the
+        // App Store Connect / git key file names) must never be named in public docs.
         let forbidden = [
             "~/dev/creds/",
             "app-store-connect-api-",
