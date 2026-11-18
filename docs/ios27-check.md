@@ -11,7 +11,7 @@
 | `swift test --package-path Packages/NodexCore` | 167 (93 XCTest, 74 Swift Testing) |
 | `swift test --package-path QA/LogicChecks` | 308 |
 
-Both suites ran on macOS with Swift 6.4.2 and reported zero failures. UI tests were skipped for this light check.
+Both suites ran on macOS with Swift 6.4.2 and reported zero failures. UI tests were skipped in the initial pass; see the simulator walk for the later capture run.
 
 Each test, build and simulator command ran inside `hostload.sh run`. SwiftPM scratch and DerivedData were under `$CLEAN_DEV_BUILDS/ios27-health`. The environment supplied the paths because the sibling build helper was absent and Clean Development 1.0 no longer has a `run` command.
 
@@ -25,10 +25,16 @@ xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
 
 ## Simulator walk
 
-**Launch passed.** Used `xcrun simctl install`, `xcrun simctl launch` and `xcrun simctl io "$sim_udid" screenshot` headless. The UI test reset flags opened onboarding. A synthetic server passed through the existing migration input opened Overview in its offline state. Both temporary simulators were shut down and deleted.
+**Launch passed.** Used `xcrun simctl install`, `xcrun simctl launch` and `xcrun simctl io "$sim_udid" screenshot` headless. The UI test reset flags opened onboarding. A synthetic server passed through the existing migration input opened Overview in its offline state. The two simulators used in that pass were shut down and deleted.
+
+The later capture used revision `e82a2ae` and a separate iPhone 17 Pro on iOS 27.2. Four temporary UI tests passed using demo mode and the Dev scheme's local US StoreKit fixture. The simulator was shut down and deleted; no live SSH tests ran. [UI test result](/Users/bolyki/dev/machine/records/nodex/ios27-ui-captures.xcresult)
 
 - Onboarding fitted in both appearances. The solid blue **Get Started** button and full-width footer look heavy next to Liquid Glass. Try the system glass-prominent button style and a lighter footer tint. [Light](/Users/bolyki/dev/machine/records/nodex/ios27-screens/onboarding-light.png) · [Dark](/Users/bolyki/dev/machine/records/nodex/ios27-screens/onboarding-dark.png)
 - Overview's floating tab bar and toolbar rendered cleanly. The offline pill and two status cards repeat the same state. Combine the status cards and keep **Connect** beside the explanation. [Overview](/Users/bolyki/dev/machine/records/nodex/ios27-screens/server-home-light.png)
+- Settings repeats the server name and connection state in the status card and server list. Fold the status into the server row to make the page less crowded. [Settings](/Users/bolyki/dev/machine/records/nodex/ios27-screens/settings-light.png)
+- Server detail shows a faint second **Debian** label in the Distribution row from the translucent picker overlay. Use a single visible menu control. [Server detail](/Users/bolyki/dev/machine/records/nodex/ios27-screens/server-detail-light.png)
+- tmux Workspace gives **Kill** the same blue styling as **Interrupt**. Give the destructive action a red tint so its consequence is clearer. [tmux](/Users/bolyki/dev/machine/records/nodex/ios27-screens/tmux-light.png)
+- The paywall's gradient button, price strip and full-width trial button make the action area feel heavy beside the system sheet. Soften the gradient and simplify the price strip. [Paywall](/Users/bolyki/dev/machine/records/nodex/ios27-screens/paywall-light.png)
 
 The source review found native SwiftUI tab and navigation bars, and the build emitted no iOS SDK deprecations in the app target. No iOS 27 app fixes were needed in the verified paths.
 
@@ -36,6 +42,3 @@ The source review found native SwiftUI tab and navigation bars, and the build em
 
 - The build reported 41 distinct warnings in vendored `swift-nio-ssh`, mainly around sendability and deprecated `fireChannelRead`. Review the vendored dependency before moving it to Swift 6 language mode.
 - LogicChecks warned about a redundant `#require` in [BackgroundAlertingPolicyTests.swift](../QA/LogicChecks/Tests/NodexLogicChecksTests/BackgroundAlertingPolicyTests.swift#L529). Simplify the assertion during routine test maintenance.
-- Settings did not render through the attempted headless route. Check it through the existing demo UI flow.
-- The server detail and tmux command screens required interaction. Open the demo server and its tmux workspace from Settings in an interactive pass.
-- The paywall required interaction. Check its layout using the Dev scheme's local StoreKit configuration.
