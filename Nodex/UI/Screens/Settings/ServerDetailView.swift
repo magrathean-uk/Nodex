@@ -167,25 +167,27 @@ struct ServerDetailView: View {
                                 .padding(.trailing, DS.rowHorizontalPadding)
                         }
                     CardDivider()
-                    CardRow(
-                        title: "Distribution",
-                        value: workingServer.distro.displayName,
-                        accessory: {
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(DS.eyebrowFont)
-                                .foregroundStyle(DS.textSecondary)
-                        }
-                    )
-                    .overlay {
-                        Picker("", selection: $workingServer.distro) {
+                    Menu {
+                        Picker("Distribution", selection: $workingServer.distro) {
                             ForEach(DistroFamily.allCases) { distro in
                                 Text(distro.displayName).tag(distro)
                             }
                         }
-                        .pickerStyle(.menu)
-                        .accessibilityLabel("Distribution")
-                        .opacity(0.02)
+                    } label: {
+                        CardRow(
+                            title: "Distribution",
+                            value: workingServer.distro.displayName,
+                            accessory: {
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(DS.eyebrowFont)
+                                    .foregroundStyle(DS.textSecondary)
+                            }
+                        )
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Distribution")
+                    .accessibilityValue(workingServer.distro.displayName)
                 }
             }
 

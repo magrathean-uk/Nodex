@@ -390,6 +390,7 @@ private struct TmuxWorkspaceView: View {
                             showKillConfirmation = true
                         }
                         .buttonStyle(.bordered)
+                        .tint(.red)
                         .disabled(isWorking || selectedServer?.tmuxEnabled != true)
                     }
                 }

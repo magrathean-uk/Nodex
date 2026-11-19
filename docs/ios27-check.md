@@ -29,14 +29,18 @@ xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
 
 The later capture used revision `e82a2ae` and a separate iPhone 17 Pro on iOS 27.2. Four temporary UI tests passed using demo mode and the Dev scheme's local US StoreKit fixture. The simulator was shut down and deleted; no live SSH tests ran. [UI test result](/Users/bolyki/dev/machine/records/nodex/ios27-ui-captures.xcresult)
 
+A 19 November follow-up rebuilt `Nodex Dev` and passed the server-detail and tmux capture tests on an iPhone 17 Pro running iOS 27.2. Selecting Fedora changed the Distribution row and its accessibility value from Debian to Fedora. LogicChecks passed all 308 tests, and the disposable simulator was shut down and deleted. [UI test result](/Users/bolyki/dev/machine/records/nodex/ios27-ui-fixes.xcresult)
+
 - Onboarding fitted in both appearances. The solid blue **Get Started** button and full-width footer look heavy next to Liquid Glass. Try the system glass-prominent button style and a lighter footer tint. [Light](/Users/bolyki/dev/machine/records/nodex/ios27-screens/onboarding-light.png) · [Dark](/Users/bolyki/dev/machine/records/nodex/ios27-screens/onboarding-dark.png)
 - Overview's floating tab bar and toolbar rendered cleanly. The offline pill and two status cards repeat the same state. Combine the status cards and keep **Connect** beside the explanation. [Overview](/Users/bolyki/dev/machine/records/nodex/ios27-screens/server-home-light.png)
 - Settings repeats the server name and connection state in the status card and server list. Fold the status into the server row to make the page less crowded. [Settings](/Users/bolyki/dev/machine/records/nodex/ios27-screens/settings-light.png)
-- Server detail shows a faint second **Debian** label in the Distribution row from the translucent picker overlay. Use a single visible menu control. [Server detail](/Users/bolyki/dev/machine/records/nodex/ios27-screens/server-detail-light.png)
-- tmux Workspace gives **Kill** the same blue styling as **Interrupt**. Give the destructive action a red tint so its consequence is clearer. [tmux](/Users/bolyki/dev/machine/records/nodex/ios27-screens/tmux-light.png)
+- Server detail uses a single Distribution menu in place of the translucent picker overlay, removing the faint duplicate **Debian** label. Its current selection is exposed as the accessibility value. [Server detail](/Users/bolyki/dev/machine/records/nodex/ios27-screens/server-detail-light.png) · [Distribution menu](/Users/bolyki/dev/machine/records/nodex/ios27-screens/server-detail-menu-light.png)
+- tmux Workspace gives the destructive **Kill** button a red tint, distinguishing it from **Interrupt**. [tmux](/Users/bolyki/dev/machine/records/nodex/ios27-screens/tmux-light.png)
 - The paywall's gradient button, price strip and full-width trial button make the action area feel heavy beside the system sheet. Soften the gradient and simplify the price strip. [Paywall](/Users/bolyki/dev/machine/records/nodex/ios27-screens/paywall-light.png)
 
-The source review found native SwiftUI tab and navigation bars, and the build emitted no iOS SDK deprecations in the app target. No iOS 27 app fixes were needed in the verified paths.
+**Fixed:** Server detail Distribution label and tmux **Kill** button tint.
+
+The source review found native SwiftUI tab and navigation bars, and the build emitted no iOS SDK deprecations in the app target.
 
 ## Follow-ups
 
