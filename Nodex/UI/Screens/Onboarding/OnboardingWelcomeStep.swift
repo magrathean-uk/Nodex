@@ -3,6 +3,8 @@ import SwiftUI
 // MARK: - Welcome Step
 
 struct WelcomeStep: View {
+    @Environment(AppViewModel.self) private var viewModel
+
     let animationTrigger: Int
     let onContinue: () -> Void
     var onDemoMode: (() -> Void)? = nil
@@ -53,7 +55,19 @@ struct WelcomeStep: View {
             },
             bottomBar: {
                 VStack(spacing: AppSpacing.s + 2) {
-                    OnboardingBottomBar(primaryTitle: "Get Started", onPrimary: onContinue)
+                    Button(action: onContinue) {
+                        Text("Get Started")
+                            .font(DS.rowTitleFont)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .tint(DS.accentPrimary)
+                    .padding(.horizontal, AppSpacing.m)
+                    .accessibilityIdentifier("onboarding.primary")
+                    .simultaneousGesture(
+                        TapGesture().onEnded { viewModel.triggerHaptic(.light) }
+                    )
 
                     Button {
                         onDemoMode?()

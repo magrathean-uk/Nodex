@@ -138,31 +138,23 @@ struct OnboardingPinnedCTA<Content: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(DS.strokeSubtle.opacity(0.72))
-                .frame(height: 0.5)
-
-            VStack {
-                content
-            }
-            .frame(maxWidth: DS.contentMaxWidth)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.horizontal, AppLayout.ctaHorizontalPadding)
-            .padding(.vertical, AppLayout.ctaVerticalPadding)
+        VStack {
+            content
         }
+        .frame(maxWidth: DS.contentMaxWidth)
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, AppLayout.ctaHorizontalPadding)
+        .padding(.vertical, AppLayout.ctaVerticalPadding)
         .background {
             Rectangle()
-                .fill(.ultraThinMaterial.opacity(0.94))
-                .overlay(DS.backgroundStart.opacity(0.58))
+                .fill(.ultraThinMaterial.opacity(0.4))
                 .ignoresSafeArea(edges: .bottom)
         }
         .overlay(alignment: .top) {
             LinearGradient(
                 colors: [
                     Color.clear,
-                    DS.backgroundStart.opacity(0.72)
+                    DS.backgroundStart.opacity(0.3)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
