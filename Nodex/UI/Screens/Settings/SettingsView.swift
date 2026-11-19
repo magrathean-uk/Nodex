@@ -22,8 +22,6 @@ struct SettingsView: View {
     var body: some View {
         ScreenScaffold(title: "Settings") {
             VStack(alignment: .leading, spacing: DS.cardSpacingOuter) {
-                statusCard
-
                 if settings.isDemoMode {
                     demoModeBanner
                 }
@@ -108,106 +106,9 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - Status Card
+// MARK: - Demo Mode and Selected Server
 
 extension SettingsView {
-    var statusCard: some View {
-        Card {
-            HStack(spacing: AppSpacing.m) {
-                Image(systemName: "server.rack")
-                    .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                    .foregroundStyle(DS.accentPrimary)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        DS.accentPrimary.opacity(0.14),
-                        in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
-                    )
-
-                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                    if let server = selectedServer {
-                        Text(server.displayName)
-                            .font(DS.rowTitleFont)
-                            .foregroundStyle(DS.textPrimary)
-                            .lineLimit(1)
-                        Text(server.hostname)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .lineLimit(1)
-                    } else {
-                        Text("No server selected")
-                            .font(DS.rowTitleFont)
-                            .foregroundStyle(DS.textPrimary)
-                    }
-                }
-
-                Spacer(minLength: AppSpacing.s)
-
-                connectionStatusBadge
-                    .animation(DS.springSnappy, value: settings.connectionState)
-            }
-            .padding(DS.cardPadding)
-            .frame(minHeight: DS.rowMinHeight)
-        }
-    }
-
-    @ViewBuilder
-    var connectionStatusBadge: some View {
-        switch settings.connectionState {
-        case .connected:
-            HStack(spacing: AppSpacing.xs + 2) {
-                Text("Live")
-                    .font(DS.captionFont)
-                    .foregroundStyle(DS.success)
-                    .tracking(AppTracking.eyebrow)
-                    .textCase(.uppercase)
-            }
-            .padding(.horizontal, AppSpacing.s + 2)
-            .padding(.vertical, AppSpacing.xs + 2)
-            .background(
-                DS.success.opacity(0.14),
-                in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-                    .strokeBorder(DS.success.opacity(0.22), lineWidth: 0.75)
-            )
-        case .connecting:
-            Text("Connecting")
-                .font(DS.captionFont)
-                .foregroundStyle(DS.warning)
-                .tracking(AppTracking.eyebrow)
-                .textCase(.uppercase)
-                .padding(.horizontal, AppSpacing.s + 2)
-                .padding(.vertical, AppSpacing.xs + 2)
-                .background(
-                    DS.warning.opacity(0.14),
-                    in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-                        .strokeBorder(DS.warning.opacity(0.22), lineWidth: 0.75)
-                )
-        default:
-            if selectedServer != nil {
-                Text("Offline")
-                    .font(DS.captionFont)
-                    .foregroundStyle(DS.textTertiary)
-                    .tracking(AppTracking.eyebrow)
-                    .textCase(.uppercase)
-                    .padding(.horizontal, AppSpacing.s + 2)
-                    .padding(.vertical, AppSpacing.xs + 2)
-                    .background(
-                        DS.textTertiary.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-                            .strokeBorder(DS.textTertiary.opacity(0.18), lineWidth: 0.75)
-                    )
-            }
-        }
-    }
-
     var demoModeBanner: some View {
         Card {
             CardRow(

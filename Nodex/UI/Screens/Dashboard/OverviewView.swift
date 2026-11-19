@@ -23,7 +23,6 @@ struct OverviewView: View {
                     serverIdentityHeader
                     connectionHealthStrip
                     sudoSuggestionBanner
-                    connectionBanner
                     metricsInstructionsSection
                     fleetSnapshotSection
                     metricsGrid
@@ -111,7 +110,12 @@ extension OverviewView {
                     Text(summary.subtitle)
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if viewModel.connectionState == .connected, viewModel.isReconnecting {
+                        Text("Reconnecting…")
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.warning)
+                    }
                 }
 
                 Spacer(minLength: AppSpacing.s)
@@ -129,7 +133,9 @@ extension OverviewView {
                             .font(DS.captionFont)
                             .foregroundStyle(DS.textTertiary)
                     }
+                    connectionControl
                 }
+                .fixedSize(horizontal: true, vertical: false)
             }
             .padding(DS.cardPadding)
         }
@@ -194,118 +200,39 @@ extension OverviewView {
                 .font(DS.titleFont)
                 .foregroundStyle(DS.textPrimary)
 
-            HStack(spacing: AppSpacing.s) {
-                Chip(
-                    text: viewModel.hostConfig.distro.displayName,
-                    color: DS.textSecondary,
-                    icon: "desktopcomputer"
-                )
-
-                liveStatusChip
-            }
+            Chip(
+                text: viewModel.hostConfig.distro.displayName,
+                color: DS.textSecondary,
+                icon: "desktopcomputer"
+            )
         }
     }
 
     @ViewBuilder
-    fileprivate var liveStatusChip: some View {
-        switch viewModel.connectionState {
-        case .connected:
-            HStack(spacing: AppSpacing.xs + 1) {
-                Text("Live")
-                    .font(DS.captionFont)
-            }
-            .padding(.horizontal, AppSpacing.s + 2)
-            .padding(.vertical, AppSpacing.xs + 1)
-            .background(
-                .ultraThinMaterial,
-                in: RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-            )
-            .foregroundStyle(DS.textSecondary)
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.chipRadius, style: .continuous)
-                    .strokeBorder(DS.textPrimary.opacity(0.12), lineWidth: 0.5)
-            )
-
-        case .connecting:
-            Chip(text: "Connecting", color: DS.warning, icon: "bolt.horizontal")
-
-        default:
-            Chip(text: "Offline", color: DS.textSecondary)
-        }
-    }
-}
-
-// MARK: - Connection Banner
-
-extension OverviewView {
-    @ViewBuilder
-    fileprivate var connectionBanner: some View {
+    private var connectionControl: some View {
         switch viewModel.connectionState {
         case .connected:
             if viewModel.isReconnecting {
-                banner(
-                    systemImage: "arrow.triangle.2.circlepath", title: "Reconnecting...",
-                    color: DS.warning, showProgress: true)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                ProgressView().tint(DS.warning)
             }
         case .connecting:
-            banner(
-                systemImage: "bolt.horizontal", title: "Connecting…", color: DS.textSecondary,
-                showProgress: true)
-                .transition(.move(edge: .top).combined(with: .opacity))
+            ProgressView().tint(DS.warning)
         case .disconnected:
-            banner(
-                systemImage: "wifi.slash",
-                title: "Disconnected",
-                color: .secondary,
-                showProgress: false,
-                action: { Task { await viewModel.connect() } }
-            )
-            .transition(.move(edge: .top).combined(with: .opacity))
-        case .error(let message):
-            banner(
-                systemImage: "exclamationmark.triangle.fill",
-                title: message,
-                color: DS.destructive,
-                showProgress: viewModel.isReconnecting,
-                action: viewModel.isReconnecting
-                    ? nil : { Task { await viewModel.retryConnection() } }
-            )
-            .transition(.move(edge: .top).combined(with: .opacity))
+            connectButton(tint: .secondary) { Task { await viewModel.connect() } }
+        case .error:
+            if viewModel.isReconnecting {
+                ProgressView().tint(DS.destructive)
+            } else {
+                connectButton(tint: DS.destructive) { Task { await viewModel.retryConnection() } }
+            }
         }
     }
 
-    fileprivate func banner(
-        systemImage: String, title: String, subtitle: String? = nil, color: Color,
-        showProgress: Bool = false,
-        action: (() -> Void)? = nil
-    ) -> some View {
-        Card {
-            CardRow(
-                title: title,
-                subtitle: subtitle,
-                leadingIcon: systemImage,
-                leadingIconColor: color,
-                accessory: {
-                    if showProgress {
-                        ProgressView()
-                            .tint(color)
-                            .scaleEffect(0.8)
-                    } else if let action {
-                        Button("Connect", action: action)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .tint(color)
-                    }
-                }
-            )
-        }
-        .overlay {
-            if color == DS.destructive {
-                RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
-                    .strokeBorder(DS.destructive.opacity(0.3), lineWidth: 1)
-            }
-        }
+    private func connectButton(tint: Color, action: @escaping () -> Void) -> some View {
+        Button("Connect", action: action)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(tint)
     }
 }
 

@@ -13,6 +13,11 @@ extension SettingsView {
                         leadingIconColor: DS.textSecondary
                     )
                 } else {
+                    if selectedServer == nil {
+                        CardRow(title: "No server selected")
+                        CardDivider()
+                    }
+
                     ForEach(Array(serverSections.enumerated()), id: \.offset) { sectionIndex, section in
                         if sectionIndex > 0 {
                             CardDivider()
@@ -29,11 +34,12 @@ extension SettingsView {
                                 .padding(.bottom, AppSpacing.xs)
 
                             ForEach(Array(section.servers.enumerated()), id: \.element.id) { index, server in
+                                let isSelected = server.id == settings.selectedServerID
                                 CardRow(
                                     title: server.displayName,
                                     subtitle: serverListSubtitle(for: server),
                                     leadingIcon: "server.rack",
-                                    leadingIconColor: DS.textSecondary,
+                                    leadingIconColor: isSelected ? DS.accentPrimary : DS.textSecondary,
                                     action: { editingServer = server },
                                     accessory: {
                                         if settings.isFavoriteServer(server.id) {
@@ -41,12 +47,14 @@ extension SettingsView {
                                                 .font(.system(size: DS.trailingIconSize, weight: .semibold))
                                                 .foregroundStyle(DS.warning)
                                         }
-                                        statusPill(for: server)
+                                        statusPill(isSelected: isSelected)
+                                            .animation(DS.springSnappy, value: settings.connectionState)
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: DS.trailingIconSize, weight: .semibold))
                                             .foregroundStyle(DS.textTertiary)
                                     }
                                 )
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 if index != section.servers.count - 1 {
                                     CardDivider()
                                 }
@@ -79,13 +87,20 @@ extension SettingsView {
         }
     }
 
-    func statusPill(for server: HostConfig) -> some View {
-        let isActive = server.id == settings.selectedServerID
-        let isConnected = isActive && settings.connectionState == .connected
-        let text = isConnected ? "Connected" : (isActive ? "Selected" : "Saved")
-        let style: DSChipStyle = isConnected ? .statusSuccess : (isActive ? .statusWarning : .statusNeutral)
-        let icon = isConnected ? "checkmark.circle.fill" : (isActive ? "clock" : "tray")
-        return DSChip(text: text, style: style, icon: icon)
+    @ViewBuilder
+    private func statusPill(isSelected: Bool) -> some View {
+        if isSelected {
+            switch settings.connectionState {
+            case .connected:
+                DSChip(text: "Connected", style: .statusSuccess, icon: "checkmark.circle.fill")
+            case .connecting:
+                DSChip(text: "Connecting", style: .statusWarning, icon: "bolt.horizontal")
+            case .disconnected, .error:
+                DSChip(text: "Offline", style: .statusNeutral, icon: "wifi.slash")
+            }
+        } else {
+            DSChip(text: "Saved", style: .statusNeutral, icon: "tray")
+        }
     }
 
     func serverListSubtitle(for server: HostConfig) -> String {
