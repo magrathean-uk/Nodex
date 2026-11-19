@@ -255,13 +255,7 @@ struct PaywallView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(NodexPaywallDesign.Spacing.m)
-            .background(NodexPaywallDesign.Brand.accent.opacity(0.08),
-                        in: RoundedRectangle(cornerRadius: NodexPaywallDesign.Radius.card, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: NodexPaywallDesign.Radius.card, style: .continuous)
-                    .strokeBorder(NodexPaywallDesign.Brand.accent.opacity(0.25), lineWidth: 1)
-            }
+            .padding(.vertical, NodexPaywallDesign.Spacing.s)
         } else if let loadError = subscriptionManager.loadError, !isRetryingProducts {
             Text(verbatim: loadError)
                 .font(NodexPaywallDesign.Typography.body)
@@ -446,9 +440,8 @@ private struct PaywallPrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(.white)
             .background {
                 RoundedRectangle(cornerRadius: NodexPaywallDesign.Radius.control, style: .continuous)
-                    .fill(NodexPaywallDesign.Brand.gradient)
+                    .fill(DS.accentPrimary)
             }
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: NodexPaywallDesign.Radius.control))
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.92 : 1)
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
@@ -504,10 +497,6 @@ private enum NodexPaywallDesign {
     }
     enum Brand {
         static let accent = Color.accentColor
-        static let violet = Color(red: 0.46, green: 0.40, blue: 0.96)
-        static var gradient: LinearGradient {
-            LinearGradient(colors: [accent, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
     }
     enum Motion { static let quick: Animation = .spring(response: 0.22, dampingFraction: 0.78) }
     static let contentMaxWidth: CGFloat = 560
