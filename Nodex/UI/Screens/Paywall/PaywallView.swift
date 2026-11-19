@@ -223,7 +223,7 @@ struct PaywallView: View {
             }
             Text(subscriptionManager.hasLegacySubscription
                  ? "Review renewal details in Manage Existing Subscription."
-                 : "The free trial never charges you automatically.")
+                 : "The 7-day trial ends automatically with no charge. Afterwards, container and service controls and CSV export need Full Access.")
                 .font(NodexPaywallDesign.Typography.helper)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

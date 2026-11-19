@@ -59,7 +59,7 @@ final class NodexUITests: XCTestCase {
             app.staticTexts["paywall.afterTrialDisclosure"].label,
             "The trial ends automatically. Core diagnostics remain free. Container and service controls, and CSV export require Full Access. Your saved data stays on your device."
         )
-        XCTAssertEqual(app.staticTexts["paywall.trialChargeDisclosure"].label, "The free trial never charges you automatically.")
+        XCTAssertEqual(app.staticTexts["paywall.trialChargeDisclosure"].label, "The 7-day trial ends automatically with no charge. Afterwards, container and service controls and CSV export need Full Access.")
         XCTAssertTrue(app.staticTexts["paywall.brand"].isHittable)
         XCTAssertTrue(price.isHittable)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
