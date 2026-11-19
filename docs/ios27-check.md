@@ -42,6 +42,12 @@ A 19 November follow-up rebuilt `Nodex Dev` and passed the server-detail and tmu
 
 The source review found native SwiftUI tab and navigation bars, and the build emitted no iOS SDK deprecations in the app target.
 
+## Look tidy-ups (19 Nov)
+
+- Onboarding `3ee7af5` uses a system glass-prominent **Get Started** button and a lighter footer. [Light before](/Users/bolyki/dev/machine/records/nodex/ios27-screens/onboarding-light-before.png) · [Light after](/Users/bolyki/dev/machine/records/nodex/ios27-screens/onboarding-light-after.png) · [Dark before](/Users/bolyki/dev/machine/records/nodex/ios27-screens/onboarding-dark-before.png) · [Dark after](/Users/bolyki/dev/machine/records/nodex/ios27-screens/onboarding-dark-after.png)
+- Paywall `3bfddc3` uses a flat brand tint for the purchase button and a simpler price row. [Before](/Users/bolyki/dev/machine/records/nodex/ios27-screens/paywall-light-before.png) · [After](/Users/bolyki/dev/machine/records/nodex/ios27-screens/paywall-light-after.png)
+- Overview and Settings `d2e7319` show one connection card with **Connect** beside the explanation and place the Settings status on the server row. [Overview before](/Users/bolyki/dev/machine/records/nodex/ios27-screens/server-home-light-before.png) · [Overview after](/Users/bolyki/dev/machine/records/nodex/ios27-screens/server-home-light-after.png) · [Settings before](/Users/bolyki/dev/machine/records/nodex/ios27-screens/settings-light-before.png) · [Settings after](/Users/bolyki/dev/machine/records/nodex/ios27-screens/settings-light-after.png)
+
 ## Follow-ups
 
 - The build reported 41 distinct warnings in vendored `swift-nio-ssh`, mainly around sendability and deprecated `fireChannelRead`. Review the vendored dependency before moving it to Swift 6 language mode.
