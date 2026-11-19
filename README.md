@@ -7,9 +7,9 @@
 <p align="center">Agentless Linux server monitoring over direct SSH, for iPhone and iPad.</p>
 
 <p align="center">
-  <a href="https://nodexapp.eu">Website</a> ·
+  <a href="https://magrathean.uk/solutions/nodex/">Website</a> ·
   <a href="docs/index.md">Documentation</a> ·
-  <a href="https://nodexapp.eu/privacy/">Privacy</a>
+  <a href="https://magrathean.uk/solutions/nodex/privacy/">Privacy</a>
 </p>
 
 ## Overview
@@ -57,15 +57,16 @@ swift test --package-path Packages/NodexCore
 swift test --package-path QA/LogicChecks
 ```
 
-On the maintainer's machine, run these and every other build or test command through Clean Development
-(`clean-development run --session session-only -- <command>`).
+On the maintainer's machine, use the routed Clean Development paths and wrap builds and
+tests with `~/.agents/skills/plan/scripts/hostload.sh run --label nodex -- <command>`.
 
 For local build setup, the simulator build command, and UI tests, see
 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The current App Store release candidate
-is **Nodex 6.0.0 (1)**; its listing and "What's New" copy are in
-[`marketing/app-store/6.0.0/metadata`](marketing/app-store/6.0.0/metadata), and the
+is **Nodex 6.1.0 (1)**; its listing and "What's New" copy are in
+[`marketing/app-store/6.1.0/metadata`](marketing/app-store/6.1.0/metadata), and the
 [release workflow](docs/development/release.md) identifies the matching build and
-verification evidence.
+verification evidence. This update refreshes onboarding, Full Access, Overview and
+Settings for iOS 27 and fixes the distribution picker and tmux Kill button styling.
 
 ## Repository layout
 
@@ -92,7 +93,7 @@ verification evidence.
 Only connect to systems you own or are explicitly authorised to access. Operational
 commands can affect services, containers, data, and availability. You are responsible for
 the systems you access and the commands you issue. See the
-[terms of use](https://nodexapp.eu/terms/) for the full conditions.
+[terms of use](https://magrathean.uk/solutions/nodex/terms/) for the full conditions.
 
 ## Licence
 

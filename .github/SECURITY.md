@@ -38,7 +38,7 @@ The primary security-relevant areas are:
 
 Report vulnerabilities by email to `contact@magrathean.uk` with the subject
 `SECURITY: Nodex`. This reporting route is also stated in the published Nodex
-[Terms of Service](https://nodexapp.eu/terms/).
+[Terms of Service](https://magrathean.uk/solutions/nodex/terms/).
 
 Do not include credentials, private keys, signing material, database dumps, or
 unredacted diagnostic logs in a public issue. Include the affected

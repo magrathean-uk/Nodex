@@ -26,6 +26,6 @@ There is no separate configured lint or formatter gate. Local Xcode builds use `
 
 The workstation environment is loaded from `~/dev/machine/env.zsh`. Its routed locations include `$TMPDIR` for session scratch, `$CLEAN_DEV_BUILDS` for throwaway build output, and tool-specific cache variables. `.clean-development.json` describes this project's build and dependency directories.
 
-## URL migration reference
+## Product links
 
-[NEXT-RELEASE-URLS.md](NEXT-RELEASE-URLS.md) records the migration to `https://magrathean.uk/solutions/<slug>/` and `contact+<slug>@magrathean.uk`.
+The [Nodex website](https://magrathean.uk/solutions/nodex/) hosts the privacy policy and terms of use. App support is at `contact+nodex@magrathean.uk`.

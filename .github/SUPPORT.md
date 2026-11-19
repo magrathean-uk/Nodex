@@ -1,6 +1,6 @@
 # Nodex support
 
-The [Nodex website](https://nodexapp.eu/) lists [contact+nodex@magrathean.uk](mailto:contact+nodex@magrathean.uk) for app support. For licensing or commercial enquiries, the repository lists [contact@magrathean.uk](mailto:contact@magrathean.uk).
+The [Nodex website](https://magrathean.uk/solutions/nodex/) lists [contact+nodex@magrathean.uk](mailto:contact+nodex@magrathean.uk) for app support. For licensing or commercial enquiries, the repository lists [contact@magrathean.uk](mailto:contact@magrathean.uk).
 
 For source changes, see [CONTRIBUTING.md](CONTRIBUTING.md). For a suspected vulnerability, follow [SECURITY.md](SECURITY.md) rather than posting exploit details publicly.
 

@@ -2,8 +2,8 @@
 
 Run this checklist before TestFlight or App Store submission. Record the revision, build configuration, device or simulator, results, and skipped checks with blockers in the release record.
 
-The current release candidate is **6.0.0 (1)**. Validate the matching
-[`marketing/app-store/6.0.0/metadata`](../marketing/app-store/6.0.0/metadata) and keep
+The current release candidate is **6.1.0 (1)**. Validate the matching
+[`marketing/app-store/6.1.0/metadata`](../marketing/app-store/6.1.0/metadata) and keep
 the earlier v5 release metadata unchanged.
 
 ## Release proof interface
@@ -78,7 +78,7 @@ Local fast proof mirrors CI:
   bundle. Export them to the approved artifact drive with
   `xcrun xcresulttool export attachments --path <run.xcresult> --output-path <screenshots-directory> --filter '*.png'`.
 - Re-check deployment target and release metadata before archiving.
-- Run `asc metadata validate --dir marketing/app-store/6.0.0/metadata` through Clean Development. Check the v6 description, “What's New,” and existing support, marketing, privacy, and EULA URLs before applying metadata in ASC.
+- Run `asc metadata validate --dir marketing/app-store/6.1.0/metadata`. Check the description, “What's New,” and support, marketing, privacy, and EULA URLs before applying metadata in ASC.
 - Build and export a signed Release archive before upload. Upload the verified build to App Store Connect, then confirm its version, build number, and processing state there. Upload does not imply submission for review.
 
 ## Regression guards
