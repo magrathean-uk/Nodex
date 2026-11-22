@@ -645,3 +645,95 @@ struct BackgroundHostFactsPolicyTests {
         #expect(!findings.contains { $0.title.contains("DISK") })
     }
 }
+
+/// A rule the cycle could not evaluate (locked device, unreachable SSH) must
+/// keep its firing state and acknowledgement: missing facts are not a recovery.
+struct UnevaluatedRuleStateTests {
+
+    private let now = Date(timeIntervalSince1970: 1_750_000_000)
+    private let cpuRule = HealthRule.threshold(
+        id: UUID(), metric: .cpu, warning: 80, critical: 95, enabled: true)
+
+    private var priorFinding: HealthFinding {
+        HealthFinding(ruleID: cpuRule.id, title: "CPU threshold", message: "msg", severity: .critical)
+    }
+
+    private func cycle(
+        sshReachable: Bool,
+        onHostFacts: HealthFacts?,
+        ruleStillConfigured: Bool = true
+    ) -> BackgroundAlertDecision {
+        let rules = ruleStillConfigured ? [cpuRule] : []
+        let plan = BackgroundProbePlanner.plan(for: rules)
+        let evaluation = BackgroundCheckEvaluator.evaluate(
+            serverDisplayName: "web-01",
+            rules: rules,
+            plan: plan,
+            outcome: BackgroundProbeOutcome(sshReachable: sshReachable),
+            onHostFacts: onHostFacts
+        )
+        return AlertDeliveryPolicy.decide(
+            findings: evaluation.findings,
+            previouslyFiring: [
+                priorFinding.id: FiringAlert(
+                    ruleID: cpuRule.id, title: priorFinding.title, severity: .critical)
+            ],
+            overrides: [cpuRule.id: AlertLocalOverridePolicy.acknowledge(current: nil, now: now)],
+            skippedRuleIDs: evaluation.skippedRuleIDs,
+            now: now
+        )
+    }
+
+    @Test func onHostRuleWithoutFactsIsNotRecoveredAndKeepsAcknowledgement() {
+        let decision = cycle(sshReachable: true, onHostFacts: nil)
+        #expect(decision.recovered.isEmpty)
+        #expect(decision.newFiring[priorFinding.id]?.severity == .critical)
+        #expect(decision.newOverrides[cpuRule.id]?.acknowledgedAt != nil)
+    }
+
+    @Test func onHostRuleWhileUnreachableIsNotRecoveredAndKeepsAcknowledgement() {
+        let decision = cycle(sshReachable: false, onHostFacts: nil)
+        #expect(decision.recovered.isEmpty)
+        #expect(decision.newFiring[priorFinding.id]?.severity == .critical)
+        #expect(decision.newOverrides[cpuRule.id]?.acknowledgedAt != nil)
+        // The reachability alert itself still fires.
+        #expect(decision.notify.map(\.ruleID) == [BackgroundReachabilityRule.ruleID])
+    }
+
+    @Test func evaluatedRuleThatClearedIsStillRecovered() {
+        let decision = cycle(sshReachable: true, onHostFacts: HealthFacts(cpuUsage: 10))
+        #expect(decision.recovered.keys.contains(priorFinding.id))
+        #expect(decision.newFiring[priorFinding.id] == nil)
+        #expect(decision.newOverrides[cpuRule.id] == nil)
+    }
+
+    @Test func snoozedSkippedRuleLeavesFiringStateSoItCanNotifyAfterSnooze() {
+        let rules = [cpuRule]
+        let evaluation = BackgroundCheckEvaluator.evaluate(
+            serverDisplayName: "web-01",
+            rules: rules,
+            plan: BackgroundProbePlanner.plan(for: rules),
+            outcome: BackgroundProbeOutcome(sshReachable: true),
+            onHostFacts: nil
+        )
+        let decision = AlertDeliveryPolicy.decide(
+            findings: evaluation.findings,
+            previouslyFiring: [
+                priorFinding.id: FiringAlert(
+                    ruleID: cpuRule.id, title: priorFinding.title, severity: .critical)
+            ],
+            overrides: [cpuRule.id: AlertLocalOverrideState(snoozedUntil: now.addingTimeInterval(3600))],
+            skippedRuleIDs: evaluation.skippedRuleIDs,
+            now: now
+        )
+        #expect(decision.recovered.isEmpty)
+        #expect(decision.newFiring[priorFinding.id] == nil)
+    }
+
+    @Test func removedRuleIsRecoveredEvenWithoutFacts() {
+        // A deleted or disabled rule is not "skipped": its stale state clears.
+        let decision = cycle(sshReachable: true, onHostFacts: nil, ruleStillConfigured: false)
+        #expect(decision.recovered.keys.contains(priorFinding.id))
+        #expect(decision.newOverrides[cpuRule.id] == nil)
+    }
+}
