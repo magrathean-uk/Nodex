@@ -91,14 +91,14 @@ enum SSHCommand {
         if systemctl list-units --type=service --all --output=json --no-pager >/dev/null 2>&1; then
           systemctl list-units --type=service --all --output=json --no-pager || true;
         else
-          systemctl list-units --type=service --all --no-legend --no-pager || true;
+          systemctl list-units --type=service --all --plain --no-legend --no-pager || true;
         fi;
 
         printf '\\n[SERVICES_FAILED]\\n';
         if systemctl --failed --type=service --output=json --no-pager >/dev/null 2>&1; then
           systemctl --failed --type=service --output=json --no-pager || true;
         else
-          systemctl --failed --type=service --no-legend --no-pager || true;
+          systemctl --failed --type=service --plain --no-legend --no-pager || true;
         fi;
         """
     case .recentJournal(let minutesBack):
