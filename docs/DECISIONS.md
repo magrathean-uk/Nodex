@@ -1,0 +1,14 @@
+# Decisions (append-only)
+
+One line per ruling, newest last. Never edit or reorder an entry; add a new one that supersedes it.
+
+`D<n> | <yyyy-mm-dd hh:mm> GMT | <decision> | G: "<his words, verbatim>" | supersedes D<m>`
+
+D1 | 2026-11-25 08:30 GMT | Hygiene pass on Nodex: adopt standard scaffolding, add passover and decisions log, tidy tags and branches, no GitHub Releases. | G: "we dont need releases on github. use our current agents.md and claude.md and apply those principals to each project.leave porn as it is. tackle the rest. clean all." |
+D2 | 2026-11-25 08:30 GMT | No GitHub Releases are created for Nodex; none exist today. | G: "we dont need releases on github. use our current agents.md and claude.md and apply those principals to each project.leave porn as it is. tackle the rest. clean all." |
+D3 | 2026-11-25 08:30 GMT | AGENTS.md rewritten to project facts only (24 lines, policy marker added); CLAUDE.md stays "@AGENTS.md". Reversible. | G: "we dont need releases on github. use our current agents.md and claude.md and apply those principals to each project.leave porn as it is. tackle the rest. clean all." |
+D4 | 2026-11-25 08:30 GMT | Passover and decisions live in docs/ (private repo, existing docs tree). | G: "we dont need releases on github. use our current agents.md and claude.md and apply those principals to each project.leave porn as it is. tackle the rest. clean all." |
+D5 | 2026-11-25 08:30 GMT | Tag scheme annotated vX.Y.Z on the shipped commit; existing release-2026-* and v0.9, v1.1.0, v1.5 tags stay. Added v4.0.0 (b5a9964, "Release Nodex 4.0") and v6.0.0 (ff762d2, "Release Nodex 6"). Skipped 2.0, 4.0.1 and 5.0.0 (commits only say "prepare"). | G: "we dont need releases on github. use our current agents.md and claude.md and apply those principals to each project.leave porn as it is. tackle the rest. clean all." |
+D6 | 2026-11-25 08:30 GMT | Added v6.1.0 on 770affe (6.1.0 build 2, the current bump commit); the App Store Connect upload is not recorded in the repo, so move the tag if another commit was uploaded. | G: "we dont need releases on github. use our current agents.md and claude.md and apply those principals to each project.leave porn as it is. tackle the rest. clean all." |
+D7 | 2026-11-25 08:30 GMT | Kept all five origin ai-review/* branches: each has an open draft PR (#27-31). No local branches, worktrees or stashes existed beyond main. | G: "we dont need releases on github. use our current agents.md and claude.md and apply those principals to each project.leave porn as it is. tackle the rest. clean all." |
+D8 | 2026-11-25 08:30 GMT | Pushed tags to origin (private repo); no history rewrite, no force. | G: "we dont need releases on github. use our current agents.md and claude.md and apply those principals to each project.leave porn as it is. tackle the rest. clean all." |

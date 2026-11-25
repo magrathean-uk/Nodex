@@ -639,7 +639,8 @@ public enum BackgroundHostFactsPolicy {
             gpuUsage: gpuUsage
         )
         let coverage = BackgroundFactCoverage(
-            portsEnumerated: portsRequested && !portsUnavailable
+            // A host running SSH always has a listener, so an empty list means the probe failed.
+            portsEnumerated: portsRequested && !portsUnavailable && !ports.isEmpty
         )
         return (facts, coverage)
     }
