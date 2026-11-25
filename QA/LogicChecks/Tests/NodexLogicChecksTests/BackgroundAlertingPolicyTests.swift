@@ -752,6 +752,83 @@ struct UnevaluatedRuleStateTests {
         #expect(decision.newFiring[priorFinding.id] == nil)
     }
 
+    /// Cycle for `cpuRule` that was firing (critical), with a snooze that ran out a
+    /// minute ago and no cycle in between.
+    private func lapsedSnoozeCycle(onHostFacts: HealthFacts?) -> BackgroundAlertDecision {
+        let rules = [cpuRule]
+        let evaluation = BackgroundCheckEvaluator.evaluate(
+            serverDisplayName: "web-01",
+            rules: rules,
+            plan: BackgroundProbePlanner.plan(for: rules),
+            outcome: BackgroundProbeOutcome(sshReachable: true),
+            onHostFacts: onHostFacts
+        )
+        return AlertDeliveryPolicy.decide(
+            findings: evaluation.findings,
+            previouslyFiring: [
+                priorFinding.id: FiringAlert(
+                    ruleID: cpuRule.id, title: priorFinding.title, severity: .critical)
+            ],
+            overrides: [cpuRule.id: AlertLocalOverrideState(snoozedUntil: now.addingTimeInterval(-60))],
+            skippedRuleIDs: evaluation.skippedRuleIDs,
+            now: now
+        )
+    }
+
+    @Test func lapsedSnoozeSurvivesASkippedCycleAndKeepsTheFiringEntry() {
+        let decision = lapsedSnoozeCycle(onHostFacts: nil)
+        #expect(decision.recovered.isEmpty)
+        #expect(decision.newFiring[priorFinding.id] != nil)
+        #expect(decision.newOverrides[cpuRule.id]?.snoozedUntil != nil)
+    }
+
+    @Test func lapsedSnoozeRemindsOnceWhenTheRuleIsNextEvaluatedStillFiring() {
+        let decision = lapsedSnoozeCycle(onHostFacts: HealthFacts(cpuUsage: 99))
+        #expect(decision.notify.map(\.ruleID) == [cpuRule.id])
+        #expect(decision.newFiring[priorFinding.id] != nil)
+        #expect(decision.newOverrides[cpuRule.id] == nil)
+    }
+
+    @Test func lapsedSnoozeThenHealthyCycleStillReportsRecovery() {
+        let decision = lapsedSnoozeCycle(onHostFacts: HealthFacts(cpuUsage: 10))
+        #expect(decision.recovered.keys.contains(priorFinding.id))
+        #expect(decision.notify.isEmpty)
+        #expect(decision.newFiring[priorFinding.id] == nil)
+        #expect(decision.newOverrides[cpuRule.id] == nil)
+    }
+
+    @Test func firingPortRuleIsNotRecoveredWhenPortListingIsEmpty() {
+        // ss printed nothing (probe failed): the port rule is unavailable, not recovered.
+        let portRule = HealthRule.portClosed(
+            id: UUID(), port: 443, severity: .warning, enabled: true)
+        let raw = "[PORTS]\n[HTTP]\nhealth\tok\n"
+        let (facts, coverage) = BackgroundHostFactsPolicy.parse(raw)
+        let rules = [portRule]
+        let evaluation = BackgroundCheckEvaluator.evaluate(
+            serverDisplayName: "web-01",
+            rules: rules,
+            plan: BackgroundProbePlanner.plan(for: rules),
+            outcome: BackgroundProbeOutcome(sshReachable: true),
+            onHostFacts: facts,
+            onHostCoverage: coverage
+        )
+        let prior = HealthFinding(
+            ruleID: portRule.id, title: "Port 443 closed", message: "msg", severity: .warning)
+        let decision = AlertDeliveryPolicy.decide(
+            findings: evaluation.findings,
+            previouslyFiring: [
+                prior.id: FiringAlert(ruleID: portRule.id, title: prior.title, severity: .warning)
+            ],
+            overrides: [portRule.id: AlertLocalOverridePolicy.acknowledge(current: nil, now: now)],
+            skippedRuleIDs: evaluation.skippedRuleIDs,
+            now: now
+        )
+        #expect(evaluation.skippedRuleIDs == [portRule.id])
+        #expect(decision.recovered.isEmpty)
+        #expect(decision.newFiring[prior.id] != nil)
+        #expect(decision.newOverrides[portRule.id]?.acknowledgedAt != nil)
+    }
+
     @Test func removedRuleIsRecoveredEvenWithoutFacts() {
         // A deleted or disabled rule is not "skipped": its stale state clears.
         let decision = cycle(sshReachable: true, onHostFacts: nil, ruleStillConfigured: false)

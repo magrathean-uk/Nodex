@@ -325,9 +325,13 @@ public enum AlertDeliveryPolicy {
             if AlertLocalOverridePolicy.isSnoozed(override, now: now) { continue }
 
             let prior = previouslyFiring[finding.id]
-            let isNewOrEscalated = prior.map {
+            // A snooze that has run out is consumed by the first cycle that
+            // evaluates the rule: a rule still firing then reminds once, even if
+            // no cycle ran during the snooze (the firing entry is then still stored).
+            let snoozeLapsed = override?.snoozedUntil != nil
+            let isNewOrEscalated = snoozeLapsed || (prior.map {
                 severityRank(finding.severity) > severityRank($0.severity)
-            } ?? true
+            } ?? true)
 
             newFiring[finding.id] = FiringAlert(
                 ruleID: finding.ruleID,
@@ -350,7 +354,9 @@ public enum AlertDeliveryPolicy {
         var newOverrides: [UUID: AlertLocalOverrideState] = [:]
         for (ruleID, state) in overrides {
             var kept = AlertLocalOverrideState()
-            if let until = state.snoozedUntil, until > now {
+            // A lapsed snooze survives cycles that skipped the rule, so the first
+            // evaluated cycle can still consume it (see `snoozeLapsed`).
+            if let until = state.snoozedUntil, until > now || skippedRuleIDs.contains(ruleID) {
                 kept.snoozedUntil = until
             }
             if state.acknowledgedAt != nil, currentRuleIDs.contains(ruleID) || skippedRuleIDs.contains(ruleID) {
