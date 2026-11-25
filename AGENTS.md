@@ -1,31 +1,24 @@
-# Nodex project context
+# Nodex agent context
 
-Nodex is a SwiftUI SSH client app using swift-nio-ssh for transport, `Packages/NodexCore` for reusable policy, and StoreKit for entitlements.
+<!-- clean-development-policy:v6 -->
+Purpose: SwiftUI iOS SSH client (swift-nio-ssh transport, `Packages/NodexCore` pure policies, StoreKit entitlements). App Store app 6759264620; no server deployment.
 
-## Architecture and references
+## Commands
+- Fast checks (same as CI): `swift test --package-path Packages/NodexCore` and `swift test --package-path QA/LogicChecks` (one test: add `--filter <regex>`).
+- Xcode builds: `NODEX_BUILD_ENV` or sibling `../build-env.sh`; see `.github/CONTRIBUTING.md`. UI tests run on the `Nodex Dev` scheme.
+- No lint or formatter gate.
 
-- [Architecture overview](docs/architecture/overview.md) describes component ownership.
-- [SSH pipeline](docs/architecture/ssh-command-pipeline.md) covers transport, authentication, commands, and sudo.
-- [Background alerting](docs/architecture/background-alerting.md) covers probes and notification delivery.
-- SSH transport, credential storage, host-key trust, StoreKit entitlements, and SwiftUI flows are separate components. `Packages/NodexCore/` contains reusable pure policies.
-- Host-key verification distinguishes trusted, unknown, and changed keys. Credential storage uses the device-only unlocked Keychain tier.
-- Diagnostics are local. `Packages/swift-nio-ssh/` contains the vendored dependency, with its associated licences and notices.
+## Constraints
+- Host-key verification distinguishes trusted, unknown and changed keys. Credentials use the device-only unlocked Keychain tier. Diagnostics stay local.
+- `Packages/swift-nio-ssh/` is vendored with its licences and notices; do not edit it casually.
 - Both shared schemes reference `Nodex/App/Resources/Products.storekit`.
+- Keep archives, IPAs, xcresult bundles, logs, screenshots and VM disks outside the repo (`docs/development/release.md`).
+- Approved targets follow `~/AGENTS.md`; production N/A (App Store submission is G's decision).
 
-## Command and validation reference
+## Done when
+- Both fast-check commands pass; release work also follows `QA/ReleaseSmokeChecklist.md`. Simulator, source and live-device results are different evidence; say which you have.
 
-The fast checks used by CI are:
-
-```sh
-swift test --package-path Packages/NodexCore
-swift test --package-path QA/LogicChecks
-swift test --package-path QA/LogicChecks --filter <regex>
-```
-
-There is no separate configured lint or formatter gate. Local Xcode builds use `NODEX_BUILD_ENV` or the sibling `../build-env.sh`; [CONTRIBUTING.md](.github/CONTRIBUTING.md) describes the build command and helper setup. `NodexUITests` runs on the `Nodex Dev` scheme. [QA/ReleaseSmokeChecklist.md](QA/ReleaseSmokeChecklist.md) describes release smoke coverage. Source inspection, automated checks, simulator results, and device or live SSH runs provide different kinds of evidence.
-
-The workstation environment is loaded from `~/dev/machine/env.zsh`. Its routed locations include `$TMPDIR` for session scratch, `$CLEAN_DEV_BUILDS` for throwaway build output, and tool-specific cache variables. `.clean-development.json` describes this project's build and dependency directories.
-
-## Product links
-
-The [Nodex website](https://magrathean.uk/solutions/nodex/) hosts the privacy policy and terms of use. App support is at `contact+nodex@magrathean.uk`.
+## Pointers
+- Passover `docs/PASSOVER.md`, decisions `docs/DECISIONS.md`.
+- `docs/architecture/overview.md`, `ssh-command-pipeline.md`, `background-alerting.md`; `docs/development/release.md`.
+- Site and legal pages: https://magrathean.uk/solutions/nodex/ ; support `contact+nodex@magrathean.uk`.
