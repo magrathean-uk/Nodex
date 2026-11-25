@@ -57,7 +57,7 @@ Nothing.
 
 ## 11. Surprises and known issues (with evidence)
 - 2026-11-25: `docs/development/release.md` and `QA/ReleaseSmokeChecklist.md` on main still say build 1; HEAD is build 2 (fixed on the PR #30 branch).
-- 2026-11-25: hygiene pass done (see D8-D9): scaffolding, tags, decisions log.
+- 2026-11-25: hygiene pass done (see D1-D8): scaffolding, tags, decisions log.
 
 ## 12. Wind-down checklist
 - Lanes write a final CHECKPOINT and stop; no session is archived or deleted (G does that).
