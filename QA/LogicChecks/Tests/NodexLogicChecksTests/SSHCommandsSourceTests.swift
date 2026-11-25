@@ -44,4 +44,22 @@ struct SSHCommandsSourceTests {
             #expect(line.contains("--plain"), "systemctl text fallback must use --plain: \(line)")
         }
     }
+
+    @Test
+    func servicesListingsAreNotWrittenToATerminal() throws {
+        let source = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
+            encoding: .utf8
+        )
+
+        // systemd 219 ignores SYSTEMD_COLORS and colours listings on a tty, which hides
+        // failed rows from the parser; piping through cat keeps stdout off the PTY.
+        let listingLines = source
+            .components(separatedBy: .newlines)
+            .filter { $0.contains("systemctl") && $0.contains("--no-pager") && !$0.contains(">/dev/null") }
+        #expect(listingLines.count == 4)
+        for line in listingLines {
+            #expect(line.contains("| cat"), "systemctl listing must go through cat: \(line)")
+        }
+    }
 }

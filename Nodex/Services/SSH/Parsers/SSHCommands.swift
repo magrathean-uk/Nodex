@@ -84,21 +84,22 @@ enum SSHCommand {
         printf '%s\\n' "${ip:-}";
         """
     case .services:
-      // Interactive PTYs otherwise make some systemd versions colour JSON.
+      // Interactive PTYs otherwise make some systemd versions colour JSON; systemd 219
+      // ignores SYSTEMD_COLORS, so the listings also go through `cat` (stdout not a tty).
       return """
         export SYSTEMD_COLORS=0
         printf '[SERVICES]\\n';
         if systemctl list-units --type=service --all --output=json --no-pager >/dev/null 2>&1; then
-          systemctl list-units --type=service --all --output=json --no-pager || true;
+          systemctl list-units --type=service --all --output=json --no-pager | cat || true;
         else
-          systemctl list-units --type=service --all --plain --no-legend --no-pager || true;
+          systemctl list-units --type=service --all --plain --no-legend --no-pager | cat || true;
         fi;
 
         printf '\\n[SERVICES_FAILED]\\n';
         if systemctl --failed --type=service --output=json --no-pager >/dev/null 2>&1; then
-          systemctl --failed --type=service --output=json --no-pager || true;
+          systemctl --failed --type=service --output=json --no-pager | cat || true;
         else
-          systemctl --failed --type=service --plain --no-legend --no-pager || true;
+          systemctl --failed --type=service --plain --no-legend --no-pager | cat || true;
         fi;
         """
     case .recentJournal(let minutesBack):
