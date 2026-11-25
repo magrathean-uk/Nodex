@@ -2,7 +2,7 @@
 
 Use [the release smoke checklist](../../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, screenshots, and result bundles on the approved development drive outside this repository. A passing simulator test does not establish physical-device, StoreKit transaction, or production-server behavior.
 
-For the current release candidate, use marketing version `6.1.0`, build number `1`, and [`marketing/app-store/6.1.0/metadata`](../../marketing/app-store/6.1.0/metadata). The “What’s New” text is in `metadata/version/6.1.0/en-GB.json`. The earlier metadata directories record their respective releases.
+For the current release candidate, use marketing version `6.1.0`, build number `2`, and [`marketing/app-store/6.1.0/metadata`](../../marketing/app-store/6.1.0/metadata). The “What’s New” text is in `metadata/version/6.1.0/en-GB.json`. The earlier metadata directories record their respective releases.
 
 V6 replaces new yearly purchases with a US $9.99 one-time Full Access product and an
 optional free seven-day trial of every app feature. The trial ends automatically without
