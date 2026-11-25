@@ -599,6 +599,28 @@ struct BackgroundHostFactsPolicyTests {
         #expect(!coverage.portsEnumerated)
     }
 
+    @Test func emptyPortsSectionIsTreatedAsNotEnumeratedAndSuppressesPortClosed() {
+        // ss present but failing (e.g. rejects -H) prints nothing: unknown, not "all closed".
+        let raw = """
+        [PORTS]
+        [HTTP]
+        health\tok
+        """
+        let (facts, coverage) = BackgroundHostFactsPolicy.parse(raw)
+        #expect(facts.openPorts.isEmpty)
+        #expect(!coverage.portsEnumerated)
+        let plan = BackgroundProbePlanner.plan(for: [portRule])
+        let findings = BackgroundCheckEvaluator.findings(
+            serverDisplayName: "web-01",
+            rules: [portRule],
+            plan: plan,
+            outcome: BackgroundProbeOutcome(sshReachable: true),
+            onHostFacts: facts,
+            onHostCoverage: coverage
+        )
+        #expect(findings.isEmpty)
+    }
+
     @Test func httpUnavailableIsOmittedNotFalse() {
         let raw = """
         [HTTP]
