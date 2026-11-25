@@ -519,7 +519,8 @@ internal enum Parsers {
         for line in raw.split(separator: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty else { continue }
-            let parts = trimmed.split(whereSeparator: { $0.isWhitespace })
+            let parts = SystemdUnitMarkers.droppingLeadingMarker(
+                trimmed.split(whereSeparator: { $0.isWhitespace }))
             guard parts.count >= 4 else { continue }
             let name = String(parts[0])
             guard name.hasSuffix(".service") else { continue }
