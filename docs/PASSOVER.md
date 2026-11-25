@@ -58,14 +58,15 @@ Found while reviewing PRs, no issue filed: HTTP rules on a host with neither cur
 None active.
 
 ## 7. Decisions
-`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D15
+`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D17
 
 ## 8. Waiting on G
-Nothing blocks work. One optional decision owned by G (digest inbox item 20261125T0830Z-nodex-github-actions-billing): whether to pay or raise the GitHub Actions spending limit; recommendation is to leave it unpaid and keep the local gate.
+Nothing blocks work. Hosted CI stays off by portfolio rule (bolyki-dev DEC-030; D17), so the GitHub Actions billing item needs no decision. G picks which backlog issues become approved targets.
 
 ## 9. Project hard rules and external effects
-- Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. CI (`.github/workflows/fast-checks.yml`) only tests and currently cannot start (billing); nothing deploys.
+- Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. Nothing on GitHub that needs billing: hosted CI (`.github/workflows/fast-checks.yml`) stays off (DEC-030); the gate is local (section 4). Nothing deploys.
 - Release policy: tags are annotated `vX.Y.Z` on the shipped commit; no GitHub Releases (G, 25 Nov 2026). App Store submission for review is G's separate decision.
+- Dispatch (`~/.agents/ROUTING.md`, DEC-032/033): fan out reading and checking, not writing; a fix branch covers one module and about 500 changed lines. Until 9 Dec 2026 a substantive change gets three read-only Sonnet lens checks (callers, failure paths, consistency) before its formal review; Tier A changes (host keys, auth, credentials, storage schema) still get the other-provider review.
 - External systems touched: App Store Connect via `asc` (app 6759264620).
 
 ## 10. Read only if needed
