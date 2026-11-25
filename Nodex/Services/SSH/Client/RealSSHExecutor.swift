@@ -252,7 +252,7 @@ actor SSHClient {
                 lastError = error
                 try Task.checkCancellation()
                 switch error {
-                case .authenticationFailed, .parseError:
+                case .authenticationFailed, .parseError, .hostKeyMismatch, .hostKeyNotTrusted:
                     throw error
                 default:
                     await disconnect(server: server)

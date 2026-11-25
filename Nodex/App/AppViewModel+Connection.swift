@@ -108,6 +108,14 @@ extension AppViewModel {
             Task { await self.sshClient.prewarmChannels(for: target) }
         case .failure(let error):
             connectionState = .error(message: displayErrorMessage(error))
+            if let sshError = error as? SSHError {
+                switch sshError {
+                case .hostKeyMismatch, .hostKeyNotTrusted:
+                    return
+                default:
+                    break
+                }
+            }
             if !isManuallyDisconnected {
                 if let sshError = error as? SSHError {
                     switch sshError {
@@ -367,11 +375,12 @@ extension AppViewModel {
         reconnectTaskToken = token
         reconnectTask = Task {
             var didReconnect = false
+            var stoppedForHostKey = false
             defer {
                 if reconnectTaskToken == token {
                     isReconnecting = false
                     reconnectTask = nil
-                    if !didReconnect, !Task.isCancelled,
+                    if !didReconnect, !stoppedForHostKey, !Task.isCancelled,
                         !isManuallyDisconnected, selectedServerID == target.id
                     {
                         connectionState = .error(message: "Connection lost. Tap to reconnect.")
@@ -434,7 +443,19 @@ extension AppViewModel {
                     Task { await self.sshClient.prewarmChannels(for: target) }
                     return
                 } catch {
-                    // Retry loop continues.
+                    guard !Task.isCancelled, !isManuallyDisconnected,
+                        selectedServerID == target.id, reconnectTaskToken == token
+                    else { return }
+                    if let sshError = error as? SSHError {
+                        switch sshError {
+                        case .hostKeyMismatch, .hostKeyNotTrusted:
+                            stoppedForHostKey = true
+                            connectionState = .error(message: displayErrorMessage(error))
+                            return
+                        default:
+                            break
+                        }
+                    }
                 }
             }
         }

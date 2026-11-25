@@ -75,6 +75,17 @@ extension AppViewModel {
                 } catch {
                     if Task.isCancelled || selectedServerID != serverID { return }
                     handlePollError(error)
+                    if let sshError = error as? SSHError {
+                        switch sshError {
+                        case .hostKeyMismatch, .hostKeyNotTrusted:
+                            // handlePollError keeps "connecting" before the first success;
+                            // show the host-key message so Retry is offered.
+                            connectionState = .error(message: displayErrorMessage(error))
+                            return
+                        default:
+                            break
+                        }
+                    }
                     if consecutiveFailures >= maxConsecutiveFailures {
                         await reconnectWithBackoff()
                         return
@@ -159,6 +170,15 @@ extension AppViewModel {
                 guard !Task.isCancelled, selectedServerID == config.id else { return }
                 applyStaticPollEnrichment(parsed: parsed, for: config.id)
             } catch {
+                // A host-key decision must reach the poll loop, not vanish in a log line.
+                if let sshError = error as? SSHError {
+                    switch sshError {
+                    case .hostKeyMismatch, .hostKeyNotTrusted:
+                        throw error
+                    default:
+                        break
+                    }
+                }
                 logger.warning("Static poll fetch failed: \(error.localizedDescription)")
             }
 
