@@ -12,60 +12,59 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Before new dispatch, check relevant account capacity and occupancy; do not probe every account unnecessarily.
 
 ## 3. Goal
-- Goal: ship Nodex 6.1.0 (build 2) to the App Store and keep main releasable.
-- Done when (commands): `swift test --package-path Packages/NodexCore` and `swift test --package-path QA/LogicChecks` pass; `QA/ReleaseSmokeChecklist.md` recorded; build processed in App Store Connect.
-- Non-goals: new features; GitHub Releases (G does not want them); production-style deploys (none exist).
+- Goal (G, 25 Nov 2026, D18-D21): fix all 16 open issues and add Home Screen and Lock Screen health widgets, then ship direct to App Store Connect (no TestFlight). 6.1.1 carries the key, credential, data-loss and guard fixes; 6.2.0 carries the widgets and the rest.
+- Done when (commands): every issue below closed by a merged, reviewed commit; `swift test --package-path Packages/NodexCore` and `swift test --package-path QA/LogicChecks` pass and the "Nodex Dev" simulator build succeeds on the integrated main; `QA/ReleaseSmokeChecklist.md` recorded for each release; build uploaded and processed in App Store Connect (app 6759264620).
+- Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
+Checkpoint 25 Nov 2026 16:30 GMT.
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
-| main (f4f392f) | lead | yes | yes | 6.1.0 build 2 plus PRs #27-31 squash-merged (last code commit dce8488), synced with origin |
+| main | autopilot (from 25 Nov 16:30) | yes | yes | PRs #27-31 merged; 6.1.0 (2) is live |
 
-Open PRs: none (#27-31 all merged 2026-11-25; their branches deleted). Open issues: 16 (section 5).
-Running jobs (session ids, `run-job` outdirs): none.
-Uncommitted work: none. No stashes, no extra worktrees (review and fix worktrees removed).
-Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (on 770affe), plus release-2026-04-29 and release-2026-05-06. No GitHub Releases.
-Gate: hosted GitHub Actions cannot start (account billing, D9); the gate is the two `swift test` commands plus the "Nodex Dev" simulator `xcodebuild` build, run locally (run on main dce8488: NodexCore 76 tests, LogicChecks 322 tests, build succeeded).
+App Store Connect (asc, 25 Nov 16:15 GMT): 6.1.0 READY_FOR_DISTRIBUTION and downloadable; builds 6.1.0 (1) and (2) VALID, (2) uploaded 19 Nov 08:22 GMT, so tag v6.1.0 on 770affe stands (inference: no later 6.1.0 build exists). Main is ahead of 6.1.0 by PRs #27-31.
+Open PRs: none. Open issues: 16, all approved targets (section 5).
+Running jobs: none. Worker ledger: `~/dev/records/nodex/worker-runs.tsv` (one TSV line per worker run).
+Uncommitted work: none.
+Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (770affe), release-2026-04-29, release-2026-05-06. No GitHub Releases.
+Gate: hosted CI is off (DEC-030); run the two `swift test` commands plus the "Nodex Dev" simulator `xcodebuild` build locally on each frozen commit (last on dce8488: NodexCore 76, LogicChecks 322, build succeeded).
 
 ## 5. Milestones and next 3 actions
-| Milestone | Acceptance command | Status |
+| Milestone | Scope | Status |
 |---|---|---|
-| 6.1.0 (2) prepared | fast checks above | done 2026-11-19 |
-| 6.1.0 (2) uploaded to App Store Connect | `asc publish appstore --app 6759264620 ... --dry-run` then `--wait` (see docs/development/release.md) | not recorded in repo |
+| 6.1.1 safety release | lanes A-D and G below, then smoke checklist, version bump, upload | todo |
+| 6.2.0 widgets and the rest | lanes E, F, H, I, then smoke checklist, version bump, upload | todo |
 
-Next: 1. Confirm the 6.1.0 (2) upload state in App Store Connect and record it; move the v6.1.0 tag if another commit was uploaded. 2. G picks which backlog items below become approved targets (none are approved yet; do not implement them unprompted). 3. Live-device checks that source-only fixes still need: host-key mismatch alert shows once and reconnect stops (#28), `systemctl` listings on an old systemd host such as CentOS 7 (#29), background alerts across a locked-device cycle (#31).
+Next: 1. Dispatch wave 1 (lanes A, B, C, D, E in parallel worktrees on separate worker accounts). 2. Integrate and review each lane as it lands; then wave 2 (G, H, then F and I). 3. When lanes A-D and G are merged, cut 6.1.1, upload with `asc` (docs/development/release.md) and stop with `needs-g` for the submission step (section 8).
 
-Open backlog (GitHub issues, all filed by review agents on 2026-11-22, all still present on main):
-- #7 Mutating and sudo commands can run twice after a shell timeout or failure (high, Tier A, needs a live SSH check)
-- #8 Host-key follow-ups after PR #28: first poll after optimistic connect, distro probe after TCP failure, Auto-connect re-prompt, Services poll after Retry (Tier A)
-- #9 Deleting a server removes the trusted host key for other servers on the same host and port (Tier A)
-- #10 SwiftData load failure silently falls back to an in-memory store, dropping servers and host-key trust (Tier A)
-- #13 Destructive power, service, container and history actions run without confirmation
-- #14 Server detail auto-save on disappear re-saves a deleted server's key and can delete the saved password (Tier A)
-- #15 Disabling demo mode leaves the demo server saved
-- #16 Services, Alerts and Docker polling stops after background or reconnect
-- #17 EC PEM private keys pass import but fail at connect (Tier A)
-- #18 Connection closed before authentication is reported as authentication failure and stops reconnect (Tier A)
-- #19 Docker stats memory, network and block IO always parse as zero
-- #21 Podman container list may parse with empty IDs and names (needs a real Podman sample)
-- #22 Snippets ignore insert-only and confirmation modes and always submit
-- #23 Generated-state and secret guard misses directories and secret files (the workflow half is moot while hosted CI is off)
-- #24 Release checklist code-shape invariants have no enforcing check
-- #26 Low-severity review backlog (roll-up of about 40 items)
-Found while reviewing PRs, no issue filed: HTTP rules on a host with neither curl nor wget report false recovery and drop the acknowledgement (same on main before and after #31); an empty `ss` listing from a separate network namespace suppresses port alerts (D10); the #28 test is a source-contract check, not a behaviour test.
+Lanes (one branch per lane, one module, about 500 changed lines; a lane that grows splits; owned files are the start point, not a fence for genuinely needed callers):
+| Lane | Issues | Owned files (main start point) | Tier | Wave |
+|---|---|---|---|---|
+| A storage and trust | #9, #10 | HostKeyTrustStore.swift, PersistentModels.swift, DataContainer.swift | A | 1 |
+| B server detail and demo | #14, #15 | ServerDetailView.swift, AppViewModel+Demo.swift | A | 1 |
+| C connection lifecycle | #8, #16 | AppViewModel+Connection.swift, +Helpers.swift, +Polling.swift, SSHConnectionErrorMapper.swift, SSHDiagnostic.swift | A | 1 |
+| D keys and auth | #17, #18 | SSHKeyMaterialParser.swift, SSHAuthenticationCoordinator.swift | A | 1 |
+| E parsers | #19, #21 | Parsers.swift, CommandSafety.swift (#21 needs a real Podman sample: capture one from a local Podman container) | B | 1 |
+| G command guards | #7, then #13 | RealSSHExecutor.swift, AppViewModel+Services.swift, SSHRuntimePolicyLogic.swift; #13 the Docker, History, ServerDetail and Services views (after lane B merges) | A for #7 | 2 |
+| H snippets | #22 | SettingsState.swift, SettingsToolsSection.swift, +Helpers.swift (after lane C merges) | B | 2 |
+| I release checks and low backlog | #23, #24, #26 | ReleaseProofTests.swift, MetricsStore.swift, OpenSSHKeyParser.swift, RedactionLogic.swift; #26 split by module, after lane E for Parsers.swift | B | 2 |
+| F widgets | widgets (D21) | new widget extension target, app-group cache written by the background check, project.pbxproj (integrate after the 6.1.1 cut) | B | 2 |
+
+Issue bodies hold file and line evidence (`gh issue view <n> --repo magrathean-uk/Nodex`). Each fixer reads `~/.agents/skills/diagnosing-bugs/SKILL.md` and names a red-capable repro before any hypothesis. Until 9 Dec 2026 each substantive lane gets three read-only Sonnet lens checks (callers, failure paths, consistency) before its formal review; Tier A lanes get the formal review from Codex. Live checks for #7, #8, #16, #18 and #28: run the simulator against a local Docker sshd container (password and EC key users, a rotated host key), then delete the container.
+Also found in PR review, no issue filed, fold into the matching lane if cheap: HTTP rules on a host with neither curl nor wget report false recovery (background alerting); an empty `ss` listing from another network namespace suppresses port alerts (accepted, D10); the #28 test is a source-contract check, not a behaviour test (lane C).
 
 ## 6. Lanes and workers
-None active.
+None active. The autopilot lead records each dispatched lane here (account, worktree under `$W/worktrees/Nodex-<lane>`, outdir under `$W/jobs/nodex/<lane>`).
 
 ## 7. Decisions
-`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D17
+`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D21
 
 ## 8. Waiting on G
-Nothing blocks work. Hosted CI stays off by portfolio rule (bolyki-dev DEC-030; D17), so the GitHub Actions billing item needs no decision. G picks which backlog issues become approved targets.
+Nothing blocks work. App Store submission: G approved shipping direct to App Store Connect without TestFlight (D19). AGENTS.md has no Production autopilot section, so the autopilot uploads and prepares each version and stops with `needs-g`; a lead chat then submits it for review under D19 without asking G again.
 
 ## 9. Project hard rules and external effects
 - Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. Nothing on GitHub that needs billing: hosted CI (`.github/workflows/fast-checks.yml`) stays off (DEC-030); the gate is local (section 4). Nothing deploys.
-- Release policy: tags are annotated `vX.Y.Z` on the shipped commit; no GitHub Releases (G, 25 Nov 2026). App Store submission for review is G's separate decision.
+- Release policy: tags are annotated `vX.Y.Z` on the shipped commit; no GitHub Releases (G, 25 Nov 2026). App Store: no TestFlight; upload and submit direct to App Store Connect (D19); submission is done from a lead chat, not the autopilot.
 - Dispatch (`~/.agents/ROUTING.md`, DEC-032/033): fan out reading and checking, not writing; a fix branch covers one module and about 500 changed lines. Until 9 Dec 2026 a substantive change gets three read-only Sonnet lens checks (callers, failure paths, consistency) before its formal review; Tier A changes (host keys, auth, credentials, storage schema) still get the other-provider review.
 - External systems touched: App Store Connect via `asc` (app 6759264620).
 
