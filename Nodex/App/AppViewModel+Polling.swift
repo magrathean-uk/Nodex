@@ -75,6 +75,14 @@ extension AppViewModel {
                 } catch {
                     if Task.isCancelled || selectedServerID != serverID { return }
                     handlePollError(error)
+                    if let sshError = error as? SSHError {
+                        switch sshError {
+                        case .hostKeyMismatch, .hostKeyNotTrusted:
+                            return
+                        default:
+                            break
+                        }
+                    }
                     if consecutiveFailures >= maxConsecutiveFailures {
                         await reconnectWithBackoff()
                         return

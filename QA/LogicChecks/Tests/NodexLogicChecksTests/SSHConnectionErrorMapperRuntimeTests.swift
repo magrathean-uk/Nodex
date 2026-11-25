@@ -6,6 +6,23 @@ import Testing
 /// reconnect only on `.hostKeyMismatch`/`.hostKeyNotTrusted`, so rewriting them to
 /// `.connectionFailed` makes the app retry a changed or rejected host key.
 struct SSHConnectionErrorMapperRuntimeTests {
+    @Test
+    func hostKeyErrorsStopCallerRetries() throws {
+        let callers = [
+            ("Nodex/App/AppViewModel+Connection.swift", "func reconnectWithBackoff()", "\n    }\n\n}"),
+            ("Nodex/App/AppViewModel+Polling.swift", "func pollLoop(", "\n    func "),
+            ("Nodex/Services/SSH/Client/RealSSHExecutor.swift", "func executeDirectWithRetry(", "\n    func ")
+        ]
+        for (path, start, end) in callers {
+            let source = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            let startRange = try #require(source.range(of: start))
+            let endRange = try #require(source.range(of: end, range: startRange.upperBound..<source.endIndex))
+            let function = source[startRange.lowerBound..<endRange.lowerBound]
+            #expect(function.contains(".hostKeyMismatch"))
+            #expect(function.contains(".hostKeyNotTrusted"))
+        }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func hostKeyErrorsPassThroughUnchanged() throws {
         let output = try SourceHarness.run(
