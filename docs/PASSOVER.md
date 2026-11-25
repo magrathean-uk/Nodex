@@ -35,7 +35,7 @@ Gate: hosted CI is off (DEC-030); run the two `swift test` commands plus the "No
 | 6.1.1 safety release | lanes A-D and G below, then smoke checklist, version bump, upload | todo |
 | 6.2.0 widgets and the rest | lanes E, F, H, I, then smoke checklist, version bump, upload | todo |
 
-Next: 1. Dispatch wave 1 (lanes A, B, C, D, E in parallel worktrees on separate worker accounts). 2. Integrate and review each lane as it lands; then wave 2 (G, H, then F and I). 3. When lanes A-D and G are merged, cut 6.1.1, upload with `asc` (docs/development/release.md) and stop with `needs-g` for the submission step (section 8).
+Next: 1. Dispatch wave 1 (lanes A, B, C, D, E), one Mac lane at a time while `uptime` load is 24 or more (start with lane A), per the Mac load rule in section 9. 2. Integrate and review each lane as it lands; then wave 2 (G, H, then F and I). 3. When lanes A-D and G are merged, cut 6.1.1, upload with `asc` (docs/development/release.md) and stop with `needs-g` for the submission step (section 8).
 
 Lanes (one branch per lane, one module, about 500 changed lines; a lane that grows splits; owned files are the start point, not a fence for genuinely needed callers):
 | Lane | Issues | Owned files (main start point) | Tier | Wave |
@@ -65,6 +65,7 @@ Nothing blocks work. App Store submission: G approved shipping direct to App Sto
 ## 9. Project hard rules and external effects
 - Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. Nothing on GitHub that needs billing: hosted CI (`.github/workflows/fast-checks.yml`) stays off (DEC-030); the gate is local (section 4). Nothing deploys.
 - Release policy: tags are annotated `vX.Y.Z` on the shipped commit; no GitHub Releases (G, 25 Nov 2026). App Store: no TestFlight; upload and submit direct to App Store Connect (D19); submission is done from a lead chat, not the autopilot.
+- Mac load rule (G, 25 Nov 2026 16:30, D22): Nodex builds and tests are Mac-only (Swift with Apple SDKs, simulators; the Civo box has no Swift toolchain). Run one Mac build or test at a time for this project, through `~/dev/planner/manager/slot`, with `xcodebuild -jobs 4` and `swift build -j 4` / `swift test -j 4`. Start no second Mac lane until `uptime` load is under 24. Read-only work (lens checks, reviews, diagnosis without builds) may run in parallel. Every worker brief repeats this rule.
 - Dispatch (`~/.agents/ROUTING.md`, DEC-032/033): fan out reading and checking, not writing; a fix branch covers one module and about 500 changed lines. Until 9 Dec 2026 a substantive change gets three read-only Sonnet lens checks (callers, failure paths, consistency) before its formal review; Tier A changes (host keys, auth, credentials, storage schema) still get the other-provider review.
 - External systems touched: App Store Connect via `asc` (app 6759264620).
 
