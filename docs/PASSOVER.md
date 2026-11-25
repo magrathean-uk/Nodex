@@ -19,7 +19,7 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 ## 4. State (at most 40 lines)
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
-| main (dce8488) | lead | yes | yes | 6.1.0 build 2 plus PRs #27-31 squash-merged, synced with origin |
+| main (f4f392f) | lead | yes | yes | 6.1.0 build 2 plus PRs #27-31 squash-merged (last code commit dce8488), synced with origin |
 
 Open PRs: none (#27-31 all merged 2026-11-25; their branches deleted). Open issues: 16 (section 5).
 Running jobs (session ids, `run-job` outdirs): none.
