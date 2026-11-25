@@ -19,16 +19,13 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 ## 4. State (at most 40 lines)
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
-| main (770affe) | lead | yes | yes | 6.1.0 build 2, synced with origin, clean |
-| ai-review/bg-alert-unevaluated-rules | review | no | yes | draft PR #31 |
-| ai-review/release-docs-build | review | no | yes | draft PR #30, fixes release docs to build 6.1.0 (2) |
-| ai-review/systemctl-plain | review | no | yes | draft PR #29 |
-| ai-review/hostkey-error-passthrough | review | no | yes | draft PR #28 |
-| ai-review/empty-ss-ports | review | no | yes | draft PR #27 |
+| main (dce8488) | lead | yes | yes | 6.1.0 build 2 plus PRs #27-31 squash-merged, synced with origin |
 
+Open PRs: none (#27-31 all merged 2026-11-25; their branches deleted). Open issues: 16 (section 5).
 Running jobs (session ids, `run-job` outdirs): none.
-Uncommitted work: none. No stashes, no extra worktrees.
+Uncommitted work: none. No stashes, no extra worktrees (review and fix worktrees removed).
 Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (on 770affe), plus release-2026-04-29 and release-2026-05-06. No GitHub Releases.
+Gate: hosted GitHub Actions cannot start (account billing, D9); the gate is the two `swift test` commands plus the "Nodex Dev" simulator `xcodebuild` build, run locally (run on main dce8488: NodexCore 76 tests, LogicChecks 322 tests, build succeeded).
 
 ## 5. Milestones and next 3 actions
 | Milestone | Acceptance command | Status |
@@ -36,19 +33,38 @@ Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (on 770affe), plus release-2026
 | 6.1.0 (2) prepared | fast checks above | done 2026-11-19 |
 | 6.1.0 (2) uploaded to App Store Connect | `asc publish appstore --app 6759264620 ... --dry-run` then `--wait` (see docs/development/release.md) | not recorded in repo |
 
-Next: 1. Review and merge or close draft PRs #27-31 (#30 first: docs still say build 1 on main). 2. Confirm the 6.1.0 (2) upload state in App Store Connect and record it. 3. Move v6.1.0 tag if a different commit was the one uploaded.
+Next: 1. Confirm the 6.1.0 (2) upload state in App Store Connect and record it; move the v6.1.0 tag if another commit was uploaded. 2. G picks which backlog items below become approved targets (none are approved yet; do not implement them unprompted). 3. Live-device checks that source-only fixes still need: host-key mismatch alert shows once and reconnect stops (#28), `systemctl` listings on an old systemd host such as CentOS 7 (#29), background alerts across a locked-device cycle (#31).
+
+Open backlog (GitHub issues, all filed by review agents on 2026-11-22, all still present on main):
+- #7 Mutating and sudo commands can run twice after a shell timeout or failure (high, Tier A, needs a live SSH check)
+- #8 Host-key follow-ups after PR #28: first poll after optimistic connect, distro probe after TCP failure, Auto-connect re-prompt, Services poll after Retry (Tier A)
+- #9 Deleting a server removes the trusted host key for other servers on the same host and port (Tier A)
+- #10 SwiftData load failure silently falls back to an in-memory store, dropping servers and host-key trust (Tier A)
+- #13 Destructive power, service, container and history actions run without confirmation
+- #14 Server detail auto-save on disappear re-saves a deleted server's key and can delete the saved password (Tier A)
+- #15 Disabling demo mode leaves the demo server saved
+- #16 Services, Alerts and Docker polling stops after background or reconnect
+- #17 EC PEM private keys pass import but fail at connect (Tier A)
+- #18 Connection closed before authentication is reported as authentication failure and stops reconnect (Tier A)
+- #19 Docker stats memory, network and block IO always parse as zero
+- #21 Podman container list may parse with empty IDs and names (needs a real Podman sample)
+- #22 Snippets ignore insert-only and confirmation modes and always submit
+- #23 Generated-state and secret guard misses directories and secret files (the workflow half is moot while hosted CI is off)
+- #24 Release checklist code-shape invariants have no enforcing check
+- #26 Low-severity review backlog (roll-up of about 40 items)
+Found while reviewing PRs, no issue filed: HTTP rules on a host with neither curl nor wget report false recovery and drop the acknowledgement (same on main before and after #31); an empty `ss` listing from a separate network namespace suppresses port alerts (D10); the #28 test is a source-contract check, not a behaviour test.
 
 ## 6. Lanes and workers
 None active.
 
 ## 7. Decisions
-`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D8
+`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D15
 
 ## 8. Waiting on G
-Nothing.
+Nothing blocks work. One optional decision owned by G (digest inbox item 20261125T0830Z-nodex-github-actions-billing): whether to pay or raise the GitHub Actions spending limit; recommendation is to leave it unpaid and keep the local gate.
 
 ## 9. Project hard rules and external effects
-- Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. CI (`.github/workflows/fast-checks.yml`) only tests; nothing deploys.
+- Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. CI (`.github/workflows/fast-checks.yml`) only tests and currently cannot start (billing); nothing deploys.
 - Release policy: tags are annotated `vX.Y.Z` on the shipped commit; no GitHub Releases (G, 25 Nov 2026). App Store submission for review is G's separate decision.
 - External systems touched: App Store Connect via `asc` (app 6759264620).
 
@@ -56,8 +72,10 @@ Nothing.
 - `docs/development/release.md`, `QA/ReleaseSmokeChecklist.md`
 
 ## 11. Surprises and known issues (with evidence)
-- 2026-11-25: `docs/development/release.md` and `QA/ReleaseSmokeChecklist.md` on main still say build 1; HEAD is build 2 (fixed on the PR #30 branch).
+- 2026-11-25: release docs said build 1 while HEAD is build 2; fixed by PR #30 (1fdcba9).
 - 2026-11-25: hygiene pass done (see D1-D8): scaffolding, tags, decisions log.
+- 2026-11-25: every hosted "Fast Checks" job since 22 Nov 22:33 UTC fails in 3 seconds with "recent account payments have failed or your spending limit needs to be increased" (run 45080276588); PRs #27 and #28 had passed minutes earlier. Shared cause of the three red PRs (#29-31); not a code fault (D9).
+- 2026-11-25: PRs #27-31 reviewed by fresh Codex reviewers (Tier A #28 and #29 included) with one re-check each; findings were fixed on the branches or recorded above (D10-D14).
 
 ## 12. Wind-down checklist
 - Lanes write a final CHECKPOINT and stop; no session is archived or deleted (G does that).
