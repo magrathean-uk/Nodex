@@ -144,7 +144,7 @@ extension AppViewModel {
                 }
             }
 
-            let findings = BackgroundCheckEvaluator.findings(
+            let evaluation = BackgroundCheckEvaluator.evaluate(
                 serverDisplayName: host.displayName,
                 rules: rules,
                 plan: plan,
@@ -153,9 +153,10 @@ extension AppViewModel {
                 onHostCoverage: onHostCoverage
             )
             let decision = AlertDeliveryPolicy.decide(
-                findings: findings,
+                findings: evaluation.findings,
                 previouslyFiring: state.firing[serverID] ?? [:],
                 overrides: state.overrides[serverID] ?? [:],
+                skippedRuleIDs: evaluation.skippedRuleIDs,
                 now: now
             )
             guard !Task.isCancelled else { return }

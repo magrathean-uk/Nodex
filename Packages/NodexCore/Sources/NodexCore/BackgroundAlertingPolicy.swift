@@ -185,15 +185,36 @@ public enum BackgroundCheckEvaluator {
         onHostFacts: HealthFacts?,
         onHostCoverage: BackgroundFactCoverage = .none
     ) -> [HealthFinding] {
+        evaluate(
+            serverDisplayName: serverDisplayName, rules: rules, plan: plan, outcome: outcome,
+            onHostFacts: onHostFacts, onHostCoverage: onHostCoverage
+        ).findings
+    }
+
+    /// Same as `findings`, plus the IDs of the given rules that were NOT
+    /// evaluated this cycle (missing facts). Pass `skippedRuleIDs` to
+    /// `AlertDeliveryPolicy.decide` so they keep their state instead of
+    /// "recovering".
+    public static func evaluate(
+        serverDisplayName: String,
+        rules: [HealthRule],
+        plan: BackgroundProbePlan,
+        outcome: BackgroundProbeOutcome,
+        onHostFacts: HealthFacts?,
+        onHostCoverage: BackgroundFactCoverage = .none
+    ) -> (findings: [HealthFinding], skippedRuleIDs: Set<UUID>) {
         guard outcome.sshReachable else {
-            return [BackgroundReachabilityRule.finding(serverDisplayName: serverDisplayName)]
+            return ([BackgroundReachabilityRule.finding(serverDisplayName: serverDisplayName)],
+                    Set(rules.map(\.id)))
         }
 
         var findings: [HealthFinding] = []
+        var evaluated: Set<UUID> = []
 
         let externallyCovered = plan.externallyCoveredRuleIDs
         if !externallyCovered.isEmpty {
             let externalRules = rules.filter { externallyCovered.contains($0.id) }
+            evaluated.formUnion(externalRules.map(\.id))
             findings += HealthRuleEngine.evaluate(
                 rules: externalRules,
                 facts: HealthFacts(httpResults: outcome.httpResults)
@@ -207,10 +228,11 @@ public enum BackgroundCheckEvaluator {
                 }
                 return true
             }
+            evaluated.formUnion(safeRules.map(\.id))
             findings += HealthRuleEngine.evaluate(rules: safeRules, facts: onHostFacts)
         }
 
-        return findings
+        return (findings, Set(rules.map(\.id)).subtracting(evaluated))
     }
 }
 
@@ -278,14 +300,23 @@ public enum AlertDeliveryPolicy {
     /// - An acknowledged rule is suppressed but stays in firing state ("I
     ///   know, stop alerting until it clears"); the acknowledgement clears
     ///   automatically once the rule stops firing.
+    /// - `skippedRuleIDs` are rules this cycle could not evaluate (missing
+    ///   facts): they keep their firing state and acknowledgement and are
+    ///   never reported recovered.
     public static func decide(
         findings: [HealthFinding],
         previouslyFiring: [String: FiringAlert],
         overrides: [UUID: AlertLocalOverrideState],
+        skippedRuleIDs: Set<UUID> = [],
         now: Date = .now
     ) -> BackgroundAlertDecision {
         var notify: [HealthFinding] = []
-        var newFiring: [String: FiringAlert] = [:]
+        // Skipped rules keep their firing state, except while snoozed: a snoozed
+        // rule stays out of firing state so it can notify again after the snooze.
+        var newFiring = previouslyFiring.filter {
+            skippedRuleIDs.contains($0.value.ruleID)
+                && !AlertLocalOverridePolicy.isSnoozed(overrides[$0.value.ruleID], now: now)
+        }
         let currentIDs = Set(findings.map(\.id))
         let currentRuleIDs = Set(findings.map(\.ruleID))
 
@@ -294,9 +325,13 @@ public enum AlertDeliveryPolicy {
             if AlertLocalOverridePolicy.isSnoozed(override, now: now) { continue }
 
             let prior = previouslyFiring[finding.id]
-            let isNewOrEscalated = prior.map {
+            // A snooze that has run out is consumed by the first cycle that
+            // evaluates the rule: a rule still firing then reminds once, even if
+            // no cycle ran during the snooze (the firing entry is then still stored).
+            let snoozeLapsed = override?.snoozedUntil != nil
+            let isNewOrEscalated = snoozeLapsed || (prior.map {
                 severityRank(finding.severity) > severityRank($0.severity)
-            } ?? true
+            } ?? true)
 
             newFiring[finding.id] = FiringAlert(
                 ruleID: finding.ruleID,
@@ -312,15 +347,19 @@ public enum AlertDeliveryPolicy {
             notify.append(finding)
         }
 
-        let recovered = previouslyFiring.filter { !currentIDs.contains($0.key) }
+        let recovered = previouslyFiring.filter {
+            !currentIDs.contains($0.key) && !skippedRuleIDs.contains($0.value.ruleID)
+        }
 
         var newOverrides: [UUID: AlertLocalOverrideState] = [:]
         for (ruleID, state) in overrides {
             var kept = AlertLocalOverrideState()
-            if let until = state.snoozedUntil, until > now {
+            // A lapsed snooze survives cycles that skipped the rule, so the first
+            // evaluated cycle can still consume it (see `snoozeLapsed`).
+            if let until = state.snoozedUntil, until > now || skippedRuleIDs.contains(ruleID) {
                 kept.snoozedUntil = until
             }
-            if state.acknowledgedAt != nil, currentRuleIDs.contains(ruleID) {
+            if state.acknowledgedAt != nil, currentRuleIDs.contains(ruleID) || skippedRuleIDs.contains(ruleID) {
                 kept.acknowledgedAt = state.acknowledgedAt
             }
             if kept != AlertLocalOverrideState() {
