@@ -1,0 +1,23 @@
+#!/bin/sh
+# Local fast checks for Nodex. Hosted CI is off (G, 27 Nov 2026: "nodex: no more ci.").
+# Usage: QA/fast-checks.sh [--guards-only]
+# On the maintainer's Mac the swift shim routes builds through the hostload gate.
+set -eu
+cd "$(dirname "$0")/.."
+
+echo "StoreKit scheme guard"
+for scheme in "Nodex Dev" "Nodex"; do
+  grep -q "../../Nodex/App/Resources/Products.storekit" \
+    "Nodex.xcodeproj/xcshareddata/xcschemes/$scheme.xcscheme"
+done
+
+echo "Generated state and secret guard"
+if git ls-files | grep -E '(^|/)(DerivedData|\.build|xcuserdata|.*\.mobileprovision|.*\.p12|.*\.key|.*\.log)$'; then
+  echo "Tracked generated or secret files found" >&2
+  exit 1
+fi
+
+[ "${1:-}" = "--guards-only" ] && exit 0
+
+swift test -j 4 --package-path Packages/NodexCore
+swift test -j 4 --package-path QA/LogicChecks

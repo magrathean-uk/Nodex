@@ -8,7 +8,7 @@ the earlier v5 release metadata unchanged.
 
 ## Release proof interface
 
-Local fast proof mirrors CI:
+Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and both `swift test` commands):
 
 - Run every command below through Clean Development (`clean-development run --session session-only -- <command>`) on the maintainer's machine.
 - Check `${NODEX_BUILD_ENV:-../build-env.sh}`; source it when present. See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for commands and cache requirements.

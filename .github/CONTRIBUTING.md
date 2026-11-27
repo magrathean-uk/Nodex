@@ -10,7 +10,7 @@ Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and
 
 ## Fast checks
 
-Run from the repository root. Hosted CI runs these commands directly; on the maintainer's machine run them through Clean Development (`clean-development run --session session-only -- <command>`) so SwiftPM's shared cache stays on the approved development drive:
+There is no hosted CI. Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards below and these commands; on the maintainer's machine run it through Clean Development (`clean-development run --session session-only -- <command>`) so SwiftPM's shared cache stays on the approved development drive:
 
 ```sh
 swift test --package-path Packages/NodexCore
@@ -23,7 +23,7 @@ For example, focus the SSH runtime policy checks:
 swift test --package-path QA/LogicChecks --filter 'SSHRuntimePolicyLogicTests'
 ```
 
-The [Fast Checks workflow](workflows/fast-checks.yml) also checks StoreKit scheme references and tracked generated or secret files. There is no separate configured lint, formatting, or static typecheck command.
+`QA/fast-checks.sh` also checks StoreKit scheme references and tracked generated or secret files (`--guards-only` runs just those). There is no separate configured lint, formatting, or static typecheck command.
 
 ## Simulator build
 
@@ -41,7 +41,7 @@ clean-development run --session session-only -- \
     CODE_SIGNING_ALLOWED=NO build
 ```
 
-If the helper is missing, set `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` to explicit, writable locations on the approved development drive. Supply `-resultBundlePath` for tests and `-archivePath`/`-exportPath` for release work on that drive too. Hosted CI supplies its own temporary paths in the workflow.
+If the helper is missing, set `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` to explicit, writable locations on the approved development drive. Supply `-resultBundlePath` for tests and `-archivePath`/`-exportPath` for release work on that drive too.
 
 Keep Nodex's package checkouts in the `Nodex` subdirectory of the routed
 `SWIFTPM_SHARED_CACHE`; leave the environment variable intact. Different apps can

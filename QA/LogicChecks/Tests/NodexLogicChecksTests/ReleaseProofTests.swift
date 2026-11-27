@@ -3,7 +3,7 @@ import Testing
 
 struct ReleaseProofTests {
     @Test
-    func localChecklistNamesTheSameFastProofAsCI() throws {
+    func localChecklistNamesTheFastProof() throws {
         let checklist = try String(
             contentsOf: SourceHarness.repoFile("QA/ReleaseSmokeChecklist.md"),
             encoding: .utf8
@@ -17,15 +17,16 @@ struct ReleaseProofTests {
     }
 
     @Test
-    func ciFastChecksExposeReleaseProofSteps() throws {
-        let workflow = try String(
-            contentsOf: SourceHarness.repoFile(".github/workflows/fast-checks.yml"),
+    func localFastChecksScriptExposesReleaseProofSteps() throws {
+        let script = try String(
+            contentsOf: SourceHarness.repoFile("QA/fast-checks.sh"),
             encoding: .utf8
         )
 
-        #expect(workflow.contains("name: Local release proof parity"))
-        #expect(workflow.contains("name: StoreKit scheme guard"))
-        #expect(workflow.contains("name: Generated state and secret guard"))
+        #expect(script.contains("swift test -j 4 --package-path Packages/NodexCore"))
+        #expect(script.contains("swift test -j 4 --package-path QA/LogicChecks"))
+        #expect(script.contains("StoreKit scheme guard"))
+        #expect(script.contains("Generated state and secret guard"))
     }
 
     @Test

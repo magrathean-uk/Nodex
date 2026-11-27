@@ -4,7 +4,7 @@
 Purpose: SwiftUI iOS SSH client (swift-nio-ssh transport, `Packages/NodexCore` pure policies, StoreKit entitlements). App Store app 6759264620; no server deployment.
 
 ## Commands
-- Fast checks (same as CI): `swift test --package-path Packages/NodexCore` and `swift test --package-path QA/LogicChecks` (one test: add `--filter <regex>`).
+- Fast checks (local only, no hosted CI): `QA/fast-checks.sh`, or `swift test --package-path Packages/NodexCore` and `swift test --package-path QA/LogicChecks` (one test: add `--filter <regex>`).
 - Xcode builds: `NODEX_BUILD_ENV` or sibling `../build-env.sh`; see `.github/CONTRIBUTING.md`. UI tests run on the `Nodex Dev` scheme.
 - No lint or formatter gate.
 
