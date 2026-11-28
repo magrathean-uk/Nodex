@@ -2,15 +2,16 @@ import Foundation
 import Testing
 
 /// Compiles the app's `SSHConnectionErrorMapper` against minimal stubs and checks
-/// that host-key errors survive mapping. `AppViewModel+Connection` stops automatic
-/// reconnect only on `.hostKeyMismatch`/`.hostKeyNotTrusted`, so rewriting them to
+/// that host-key errors survive mapping. `AppViewModel.stopForHostKeyFailure` stops automatic
+/// attempts only on `.hostKeyMismatch`/`.hostKeyNotTrusted`, so rewriting them to
 /// `.connectionFailed` makes the app retry a changed or rejected host key.
 struct SSHConnectionErrorMapperRuntimeTests {
+    /// The SSH actor cannot be built here, so its retry loop stays a source check. The AppViewModel
+    /// callers (connect, reconnect backoff, poll loop, Services poll) are behaviour-checked in
+    /// ConnectionLifecycleRuntimeTests.
     @Test
     func hostKeyErrorsStopCallerRetries() throws {
         let callers = [
-            ("Nodex/App/AppViewModel+Connection.swift", "func reconnectWithBackoff()", "\n    }\n\n}"),
-            ("Nodex/App/AppViewModel+Polling.swift", "func pollLoop(", "\n    func "),
             ("Nodex/Services/SSH/Client/RealSSHExecutor.swift", "func executeDirectWithRetry(", "\n    func ")
         ]
         for (path, start, end) in callers {
