@@ -12,6 +12,8 @@ struct ServerDetailView: View {
     @State private var authChoice: ServerDraft.AuthChoice
     @State private var password: String = ""
     @State private var keyData: Data?
+    /// An encrypted key was imported and its passphrase has not been confirmed yet.
+    @State private var keyAwaitingPassphrase = false
     @State private var sshKeyPassphrase: String = ""
     @State private var keyImportError: String?
     @State private var showingPicker = false
@@ -44,32 +46,13 @@ struct ServerDetailView: View {
         _portText = State(initialValue: "\(server.port)")
         _groupText = State(initialValue: server.groupName ?? "")
         _tagsText = State(initialValue: ServerMetadataPolicy.joinedTags(server.tags))
-        var initialHasSavedPassword = false
-        var initialHasSavedSudoPassword = false
-        let credentialState = ServerSetupCoordinator().savedCredentialState(for: server)
-
-        switch server.authMethod {
-        case .password:
-            _authChoice = State(initialValue: .password)
-            initialHasSavedPassword = credentialState.hasSavedPassword
-        case .keyData:
-            _authChoice = State(initialValue: .sshKey)
-            if let data = credentialState.keyData {
-                _keyData = State(initialValue: data)
-                _sshKeyPassphrase = State(initialValue: credentialState.keyPassphrase)
-            }
-        case .keyFile:
-            _authChoice = State(initialValue: .sshKey)
-            _keyData = State(initialValue: nil)
-        case .none:
-            _authChoice = State(initialValue: .none)
-        }
-
-        initialHasSavedSudoPassword = credentialState.hasSavedSudoPassword
-
-        _hasSavedPassword = State(initialValue: initialHasSavedPassword)
-        _hasSavedSudoPassword = State(initialValue: initialHasSavedSudoPassword)
-        _passwordlessSudo = State(initialValue: server.passwordlessSudo)
+        let form = ServerDetailFormState(loading: server, saved: ServerSetupCoordinator().savedCredentialState(for: server))
+        _authChoice = State(initialValue: form.authChoice)
+        _keyData = State(initialValue: form.keyData)
+        _sshKeyPassphrase = State(initialValue: form.sshKeyPassphrase)
+        _hasSavedPassword = State(initialValue: form.hasSavedPassword)
+        _hasSavedSudoPassword = State(initialValue: form.hasSavedSudoPassword)
+        _passwordlessSudo = State(initialValue: form.passwordlessSudo)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -86,6 +69,17 @@ struct ServerDetailView: View {
 
     var body: some View {
         ScreenScaffold {
+            if isDemoServer {
+                Card {
+                    Text("The demo server can't be edited. Exit demo mode to add your own servers.")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .padding(.horizontal, DS.rowHorizontalPadding)
+                        .padding(.vertical, AppSpacing.s + 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
             VStack(alignment: .leading, spacing: DS.sectionSpacing) {
                 sectionHeader("Host")
                 Card {
@@ -189,6 +183,7 @@ struct ServerDetailView: View {
                     .accessibilityLabel("Distribution")
                     .accessibilityValue(workingServer.distro.displayName)
                 }
+                .disabled(isDemoServer)
             }
 
             VStack(alignment: .leading, spacing: DS.sectionSpacing) {
@@ -289,6 +284,7 @@ struct ServerDetailView: View {
                             .padding(.vertical, AppSpacing.s + 2)
                     }
                 }
+                .disabled(isDemoServer)
             }
 
             VStack(alignment: .leading, spacing: DS.sectionSpacing) {
@@ -336,6 +332,7 @@ struct ServerDetailView: View {
                         )
                     }
                 }
+                .disabled(isDemoServer)
             }
 
             VStack(alignment: .leading, spacing: DS.sectionSpacing) {
@@ -491,6 +488,7 @@ struct ServerDetailView: View {
             if newValue == .password { password = "" }
             if newValue == .sshKey {
                 keyData = nil
+                keyAwaitingPassphrase = false
                 sshKeyPassphrase = ""
                 keyImportError = nil
             }
@@ -516,6 +514,7 @@ struct ServerDetailView: View {
                             try validatePrivateKeyData(data, passphrase: passphrase)
                             await MainActor.run {
                                 keyData = data
+                                keyAwaitingPassphrase = false
                                 if passphrase == nil {
                                     sshKeyPassphrase = ""
                                 }
@@ -526,6 +525,7 @@ struct ServerDetailView: View {
                             if message.localizedCaseInsensitiveContains("encrypted") {
                                 await MainActor.run {
                                     keyData = data
+                                    keyAwaitingPassphrase = true
                                     keyImportError = "Encrypted private key imported. Enter its passphrase to save it."
                                 }
                             } else {
@@ -544,6 +544,7 @@ struct ServerDetailView: View {
             KeyLibraryPickerSheet { record in
                 if let data = SSHKeyStore.shared.keyData(for: record) {
                     keyData = data
+                    keyAwaitingPassphrase = false
                     sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
                     keyImportError = nil
                 }
@@ -602,22 +603,26 @@ struct ServerDetailView: View {
     private func persist() {
         workingServer.groupName = ServerMetadataPolicy.normalizeGroup(groupText)
         workingServer.tags = ServerMetadataPolicy.parseTags(tagsText)
-        // After a delete the server is gone: saveSettingsEdit returns nil and writes nothing.
-        let originalServer = settings.servers.first(where: { $0.id == workingServer.id })
-        guard let result = setup.saveSettingsEdit(
-            ServerSettingsEdit(
+        confirmImportedKeyPassphraseIfPossible()
+        // Nothing is saved after a delete, for the demo server in demo mode, or for an
+        // unfinished auth change (see ServerDetailLeavePolicy).
+        guard let edit = ServerDetailLeavePolicy.settingsEdit(
+            for: ServerDetailFormState(
                 workingServer: workingServer,
-                originalServer: originalServer,
                 authChoice: authChoice,
                 password: password,
                 keyData: keyData,
+                keyAwaitingPassphrase: keyAwaitingPassphrase,
                 sshKeyPassphrase: sshKeyPassphrase,
                 savedSudoPassword: savedSudoPassword,
                 shouldClearSavedSudoPassword: shouldClearSavedSudoPassword,
                 passwordlessSudo: passwordlessSudo,
                 portText: portText
-            )
-        ) else { return }
+            ),
+            savedServers: settings.servers,
+            isDemoMode: settings.isDemoMode,
+            demoServerID: settings.demoServerID
+        ), let result = setup.saveSettingsEdit(edit) else { return }
 
         portText = result.portText
         hasSavedPassword = result.hasSavedPassword
@@ -627,6 +632,16 @@ struct ServerDetailView: View {
         groupText = result.server.groupName ?? ""
         tagsText = ServerMetadataPolicy.joinedTags(result.server.tags)
         settings.updateServer(result.server)
+    }
+
+    /// An encrypted key imported without its passphrase counts as picked only once the
+    /// passphrase typed since then opens it.
+    private func confirmImportedKeyPassphraseIfPossible() {
+        guard keyAwaitingPassphrase, let keyData, let passphrase = normalizedSSHKeyPassphrase() else { return }
+        if (try? validatePrivateKeyData(keyData, passphrase: passphrase)) != nil {
+            keyAwaitingPassphrase = false
+            keyImportError = nil
+        }
     }
 
     private func handlePowerActionTap(_ action: ServerPowerAction) {

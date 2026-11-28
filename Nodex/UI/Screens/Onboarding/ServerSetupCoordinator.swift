@@ -70,6 +70,114 @@ struct ServerSettingsSaveResult {
     var shouldClearSavedSudoPassword: Bool
 }
 
+/// The editable state of the server detail screen, seeded from the saved server
+/// and its stored credentials.
+struct ServerDetailFormState {
+    var workingServer: HostConfig
+    var authChoice: ServerDraft.AuthChoice
+    var password: String
+    var keyData: Data?
+    /// An encrypted key was imported and its passphrase has not been confirmed yet.
+    var keyAwaitingPassphrase: Bool
+    var sshKeyPassphrase: String
+    var savedSudoPassword: String
+    var shouldClearSavedSudoPassword: Bool
+    var passwordlessSudo: Bool
+    var portText: String
+    var hasSavedPassword: Bool
+    var hasSavedSudoPassword: Bool
+
+    init(
+        workingServer: HostConfig,
+        authChoice: ServerDraft.AuthChoice,
+        password: String = "",
+        keyData: Data? = nil,
+        keyAwaitingPassphrase: Bool = false,
+        sshKeyPassphrase: String = "",
+        savedSudoPassword: String = "",
+        shouldClearSavedSudoPassword: Bool = false,
+        passwordlessSudo: Bool,
+        portText: String,
+        hasSavedPassword: Bool = false,
+        hasSavedSudoPassword: Bool = false
+    ) {
+        self.workingServer = workingServer
+        self.authChoice = authChoice
+        self.password = password
+        self.keyData = keyData
+        self.keyAwaitingPassphrase = keyAwaitingPassphrase
+        self.sshKeyPassphrase = sshKeyPassphrase
+        self.savedSudoPassword = savedSudoPassword
+        self.shouldClearSavedSudoPassword = shouldClearSavedSudoPassword
+        self.passwordlessSudo = passwordlessSudo
+        self.portText = portText
+        self.hasSavedPassword = hasSavedPassword
+        self.hasSavedSudoPassword = hasSavedSudoPassword
+    }
+
+    /// The state the detail screen opens with for a saved server.
+    init(loading server: HostConfig, saved: ServerSavedCredentialState) {
+        self.init(
+            workingServer: server,
+            authChoice: .none,
+            passwordlessSudo: server.passwordlessSudo,
+            portText: "\(server.port)",
+            hasSavedSudoPassword: saved.hasSavedSudoPassword
+        )
+        switch server.authMethod {
+        case .password:
+            authChoice = .password
+            hasSavedPassword = saved.hasSavedPassword
+        case .keyData:
+            authChoice = .sshKey
+            if let data = saved.keyData {
+                keyData = data
+                sshKeyPassphrase = saved.keyPassphrase
+            }
+        case .keyFile:
+            authChoice = .sshKey
+            // Shown so that leaving the screen untouched saves the same passphrase back.
+            sshKeyPassphrase = saved.keyPassphrase
+        case .none:
+            authChoice = .none
+        }
+    }
+}
+
+/// Decides what the server detail screen saves when the user leaves it.
+enum ServerDetailLeavePolicy {
+    /// The edit to save, or nil to save nothing.
+    static func settingsEdit(
+        for form: ServerDetailFormState,
+        savedServers: [HostConfig],
+        isDemoMode: Bool,
+        demoServerID: UUID
+    ) -> ServerSettingsEdit? {
+        // Deleted from this screen: nothing to save, and nothing may be written to the Keychain.
+        guard let originalServer = savedServers.first(where: { $0.id == form.workingServer.id }) else {
+            return nil
+        }
+        // The demo server is read-only in demo mode; Exit deletes it with whatever it holds.
+        if isDemoMode && form.workingServer.id == demoServerID {
+            return nil
+        }
+        return ServerSettingsEdit(
+            workingServer: form.workingServer,
+            originalServer: originalServer,
+            authChoice: form.authChoice,
+            password: form.password,
+            // An encrypted key whose passphrase was never given is an unfinished change:
+            // save as if no key had been picked, which keeps the saved credential.
+            keyData: form.keyAwaitingPassphrase ? nil : form.keyData,
+            sshKeyPassphrase: form.sshKeyPassphrase,
+            savedSudoPassword: form.savedSudoPassword,
+            shouldClearSavedSudoPassword: form.shouldClearSavedSudoPassword,
+            passwordlessSudo: form.passwordlessSudo,
+            portText: form.portText
+        )
+    }
+}
+
 struct ServerSetupCoordinator {
     private let credentials: any CredentialVault
 
@@ -274,7 +382,9 @@ struct ServerSetupCoordinator {
         case .keyData(let id):
             keyData = credentials.readData(id: id)
             keyPassphrase = credentials.readString(id: KeychainID.passphraseCompanion(for: id)) ?? ""
-        case .keyFile, .none:
+        case .keyFile:
+            keyPassphrase = credentials.readString(id: KeychainID.authPassphrase(for: server.id)) ?? ""
+        case .none:
             break
         }
 
