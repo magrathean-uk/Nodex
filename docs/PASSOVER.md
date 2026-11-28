@@ -17,15 +17,15 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 28 Nov 2026 16:55 GMT (autopilot run 20261128T145441Z): lane A merged as 226e00c (#9, #10 closed); lane B in round 3 (D26, D27).
+Checkpoint 28 Nov 2026 17:50 GMT (autopilot run 20261128T145441Z): lane A merged as 226e00c (#9, #10 closed); lane B at ae588c4 awaiting round 4 (D26-D28).
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
 | main | dev-autopilot (D25) | yes | yes | 226e00c; 6.1.0 (2) is live |
-| lane-b-detail-demo (`/Volumes/4TB/dev/work/worktrees/Nodex-laneB`) | autopilot lane B writer | no | no | #14, #15; round 3 running |
+| lane-b-detail-demo (`/Volumes/4TB/dev/work/worktrees/Nodex-laneB`) | dev-autopilot | no | no | ae588c4; #14, #15; round 4 next (D28) |
 
 App Store Connect (asc, 25 Nov 16:15 GMT): 6.1.0 READY_FOR_DISTRIBUTION and downloadable; builds 6.1.0 (1) and (2) VALID, (2) uploaded 19 Nov 08:22 GMT, so tag v6.1.0 on 770affe stands (inference: no later 6.1.0 build exists). Main is ahead of 6.1.0 by PRs #27-31.
-Open PRs: none. Open issues: 16, all approved targets (section 5).
-Running jobs: none. Worker ledger: `~/dev/records/nodex/worker-runs.tsv` (one TSV line per worker run).
+Open PRs: none. Open issues: 14, all approved targets (section 5; #9 and #10 closed 28 Nov).
+Worker ledger: `~/dev/records/nodex/worker-runs.tsv` (one TSV line per worker run).
 Uncommitted work: none.
 Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (770affe), release-2026-04-29, release-2026-05-06. No GitHub Releases.
 Gate: no hosted CI (D24). Each lane runs only the targeted tests for what it changed (`swift test --filter`); the full gate (`QA/fast-checks.sh` plus the "Nodex Dev" simulator `xcodebuild` build) runs once on each release's frozen commit (D25; last full run on dce8488: NodexCore 76, LogicChecks 322, build succeeded).
@@ -37,7 +37,7 @@ Gate: no hosted CI (D24). Each lane runs only the targeted tests for what it cha
 | 6.2.0 widgets and the rest | lanes E, F, H, I, then smoke checklist, version bump, upload | todo |
 
 Resumed 28 Nov 2026 (D25): the herd chat gave Nodex the slot under G's DEC-046; the D23 hold is lifted and dev-autopilot owns the backlog.
-Next: 1. Lane A (#9, #10): one worker, then its review; then lanes B, C, D, E one at a time (one worker and one Mac build at a time, section 9). 2. Wave 2: G, H, then F and I. 3. When lanes A-D and G are merged: one live simulator pass for #7, #8, #16 and #18, the full gate on the frozen commit, the smoke checklist, the 6.1.1 bump and an `asc` upload (docs/development/release.md); then stop with `needs-g` for the submission step (section 8).
+Next: 1. Lane B round 4 (D28, section 6), its fix-diff review and merge; then lanes C, D, E one at a time (one worker and one Mac build at a time, section 9). 2. Wave 2: G, H, then F and I. 3. When lanes A-D and G are merged: one live simulator pass for #7, #8, #16 and #18, the full gate on the frozen commit, the smoke checklist, the 6.1.1 bump and an `asc` upload (docs/development/release.md); then stop with `needs-g` for the submission step (section 8).
 
 Lanes (one branch per lane, one module, about 500 changed lines; a lane that grows splits; owned files are the start point, not a fence for genuinely needed callers):
 | Lane | Issues | Owned files (main start point) | Tier | Wave |
@@ -57,10 +57,11 @@ Reviews keep finding (paste into every coding brief): tests that copy app logic 
 Also found in PR review, no issue filed, fold into the matching lane if cheap: HTTP rules on a host with neither curl nor wget report false recovery (background alerting); an empty `ss` listing from another network namespace suppresses port alerts (accepted, D10); the #28 test is a source-contract check, not a behaviour test (lane C).
 
 ## 6. Lanes and workers
-Lane A writer: claude-4, Opus high, started 28 Nov 2026 14:56 GMT; worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneA` (branch lane-a-storage-trust from fa49374); outdir `/Volumes/4TB/dev/work/jobs/nodex/laneA-w2` (attempt 1 in laneA-w1 was killed at 10 minutes by the lead shell tool limit, exit 143; relaunched 15:06 GMT via a 2-hour background Bash call). Done 15:36 GMT: 20e6d91 (#9), 226e00c (#10). Review: codex2 Sol xhigh on detached worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneA-review` at 226e00c, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneA-review`, started 15:36 GMT; verdict merge, no findings. Lane A merged and pushed (226e00c), #9 and #10 closed.
-Lane B writer: claude-3, Opus high, started 15:43 GMT; worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneB` (branch lane-b-detail-demo from 226e00c); outdir `/Volumes/4TB/dev/work/jobs/nodex/laneB-w1`. Done 16:10 GMT: 88cfc3c (#14), f825e7e (#15). Review: codex2 Sol xhigh, worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneB-review`, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneB-review`, started 16:11 GMT; 3 blockers (demo exit deletes an edited demo host; unfinished encrypted-key import overwrites the password; imported key-file passphrase lost on revisit) and 2 mediums. Fix round: claude-3 Opus high, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneB-w2`, started 16:17 GMT (D26); done d26fce4. Round-2 review (`/Volumes/4TB/dev/work/jobs/nodex/laneB-review2`): 4 blockers, all credential or demo-row loss in the save-on-leave path. Round 3: claude-3 Opus xhigh, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneB-w3`, started 16:53 GMT (D27); then a fix-diff review, then merge. Autopilot lead run `/Users/bolyki/dev/machine/state/autopilot/runs/Nodex/20261128T145441Z` (claude-4).
-The autopilot lead records each dispatched lane here (account, worktree under `$W/worktrees/Nodex-<lane>`, outdir under `$W/jobs/nodex/<lane>`).
-Accounts (D25): workers on `claude-1` to `claude-5` and `codex2` only; the `codex` account takes no work (G, DEC-046). A Claude-written Tier A lane is reviewed on `codex2`, a `codex2`-written one on a Claude account. Capacity on 28 Nov 13:39 GMT: claude-4 38% weekly left, claude-1 13%, claude-3 10%, claude-2 and claude-5 at the 5% floor (reset 29 Nov 08:59 and 30 Nov 09:00), codex2 18% (resets 29 Nov 08:26).
+Running jobs: none (autopilot run 20261128T145441Z ended 17:50 GMT; every worker finished).
+- Lane A: merged 226e00c (20e6d91 #9, 226e00c #10), codex2 review clean; worktrees removed.
+- Lane B (#14, #15): branch lane-b-detail-demo at ae588c4 in `/Volumes/4TB/dev/work/worktrees/Nodex-laneB` (base 226e00c; main has since gained docs-only commits, so rebase before the fast-forward). Writers on claude-3 (outdirs `/Volumes/4TB/dev/work/jobs/nodex/laneB-w1`, `-w2`, `-w3`); reviews on codex2 (`laneB-review`, `-review2`, `-review3`). Round 3 left two blockers; round 4 scope is D28: fix review3 findings 1 and 2 and medium 3 in ServerSetupCoordinator.swift / ServerDetailView.swift with red-then-green fault-injection tests, then one fix-diff review on codex2, then merge, close #14 and #15 with the SHA.
+- Launch note: start `run-job` from a 2-hour background Bash call (`run_in_background: true, timeout: 7200000`); a REPL `$` call moved to the background is killed at 10 minutes (laneA-w1, exit 143).
+Accounts (D25): workers on `claude-1` to `claude-5` and `codex2` only; the `codex` account takes no work (G, DEC-046). A Claude-written Tier A lane is reviewed on `codex2`, a `codex2`-written one on a Claude account. Capacity on 28 Nov 15:42 GMT: claude-3 100% weekly (then spent on three Opus lane B runs), claude-4 36%, claude-1 13%, claude-2 and claude-5 at the 5% floor (reset 29 Nov 09:00 and 30 Nov 09:00), codex2 18% before four reviews (resets 29 Nov 08:26).
 
 ## 7. Decisions
 `/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D25
@@ -82,6 +83,7 @@ Nothing blocks work. App Store submission: G approved shipping direct to App Sto
 - 2026-11-25: release docs said build 1 while HEAD is build 2; fixed by PR #30 (1fdcba9).
 - 2026-11-25: hygiene pass done (see D1-D8): scaffolding, tags, decisions log.
 - 2026-11-25: every hosted "Fast Checks" job since 22 Nov 22:33 UTC fails in 3 seconds with "recent account payments have failed or your spending limit needs to be increased" (run 45080276588); PRs #27 and #28 had passed minutes earlier. Shared cause of the three red PRs (#29-31); not a code fault (D9).
+- 2026-11-28: lane B needed three review rounds: the server detail screen saves on leave, so every half-finished credential edit is a loss path; round 3 restructured it into one pure auth decision (D27).
 - 2026-11-25: PRs #27-31 reviewed by fresh Codex reviewers (Tier A #28 and #29 included) with one re-check each; findings were fixed on the branches or recorded above (D10-D14).
 
 ## 12. Wind-down checklist
