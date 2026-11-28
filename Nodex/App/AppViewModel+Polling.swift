@@ -172,6 +172,7 @@ extension AppViewModel {
                         break
                     }
                 }
+                if error is HostKeyHoldRefusal { throw error }
                 logger.warning("Static poll fetch failed: \(error.localizedDescription)")
             }
 
@@ -372,6 +373,7 @@ extension AppViewModel {
     }
 
     func displayErrorMessage(_ error: Error) -> String {
+        if let refusal = error as? HostKeyHoldRefusal { return displayErrorMessage(refusal.hostKeyError) }
         if let sshError = error as? SSHError {
             switch sshError {
             case .commandFailed(let message):

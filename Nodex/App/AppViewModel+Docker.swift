@@ -71,8 +71,9 @@ extension AppViewModel {
             self.dockerContainers = containers
             updateContainerShortcutCatalog(for: host.id, containers: containers)
             self.dockerError = nil
-            // Only fetch stats when tab is active (avoids extra load)
-            if dockerTabActive {
+            // Only fetch stats when tab is active (avoids extra load), and not once the scene went inactive
+            // while the list loaded (#16).
+            if dockerTabActive, !featurePollCoordinator.isPaused {
                 let stats = try await monitoringService.fetchDockerStats(host: host)
                 guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
                 var statsMap: [String: DockerContainerStats] = [:]

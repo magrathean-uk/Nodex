@@ -229,7 +229,7 @@ struct ServicesView: View {
                         leadingIcon: "wifi.slash",
                         accessory: {
                             Button("Connect") {
-                                Task { await viewModel.connect() }
+                                Task { await viewModel.connect(releasingHold: true) }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)

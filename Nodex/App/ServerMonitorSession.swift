@@ -69,16 +69,47 @@ final class ServerMonitorSession {
     }
 }
 
+/// A call the host-key hold turned away (D35): the server is held, or a hold was set while the call
+/// was out, so whatever it brought back is discarded. It shows the hold's message (its host-key error's),
+/// but it is not a new host-key failure: a catch handler never holds again, invalidates a connection
+/// attempt or cancels a Retry for it.
+struct HostKeyHoldRefusal: LocalizedError, Sendable {
+    let hostKeyError: SSHError
+
+    var errorDescription: String? { hostKeyError.errorDescription }
+}
+
+/// The hold check the gate hands the transport for one call (D35). SSHClient consults it immediately
+/// before it opens a connection or sends a command, so a call the gate admitted before a hold makes no
+/// contact after it. Calls that do not come through the gate carry none.
+enum HostKeyHoldCheck {
+    @TaskLocal static var current: (@Sendable () throws -> Void)?
+
+    static func verify() throws {
+        try current?()
+    }
+}
+
 /// The view model's one path to a server (D34). AppViewModel.sshClient is this client and
 /// MonitoringService runs on it, so every fetch, refresh, feature poll, heartbeat, probe and action
-/// reaches the host through here. A server whose host key was rejected or changed is held: every call
-/// for it throws that host-key error without opening a connection, so no screen, poll or later step
-/// of a refresh can raise another trust prompt or mismatch alert (#8). Only connect() releases a hold
-/// (the user's Connect or Retry), just before its own attempt, whose handshake is the trust flow.
+/// reaches the host through here. A server whose host key was rejected or changed is held: a call for
+/// it is refused before it starts, the transport checks again at its point of contact, and an answer
+/// that comes back after a hold was set is discarded (HostKeyHoldRefusal), so no screen, poll or later
+/// step of a refresh can raise another trust prompt or mismatch alert (#8). Only the user's Connect or
+/// Retry for the server releases a hold (connect(releasingHold: true)), just before its own attempt,
+/// whose handshake is the trust flow.
 final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
+    /// A server's latest hold: its host-key error, whether it still stands, and how many holds were set
+    /// so far (a call admitted under an older count is discarded, even after a release).
+    private struct Hold {
+        var error: SSHError
+        var isActive: Bool
+        var generation: Int
+    }
+
     let base: SSHClient
     private let lock = NSLock()
-    private var holds: [UUID: SSHError] = [:]
+    private var holds: [UUID: Hold] = [:]
 
     init(base: SSHClient) {
         self.base = base
@@ -87,85 +118,122 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     /// Holds the server whose request met `error` (a rejected or changed key).
     func hold(_ serverID: UUID, after error: SSHError) {
         lock.lock()
-        holds[serverID] = error
+        let generation = (holds[serverID]?.generation ?? 0) + 1
+        holds[serverID] = Hold(error: error, isActive: true, generation: generation)
         lock.unlock()
     }
 
     func release(_ serverID: UUID) {
         lock.lock()
-        holds[serverID] = nil
+        holds[serverID]?.isActive = false
         lock.unlock()
     }
 
     func isHeld(_ serverID: UUID) -> Bool {
-        heldError(for: serverID) != nil
+        heldRefusal(for: serverID) != nil
     }
 
-    private func heldError(for serverID: UUID) -> SSHError? {
+    /// What a call for the server gets while it is held; nil when it is not.
+    func heldRefusal(for serverID: UUID) -> HostKeyHoldRefusal? {
         lock.lock()
         defer { lock.unlock() }
-        return holds[serverID]
+        guard let hold = holds[serverID], hold.isActive else { return nil }
+        return HostKeyHoldRefusal(hostKeyError: hold.error)
     }
 
-    private func admit(_ server: HostConfig) throws {
-        if let error = heldError(for: server.id) { throw error }
+    /// The hold count a call starts under; refused while the server is held.
+    private func admit(_ serverID: UUID) throws -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let hold = holds[serverID] else { return 0 }
+        if hold.isActive { throw HostKeyHoldRefusal(hostKeyError: hold.error) }
+        return hold.generation
+    }
+
+    /// Refused when the server is held now or a hold was set since the call started.
+    private func recheck(_ serverID: UUID, admittedAt generation: Int) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let hold = holds[serverID], hold.isActive || hold.generation != generation else { return }
+        throw HostKeyHoldRefusal(hostKeyError: hold.error)
+    }
+
+    /// Every call that can reach a host runs through here: refused for a held server; the transport runs
+    /// the same check immediately before it opens a connection or sends a command; and an answer (result
+    /// or error) that comes back after a hold was set is replaced by the refusal, so nothing flips to
+    /// Connected and no late error counts as a new host-key failure (D35).
+    private func gated<T: Sendable>(_ server: HostConfig, _ call: () async throws -> T) async throws -> T {
+        let serverID = server.id
+        let generation = try admit(serverID)
+        let check: @Sendable () throws -> Void = { [self] in
+            try recheck(serverID, admittedAt: generation)
+        }
+        let result: T
+        do {
+            result = try await HostKeyHoldCheck.$current.withValue(check) { try await call() }
+        } catch {
+            try check()
+            throw error
+        }
+        try check()
+        return result
     }
 
     func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String? = nil) async throws
         -> String
     {
-        try admit(server)
-        return try await base.execute(on: server, plan: plan, sudoPassword: sudoPassword)
+        try await gated(server) { try await base.execute(on: server, plan: plan, sudoPassword: sudoPassword) }
     }
 
     func execute(
         on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10,
         channel: SSHClient.CommandChannel = .ops
     ) async throws -> String {
-        try admit(server)
-        return try await base.execute(on: server, command: command, timeout: timeout, channel: channel)
+        try await gated(server) {
+            try await base.execute(on: server, command: command, timeout: timeout, channel: channel)
+        }
     }
 
     func execute(
         on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10,
         channel: SSHClient.CommandChannel = .ops
     ) async throws -> String {
-        try admit(server)
-        return try await base.execute(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
+        try await gated(server) {
+            try await base.execute(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
+        }
     }
 
     func executeDirect(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10) async throws
         -> String
     {
-        try admit(server)
-        return try await base.executeDirect(on: server, command: command, timeout: timeout)
+        try await gated(server) { try await base.executeDirect(on: server, command: command, timeout: timeout) }
     }
 
     func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws
         -> String
     {
-        try admit(server)
-        return try await base.executeDirect(on: server, rawCommand: rawCommand, timeout: timeout)
+        try await gated(server) {
+            try await base.executeDirect(on: server, rawCommand: rawCommand, timeout: timeout)
+        }
     }
 
     func executeWithSudo(
         on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10,
         channel: SSHClient.CommandChannel = .ops
     ) async throws -> String {
-        try admit(server)
-        return try await base.executeWithSudo(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
+        try await gated(server) {
+            try await base.executeWithSudo(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
+        }
     }
 
     func primeSudoTicket(on server: HostConfig, password: String, channel: SSHClient.CommandChannel = .ops)
         async throws
     {
-        try admit(server)
-        try await base.primeSudoTicket(on: server, password: password, channel: channel)
+        try await gated(server) { try await base.primeSudoTicket(on: server, password: password, channel: channel) }
     }
 
     func prewarmChannels(for server: HostConfig) async {
-        guard !isHeld(server.id) else { return }
-        await base.prewarmChannels(for: server)
+        _ = try? await gated(server) { await base.prewarmChannels(for: server) }
     }
 
     /// Closing a connection and the local caches never contact the host.

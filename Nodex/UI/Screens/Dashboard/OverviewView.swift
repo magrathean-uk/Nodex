@@ -218,7 +218,7 @@ extension OverviewView {
         case .connecting:
             ProgressView().tint(DS.warning)
         case .disconnected:
-            connectButton(tint: .secondary) { Task { await viewModel.connect() } }
+            connectButton(tint: .secondary) { Task { await viewModel.connect(releasingHold: true) } }
         case .error:
             if viewModel.isReconnecting {
                 ProgressView().tint(DS.destructive)

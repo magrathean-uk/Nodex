@@ -106,6 +106,7 @@ actor SSHClient {
     ) async throws -> String {
         let started = Date()
         let runner = try await runner(for: server, channel: channel)
+        try HostKeyHoldCheck.verify()
         do {
             let output = try await runner.run(command: rawCommand, timeout: timeout)
             recordCommandMetric(
@@ -214,6 +215,7 @@ actor SSHClient {
     ) async throws -> String {
         let started = Date()
         let connection = try await resolveConnection(for: server)
+        try HostKeyHoldCheck.verify()
         do {
             let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
             recordCommandMetric(
@@ -284,6 +286,7 @@ actor SSHClient {
         input: String? = nil
     ) async throws -> PTYCommandResult {
         let runner = try await runner(for: server, channel: channel)
+        try HostKeyHoldCheck.verify()
         do {
             let result = try await runner.runWithStatus(
                 command: rawCommand, timeout: timeout, input: input)
@@ -360,6 +363,10 @@ actor SSHClient {
         guard await MainActor.run(body: { KnownHostsStore.shared.isAvailable }) else {
             throw SSHError.connectionFailed(KnownHostsStoreError.notConfigured.localizedDescription)
         }
+        // The host-key hold of a call that came through the app's gate, checked again at each point of
+        // contact (here, before a new connection opens and before a command is sent), so a call admitted
+        // before a hold makes no contact after it (D35).
+        try HostKeyHoldCheck.verify()
 
         let id = SSHServerID(server)
         let connection: SSHActiveConnection
@@ -401,6 +408,7 @@ actor SSHClient {
         // Start new connection task
         let attemptID = UUID()
         let task = Task<Channel, Error> {
+            try HostKeyHoldCheck.verify()
             return try await performConnect(
                 to: server,
                 group: connection.group,

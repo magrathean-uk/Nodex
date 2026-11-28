@@ -127,8 +127,9 @@ final class SettingsState {
         viewModel.deleteLogSearch(id)
     }
 
-    func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
-        await viewModel.connect(assumeConnected: assumeConnected, preservePrefetch: preservePrefetch)
+    func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false, releasingHold: Bool = false) async {
+        await viewModel.connect(
+            assumeConnected: assumeConnected, preservePrefetch: preservePrefetch, releasingHold: releasingHold)
     }
 
     func disconnect() {

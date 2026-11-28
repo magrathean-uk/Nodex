@@ -27,7 +27,7 @@ struct RootTabView: View {
             if showInitialSync && !BuildGate.isDevUnlocked {
                 InitialSyncOverlay(
                     startDate: initialSyncStart,
-                    onRetry: { Task { await viewModel.connect() } },
+                    onRetry: { Task { await viewModel.connect(releasingHold: true) } },
                     onComplete: {
                         withAnimation(DS.contentReveal) {
                             showInitialSync = false
@@ -152,22 +152,12 @@ struct RootTabView: View {
         isToolbarRefreshing = true
         Task {
             defer { isToolbarRefreshing = false }
-            if let serverID = route.serverID,
-               serverID != viewModel.selectedServerID,
-               viewModel.servers.contains(where: { $0.id == serverID }) {
-                await viewModel.switchServerAndReconnect(serverID)
-            } else if route.shouldConnect,
-                      viewModel.connectionState != .connected,
-                      viewModel.canConnectSelectedServer {
-                await viewModel.connect()
-            }
-            guard route.shouldRefresh else { return }
-            guard viewModel.selectedServerID != nil else { return }
-            if viewModel.connectionState == .connected {
-                await viewModel.refreshNow(scope: targetTab.refreshScope)
-            } else if viewModel.canConnectSelectedServer {
-                await viewModel.connect()
-            }
+            await viewModel.performIntentRoute(
+                serverID: route.serverID,
+                shouldConnect: route.shouldConnect,
+                shouldRefresh: route.shouldRefresh,
+                scope: targetTab.refreshScope
+            )
         }
     }
 }

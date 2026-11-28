@@ -36,7 +36,8 @@ extension AppViewModel {
             return
         }
 
-        // After a rejected or changed host key only the user's tap connects again (#8).
+        // After a rejected or changed host key only the user's tap connects again (#8); connect() checks
+        // the hold again when the queued task runs (D35).
         guard autoConnect, canConnectSelectedServer,
             !sshClient.isHeld(hostConfig.id)
         else { return }

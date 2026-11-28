@@ -53,11 +53,20 @@ extension AppViewModel {
         return nil
     }
 
-    func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
+    /// `releasingHold` is true only for the user's Connect or Retry for this server (its handshake is the
+    /// trust flow): the one thing that releases a host-key hold. Automatic callers (Auto-connect, the
+    /// reconnect after an edit, Shortcuts) never do: for a held server they keep the message on screen
+    /// and contact nothing, checked here when they run, not when they were queued (D35).
+    func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false, releasingHold: Bool = false)
+        async
+    {
         let target = hostConfig
-        // Connecting is the user's answer to a host-key stop (Connect or Retry; its handshake is the
-        // trust flow): it releases this server's hold. Automatic callers check sshClient.isHeld first.
-        sshClient.release(target.id)
+        if releasingHold {
+            sshClient.release(target.id)
+        } else if let refusal = sshClient.heldRefusal(for: target.id) {
+            connectionState = .error(message: displayErrorMessage(refusal))
+            return
+        }
         monitorSession.bind(to: target)
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
@@ -145,9 +154,25 @@ extension AppViewModel {
         scheduleDisconnectTeardown(for: target)
     }
 
+    /// The user's Retry button.
     func retryConnection() async {
         cancelAllTasks()
-        await connect()
+        await connect(releasingHold: true)
+    }
+
+    /// A Shortcuts or App Intents route (RootTabView): switch to its server or connect the selected one,
+    /// then refresh once connected. Automatic: it never releases a host-key hold and connects at most
+    /// once, so a run against a held server shows the host-key message and contacts nothing (D35).
+    func performIntentRoute(serverID: UUID?, shouldConnect: Bool, shouldRefresh: Bool, scope: RefreshScope)
+        async
+    {
+        if let serverID, serverID != selectedServerID, servers.contains(where: { $0.id == serverID }) {
+            await switchServerAndReconnect(serverID)
+        } else if shouldConnect, connectionState != .connected, canConnectSelectedServer {
+            await connect()
+        }
+        guard shouldRefresh, selectedServerID != nil, connectionState == .connected else { return }
+        await refreshNow(scope: scope)
     }
 
     func resetConnectionState(preservingPrefetch: Bool = false) {
@@ -311,12 +336,15 @@ extension AppViewModel {
 
     /// The one decision for a rejected or changed host key (#8): hold the server whose request failed
     /// (`serverID`), end every automatic attempt on it (poll loop, heartbeat, reconnect backoff, feature
-    /// polls, seeds) and keep the message on screen. Until the user connects again (connect() releases
-    /// the hold), the gated client refuses the server, so nothing reaches the host to open another trust
+    /// polls, seeds) and keep the message on screen. Until the user's Connect or Retry releases the
+    /// hold, the gated client refuses the server, so nothing reaches the host to open another trust
     /// prompt or mismatch alert. A late error from a server the user has since left changes nothing on
-    /// the selected one (D34). Any other error changes nothing and returns false.
+    /// the selected one (D34). A refusal from the hold (HostKeyHoldRefusal) is not a new failure: it
+    /// stops its caller and changes nothing else, so it never cancels the user's Retry (D35). Any other
+    /// error changes nothing and returns false.
     @discardableResult
     func stopForHostKeyFailure(_ error: Error, serverID: UUID) -> Bool {
+        if error is HostKeyHoldRefusal { return true }
         guard let sshError = error as? SSHError else { return false }
         switch sshError {
         case .hostKeyMismatch, .hostKeyNotTrusted:
@@ -510,7 +538,10 @@ extension AppViewModel {
                     guard !Task.isCancelled, !isManuallyDisconnected,
                         selectedServerID == serverID, reconnectTaskToken == token
                     else { return }
-                    if stopForHostKeyFailure(error, serverID: serverID) { return }
+                    if stopForHostKeyFailure(error, serverID: serverID) {
+                        keepMessage = true
+                        return
+                    }
                 }
             }
         }
