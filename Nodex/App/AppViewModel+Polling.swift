@@ -74,18 +74,10 @@ extension AppViewModel {
                     }
                 } catch {
                     if Task.isCancelled || selectedServerID != serverID { return }
+                    // Also before the first success (an optimistic onboarding connect), so the
+                    // host-key message and Retry show instead of "connecting".
+                    if stopForHostKeyFailure(error) { return }
                     handlePollError(error)
-                    if let sshError = error as? SSHError {
-                        switch sshError {
-                        case .hostKeyMismatch, .hostKeyNotTrusted:
-                            // handlePollError keeps "connecting" before the first success;
-                            // show the host-key message so Retry is offered.
-                            connectionState = .error(message: displayErrorMessage(error))
-                            return
-                        default:
-                            break
-                        }
-                    }
                     if consecutiveFailures >= maxConsecutiveFailures {
                         await reconnectWithBackoff()
                         return
@@ -358,6 +350,7 @@ extension AppViewModel {
     }
 
     func handlePollError(_ error: Error) {
+        if stopForHostKeyFailure(error) { return }
         consecutiveFailures += 1
         if !hasConnectedOnce {
             if connectionState != .connecting {

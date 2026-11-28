@@ -33,7 +33,10 @@ extension AppViewModel {
             return
         }
 
-        guard autoConnect, canConnectSelectedServer else { return }
+        // After a rejected or changed host key only the user's tap connects again (#8).
+        guard autoConnect, canConnectSelectedServer,
+            monitorSession.allowsAutomaticConnection(to: hostConfig.id)
+        else { return }
         Task { await self.connect(assumeConnected: hasConnectedOnce, preservePrefetch: hasConnectedOnce) }
     }
 

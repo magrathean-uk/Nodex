@@ -55,6 +55,9 @@ extension AppViewModel {
 
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
         let target = hostConfig
+        // Connecting is the user's answer to a host-key stop; automatic callers check
+        // monitorSession.allowsAutomaticConnection first (stopForHostKeyFailure).
+        monitorSession.releaseHostKeyHold()
         monitorSession.bind(to: target)
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
@@ -106,16 +109,10 @@ extension AppViewModel {
             startPolling()
             startHeartbeat()
             Task { await self.sshClient.prewarmChannels(for: target) }
+            detectDistroOnce()
         case .failure(let error):
             connectionState = .error(message: displayErrorMessage(error))
-            if let sshError = error as? SSHError {
-                switch sshError {
-                case .hostKeyMismatch, .hostKeyNotTrusted:
-                    return
-                default:
-                    break
-                }
-            }
+            if stopForHostKeyFailure(error) { return }
             if !isManuallyDisconnected {
                 if let sshError = error as? SSHError {
                     switch sshError {
@@ -128,10 +125,6 @@ extension AppViewModel {
                     await reconnectWithBackoff()
                 }
             }
-        }
-        if !distroDetectionAttempted {
-            distroDetectionAttempted = true
-            Task { await self.detectAndUpdateDistro() }
         }
     }
 
@@ -316,6 +309,34 @@ extension AppViewModel {
         }
     }
 
+    /// The one decision for a rejected or changed host key (#8): end every automatic attempt on the
+    /// selected server (poll loop, heartbeat, reconnect backoff, feature polls, seeds) and keep the
+    /// message on screen. Until the user connects again (connect() releases the hold), nothing
+    /// automatic reaches the host, so it cannot open another trust prompt or mismatch alert.
+    /// Any other error changes nothing and returns false.
+    @discardableResult
+    func stopForHostKeyFailure(_ error: Error) -> Bool {
+        switch error as? SSHError {
+        case .hostKeyMismatch?, .hostKeyNotTrusted?:
+            break
+        default:
+            return false
+        }
+        cancelAllTasks()
+        monitorSession.holdForHostKey(serverID: hostConfig.id)
+        connectionState = .error(message: displayErrorMessage(error))
+        return true
+    }
+
+    /// The distro probe runs once, after a connection succeeded: probing a host that just failed
+    /// could open a second trust prompt or mismatch alert beside the reconnect (#8).
+    func detectDistroOnce() {
+        guard !distroDetectionAttempted else { return }
+        distroDetectionAttempted = true
+        Task { await self.detectAndUpdateDistro() }
+    }
+
+
     // MARK: - Reconnection
 
     private func beginConnectionAttempt() -> UUID {
@@ -362,8 +383,10 @@ extension AppViewModel {
     }
 
     func reconnectWithBackoff() async {
-        guard !isManuallyDisconnected, reconnectTask == nil else { return }
         let target = hostConfig
+        guard !isManuallyDisconnected, reconnectTask == nil,
+            monitorSession.allowsAutomaticConnection(to: target.id)
+        else { return }
 
         if let issue = connectionIssue(for: target) {
             connectionState = .error(message: issue)
@@ -375,12 +398,11 @@ extension AppViewModel {
         reconnectTaskToken = token
         reconnectTask = Task {
             var didReconnect = false
-            var stoppedForHostKey = false
             defer {
                 if reconnectTaskToken == token {
                     isReconnecting = false
                     reconnectTask = nil
-                    if !didReconnect, !stoppedForHostKey, !Task.isCancelled,
+                    if !didReconnect, !Task.isCancelled,
                         !isManuallyDisconnected, selectedServerID == target.id
                     {
                         connectionState = .error(message: "Connection lost. Tap to reconnect.")
@@ -441,21 +463,13 @@ extension AppViewModel {
                     }
                     startHeartbeat()
                     Task { await self.sshClient.prewarmChannels(for: target) }
+                    detectDistroOnce()
                     return
                 } catch {
                     guard !Task.isCancelled, !isManuallyDisconnected,
                         selectedServerID == target.id, reconnectTaskToken == token
                     else { return }
-                    if let sshError = error as? SSHError {
-                        switch sshError {
-                        case .hostKeyMismatch, .hostKeyNotTrusted:
-                            stoppedForHostKey = true
-                            connectionState = .error(message: displayErrorMessage(error))
-                            return
-                        default:
-                            break
-                        }
-                    }
+                    if stopForHostKeyFailure(error) { return }
                 }
             }
         }

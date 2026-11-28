@@ -360,6 +360,9 @@ extension AppViewModel {
             return .success(lastServicesUpdated ?? .now)
         } catch {
             guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
+            // This poll also runs while the connection shows an error; a host-key failure stops it
+            // with everything else instead of alerting again every interval.
+            if stopForHostKeyFailure(error) { return .skipped }
             servicesError = error.localizedDescription
             lastServicesUpdated = Date()
             featurePollCoordinator.recordError(.services, message: error.localizedDescription, at: lastServicesUpdated ?? .now)

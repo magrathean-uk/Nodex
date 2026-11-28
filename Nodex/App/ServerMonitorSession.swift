@@ -15,6 +15,10 @@ final class ServerMonitorSession {
     private(set) var serverID: UUID?
     private(set) var connectedAt: Date?
     private(set) var activeFeatures: Set<ServerMonitorFeature> = []
+    /// The server whose host key was rejected or changed. No automatic connect or reconnect may
+    /// reach it, and so open another trust prompt or mismatch alert, until the user connects (#8).
+    private(set) var hostKeyHoldServerID: UUID?
+
 
     func bind(to server: HostConfig) {
         if serverID != server.id {
@@ -37,6 +41,18 @@ final class ServerMonitorSession {
 
     func setActiveFeatures(_ features: Set<ServerMonitorFeature>) {
         activeFeatures = features
+    }
+
+    func holdForHostKey(serverID: UUID) {
+        hostKeyHoldServerID = serverID
+    }
+
+    func releaseHostKeyHold() {
+        hostKeyHoldServerID = nil
+    }
+
+    func allowsAutomaticConnection(to serverID: UUID) -> Bool {
+        hostKeyHoldServerID != serverID
     }
 
     func snapshot(
