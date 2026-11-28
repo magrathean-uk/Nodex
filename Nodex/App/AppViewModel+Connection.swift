@@ -394,12 +394,12 @@ extension AppViewModel {
     }
 
     func reconnectWithBackoff() async {
-        let target = hostConfig
+        let serverID = hostConfig.id
         guard !isManuallyDisconnected, reconnectTask == nil,
-            monitorSession.allowsAutomaticConnection(to: target.id)
+            monitorSession.allowsAutomaticConnection(to: serverID)
         else { return }
 
-        if let issue = connectionIssue(for: target) {
+        if let issue = connectionIssue(for: hostConfig) {
             connectionState = .error(message: issue)
             return
         }
@@ -408,13 +408,14 @@ extension AppViewModel {
         let token = UUID()
         reconnectTaskToken = token
         reconnectTask = Task {
-            var didReconnect = false
+            // Reconnected, or the message on screen says why the retries stopped.
+            var keepMessage = false
             defer {
                 if reconnectTaskToken == token {
                     isReconnecting = false
                     reconnectTask = nil
-                    if !didReconnect, !Task.isCancelled,
-                        !isManuallyDisconnected, selectedServerID == target.id
+                    if !keepMessage, !Task.isCancelled,
+                        !isManuallyDisconnected, selectedServerID == serverID
                     {
                         connectionState = .error(message: "Connection lost. Tap to reconnect.")
                     }
@@ -424,14 +425,9 @@ extension AppViewModel {
             while !Task.isCancelled,
                 !isManuallyDisconnected,
                 reconnectAttempt < maxReconnectAttempts,
-                selectedServerID == target.id,
+                selectedServerID == serverID,
                 reconnectTaskToken == token
             {
-                if let issue = connectionIssue(for: target) {
-                    connectionState = .error(message: issue)
-                    break
-                }
-
                 reconnectAttempt += 1
                 let base = min(pow(2.0, Double(reconnectAttempt)), 60.0)
                 let jitter = Double.random(in: -0.2...0.2) * base
@@ -441,30 +437,39 @@ extension AppViewModel {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard !Task.isCancelled,
                     !isManuallyDisconnected,
-                    selectedServerID == target.id,
+                    selectedServerID == serverID,
                     reconnectTaskToken == token
                 else { return }
 
+                await waitForPendingDisconnectTeardown()
+                guard !Task.isCancelled,
+                    !isManuallyDisconnected,
+                    selectedServerID == serverID,
+                    reconnectTaskToken == token
+                else { return }
+
+                // Each attempt uses the server as saved now, never a copy from before the wait:
+                // a password re-entered meanwhile may live in the other Keychain slot (D30).
+                let target = hostConfig
+                if let issue = connectionIssue(for: target) {
+                    connectionState = .error(message: issue)
+                    keepMessage = true
+                    return
+                }
                 connectionState = .connecting
 
                 do {
-                    await waitForPendingDisconnectTeardown()
-                    guard !Task.isCancelled,
-                        !isManuallyDisconnected,
-                        selectedServerID == target.id,
-                        reconnectTaskToken == token
-                    else { return }
                     await sshClient.disconnect(server: target)
                     _ = try await sshClient.executeDirect(
                         on: target,
                         rawCommand: "echo ok",
                         timeout: 10
                     )
-                    guard selectedServerID == target.id, reconnectTaskToken == token else { return }
+                    guard selectedServerID == serverID, reconnectTaskToken == token else { return }
                     consecutiveFailures = 0
                     reconnectAttempt = 0
                     connectionState = .connected
-                    didReconnect = true
+                    keepMessage = true
 
                     seedInitialSnapshotIfNeeded(for: target)
                     seedServicesIfNeeded(for: target)
@@ -478,12 +483,11 @@ extension AppViewModel {
                     return
                 } catch {
                     guard !Task.isCancelled, !isManuallyDisconnected,
-                        selectedServerID == target.id, reconnectTaskToken == token
+                        selectedServerID == serverID, reconnectTaskToken == token
                     else { return }
                     if stopForHostKeyFailure(error) { return }
                 }
             }
         }
     }
-
 }
