@@ -17,10 +17,11 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 28 Nov 2026 13:45 GMT (D25: hold lifted, handed to dev-autopilot).
+Checkpoint 28 Nov 2026 16:55 GMT (autopilot run 20261128T145441Z): lane A merged as 226e00c (#9, #10 closed); lane B in round 3 (D26, D27).
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
-| main | dev-autopilot (D25) | yes | yes | PRs #27-31 merged; 6.1.0 (2) is live |
+| main | dev-autopilot (D25) | yes | yes | 226e00c; 6.1.0 (2) is live |
+| lane-b-detail-demo (`/Volumes/4TB/dev/work/worktrees/Nodex-laneB`) | autopilot lane B writer | no | no | #14, #15; round 3 running |
 
 App Store Connect (asc, 25 Nov 16:15 GMT): 6.1.0 READY_FOR_DISTRIBUTION and downloadable; builds 6.1.0 (1) and (2) VALID, (2) uploaded 19 Nov 08:22 GMT, so tag v6.1.0 on 770affe stands (inference: no later 6.1.0 build exists). Main is ahead of 6.1.0 by PRs #27-31.
 Open PRs: none. Open issues: 16, all approved targets (section 5).
@@ -52,10 +53,13 @@ Lanes (one branch per lane, one module, about 500 changed lines; a lane that gro
 | F widgets | widgets (D21) | new widget extension target, app-group cache written by the background check, project.pbxproj (integrate after the 6.1.1 cut) | B | 2 |
 
 Issue bodies hold file and line evidence (`gh issue view <n> --repo magrathean-uk/Nodex`). Each fixer reads `~/.agents/skills/diagnosing-bugs/SKILL.md` and names a red-capable repro before any hypothesis. Each substantive lane gets one fresh-context correctness review on its frozen commit; Tier A lanes get it from the other provider (D25 drops the three Sonnet lens checks). Live check, once per release rather than per lane: run the simulator against a local Docker sshd container (password and EC key users, a rotated host key) for #7, #8, #16 and #18, then delete the container and shut the simulator down.
+Reviews keep finding (paste into every coding brief): tests that copy app logic instead of calling it (a regression stays green); save-on-leave paths that clear or overwrite a stored credential on an untouched or incomplete edit; fixed IDs (demo UUID) reused for user-edited rows; Keychain read failure treated as absence; xcodebuild rewriting Package.resolved (revert, do not commit).
 Also found in PR review, no issue filed, fold into the matching lane if cheap: HTTP rules on a host with neither curl nor wget report false recovery (background alerting); an empty `ss` listing from another network namespace suppresses port alerts (accepted, D10); the #28 test is a source-contract check, not a behaviour test (lane C).
 
 ## 6. Lanes and workers
-None active. The autopilot lead records each dispatched lane here (account, worktree under `$W/worktrees/Nodex-<lane>`, outdir under `$W/jobs/nodex/<lane>`).
+Lane A writer: claude-4, Opus high, started 28 Nov 2026 14:56 GMT; worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneA` (branch lane-a-storage-trust from fa49374); outdir `/Volumes/4TB/dev/work/jobs/nodex/laneA-w2` (attempt 1 in laneA-w1 was killed at 10 minutes by the lead shell tool limit, exit 143; relaunched 15:06 GMT via a 2-hour background Bash call). Done 15:36 GMT: 20e6d91 (#9), 226e00c (#10). Review: codex2 Sol xhigh on detached worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneA-review` at 226e00c, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneA-review`, started 15:36 GMT; verdict merge, no findings. Lane A merged and pushed (226e00c), #9 and #10 closed.
+Lane B writer: claude-3, Opus high, started 15:43 GMT; worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneB` (branch lane-b-detail-demo from 226e00c); outdir `/Volumes/4TB/dev/work/jobs/nodex/laneB-w1`. Done 16:10 GMT: 88cfc3c (#14), f825e7e (#15). Review: codex2 Sol xhigh, worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneB-review`, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneB-review`, started 16:11 GMT; 3 blockers (demo exit deletes an edited demo host; unfinished encrypted-key import overwrites the password; imported key-file passphrase lost on revisit) and 2 mediums. Fix round: claude-3 Opus high, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneB-w2`, started 16:17 GMT (D26); done d26fce4. Round-2 review (`/Volumes/4TB/dev/work/jobs/nodex/laneB-review2`): 4 blockers, all credential or demo-row loss in the save-on-leave path. Round 3: claude-3 Opus xhigh, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneB-w3`, started 16:53 GMT (D27); then a fix-diff review, then merge. Autopilot lead run `/Users/bolyki/dev/machine/state/autopilot/runs/Nodex/20261128T145441Z` (claude-4).
+The autopilot lead records each dispatched lane here (account, worktree under `$W/worktrees/Nodex-<lane>`, outdir under `$W/jobs/nodex/<lane>`).
 Accounts (D25): workers on `claude-1` to `claude-5` and `codex2` only; the `codex` account takes no work (G, DEC-046). A Claude-written Tier A lane is reviewed on `codex2`, a `codex2`-written one on a Claude account. Capacity on 28 Nov 13:39 GMT: claude-4 38% weekly left, claude-1 13%, claude-3 10%, claude-2 and claude-5 at the 5% floor (reset 29 Nov 08:59 and 30 Nov 09:00), codex2 18% (resets 29 Nov 08:26).
 
 ## 7. Decisions
