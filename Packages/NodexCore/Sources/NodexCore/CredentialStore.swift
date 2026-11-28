@@ -120,7 +120,8 @@ public struct CredentialStore<Store: SecureStoreAdapter>: CredentialVault, Senda
         let oldPassphraseID = CredentialIdentifiers.passphraseCompanion(for: oldID)
         let newPassphraseID = CredentialIdentifiers.passphraseCompanion(for: newID)
         if let passphraseData = secureStore.read(id: oldPassphraseID) {
-            try? secureStore.save(id: newPassphraseID, data: passphraseData)
+            // A failed copy throws before anything is deleted, so the old ID keeps both items.
+            try secureStore.save(id: newPassphraseID, data: passphraseData)
             secureStore.delete(id: oldPassphraseID)
         }
         secureStore.delete(id: oldID)

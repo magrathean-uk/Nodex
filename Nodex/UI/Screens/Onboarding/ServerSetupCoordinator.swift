@@ -1,5 +1,6 @@
 import Foundation
 import NodexCore
+import Security
 
 struct ServerSetupResult {
     let server: HostConfig
@@ -117,7 +118,7 @@ enum ServerDetailAuthPolicy {
     ) -> ServerDetailAuthDecision {
         let stored = form.storedAuth
         let passphrase: String? = form.sshKeyPassphrase.isEmpty ? nil : form.sshKeyPassphrase
-        let passphraseChanged = form.passphraseEdited && form.sshKeyPassphrase != stored.keyPassphrase
+        let passphraseChanged = form.passphraseEdited && !sameBytes(form.sshKeyPassphrase, stored.keyPassphrase)
 
         switch form.authChoice {
         case .none:
@@ -134,7 +135,7 @@ enum ServerDetailAuthPolicy {
             // A key imported or picked on this screen: commit it only if it opens with the
             // passphrase in the field now, and write both together.
             if form.keyPicked, let key = form.keyData {
-                if case .keyData = stored.method, key == stored.keyData, form.sshKeyPassphrase == stored.keyPassphrase {
+                if case .keyData = stored.method, key == stored.keyData, sameBytes(form.sshKeyPassphrase, stored.keyPassphrase) {
                     return .unchanged
                 }
                 return keyOpens(key, passphrase) ? .commit(.key(key, passphrase: passphrase)) : .keepPrevious
@@ -155,6 +156,12 @@ enum ServerDetailAuthPolicy {
                 return .keepPrevious
             }
         }
+    }
+
+    /// Secrets compare as the UTF-8 bytes the Keychain stores and the key's KDF reads: Swift
+    /// String equality treats canonically equal text (precomposed "é" and "e" plus an accent) as equal.
+    static func sameBytes(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.elementsEqual(rhs.utf8)
     }
 }
 
@@ -273,9 +280,15 @@ enum ServerDetailLeavePolicy {
 
 struct ServerSetupCoordinator {
     private let credentials: any CredentialVault
+    /// The Keychain's read status for one item (KeychainHelper.lookupStatus in the app).
+    private let secretStatus: @Sendable (String) -> OSStatus
 
-    init(credentials: any CredentialVault = AppCredentialStore.live) {
+    init(
+        credentials: any CredentialVault = AppCredentialStore.live,
+        secretStatus: @escaping @Sendable (String) -> OSStatus = { KeychainHelper.lookupStatus(id: $0) }
+    ) {
         self.credentials = credentials
+        self.secretStatus = secretStatus
     }
 
     func validationIssue(for draft: ServerDraft, requireCredentials: Bool) -> String? {
@@ -530,15 +543,17 @@ struct ServerSetupCoordinator {
         }
 
         let stableSudoID = KeychainID.sudo(for: edit.workingServer.id)
-        if !edit.savedSudoPassword.isEmpty,
-            (try? saveSudoPassword(edit.savedSudoPassword, serverID: edit.workingServer.id)) != nil
-        {
-            if let existingID = edit.workingServer.sudoKeychainID, existingID != stableSudoID {
-                deleteSecret(id: existingID)
+        if !edit.savedSudoPassword.isEmpty {
+            // A replacement. If its write fails the old password and its reference stay; a pending
+            // "Clear saved password" applies only when the field is left empty, never as a fallback.
+            if (try? saveSudoPassword(edit.savedSudoPassword, serverID: edit.workingServer.id)) != nil {
+                if let existingID = edit.workingServer.sudoKeychainID, existingID != stableSudoID {
+                    deleteSecret(id: existingID)
+                }
+                updated.sudoKeychainID = stableSudoID
+                hasSavedSudoPassword = true
+                shouldClearSavedSudoPassword = false
             }
-            updated.sudoKeychainID = stableSudoID
-            hasSavedSudoPassword = true
-            shouldClearSavedSudoPassword = false
         } else if shouldClearSavedSudoPassword {
             if let existingID = edit.workingServer.sudoKeychainID {
                 deleteSecret(id: existingID)
@@ -575,63 +590,88 @@ struct ServerSetupCoordinator {
     /// Applies one auth decision for `server` and returns the auth method to save and
     /// whether a commit reached the Keychain. A failed commit changes nothing.
     private func applyAuthDecision(_ decision: ServerDetailAuthDecision, to server: HostConfig) -> (AuthMethod, Bool) {
-        let stableAuthID = KeychainID.auth(for: server.id)
-        let passphraseID = KeychainID.passphraseCompanion(for: stableAuthID)
-        let previousAuthID = authSecretID(in: server.authMethod)
+        let keyFilePassphraseID = KeychainID.authPassphrase(for: server.id)
 
         switch decision {
         case .unchanged, .keepPrevious:
             return (server.authMethod, false)
         case .commit(.password(let password)):
-            guard writeAtomically([(stableAuthID, Data(password.utf8)), (passphraseID, nil)]) else {
+            guard let id = commitAuthSecret(Data(password.utf8), passphrase: nil, replacing: server) else {
                 return (server.authMethod, false)
             }
-            clearPreviousAuthSecret(previousAuthID, stableID: stableAuthID)
-            return (.password(keychainID: stableAuthID), true)
+            return (.password(keychainID: id), true)
         case .commit(.key(let keyData, let passphrase)):
-            guard writeAtomically([(stableAuthID, keyData), (passphraseID, passphrase.map { Data($0.utf8) })]) else {
+            guard let id = commitAuthSecret(keyData, passphrase: passphrase.map { Data($0.utf8) }, replacing: server) else {
                 return (server.authMethod, false)
             }
-            clearPreviousAuthSecret(previousAuthID, stableID: stableAuthID)
-            return (.keyData(keychainID: stableAuthID), true)
+            return (.keyData(keychainID: id), true)
         case .commit(.keyFilePassphrase(let path, let passphrase)):
-            guard writeAtomically([(KeychainID.authPassphrase(for: server.id), passphrase.map { Data($0.utf8) })]) else {
-                return (server.authMethod, false)
+            // One item: a failed save leaves it as it was.
+            guard allStatusesKnown([keyFilePassphraseID]) else { return (server.authMethod, false) }
+            if let passphrase {
+                guard (try? credentials.saveData(Data(passphrase.utf8), id: keyFilePassphraseID)) != nil else {
+                    return (server.authMethod, false)
+                }
+            } else {
+                deleteSecret(id: keyFilePassphraseID)
             }
             return (.keyFile(path), true)
         case .commit(.none):
-            clearAuthSecret(id: previousAuthID)
-            deleteSecret(id: passphraseID)
+            clearAuthSecret(id: authSecretID(in: server.authMethod))
+            deleteSecret(id: keyFilePassphraseID)
             return (.none, true)
         }
     }
 
-    /// Writes every item (nil deletes) or leaves them all as they were: writes go first,
-    /// and a failed write puts back the items already written. Deletes run only after
-    /// every write succeeded.
-    private func writeAtomically(_ items: [(id: String, data: Data?)]) -> Bool {
-        var written: [(id: String, previous: Data?)] = []
-        for item in items {
-            guard let data = item.data else { continue }
-            let previous = credentials.readData(id: item.id)
-            do {
-                try credentials.saveData(data, id: item.id)
-                written.append((item.id, previous))
-            } catch {
-                for undo in written.reversed() {
-                    if let previous = undo.previous {
-                        try? credentials.saveData(previous, id: undo.id)
-                    } else {
-                        credentials.deleteSecret(id: undo.id)
-                    }
-                }
-                return false
+    /// Writes a new auth secret and its passphrase companion to items the server's current
+    /// credential does not use, so no failed write or rollback can touch the credential the row
+    /// still records. Returns the new secret's ID after every write succeeded and the old
+    /// credential's items were cleared; nil, with the old credential exactly as it was, otherwise.
+    /// Nothing is written unless every item involved reads as present or not found (a locked
+    /// device answers neither).
+    private func commitAuthSecret(_ secret: Data, passphrase: Data?, replacing server: HostConfig) -> String? {
+        let stableID = KeychainID.auth(for: server.id)
+        let oldItems = authItemIDs(of: server)
+        let targetID = oldItems.contains(stableID) || oldItems.contains(KeychainID.passphraseCompanion(for: stableID))
+            ? Self.alternateAuthID(for: server.id)
+            : stableID
+        let targetPassphraseID = KeychainID.passphraseCompanion(for: targetID)
+        guard allStatusesKnown([targetID, targetPassphraseID] + oldItems) else { return nil }
+        do {
+            try credentials.saveData(secret, id: targetID)
+            if let passphrase {
+                try credentials.saveData(passphrase, id: targetPassphraseID)
+            } else {
+                deleteSecret(id: targetPassphraseID)
             }
+        } catch {
+            clearAuthSecret(id: targetID)
+            return nil
         }
-        for item in items where item.data == nil {
-            credentials.deleteSecret(id: item.id)
+        for id in oldItems where id != targetID && id != targetPassphraseID { deleteSecret(id: id) }
+        return targetID
+    }
+
+    /// The second auth item ID a server alternates to when its stable one is in use. Loading
+    /// moves the row back to the stable ID (ServerPersistenceStore.normalizeKeychainIDsIfNeeded).
+    static func alternateAuthID(for serverID: UUID) -> String {
+        "auth-alt-\(serverID.uuidString)"
+    }
+
+    /// The Keychain items the server's current auth credential reads.
+    private func authItemIDs(of server: HostConfig) -> [String] {
+        switch server.authMethod {
+        case .password(let id), .keyData(let id):
+            return [id, KeychainID.passphraseCompanion(for: id)]
+        case .keyFile:
+            return [KeychainID.authPassphrase(for: server.id)]
+        case .none:
+            return []
         }
-        return true
+    }
+
+    private func allStatusesKnown(_ ids: [String]) -> Bool {
+        ids.allSatisfy { [errSecSuccess, errSecItemNotFound].contains(secretStatus($0)) }
     }
 
     private func normalizedPassphrase(_ raw: String) -> String? {
@@ -656,11 +696,6 @@ struct ServerSetupCoordinator {
         case .keyFile, .none:
             return nil
         }
-    }
-
-    private func clearPreviousAuthSecret(_ previousID: String?, stableID: String) {
-        guard let previousID, previousID != stableID else { return }
-        clearAuthSecret(id: previousID)
     }
 
     private func migrateSecretIfPossible(from oldID: String, to newID: String) -> String {

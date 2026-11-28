@@ -181,6 +181,21 @@ struct NodexCorePolicyTests {
     }
 
     @Test
+    func migrationKeepsTheOldItemsWhenThePassphraseCopyFails() throws {
+        let backing = FakeSecureStore()
+        let store = CredentialStore(secureStore: backing)
+        let oldID = "auth-alt-server"
+        let newID = "auth-server"
+        try store.saveString("key", id: oldID)
+        try store.saveString("phrase", id: CredentialIdentifiers.passphraseCompanion(for: oldID))
+        backing.failSaves = [CredentialIdentifiers.passphraseCompanion(for: newID)]
+
+        #expect(throws: (any Error).self) { try store.migrateSecret(from: oldID, to: newID) }
+        #expect(store.readString(id: oldID) == "key")
+        #expect(store.readString(id: CredentialIdentifiers.passphraseCompanion(for: oldID)) == "phrase")
+    }
+
+    @Test
     func credentialVaultInterfaceCoversSaveResolveMigrateAndDelete() throws {
         let backing = FakeSecureStore()
         let vault: any CredentialVault = CredentialStore(secureStore: backing)
@@ -202,8 +217,12 @@ struct NodexCorePolicyTests {
 private final class FakeSecureStore: SecureStoreAdapter, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Data] = [:]
+    /// Writes to these fail.
+    var failSaves: Set<String> = []
+    struct WriteFailed: Error {}
 
     func save(id: String, data: Data) throws {
+        if failSaves.contains(id) { throw WriteFailed() }
         lock.lock()
         values[id] = data
         lock.unlock()

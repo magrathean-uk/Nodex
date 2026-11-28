@@ -25,9 +25,18 @@ struct ServerDetailPersistenceTests {
         var locked: Set<String> = []
         /// Writes to these fail.
         var failSaves: Set<String> = []
+        /// Saves that may still succeed before every later save fails (nil: no limit).
+        var saveBudget: Int?
+        /// Save attempts so far.
+        var saves = 0
         struct WriteFailed: Error {}
         func save(id: String, data: Data) throws {
+            saves += 1
             if failSaves.contains(id) { throw WriteFailed() }
+            if let budget = saveBudget {
+                guard budget > 0 else { throw WriteFailed() }
+                saveBudget = budget - 1
+            }
             items[id] = data
         }
         func read(id: String) -> Data? { locked.contains(id) ? nil : items[id] }
@@ -51,7 +60,8 @@ struct ServerDetailPersistenceTests {
         if text.hasPrefix("PLAIN") { return nil }
         if text.hasPrefix("ENC:") {
             if passphrase == nil { return "This private key is encrypted. Enter its passphrase and try again." }
-            return passphrase == String(text.dropFirst(4)) ? nil : "Incorrect passphrase."
+            // The key's KDF reads the passphrase's UTF-8 bytes, not a canonical form.
+            return passphrase.map { Data($0.utf8) } == Data(text.dropFirst(4).utf8) ? nil : "Incorrect passphrase."
         }
         return "Unsupported private key format."
     }
@@ -73,8 +83,8 @@ struct ServerDetailPersistenceTests {
 
         init(context: ModelContext) {
             vault = CredentialStore(secureStore: secrets)
-            coordinator = ServerSetupCoordinator(credentials: vault)
             let secrets = self.secrets
+            coordinator = ServerSetupCoordinator(credentials: vault, secretStatus: { secrets.status(id: $0) })
             store = ServerPersistenceStore(credentialVault: vault, secretLookup: { secrets.status(id: $0) })
             store.setModelContext(context)
         }
@@ -98,6 +108,8 @@ struct ServerDetailPersistenceTests {
             ), let result = coordinator.saveSettingsEdit(edit) else { return false }
             screen.form.workingServer = result.server
             screen.form.hasSavedPassword = result.hasSavedPassword
+            screen.form.hasSavedSudoPassword = result.hasSavedSudoPassword
+            screen.form.shouldClearSavedSudoPassword = result.shouldClearSavedSudoPassword
             screen.form.storedAuth = ServerDetailStoredAuth(server: result.server, saved: coordinator.savedCredentialState(for: result.server))
             if result.committedAuth {
                 screen.form.keyPicked = false
@@ -148,9 +160,18 @@ struct ServerDetailPersistenceTests {
 
         /// passphraseFieldBinding
         func typePassphrase(_ text: String) {
-            if text != form.sshKeyPassphrase { form.passphraseEdited = true }
+            if !ServerDetailAuthPolicy.sameBytes(text, form.sshKeyPassphrase) { form.passphraseEdited = true }
             form.sshKeyPassphrase = text
         }
+
+        /// The "Clear saved password" row of the sudo card.
+        func clearSavedSudo() {
+            form.shouldClearSavedSudoPassword = true
+            form.savedSudoPassword = ""
+            form.hasSavedSudoPassword = false
+        }
+
+        func typeSudo(_ text: String) { form.savedSudoPassword = text }
 
         func typePassword(_ text: String) { form.password = text }
         func setHost(_ host: String, user: String) {
@@ -211,11 +232,19 @@ struct ServerDetailPersistenceTests {
                 try env.vault.saveString(passphrase, id: KeychainID.authPassphrase(for: id))
                 return id
             }
+            /// The row's auth method and the items it points at (a key-file row's passphrase is
+            /// the companion of the stable auth ID).
             @MainActor func state(_ env: Env, _ id: UUID) -> String {
                 let method = env.store.server(for: id)?.authMethod
-                let item = env.secrets.items[KeychainID.auth(for: id)].map { String(decoding: $0, as: UTF8.self) } ?? "nil"
-                let passphrase = env.vault.readString(id: KeychainID.authPassphrase(for: id)) ?? "nil"
+                let liveID = method?.keychainSecretID ?? KeychainID.auth(for: id)
+                let item = env.secrets.items[liveID].map { String(decoding: $0, as: UTF8.self) } ?? "nil"
+                let passphrase = env.vault.readString(id: KeychainID.passphraseCompanion(for: liveID)) ?? "nil"
                 return "auth=\\(authName(method)),item=\\(item),passphrase=\\(passphrase)"
+            }
+            @MainActor func sudoState(_ env: Env, _ id: UUID) -> String {
+                let ref = env.store.server(for: id)?.sudoKeychainID
+                let item = env.vault.readString(id: KeychainID.sudo(for: id)) ?? "nil"
+                return "sudo=\\(item),ref=\\(ref != nil)"
             }
 
             // #14: delete a key server from the detail screen, then leave it.
@@ -422,13 +451,116 @@ struct ServerDetailPersistenceTests {
             do {
                 let env = Env(context: context)
                 let id = try passwordServer(env)
-                env.secrets.failSaves = [KeychainID.authPassphrase(for: id)]
+                // Whichever companion item the commit writes.
+                env.secrets.failSaves = [
+                    KeychainID.authPassphrase(for: id),
+                    KeychainID.passphraseCompanion(for: ServerSetupCoordinator.alternateAuthID(for: id)),
+                ]
                 let screen = env.open(id)
                 screen.choose(.sshKey)
                 screen.typePassphrase("pp")
                 screen.importKey(Data("ENC:pp".utf8))
                 env.leave(screen)
                 print("atomic:\\(state(env, id))")
+            }
+
+            // Round 3, finding 1: the key write succeeds, its passphrase write and every later
+            // write (the old rollback) fail. The password must stay exactly as stored.
+            do {
+                let env = Env(context: context)
+                let id = try passwordServer(env)
+                let screen = env.open(id)
+                screen.choose(.sshKey)
+                screen.typePassphrase("pp")
+                screen.importKey(Data("ENC:pp".utf8))
+                env.secrets.saveBudget = 1
+                env.leave(screen)
+                env.secrets.saveBudget = nil
+                let keys = { env.secrets.items.keys.filter { $0.contains(id.uuidString) }.count }
+                print("r3f1rollback:\\(state(env, id)),keys=\\(keys())")
+                // The same change saves once writes work.
+                env.leave(screen)
+                print("r3f1retry:\\(state(env, id)),keys=\\(keys())")
+                // Relaunch: loading moves a row on the alternate ID back to the stable one.
+                let relaunched = ServerPersistenceStore(credentialVault: env.vault, secretLookup: { env.secrets.status(id: $0) })
+                relaunched.setModelContext(context)
+                relaunched.load()
+                let reloaded = relaunched.server(for: id)?.authMethod
+                print("r3f1relaunch:auth=\\(authName(reloaded)),stable=\\(reloaded?.keychainSecretID == KeychainID.auth(for: id)),item=\\(env.vault.readString(id: KeychainID.auth(for: id)) ?? "nil"),passphrase=\\(env.vault.readString(id: KeychainID.authPassphrase(for: id)) ?? "nil"),keys=\\(keys())")
+            }
+
+            // Round 3, finding 1: replacing a stored encrypted key, same partial failure.
+            do {
+                let env = Env(context: context)
+                let id = UUID()
+                let auth = try env.coordinator.saveAuthCredential(
+                    serverID: id, authChoice: .sshKey, password: "", keyData: Data("ENC:kp".utf8), passphrase: "kp"
+                )
+                env.store.add(makeServer(id, auth: auth))
+                let screen = env.open(id)
+                screen.typePassphrase("np")
+                screen.importKey(Data("ENC:np".utf8))
+                env.secrets.saveBudget = 1
+                env.leave(screen)
+                print("r3f1keyReplace:\\(state(env, id))")
+            }
+
+            // Round 3, finding 1: the stored password cannot be read (locked device); nothing is written.
+            do {
+                let env = Env(context: context)
+                let id = try passwordServer(env)
+                let screen = env.open(id)
+                screen.choose(.sshKey)
+                screen.typePassphrase("pp")
+                screen.importKey(Data("ENC:pp".utf8))
+                env.secrets.locked = [KeychainID.auth(for: id)]
+                env.secrets.saveBudget = 1
+                let before = env.secrets.saves
+                env.leave(screen)
+                print("r3f1snapshot:\\(state(env, id)),writes=\\(env.secrets.saves - before)")
+            }
+
+            // Round 3, finding 2: Clear saved password, type a replacement whose write fails, leave.
+            do {
+                let env = Env(context: context)
+                let id = try passwordServer(env)
+                var server = env.store.server(for: id)!
+                server.sudoKeychainID = try env.coordinator.saveSudoPassword("old-sudo", serverID: id)
+                env.store.update(server)
+                let screen = env.open(id)
+                screen.clearSavedSudo()
+                screen.typeSudo("new-sudo")
+                env.secrets.failSaves = [KeychainID.sudo(for: id)]
+                env.leave(screen)
+                print("r3f2failed:\\(sudoState(env, id))")
+                env.secrets.failSaves = []
+                env.leave(screen)
+                print("r3f2retry:\\(sudoState(env, id))")
+                let cleared = env.open(id)
+                cleared.clearSavedSudo()
+                env.leave(cleared)
+                print("r3f2clear:\\(sudoState(env, id))")
+            }
+
+            // Round 3, finding 3: the stored passphrase is canonically equal to the right one but
+            // has different bytes; pasting the right bytes must save them.
+            do {
+                let env = Env(context: context)
+                let id = UUID()
+                let decomposed = "e\\u{301}"
+                let precomposed = "\\u{e9}"
+                let auth = try env.coordinator.saveAuthCredential(
+                    serverID: id, authChoice: .sshKey, password: "", keyData: Data("ENC:\\(decomposed)".utf8),
+                    passphrase: precomposed
+                )
+                env.store.add(makeServer(id, auth: auth))
+                let screen = env.open(id)
+                screen.typePassphrase(decomposed)
+                env.leave(screen)
+                let liveID = env.store.server(for: id)?.authMethod.keychainSecretID ?? ""
+                let stored = env.secrets.items[KeychainID.passphraseCompanion(for: liveID)]
+                let name = stored == Data(decomposed.utf8) ? "decomposed" : stored == Data(precomposed.utf8) ? "precomposed" : "other"
+                print("r3f3:passphrase=\\(name),auth=\\(authName(env.store.server(for: id)?.authMethod))")
             }
             exit(0)
         } catch {
@@ -475,6 +607,16 @@ struct ServerDetailPersistenceTests {
         "keyReplace:auth=key,item=ENC:np,passphrase=np",
         "later:auth=none,item=nil,passphrase=nil",
         "atomic:auth=password,item=hunter2,passphrase=nil",
+        // Round 3
+        "r3f1rollback:auth=password,item=hunter2,passphrase=nil,keys=1",
+        "r3f1retry:auth=key,item=ENC:pp,passphrase=pp,keys=2",
+        "r3f1relaunch:auth=key,stable=true,item=ENC:pp,passphrase=pp,keys=2",
+        "r3f1keyReplace:auth=key,item=ENC:kp,passphrase=kp",
+        "r3f1snapshot:auth=password,item=hunter2,passphrase=nil,writes=0",
+        "r3f2failed:sudo=old-sudo,ref=true",
+        "r3f2retry:sudo=new-sudo,ref=true",
+        "r3f2clear:sudo=nil,ref=false",
+        "r3f3:passphrase=decomposed,auth=key",
     ]
 
     static func run(actions: String = ServerDetailPersistenceTests.actions) throws -> [String] {
@@ -544,6 +686,7 @@ struct ServerDetailPersistenceTests {
         #expect(!text.contains("text: $sshKeyPassphrase"))
         let binding = Self.section(text, from: "private var passphraseFieldBinding: Binding<String>", to: "private func normalizedSSHKeyPassphrase")
         #expect(binding.contains("passphraseEdited = true"))
+        #expect(binding.contains("ServerDetailAuthPolicy.sameBytes(newValue, sshKeyPassphrase)"))
     }
 
     /// Finding 6 and round 1: every editing card and the favourite toggle are locked for the demo server.

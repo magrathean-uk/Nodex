@@ -596,7 +596,7 @@ struct ServerDetailView: View {
         Binding<String>(
             get: { sshKeyPassphrase },
             set: { newValue in
-                if newValue != sshKeyPassphrase {
+                if !ServerDetailAuthPolicy.sameBytes(newValue, sshKeyPassphrase) {
                     passphraseEdited = true
                 }
                 sshKeyPassphrase = newValue
