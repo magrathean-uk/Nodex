@@ -78,12 +78,16 @@ struct DemoModeDisableTests {
     @Test
     func demoServerChangesAndFavouriteAreNotSavedInDemoMode() throws {
         let helpers = try Self.source("Nodex/App/AppViewModel+Helpers.swift")
-        let update = Self.functionBody(helpers, from: "func updateServer(", to: "func deleteServer(")
-        let demoBranch = Self.functionBody(update, from: "if isDemoMode && server.id == Self.demoServerConfig.id {", to: "} else {")
+        let update = Self.functionBody(helpers, from: "func updateServerFields(", to: "func commitServerCredentials(")
+        let demoBranch = Self.functionBody(update, from: "if isDemoMode && id == Self.demoServerConfig.id {", to: "} else {")
         #expect(demoBranch.contains("servers[idx] = server"))
         #expect(!demoBranch.contains("serverStore."))
-        #expect(update.components(separatedBy: "serverStore.update(server)").count - 1 == 1)
-        #expect(Self.ordered(update, ["if isDemoMode && server.id == Self.demoServerConfig.id {", "} else {", "serverStore.update(server)"]))
+        #expect(update.components(separatedBy: "serverStore.update(id, changes)").count - 1 == 1)
+        #expect(Self.ordered(update, ["if isDemoMode && id == Self.demoServerConfig.id {", "} else {", "serverStore.update(id, changes)"]))
+        let commit = Self.functionBody(helpers, from: "func commitServerCredentials(", to: "private func didSaveServer(")
+        let demoCommit = Self.functionBody(commit, from: "if isDemoMode && server.id == Self.demoServerConfig.id {", to: "} else {")
+        #expect(demoCommit.contains("servers[idx] = server"))
+        #expect(!demoCommit.contains("serverStore."))
 
         let favourite = Self.functionBody(helpers, from: "func toggleFavoriteServer(", to: "var serversSortedForSwitcher")
         #expect(Self.controlFlowLines(favourite) == ["if isDemoMode && id == Self.demoServerConfig.id {", "return"])

@@ -102,55 +102,69 @@ extension AppViewModel {
         await connect()
     }
 
-    /// Saves a settings change (tmux, distro, capabilities, monitoring, journal). The row keeps its
-    /// saved credential references whatever `server` carries (ServerPersistenceStore.update).
-    /// False when the server is not in the list or its row could not be saved (nothing changes then).
+    /// A background or toggle writer's save (tmux, capabilities, distro, journal, monitoring): only the
+    /// fields it names, applied to the row as saved when this runs, loaded by `id`; never a copy of the
+    /// server taken before an await (ServerPersistenceStore.update(_:_:)). False when the server is gone
+    /// (a no-op) or its row could not be saved (nothing changes then).
     @discardableResult
-    func updateServer(_ server: HostConfig) -> Bool {
-        saveServer(server, committingCredentials: false)
+    func updateServerFields(_ id: UUID, _ changes: [ServerFieldChange]) -> Bool {
+        guard let idx = servers.firstIndex(where: { $0.id == id }) else { return false }
+        let previous = servers[idx]
+        if isDemoMode && id == Self.demoServerConfig.id {
+            // Demo changes (tmux, monitoring) last for the session only: the saved row stays
+            // the exact fixture, so Exit can tell it from a real server and remove it.
+            var server = previous
+            for change in changes {
+                change.apply(to: &server)
+            }
+            servers[idx] = server
+        } else {
+            let saved = serverStore.update(id, changes)
+            servers = serverStore.servers
+            guard saved else { return false }
+        }
+        didSaveServer(from: previous)
+        return true
     }
 
-    /// The server detail screen's leave-time save: the one caller that may change the row's credential
-    /// references (ServerPersistenceStore.commitCredentials). False as for updateServer.
+    /// The server detail screen's leave-time save: the one caller that may change the row's connection
+    /// settings and credential references (ServerPersistenceStore.commitCredentials). False as for
+    /// updateServerFields.
     @discardableResult
     func commitServerCredentials(_ server: HostConfig) -> Bool {
-        saveServer(server, committingCredentials: true)
+        guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return false }
+        let previous = servers[idx]
+        if isDemoMode && server.id == Self.demoServerConfig.id {
+            servers[idx] = server
+        } else {
+            let saved = serverStore.commitCredentials(server)
+            servers = serverStore.servers
+            guard saved else { return false }
+        }
+        didSaveServer(from: previous)
+        return true
     }
 
-    private func saveServer(_ requested: HostConfig, committingCredentials: Bool) -> Bool {
-        if let idx = servers.firstIndex(where: { $0.id == requested.id }) {
-            let previous = servers[idx]
-            let server = committingCredentials
-                ? requested
-                : ServerPersistenceStore.keepingCredentialReferences(of: previous, in: requested)
-            if isDemoMode && server.id == Self.demoServerConfig.id {
-                // Demo changes (tmux, monitoring) last for the session only: the saved row stays
-                // the exact fixture, so Exit can tell it from a real server and remove it.
-                servers[idx] = server
-            } else {
-                let saved = committingCredentials ? serverStore.commitCredentials(server) : serverStore.update(server)
-                servers = serverStore.servers
-                guard saved else { return false }
-            }
-            updateSystemSurfaceCatalog()
-            guard server.id == selectedServerID else { return true }
+    /// After a server's row changed: refresh the system surfaces; for the selected server, reset the
+    /// public IP when its lookup was toggled and reconnect when a connection setting changed.
+    private func didSaveServer(from previous: HostConfig) {
+        updateSystemSurfaceCatalog()
+        guard previous.id == selectedServerID, let server = servers.first(where: { $0.id == previous.id })
+        else { return }
 
-            if previous.publicIPEnabled != server.publicIPEnabled {
-                publicIP = nil
-                pollingService.lastPublicIPUpdated = nil
-                pollingService.lastSlowPollDate = nil
-            }
-
-            // A Keychain slot move alone (the same password re-entered) is not a connection change.
-            if ServerReconnectPolicy.requiresReconnect(from: previous, to: server) {
-                disconnect(markManual: false, preservePrefetch: true)
-                if canConnectSelectedServer {
-                    Task { await self.connect(preservePrefetch: true) }
-                }
-            }
-            return true
+        if previous.publicIPEnabled != server.publicIPEnabled {
+            publicIP = nil
+            pollingService.lastPublicIPUpdated = nil
+            pollingService.lastSlowPollDate = nil
         }
-        return false
+
+        // A Keychain slot move alone (the same password re-entered) is not a connection change.
+        if ServerReconnectPolicy.requiresReconnect(from: previous, to: server) {
+            disconnect(markManual: false, preservePrefetch: true)
+            if canConnectSelectedServer {
+                Task { await self.connect(preservePrefetch: true) }
+            }
+        }
     }
 
     func deleteServer(_ id: UUID) {
@@ -1066,11 +1080,11 @@ extension AppViewModel {
     }
 
     func setTmuxWorkspaceEnabled(_ enabled: Bool) async -> QuickActionResult {
-        var server = hostConfig
+        // Taken for the remote checks only: every save names its own fields, by ID, onto the row as
+        // saved when it lands (the user may change the host or password during the awaits).
+        let server = hostConfig
         guard !isDemoMode else {
-            server.tmuxEnabled = enabled
-            server.tmuxSessionName = tmuxSessionName(for: server)
-            updateServer(server)
+            updateServerFields(server.id, [.tmuxEnabled(enabled), .tmuxSessionName(tmuxSessionName(for: server))])
             return .success(enabled ? "Demo tmux workspace enabled." : "Demo tmux workspace disabled.")
         }
         guard connectionState == .connected else {
@@ -1080,10 +1094,8 @@ extension AppViewModel {
             do {
                 let caps = try await monitoringService.fetchCapabilities(host: server)
                 capabilities = caps
-                server.capabilities = caps
                 guard caps.tmuxWorks else {
-                    server.tmuxEnabled = false
-                    updateServer(server)
+                    updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(false)])
                     return .failure("tmux is not available. Install tmux, then try again.")
                 }
                 let session = tmuxSessionName(for: server)
@@ -1093,16 +1105,13 @@ extension AppViewModel {
                     timeout: 10,
                     channel: .ops
                 )
-                server.tmuxEnabled = true
-                server.tmuxSessionName = session
-                updateServer(server)
+                updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(true), .tmuxSessionName(session)])
                 return .success("tmux workspace ready.")
             } catch {
                 return .failure(error.localizedDescription)
             }
         } else {
-            server.tmuxEnabled = false
-            updateServer(server)
+            updateServerFields(server.id, [.tmuxEnabled(false)])
             return .success("tmux workspace disabled. Existing remote session was left untouched.")
         }
     }

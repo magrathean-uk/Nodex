@@ -85,10 +85,11 @@ final class SettingsState {
         return decision
     }
 
-    /// False when the server could not be saved. Its credential references stay as saved.
+    /// Saves only the named fields of the server, onto its row as saved now. False when the server is
+    /// gone or could not be saved.
     @discardableResult
-    func updateServer(_ server: HostConfig) -> Bool {
-        viewModel.updateServer(server)
+    func updateServerFields(_ id: UUID, _ changes: [ServerFieldChange]) -> Bool {
+        viewModel.updateServerFields(id, changes)
     }
 
     /// The server detail screen's leave-time save, the one settings path that may change the server's

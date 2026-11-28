@@ -219,20 +219,14 @@ final class AppViewModel {
         // Called on view appear if needed
     }
 
+    /// The selected server as saved now. Read-only: a change is saved by naming its fields
+    /// (updateServerFields) or through the detail screen's commit.
     var hostConfig: HostConfig {
-        get {
-            guard let id = selectedServerID, let server = servers.first(where: { $0.id == id })
-            else {
-                return servers.first ?? AppViewModel.createDefaultServer()
-            }
-            return server
+        guard let id = selectedServerID, let server = servers.first(where: { $0.id == id })
+        else {
+            return servers.first ?? AppViewModel.createDefaultServer()
         }
-        set {
-            if let index = servers.firstIndex(where: { $0.id == newValue.id }) {
-                servers[index] = newValue
-                saveServers()
-            }
-        }
+        return server
     }
 
     /// True if sudo commands can be attempted (either passwordless or password is saved or journal root already granted).

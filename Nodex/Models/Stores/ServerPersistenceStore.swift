@@ -114,31 +114,36 @@ final class ServerPersistenceStore {
         return server.id
     }
 
-    /// Saves a change to a saved server's settings (tmux, distro, capabilities, monitoring, journal).
-    /// The row keeps the credential references it has saved, whatever `server` carries: a caller that
-    /// saves a copy taken before an await can never point the row back at a retired, deleted Keychain
-    /// item. Only commitCredentials (the detail screen's leave), add (a new server) and delete change
-    /// them. Returns false, keeping the row as saved before, when it could not be saved.
+    /// A background or toggle writer's save (tmux, capabilities, distro, journal, monitoring): only the
+    /// fields it names, applied to the row saved under `id` when the write runs, never to a copy the
+    /// caller took before an await. No ServerFieldChange names a connection or credential field: only
+    /// commitCredentials (the detail screen's leave), add (a new server) and delete change those.
+    /// A no-op returning false when the row is gone; true without a save when nothing changes; false,
+    /// keeping the row as saved before, when it could not be saved.
     @discardableResult
-    func update(_ server: HostConfig) -> Bool {
-        guard let stored = self.server(for: server.id) else { return false }
-        return replace(Self.keepingCredentialReferences(of: stored, in: server))
+    func update(_ id: UUID, _ changes: [ServerFieldChange]) -> Bool {
+        guard let stored = server(for: id) else { return false }
+        var server = stored
+        for change in changes {
+            change.apply(to: &server)
+        }
+        guard server != stored else { return true }
+        return replace(server)
     }
 
-    /// The server detail screen's leave-time commit: the one update that may change the row's
-    /// credential references. Returns false, keeping the row as saved before, when it could not be saved.
+    /// The server detail screen's leave-time commit: the one save that may change the row's connection
+    /// settings and credential references. The fields only background and toggle writers change keep
+    /// their values as saved now: the screen loads them when it opens and never edits them, so a write
+    /// that lands while it is open stays. Returns false, keeping the row as saved before, when it could
+    /// not be saved.
     @discardableResult
     func commitCredentials(_ server: HostConfig) -> Bool {
-        replace(server)
-    }
-
-    /// `server` with the credential references of `stored`: the auth method (its kind with its Keychain
-    /// item or key-file path) and the sudo Keychain ID.
-    static func keepingCredentialReferences(of stored: HostConfig, in server: HostConfig) -> HostConfig {
-        var kept = server
-        kept.authMethod = stored.authMethod
-        kept.sudoKeychainID = stored.sudoKeychainID
-        return kept
+        guard let stored = self.server(for: server.id) else { return false }
+        var committed = server
+        for change in ServerFieldChange.writerOnlyFields(of: stored) {
+            change.apply(to: &committed)
+        }
+        return replace(committed)
     }
 
     private func replace(_ server: HostConfig) -> Bool {
@@ -361,5 +366,46 @@ final class ServerPersistenceStore {
         } catch {
             return false
         }
+    }
+}
+
+/// One field a background or toggle writer owns. A writer names only what it changed, and
+/// ServerPersistenceStore.update(_:_:) applies it to the row as saved when the write runs. No case can
+/// express a connection or credential field.
+enum ServerFieldChange: Equatable, Sendable {
+    case tmuxEnabled(Bool)
+    case tmuxSessionName(String?)
+    case capabilities(ServerCapabilities?)
+    case distro(DistroFamily)
+    case journalUseRoot(Bool)
+    case pollIntervalSeconds(Int)
+    case alertLookbackMinutes(Int)
+    case publicIPEnabled(Bool)
+
+    func apply(to server: inout HostConfig) {
+        switch self {
+        case .tmuxEnabled(let value): server.tmuxEnabled = value
+        case .tmuxSessionName(let value): server.tmuxSessionName = value
+        case .capabilities(let value): server.capabilities = value
+        case .distro(let value): server.distro = value
+        case .journalUseRoot(let value): server.journalUseRoot = value
+        case .pollIntervalSeconds(let value): server.pollIntervalSeconds = value
+        case .alertLookbackMinutes(let value): server.alertLookbackMinutes = value
+        case .publicIPEnabled(let value): server.publicIPEnabled = value
+        }
+    }
+
+    /// The values in `server` of the fields only these writers change. The distro is not one: the
+    /// detail screen edits it too.
+    static func writerOnlyFields(of server: HostConfig) -> [ServerFieldChange] {
+        [
+            .tmuxEnabled(server.tmuxEnabled),
+            .tmuxSessionName(server.tmuxSessionName),
+            .capabilities(server.capabilities),
+            .journalUseRoot(server.journalUseRoot),
+            .pollIntervalSeconds(server.pollIntervalSeconds),
+            .alertLookbackMinutes(server.alertLookbackMinutes),
+            .publicIPEnabled(server.publicIPEnabled),
+        ]
     }
 }

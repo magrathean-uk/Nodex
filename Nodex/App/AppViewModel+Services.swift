@@ -156,18 +156,20 @@ extension AppViewModel {
             journalUseRoot = true
             return true
         }
+        // The server the sudo ticket is primed on; its journal setting is saved by ID after the await.
+        let server = hostConfig
         // For passwordless sudo users, skip primeSudoTicket entirely
-        if hostConfig.passwordlessSudo {
+        if server.passwordlessSudo {
             journalUseRoot = true
-            persistJournalUseRoot(true)
+            persistJournalUseRoot(true, for: server.id)
             return true
         }
         do {
             try await sshClient.primeSudoTicket(
-                on: hostConfig, password: password, channel: .ops)
-            await sshClient.cacheSudoPassword(for: hostConfig, password: password)
+                on: server, password: password, channel: .ops)
+            await sshClient.cacheSudoPassword(for: server, password: password)
             journalUseRoot = true
-            persistJournalUseRoot(true)
+            persistJournalUseRoot(true, for: server.id)
             return true
         } catch {
             // Ticket priming failed but mark as enabled anyway if sudo appears to work
@@ -179,13 +181,11 @@ extension AppViewModel {
 
     func disableJournalRoot() {
         journalUseRoot = false
-        persistJournalUseRoot(false)
+        persistJournalUseRoot(false, for: hostConfig.id)
     }
 
-    func persistJournalUseRoot(_ value: Bool) {
-        var updated = hostConfig
-        updated.journalUseRoot = value
-        updateServer(updated)
+    func persistJournalUseRoot(_ value: Bool, for id: UUID) {
+        updateServerFields(id, [.journalUseRoot(value)])
     }
 
     func fetchServiceLogs(service: String) async -> [LogEvent] {

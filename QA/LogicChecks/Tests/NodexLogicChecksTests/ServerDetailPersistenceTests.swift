@@ -129,22 +129,35 @@ struct ServerDetailPersistenceTests {
             return true
         }
 
-        /// AppViewModel.detectAndUpdateDistro after its SSH await: the distro only, onto the row as saved now.
+        // The background and toggle writers' saves after their awaits: AppViewModel.updateServerFields with
+        // the ID of the server taken before them and the same field changes (pinned by
+        // onlyTheDetailScreenCommitSavesAWholeServer), through to ServerPersistenceStore.update(_:_:).
+
+        /// AppViewModel.detectAndUpdateDistro.
         func detected(_ distro: DistroFamily, captured config: HostConfig) {
-            guard var current = store.servers.first(where: { $0.id == config.id }), current.distro != distro else { return }
-            current.distro = distro
-            store.update(current)
+            store.update(config.id, [.distro(distro)])
         }
 
-        /// AppViewModel.setTmuxWorkspaceEnabled(true) after its SSH awaits: the whole server it took before
-        /// them, tmux on, through updateServer.
+        /// AppViewModel.refreshCapabilities.
+        func refreshedCapabilities(_ caps: ServerCapabilities, captured config: HostConfig) {
+            store.update(config.id, [.capabilities(caps)])
+        }
+
+        /// AppViewModel.setTmuxWorkspaceEnabled(true) once tmux works on the server it took before its awaits.
         @discardableResult
         func enableTmux(captured server: HostConfig) -> Bool {
-            var server = server
-            server.tmuxEnabled = true
-            server.tmuxSessionName = TmuxWorkspacePolicy.defaultSessionName(for: server.id)
-            return store.update(server)
+            let session = TmuxWorkspacePolicy.defaultSessionName(for: server.id)
+            return store.update(server.id, [.capabilities(ServerCapabilities(kernel: "tmux")), .tmuxEnabled(true), .tmuxSessionName(session)])
         }
+
+        /// AppViewModel.setTmuxWorkspaceEnabled(false).
+        func disableTmux(_ id: UUID) { store.update(id, [.tmuxEnabled(false)]) }
+
+        /// SettingsView.monitoringField's setter for the poll interval.
+        func setPollInterval(_ id: UUID, _ seconds: Int) { store.update(id, [.pollIntervalSeconds(seconds)]) }
+
+        /// AppViewModel.persistJournalUseRoot.
+        func setJournalUseRoot(_ id: UUID, _ value: Bool) { store.update(id, [.journalUseRoot(value)]) }
 
         /// AppViewModel.commitServerCredentials: the detail screen's commit, the one save that may change
         /// the row's credential references.
@@ -924,29 +937,19 @@ struct ServerDetailPersistenceTests {
                 print("d30library:saved=\\(saved),libraryRows=\\(libraryRows),pendingServer=\\(pending == [before]),memory=\\(env.store.server(for: id) == before)")
             }
 
-            // Pin: update() keeps the saved credential references whatever it is given and saves the rest;
-            // only the credential commit changes them.
+            // Pin: only the credential commit changes the row's credential references (the field update
+            // cannot name them: onlyTheDetailScreenCommitSavesAWholeServer).
             do {
                 let container = try open("pin")
                 let env = Env(context: container.mainContext)
                 let id = try seed(env, sudo: true)
-                let saved = env.store.server(for: id)!
-                var changed = saved
+                var changed = env.store.server(for: id)!
                 changed.authMethod = .keyFile("/tmp/nodex-other-key")
                 changed.sudoKeychainID = nil
-                changed.tmuxEnabled = true
-                let updated = env.store.update(changed)
-                let afterUpdate = relaunch(container, env).server(for: id)!
-                var moved = saved
-                moved.authMethod = .password(keychainID: alt(id))
-                moved.sudoKeychainID = "elsewhere"
-                env.store.update(moved)
-                let afterMove = relaunch(container, env).server(for: id)!
-                let keepsIDs = afterMove.authMethod == saved.authMethod && afterMove.sudoKeychainID == saved.sudoKeychainID
                 let committed = env.commit(changed)
                 let afterCommit = relaunch(container, env).server(for: id)!
                 let commitChanges = afterCommit.authMethod == changed.authMethod && afterCommit.sudoKeychainID == nil
-                print("d30pin:updated=\\(updated),keepsKind=\\(afterUpdate.authMethod == saved.authMethod),keepsSudo=\\(afterUpdate.sudoKeychainID == saved.sudoKeychainID),savesRest=\\(afterUpdate.tmuxEnabled),keepsIDs=\\(keepsIDs),committed=\\(committed),commitChanges=\\(commitChanges)")
+                print("d30pin:committed=\\(committed),commitChanges=\\(commitChanges)")
             }
 
             // Intended: a new server from onboarding (submit, then addServer's add) references its saved
@@ -975,8 +978,106 @@ struct ServerDetailPersistenceTests {
         "d30sudoWriteFails:saved=true,host=changed.example,ref=true,sudo=old-sudo,draft=replacement",
         "d30sudoRetry:sudo=replacement,ref=true",
         "d30library:saved=false,libraryRows=0,pendingServer=true,memory=true",
-        "d30pin:updated=true,keepsKind=true,keepsSudo=true,savesRest=true,keepsIDs=true,committed=true,commitChanges=true",
+        "d30pin:committed=true,commitChanges=true",
         "d30onboarding:slot=stable,auth=password,usable=true,sudo=first-sudo",
+    ]
+
+    /// Round-6 review (D31): background and toggle writers change only their own fields, by ID, on the row
+    /// as saved when they land, and the detail screen's commit keeps the fields only those writers change.
+    static let staleWriterScenarios = fileStoreProgram("""
+            /// The row as saved: host, user, the credential it references and that credential's value.
+            @MainActor func row(_ store: ServerPersistenceStore, _ env: Env, _ id: UUID) -> String {
+                let server = store.server(for: id)
+                let password = server?.authMethod.keychainSecretID.flatMap { env.vault.readString(id: $0) } ?? "nil"
+                return "host=\\(server?.hostname ?? "nil"),user=\\(server?.username ?? "nil"),\\(describe(store, env, id)),password=\\(password)"
+            }
+            /// The detail screen opened on the server with its hostname, user and password changed.
+            @MainActor func moveScreen(_ env: Env, _ id: UUID) -> Screen {
+                let screen = env.open(id)
+                screen.setHost("new.example", user: "admin")
+                screen.typePassword("new-password")
+                return screen
+            }
+
+            // (a) Review-6 blocker: enabling tmux took the server before its SSH awaits; meanwhile the
+            // hostname, user and password changed in Settings. The tmux write lands after that commit.
+            do {
+                let container = try open("d31tmux")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let captured = env.store.server(for: id)!
+                env.leave(moveScreen(env, id))
+                let saved = env.enableTmux(captured: captured)
+                let durable = relaunch(container, env)
+                print("d31tmux:saved=\\(saved),\\(row(durable, env, id)),tmux=\\(durable.server(for: id)?.tmuxEnabled == true),memory=\\(env.store.server(for: id) == durable.server(for: id))")
+                // Intended: disabling it afterwards saves and changes nothing else.
+                env.disableTmux(id)
+                let off = relaunch(container, env)
+                print("d31tmuxOff:\\(row(off, env, id)),tmux=\\(off.server(for: id)?.tmuxEnabled == true)")
+            }
+
+            // (a) The same with the tmux write landing while the detail screen is still open: leaving keeps it.
+            do {
+                let container = try open("d31tmuxOpen")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let captured = env.store.server(for: id)!
+                let screen = moveScreen(env, id)
+                env.enableTmux(captured: captured)
+                env.leave(screen)
+                let durable = relaunch(container, env)
+                print("d31tmuxOpen:\\(row(durable, env, id)),tmux=\\(durable.server(for: id)?.tmuxEnabled == true)")
+            }
+
+            // (b) Capability refreshes that took the server before their await: one lands while the detail
+            // screen (hostname, user and password changed) is open, a later one after its commit.
+            do {
+                let container = try open("d31caps")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let captured = env.store.server(for: id)!
+                let first = ServerCapabilities(kernel: "first")
+                let screen = moveScreen(env, id)
+                env.refreshedCapabilities(first, captured: captured)
+                env.leave(screen)
+                let keptOnLeave = relaunch(container, env).server(for: id)?.capabilities == first
+                env.refreshedCapabilities(ServerCapabilities(kernel: "second"), captured: captured)
+                let durable = relaunch(container, env)
+                print("d31caps:keptOnLeave=\\(keptOnLeave),\\(row(durable, env, id)),caps=\\(durable.server(for: id)?.capabilities?.kernel ?? "nil")")
+            }
+
+            // A field write for a server deleted before it lands is a no-op: the row stays deleted.
+            do {
+                let container = try open("d31gone")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let captured = env.store.server(for: id)!
+                env.store.delete(id, metricsStore: MetricsStore.shared)
+                let saved = env.enableTmux(captured: captured)
+                env.detected(.fedora, captured: captured)
+                print("d31gone:saved=\\(saved),memory=\\(env.store.server(for: id) == nil),durable=\\(relaunch(container, env).server(for: id) == nil)")
+            }
+
+            // Intended: the monitoring and journal settings save their own field and nothing else.
+            do {
+                let container = try open("d31settings")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                env.setPollInterval(id, 30)
+                env.setJournalUseRoot(id, true)
+                let durable = relaunch(container, env)
+                let saved = durable.server(for: id)
+                print("d31settings:\\(row(durable, env, id)),poll=\\(saved?.pollIntervalSeconds ?? 0),journal=\\(saved?.journalUseRoot == true)")
+            }
+    """)
+
+    static let staleWriterExpected = [
+        "d31tmux:saved=true,host=new.example,user=admin,slot=alternate,auth=password,usable=true,password=new-password,tmux=true,memory=true",
+        "d31tmuxOff:host=new.example,user=admin,slot=alternate,auth=password,usable=true,password=new-password,tmux=false",
+        "d31tmuxOpen:host=new.example,user=admin,slot=alternate,auth=password,usable=true,password=new-password,tmux=true",
+        "d31caps:keptOnLeave=true,host=new.example,user=admin,slot=alternate,auth=password,usable=true,password=new-password,caps=second",
+        "d31gone:saved=false,memory=true,durable=true",
+        "d31settings:host=box.example,user=root,slot=stable,auth=password,usable=true,password=old-password,poll=30,journal=true",
     ]
 
     static let sourceFiles = [
@@ -1064,8 +1165,74 @@ struct ServerDetailPersistenceTests {
         }
     }
 
+    /// Round-6 review (D31), tests (a) and (b): see staleWriterScenarios.
+    @Test(.timeLimit(.minutes(5)))
+    func backgroundWritersLandOnTheRowSavedNow() throws {
+        let lines = try Self.run(scenarios: Self.staleWriterScenarios)
+        for line in Self.staleWriterExpected {
+            #expect(lines.contains(line), "missing \(line) in \(lines)")
+        }
+    }
+
+    /// D31 pin: no production code saves a whole server except add (new rows only), delete and the detail
+    /// screen's commit (pinned above); background and toggle writers name their fields through
+    /// updateServerFields, which loads the row by ID when it writes.
+    @Test
+    func onlyTheDetailScreenCommitSavesAWholeServer() throws {
+        let root = SourceHarness.repoFile("Nodex")
+        let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects ?? [])
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        var wholeRowSaves: [String] = []
+        for url in files {
+            for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//") else { continue }
+                if code.range(of: #"\bupdateServer\("#, options: .regularExpression) != nil
+                    || (code.contains("serverStore.update(") && !code.contains("serverStore.update(id, changes)"))
+                {
+                    wholeRowSaves.append("\(url.lastPathComponent): \(code)")
+                }
+            }
+        }
+        #expect(wholeRowSaves.isEmpty, "\(wholeRowSaves)")
+
+        // The store's entry points that take a whole server.
+        let store = Self.section(
+            try String(contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/ServerPersistenceStore.swift"), encoding: .utf8),
+            from: "final class ServerPersistenceStore {", to: "\n}\n"
+        )
+        let signature = try Regex(#"(?m)^    (?:@\w+ )*func (\w+)\(([^)]*)\)"#)
+        let wholeServerEntryPoints = store.matches(of: signature)
+            .filter { $0.output[2].substring?.contains("HostConfig") == true }
+            .compactMap { $0.output[1].substring.map(String.init) }
+        #expect(wholeServerEntryPoints.sorted() == ["add", "addFixture", "commitCredentials", "removeUntouchedFixture"], "\(wholeServerEntryPoints)")
+
+        func source(_ path: String) throws -> String {
+            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        }
+        let helpers = try source("Nodex/App/AppViewModel+Helpers.swift")
+        let polling = try source("Nodex/App/AppViewModel+Polling.swift")
+        let services = try source("Nodex/App/AppViewModel+Services.swift")
+        let writers = [
+            Self.section(helpers, from: "func setTmuxWorkspaceEnabled(", to: "func captureTmuxWorkspace("),
+            Self.section(polling, from: "func refreshCapabilities()", to: "\n    }\n"),
+            Self.section(polling, from: "func detectAndUpdateDistro()", to: "\n    }\n"),
+            Self.section(services, from: "func persistJournalUseRoot(", to: "\n    }\n"),
+        ]
+        for body in writers {
+            #expect(body.contains("updateServerFields("), "\(body)")
+        }
+        let monitoring = try source("Nodex/UI/Screens/Settings/SettingsMonitoringSection.swift")
+        #expect(monitoring.contains("settings.updateServerFields("))
+        #expect(!monitoring.contains("Binding<HostConfig>"))
+        // hostConfig is read-only: its old setter replaced the in-memory row whole.
+        let hostConfig = Self.section(try source("Nodex/App/AppViewModel.swift"), from: "var hostConfig: HostConfig {", to: "var hasSudoAccess")
+        #expect(!hostConfig.isEmpty && !hostConfig.contains("set {"))
+    }
+
     /// D30 pin: production code names the credential-commit entry points only in the detail screen's
-    /// persist() and its pass-throughs; every other save goes through updateServer, which never commits.
+    /// persist() and its pass-throughs; background and toggle writers save through updateServerFields.
     @Test
     func onlyTheDetailScreenLeaveCommitsCredentialReferences() throws {
         let root = SourceHarness.repoFile("Nodex")
@@ -1085,11 +1252,10 @@ struct ServerDetailPersistenceTests {
         #expect(found.sorted() == Self.credentialCommitLines.sorted(), "\(found.sorted())")
 
         let helpers = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"), encoding: .utf8)
-        let update = Self.section(helpers, from: "func updateServer(_ server: HostConfig) -> Bool {", to: "\n    }\n")
-        #expect(update.contains("saveServer(server, committingCredentials: false)"))
-        #expect(helpers.components(separatedBy: "committingCredentials: true").count - 1 == 1)
+        let fields = Self.section(helpers, from: "func updateServerFields(", to: "func commitServerCredentials(")
+        #expect(fields.contains("serverStore.update(id, changes)"))
         let tmux = Self.section(helpers, from: "func setTmuxWorkspaceEnabled(", to: "func captureTmuxWorkspace(")
-        #expect(tmux.contains("updateServer(server)"))
+        #expect(tmux.contains("updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(true), .tmuxSessionName(session)])"))
         #expect(!tmux.contains("commitServerCredentials"))
     }
 
@@ -1097,7 +1263,7 @@ struct ServerDetailPersistenceTests {
     static let credentialCommitLines = [
         "ServerPersistenceStore.swift: func commitCredentials(_ server: HostConfig) -> Bool {",
         "AppViewModel+Helpers.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
-        "AppViewModel+Helpers.swift: let saved = committingCredentials ? serverStore.commitCredentials(server) : serverStore.update(server)",
+        "AppViewModel+Helpers.swift: let saved = serverStore.commitCredentials(server)",
         "SettingsState.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
         "SettingsState.swift: viewModel.commitServerCredentials(server)",
         "ServerDetailView.swift: let result = setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))",
@@ -1107,15 +1273,16 @@ struct ServerDetailPersistenceTests {
     @Test
     func backgroundWritesAndReconnectUseTheSavedRowAndIgnoreKeychainSlots() throws {
         let polling = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Polling.swift"), encoding: .utf8)
-        for name in ["func refreshCapabilities()", "func detectAndUpdateDistro()"] {
-            let body = Self.section(polling, from: name, to: "\n    }\n")
-            #expect(body.contains("servers.first(where: { $0.id == config.id })"), "\(name)")
-            #expect(!body.contains("var updated = config"), "\(name)")
-        }
+        let capabilities = Self.section(polling, from: "func refreshCapabilities()", to: "\n    }\n")
+        #expect(capabilities.contains("updateServerFields(config.id, [.capabilities(caps)])"))
+        let distro = Self.section(polling, from: "func detectAndUpdateDistro()", to: "\n    }\n")
+        #expect(distro.contains("updateServerFields(config.id, [.distro(detected)])"))
         let helpers = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"), encoding: .utf8)
-        let update = Self.section(helpers, from: "func updateServer(_ server: HostConfig)", to: "func deleteServer")
-        #expect(update.contains("ServerReconnectPolicy.requiresReconnect(from: previous, to: server)"))
-        #expect(!update.contains("previous.authMethod != server.authMethod"))
+        let didSave = Self.section(helpers, from: "private func didSaveServer(from previous: HostConfig)", to: "func deleteServer")
+        #expect(didSave.contains("ServerReconnectPolicy.requiresReconnect(from: previous, to: server)"))
+        #expect(!didSave.contains("previous.authMethod != server.authMethod"))
+        let services = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Services.swift"), encoding: .utf8)
+        #expect(Self.section(services, from: "func persistJournalUseRoot(", to: "\n    }\n").contains("updateServerFields(id, [.journalUseRoot(value)])"))
         let persistBody = Self.section(try Self.viewSource(), from: "private func persist()", to: "private func handlePowerActionTap")
         #expect(persistBody.contains("setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))"))
     }

@@ -25,7 +25,7 @@ extension SettingsView {
                     }
                 )
 
-                if let active = activeServerBinding {
+                if let active = activeServer {
                     CardDivider()
                     CardRow(
                         title: "Poll interval",
@@ -33,7 +33,7 @@ extension SettingsView {
                         leadingIconColor: DS.textSecondary,
                         accessory: {
                             StepperControl(
-                                value: active.pollIntervalSeconds,
+                                value: monitoringField(of: active, \.pollIntervalSeconds, ServerFieldChange.pollIntervalSeconds),
                                 range: 2...120,
                                 step: 1,
                                 unitSuffix: "s",
@@ -42,10 +42,10 @@ extension SettingsView {
                         }
                     )
                     .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: active.wrappedValue.pollIntervalSeconds)
+                    .animation(DS.valueChange, value: active.pollIntervalSeconds)
                     CardDivider()
                     Menu {
-                        Picker("", selection: active.alertLookbackMinutes) {
+                        Picker("", selection: monitoringField(of: active, \.alertLookbackMinutes, ServerFieldChange.alertLookbackMinutes)) {
                             Text("15 min").tag(15)
                             Text("30 min").tag(30)
                             Text("60 min").tag(60)
@@ -55,7 +55,7 @@ extension SettingsView {
                     } label: {
                         CardRow(
                             title: "Alert window",
-                            value: "\(active.wrappedValue.alertLookbackMinutes) min",
+                            value: "\(active.alertLookbackMinutes) min",
                             leadingIcon: "clock.arrow.circlepath",
                             leadingIconColor: DS.textSecondary,
                             isMonospaced: true,
@@ -70,14 +70,14 @@ extension SettingsView {
                     }
                     .buttonStyle(.plain)
                     .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: active.wrappedValue.alertLookbackMinutes)
+                    .animation(DS.valueChange, value: active.alertLookbackMinutes)
                     CardDivider()
                     CardRow(
                         title: "Public IP lookup",
                         leadingIcon: "network",
                         leadingIconColor: DS.textSecondary,
                         accessory: {
-                            Toggle("", isOn: active.publicIPEnabled)
+                            Toggle("", isOn: monitoringField(of: active, \.publicIPEnabled, ServerFieldChange.publicIPEnabled))
                                 .labelsHidden()
                                 .accessibilityLabel("Public IP lookup")
                                 .tint(DS.accentPrimary)
@@ -88,17 +88,22 @@ extension SettingsView {
         }
     }
 
-    var activeServerBinding: Binding<HostConfig>? {
-        guard let selected = settings.selectedServerID,
-            let current = settings.servers.first(where: { $0.id == selected })
-        else { return nil }
+    var activeServer: HostConfig? {
+        guard let selected = settings.selectedServerID else { return nil }
+        return settings.servers.first(where: { $0.id == selected })
+    }
+
+    /// One monitoring setting of `server`: reads the row as saved now and saves only that field.
+    func monitoringField<Value>(
+        of server: HostConfig,
+        _ keyPath: KeyPath<HostConfig, Value>,
+        _ change: @escaping (Value) -> ServerFieldChange
+    ) -> Binding<Value> {
+        let id = server.id
+        let fallback = server[keyPath: keyPath]
         return Binding(
-            get: { settings.servers.first(where: { $0.id == current.id }) ?? current },
-            set: { updated in
-                if settings.servers.contains(where: { $0.id == updated.id }) {
-                    settings.updateServer(updated)
-                }
-            }
+            get: { settings.servers.first(where: { $0.id == id })?[keyPath: keyPath] ?? fallback },
+            set: { settings.updateServerFields(id, [change($0)]) }
         )
     }
 }

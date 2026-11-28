@@ -433,12 +433,9 @@ extension AppViewModel {
             let caps = try await monitoringService.fetchCapabilities(host: config)
             guard !Task.isCancelled, selectedServerID == config.id else { return }
             capabilities = caps
-            // Onto the row as saved now, never the copy taken before the await (a credential
-            // saved from Settings meanwhile must survive).
-            if var current = servers.first(where: { $0.id == config.id }) {
-                current.capabilities = caps
-                updateServer(current)
-            }
+            // Only the capabilities, onto the row as saved now, never the copy taken before the await
+            // (a host or credential saved from Settings meanwhile must survive).
+            updateServerFields(config.id, [.capabilities(caps)])
             capabilitiesReady = true
             capabilityDetectionError = nil
         } catch {
@@ -456,13 +453,10 @@ extension AppViewModel {
             let osRelease = try await sshClient.execute(
                 on: config, command: .detectDistro, timeout: 5, channel: .ops)
             guard !Task.isCancelled, selectedServerID == config.id else { return }
-            // Only the distro, onto the row as saved now: a credential saved from Settings during
-            // the await must not be replaced by the copy taken before it.
-            guard let detected = detectDistro(from: osRelease),
-                var current = servers.first(where: { $0.id == config.id }), current.distro != detected
-            else { return }
-            current.distro = detected
-            updateServer(current)
+            // Only the distro, onto the row as saved now: a host or credential saved from Settings
+            // during the await must not be replaced by the copy taken before it. Unchanged saves nothing.
+            guard let detected = detectDistro(from: osRelease) else { return }
+            updateServerFields(config.id, [.distro(detected)])
         } catch {
             // Best-effort; keep existing distro if detection fails.
         }
