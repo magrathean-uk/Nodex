@@ -126,15 +126,22 @@ final class ServerPersistenceStore {
         // Cleanup metrics
         metricsStore.clearRecords(for: id)
         
-        // Cleanup host keys
-        do {
-            try KnownHostsStore.shared.remove(
-                host: server.hostname,
-                port: server.port,
-                username: server.username
-            )
-        } catch {
-            logger.error("Host key removal failed: \(error.localizedDescription)")
+        // Trust records are keyed by host and port, not by user, so keep the record
+        // while another saved server still connects to the same host and port.
+        let trustKey = KnownHostKeyRecord.makeKey(host: server.hostname, port: server.port)
+        let trustStillInUse = servers.contains {
+            $0.id != id && KnownHostKeyRecord.makeKey(host: $0.hostname, port: $0.port) == trustKey
+        }
+        if !trustStillInUse {
+            do {
+                try KnownHostsStore.shared.remove(
+                    host: server.hostname,
+                    port: server.port,
+                    username: server.username
+                )
+            } catch {
+                logger.error("Host key removal failed: \(error.localizedDescription)")
+            }
         }
         
         // Remove from servers array and favorites

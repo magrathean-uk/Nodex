@@ -42,7 +42,52 @@ struct SourceHarness {
         return (URL(fileURLWithPath: "/usr/bin/swiftc"), [])
     }
 
-    static func run(sourceFiles: [String], program: String) throws -> String {
+    /// NodexCore built once per test process as a static library, so app sources
+    /// that import NodexCore can be compiled by `run(sourceFiles:program:linkNodexCore:)`.
+    private static let nodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore() }
+
+    private static func buildNodexCore() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nodex-source-harness-core-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let sourcesDirectory = repoFile("Packages/NodexCore/Sources/NodexCore")
+        let sources = try FileManager.default
+            .contentsOfDirectory(at: sourcesDirectory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+            .map(\.path)
+            .sorted()
+        let (status, output) = try runCompiler(
+            ["-parse-as-library", "-emit-library", "-static", "-emit-module", "-module-name", "NodexCore"]
+                + sources
+                + [
+                    "-o", directory.appendingPathComponent("libNodexCore.a").path,
+                    "-emit-module-path", directory.appendingPathComponent("NodexCore.swiftmodule").path,
+                ]
+        )
+        if status != 0 {
+            throw SourceHarnessError.compileFailed(output)
+        }
+        return directory
+    }
+
+    private static func runCompiler(_ arguments: [String]) throws -> (Int32, String) {
+        let compiler = compilerInvocation()
+        let compile = Process()
+        compile.executableURL = compiler.url
+        compile.arguments = compiler.prefixArguments + arguments
+        let stdout = Pipe()
+        let stderr = Pipe()
+        compile.standardOutput = stdout
+        compile.standardError = stderr
+        try compile.run()
+        compile.waitUntilExit()
+        let output =
+            (String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
+            + (String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
+        return (compile.terminationStatus, output)
+    }
+
+    static func run(sourceFiles: [String], program: String, linkNodexCore: Bool = false) throws -> String {
         let tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
@@ -52,25 +97,17 @@ struct SourceHarness {
         try program.write(to: mainURL, atomically: true, encoding: .utf8)
 
         let binaryURL = tempDirectory.appendingPathComponent("program")
-        let compiler = compilerInvocation()
-        let compile = Process()
-        compile.executableURL = compiler.url
-        compile.arguments =
-            compiler.prefixArguments
-            + sourceFiles.map { repoFile($0).path }
-            + [mainURL.path, "-o", binaryURL.path]
-
-        let compileStdout = Pipe()
-        let compileStderr = Pipe()
-        compile.standardOutput = compileStdout
-        compile.standardError = compileStderr
-        try compile.run()
-        compile.waitUntilExit()
-
-        let compileOutput =
-            (String(data: compileStdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
-            + (String(data: compileStderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
-        if compile.terminationStatus != 0 {
+        var linkArguments: [String] = []
+        if linkNodexCore {
+            let coreDirectory = try nodexCoreBuild.get()
+            linkArguments = ["-I", coreDirectory.path, "-L", coreDirectory.path, "-lNodexCore"]
+        }
+        let (compileStatus, compileOutput) = try runCompiler(
+            linkArguments
+                + sourceFiles.map { repoFile($0).path }
+                + [mainURL.path, "-o", binaryURL.path]
+        )
+        if compileStatus != 0 {
             throw SourceHarnessError.compileFailed(compileOutput)
         }
 

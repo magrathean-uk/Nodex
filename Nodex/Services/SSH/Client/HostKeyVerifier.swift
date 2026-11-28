@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import NIOCore
 import NodexCore
@@ -64,5 +65,21 @@ final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
                 promise.fail(error)
             }
         }
+    }
+}
+
+extension HostKeyInfo {
+    init?(hostKey: NIOSSHPublicKey) {
+        let openSSH = String(openSSHPublicKey: hostKey)
+        let parts = openSSH.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        guard parts.count == 2,
+              let keyData = Data(base64Encoded: String(parts[1])) else {
+            return nil
+        }
+        let digest = SHA256.hash(data: keyData)
+        let fingerprint = normalizeSSHFingerprint("SHA256:\(Data(digest).base64EncodedString())")
+        self.keyType = String(parts[0])
+        self.fingerprint = fingerprint
+        self.publicKey = openSSH
     }
 }
