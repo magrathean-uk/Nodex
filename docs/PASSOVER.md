@@ -17,17 +17,17 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 25 Nov 2026 16:30 GMT.
+Checkpoint 28 Nov 2026 13:45 GMT (D25: hold lifted, handed to dev-autopilot).
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
-| main | lead chat (paused, D23) | yes | yes | PRs #27-31 merged; 6.1.0 (2) is live |
+| main | dev-autopilot (D25) | yes | yes | PRs #27-31 merged; 6.1.0 (2) is live |
 
 App Store Connect (asc, 25 Nov 16:15 GMT): 6.1.0 READY_FOR_DISTRIBUTION and downloadable; builds 6.1.0 (1) and (2) VALID, (2) uploaded 19 Nov 08:22 GMT, so tag v6.1.0 on 770affe stands (inference: no later 6.1.0 build exists). Main is ahead of 6.1.0 by PRs #27-31.
 Open PRs: none. Open issues: 16, all approved targets (section 5).
 Running jobs: none. Worker ledger: `~/dev/records/nodex/worker-runs.tsv` (one TSV line per worker run).
 Uncommitted work: none.
 Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (770affe), release-2026-04-29, release-2026-05-06. No GitHub Releases.
-Gate: no hosted CI (D24); run `QA/fast-checks.sh` (guards plus the two `swift test` commands) plus the "Nodex Dev" simulator `xcodebuild` build locally on each frozen commit (last on dce8488: NodexCore 76, LogicChecks 322, build succeeded).
+Gate: no hosted CI (D24). Each lane runs only the targeted tests for what it changed (`swift test --filter`); the full gate (`QA/fast-checks.sh` plus the "Nodex Dev" simulator `xcodebuild` build) runs once on each release's frozen commit (D25; last full run on dce8488: NodexCore 76, LogicChecks 322, build succeeded).
 
 ## 5. Milestones and next 3 actions
 | Milestone | Scope | Status |
@@ -35,8 +35,8 @@ Gate: no hosted CI (D24); run `QA/fast-checks.sh` (guards plus the two `swift te
 | 6.1.1 safety release | lanes A-D and G below, then smoke checklist, version bump, upload | todo |
 | 6.2.0 widgets and the rest | lanes E, F, H, I, then smoke checklist, version bump, upload | todo |
 
-HOLD (25 Nov 16:47 GMT, D23): no Nodex Mac builds, tests or simulators until G says resume in this chat (the herd chat no longer coordinates, 26 Nov); autopilot is disabled until then and its first run (claude-5, 16:39) was stopped before it dispatched anything.
-Next: 1. Dispatch wave 1 (lanes A, B, C, D, E), one Mac lane at a time while `uptime` load is 24 or more (start with lane A), per the Mac load rule in section 9. 2. Integrate and review each lane as it lands; then wave 2 (G, H, then F and I). 3. When lanes A-D and G are merged, cut 6.1.1, upload with `asc` (docs/development/release.md) and stop with `needs-g` for the submission step (section 8).
+Resumed 28 Nov 2026 (D25): the herd chat gave Nodex the slot under G's DEC-046; the D23 hold is lifted and dev-autopilot owns the backlog.
+Next: 1. Lane A (#9, #10): one worker, then its review; then lanes B, C, D, E one at a time (one worker and one Mac build at a time, section 9). 2. Wave 2: G, H, then F and I. 3. When lanes A-D and G are merged: one live simulator pass for #7, #8, #16 and #18, the full gate on the frozen commit, the smoke checklist, the 6.1.1 bump and an `asc` upload (docs/development/release.md); then stop with `needs-g` for the submission step (section 8).
 
 Lanes (one branch per lane, one module, about 500 changed lines; a lane that grows splits; owned files are the start point, not a fence for genuinely needed callers):
 | Lane | Issues | Owned files (main start point) | Tier | Wave |
@@ -51,23 +51,24 @@ Lanes (one branch per lane, one module, about 500 changed lines; a lane that gro
 | I release checks and low backlog | #23, #24, #26 | ReleaseProofTests.swift, MetricsStore.swift, OpenSSHKeyParser.swift, RedactionLogic.swift; #26 split by module, after lane E for Parsers.swift | B | 2 |
 | F widgets | widgets (D21) | new widget extension target, app-group cache written by the background check, project.pbxproj (integrate after the 6.1.1 cut) | B | 2 |
 
-Issue bodies hold file and line evidence (`gh issue view <n> --repo magrathean-uk/Nodex`). Each fixer reads `~/.agents/skills/diagnosing-bugs/SKILL.md` and names a red-capable repro before any hypothesis. Until 9 Dec 2026 each substantive lane gets three read-only Sonnet lens checks (callers, failure paths, consistency) before its formal review; Tier A lanes get the formal review from Codex. Live checks for #7, #8, #16, #18 and #28: run the simulator against a local Docker sshd container (password and EC key users, a rotated host key), then delete the container.
+Issue bodies hold file and line evidence (`gh issue view <n> --repo magrathean-uk/Nodex`). Each fixer reads `~/.agents/skills/diagnosing-bugs/SKILL.md` and names a red-capable repro before any hypothesis. Each substantive lane gets one fresh-context correctness review on its frozen commit; Tier A lanes get it from the other provider (D25 drops the three Sonnet lens checks). Live check, once per release rather than per lane: run the simulator against a local Docker sshd container (password and EC key users, a rotated host key) for #7, #8, #16 and #18, then delete the container and shut the simulator down.
 Also found in PR review, no issue filed, fold into the matching lane if cheap: HTTP rules on a host with neither curl nor wget report false recovery (background alerting); an empty `ss` listing from another network namespace suppresses port alerts (accepted, D10); the #28 test is a source-contract check, not a behaviour test (lane C).
 
 ## 6. Lanes and workers
 None active. The autopilot lead records each dispatched lane here (account, worktree under `$W/worktrees/Nodex-<lane>`, outdir under `$W/jobs/nodex/<lane>`).
+Accounts (D25): workers on `claude-1` to `claude-5` and `codex2` only; the `codex` account takes no work (G, DEC-046). A Claude-written Tier A lane is reviewed on `codex2`, a `codex2`-written one on a Claude account. Capacity on 28 Nov 13:39 GMT: claude-4 38% weekly left, claude-1 13%, claude-3 10%, claude-2 and claude-5 at the 5% floor (reset 29 Nov 08:59 and 30 Nov 09:00), codex2 18% (resets 29 Nov 08:26).
 
 ## 7. Decisions
-`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D24
+`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D25
 
 ## 8. Waiting on G
-Nothing blocks work. App Store submission: G approved shipping direct to App Store Connect without TestFlight (D19). AGENTS.md has no Production autopilot section, so the autopilot uploads and prepares each version and stops with `needs-g`; a lead chat then submits it for review under D19 without asking G again.
+Nothing blocks work. App Store submission: G approved shipping direct to App Store Connect without TestFlight (D19). AGENTS.md has no Production autopilot section, so the autopilot uploads and prepares each version and stops with `needs-g`; the herd chat (which sequences Nodex under DEC-046) then wakes this project's lead chat, which submits it for review under D19 without asking G again.
 
 ## 9. Project hard rules and external effects
 - Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. No hosted CI: the workflow is removed and disabled (D24); the gate is local (section 4). Nothing deploys.
 - Release policy: tags are annotated `vX.Y.Z` on the shipped commit; no GitHub Releases (G, 25 Nov 2026). App Store: no TestFlight; upload and submit direct to App Store Connect (D19); submission is done from a lead chat, not the autopilot.
-- Mac load rule (G, 25 Nov 2026 16:30, D22): Nodex builds and tests are Mac-only (Swift with Apple SDKs, simulators; the Civo box has no Swift toolchain). Run one Mac build or test at a time for this project, through `~/dev/planner/manager/slot`, with `xcodebuild -jobs 4` and `swift build -j 4` / `swift test -j 4`. Start no second Mac lane until `uptime` load is under 24. Read-only work (lens checks, reviews, diagnosis without builds) may run in parallel. Every worker brief repeats this rule.
-- Dispatch (`~/.agents/ROUTING.md`, DEC-032/033): fan out reading and checking, not writing; a fix branch covers one module and about 500 changed lines. Until 9 Dec 2026 a substantive change gets three read-only Sonnet lens checks (callers, failure paths, consistency) before its formal review; Tier A changes (host keys, auth, credentials, storage schema) still get the other-provider review.
+- Mac load rule (D22, updated D25): Nodex builds and tests are Mac-only (Swift with Apple SDKs, simulators; neither Civo nor `win-run` helps). One Nodex worker and one Mac build or test at a time, through the `hostload` shims (`xcode` pool, `xcodebuild -jobs 4`, `swift build -j 4` / `swift test -j 4`) and at most one booted simulator (`sim` pool); porn and TTS waiters go first and nothing running is pre-empted. No excessive testing (G, 28 Nov 2026: "yes run along. but don't do excessive testing to waste hours"): targeted tests per lane, the full gate once per release. Every worker brief repeats this rule.
+- Dispatch (`~/.agents/ROUTING.md`): fan out reading and checking, not writing; a fix branch covers one module and about 500 changed lines; one fresh-context review per substantive change, Tier A changes (host keys, auth, credentials, storage schema) from the other provider (D25).
 - External systems touched: App Store Connect via `asc` (app 6759264620).
 
 ## 10. Read only if needed
