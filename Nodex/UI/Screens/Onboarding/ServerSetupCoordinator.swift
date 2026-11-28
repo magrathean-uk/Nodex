@@ -52,10 +52,8 @@ struct ServerSettingsEdit {
     /// The server as currently saved; nil once it has been deleted, in which case
     /// the edit is discarded and nothing is written to the Keychain.
     var originalServer: HostConfig?
-    var authChoice: ServerDraft.AuthChoice
-    var password: String
-    var keyData: Data?
-    var sshKeyPassphrase: String
+    /// The one auth decision for this leave (see ServerDetailAuthPolicy).
+    var auth: ServerDetailAuthDecision
     var savedSudoPassword: String
     var shouldClearSavedSudoPassword: Bool
     var passwordlessSudo: Bool
@@ -68,6 +66,96 @@ struct ServerSettingsSaveResult {
     var hasSavedPassword: Bool
     var hasSavedSudoPassword: Bool
     var shouldClearSavedSudoPassword: Bool
+    /// True when the auth decision was a commit that reached the Keychain.
+    var committedAuth: Bool
+}
+
+/// The auth credential as stored when the detail screen opened (or after its last save).
+struct ServerDetailStoredAuth: Equatable {
+    var method: AuthMethod
+    var keyData: Data?
+    var keyPassphrase: String
+
+    init(method: AuthMethod, keyData: Data? = nil, keyPassphrase: String = "") {
+        self.method = method
+        self.keyData = keyData
+        self.keyPassphrase = keyPassphrase
+    }
+
+    init(server: HostConfig, saved: ServerSavedCredentialState) {
+        self.init(method: server.authMethod, keyData: saved.keyData, keyPassphrase: saved.keyPassphrase)
+    }
+}
+
+/// A complete credential the detail screen may write.
+enum ServerDetailCredential: Equatable {
+    case password(String)
+    /// A private key and the passphrase it opens with, written together.
+    case key(Data, passphrase: String?)
+    /// A new passphrase for the key file the server already uses.
+    case keyFilePassphrase(path: String, passphrase: String?)
+    /// "Later": the user chose to keep no credential.
+    case none
+}
+
+enum ServerDetailAuthDecision: Equatable {
+    /// The draft matches what is stored: write nothing.
+    case unchanged
+    /// The draft is complete and was validated when the screen was left.
+    case commit(ServerDetailCredential)
+    /// The draft is incomplete or invalid: keep the stored key, password and passphrase exactly.
+    case keepPrevious
+}
+
+/// Decides, when the detail screen is left, what happens to the stored auth credential.
+/// Pure: the caller passes the key check and key-file reader. Credentials commit whole or not at all.
+enum ServerDetailAuthPolicy {
+    static func decision(
+        for form: ServerDetailFormState,
+        keyOpens: (Data, String?) -> Bool,
+        readKeyFile: (String) -> Data?
+    ) -> ServerDetailAuthDecision {
+        let stored = form.storedAuth
+        let passphrase: String? = form.sshKeyPassphrase.isEmpty ? nil : form.sshKeyPassphrase
+        let passphraseChanged = form.passphraseEdited && form.sshKeyPassphrase != stored.keyPassphrase
+
+        switch form.authChoice {
+        case .none:
+            return stored.method == .none ? .unchanged : .commit(.none)
+
+        case .password:
+            if !form.password.isEmpty {
+                return .commit(.password(form.password))
+            }
+            if case .password = stored.method { return .unchanged }
+            return .keepPrevious
+
+        case .sshKey:
+            // A key imported or picked on this screen: commit it only if it opens with the
+            // passphrase in the field now, and write both together.
+            if form.keyPicked, let key = form.keyData {
+                if case .keyData = stored.method, key == stored.keyData, form.sshKeyPassphrase == stored.keyPassphrase {
+                    return .unchanged
+                }
+                return keyOpens(key, passphrase) ? .commit(.key(key, passphrase: passphrase)) : .keepPrevious
+            }
+            switch stored.method {
+            case .keyData:
+                // The stored key, still shown: only a passphrase edit can change it.
+                guard let key = form.keyData, key == stored.keyData else { return .keepPrevious }
+                guard passphraseChanged else { return .unchanged }
+                return keyOpens(key, passphrase) ? .commit(.key(key, passphrase: passphrase)) : .keepPrevious
+            case .keyFile(let path):
+                guard form.keyData == nil else { return .keepPrevious }
+                guard passphraseChanged else { return .unchanged }
+                guard let fileData = readKeyFile(path), keyOpens(fileData, passphrase) else { return .keepPrevious }
+                return .commit(.keyFilePassphrase(path: path, passphrase: passphrase))
+            case .password, .none:
+                // Key chosen but no key picked.
+                return .keepPrevious
+            }
+        }
+    }
 }
 
 /// The editable state of the server detail screen, seeded from the saved server
@@ -77,42 +165,50 @@ struct ServerDetailFormState {
     var authChoice: ServerDraft.AuthChoice
     var password: String
     var keyData: Data?
-    /// An encrypted key was imported and its passphrase has not been confirmed yet.
-    var keyAwaitingPassphrase: Bool
+    /// A key was imported or chosen from the library on this screen since it opened
+    /// or since Key was last selected.
+    var keyPicked: Bool
     var sshKeyPassphrase: String
+    /// The user typed in the passphrase field since it was loaded or reset.
+    var passphraseEdited: Bool
     var savedSudoPassword: String
     var shouldClearSavedSudoPassword: Bool
     var passwordlessSudo: Bool
     var portText: String
     var hasSavedPassword: Bool
     var hasSavedSudoPassword: Bool
+    var storedAuth: ServerDetailStoredAuth
 
     init(
         workingServer: HostConfig,
         authChoice: ServerDraft.AuthChoice,
         password: String = "",
         keyData: Data? = nil,
-        keyAwaitingPassphrase: Bool = false,
+        keyPicked: Bool = false,
         sshKeyPassphrase: String = "",
+        passphraseEdited: Bool = false,
         savedSudoPassword: String = "",
         shouldClearSavedSudoPassword: Bool = false,
         passwordlessSudo: Bool,
         portText: String,
         hasSavedPassword: Bool = false,
-        hasSavedSudoPassword: Bool = false
+        hasSavedSudoPassword: Bool = false,
+        storedAuth: ServerDetailStoredAuth
     ) {
         self.workingServer = workingServer
         self.authChoice = authChoice
         self.password = password
         self.keyData = keyData
-        self.keyAwaitingPassphrase = keyAwaitingPassphrase
+        self.keyPicked = keyPicked
         self.sshKeyPassphrase = sshKeyPassphrase
+        self.passphraseEdited = passphraseEdited
         self.savedSudoPassword = savedSudoPassword
         self.shouldClearSavedSudoPassword = shouldClearSavedSudoPassword
         self.passwordlessSudo = passwordlessSudo
         self.portText = portText
         self.hasSavedPassword = hasSavedPassword
         self.hasSavedSudoPassword = hasSavedSudoPassword
+        self.storedAuth = storedAuth
     }
 
     /// The state the detail screen opens with for a saved server.
@@ -122,7 +218,8 @@ struct ServerDetailFormState {
             authChoice: .none,
             passwordlessSudo: server.passwordlessSudo,
             portText: "\(server.port)",
-            hasSavedSudoPassword: saved.hasSavedSudoPassword
+            hasSavedSudoPassword: saved.hasSavedSudoPassword,
+            storedAuth: ServerDetailStoredAuth(server: server, saved: saved)
         )
         switch server.authMethod {
         case .password:
@@ -136,7 +233,6 @@ struct ServerDetailFormState {
             }
         case .keyFile:
             authChoice = .sshKey
-            // Shown so that leaving the screen untouched saves the same passphrase back.
             sshKeyPassphrase = saved.keyPassphrase
         case .none:
             authChoice = .none
@@ -151,25 +247,22 @@ enum ServerDetailLeavePolicy {
         for form: ServerDetailFormState,
         savedServers: [HostConfig],
         isDemoMode: Bool,
-        demoServerID: UUID
+        demoServerID: UUID,
+        keyOpens: (Data, String?) -> Bool,
+        readKeyFile: (String) -> Data?
     ) -> ServerSettingsEdit? {
         // Deleted from this screen: nothing to save, and nothing may be written to the Keychain.
         guard let originalServer = savedServers.first(where: { $0.id == form.workingServer.id }) else {
             return nil
         }
-        // The demo server is read-only in demo mode; Exit deletes it with whatever it holds.
+        // The demo server is read-only in demo mode; Exit deletes it while it is still the fixture.
         if isDemoMode && form.workingServer.id == demoServerID {
             return nil
         }
         return ServerSettingsEdit(
             workingServer: form.workingServer,
             originalServer: originalServer,
-            authChoice: form.authChoice,
-            password: form.password,
-            // An encrypted key whose passphrase was never given is an unfinished change:
-            // save as if no key had been picked, which keeps the saved credential.
-            keyData: form.keyAwaitingPassphrase ? nil : form.keyData,
-            sshKeyPassphrase: form.sshKeyPassphrase,
+            auth: ServerDetailAuthPolicy.decision(for: form, keyOpens: keyOpens, readKeyFile: readKeyFile),
             savedSudoPassword: form.savedSudoPassword,
             shouldClearSavedSudoPassword: form.shouldClearSavedSudoPassword,
             passwordlessSudo: form.passwordlessSudo,
@@ -401,7 +494,6 @@ struct ServerSetupCoordinator {
     func saveSettingsEdit(_ edit: ServerSettingsEdit) -> ServerSettingsSaveResult? {
         guard let originalServer = edit.originalServer else { return nil }
         var updated = edit.workingServer
-        let stableAuthID = KeychainID.auth(for: edit.workingServer.id)
         var hasSavedPassword = false
         var hasSavedSudoPassword = credentials.hasSecret(id: edit.workingServer.sudoKeychainID)
         var shouldClearSavedSudoPassword = edit.shouldClearSavedSudoPassword
@@ -429,66 +521,18 @@ struct ServerSetupCoordinator {
         updated.groupName = ServerMetadataPolicy.normalizeGroup(updated.groupName)
         updated.tags = ServerMetadataPolicy.parseTags(ServerMetadataPolicy.joinedTags(updated.tags))
 
-        let previousAuthID = authSecretID(in: edit.workingServer.authMethod)
-        switch edit.authChoice {
-        case .password:
-            if !edit.password.isEmpty {
-                _ = try? saveAuthCredential(
-                    serverID: edit.workingServer.id,
-                    authChoice: .password,
-                    password: edit.password,
-                    keyData: nil,
-                    passphrase: nil
-                )
-                updated.authMethod = .password(keychainID: stableAuthID)
-                hasSavedPassword = true
-                clearPreviousAuthSecret(previousAuthID, stableID: stableAuthID)
-            } else if case .password(let existingID) = edit.workingServer.authMethod {
-                let migrated = migrateSecretIfPossible(from: existingID, to: stableAuthID)
-                updated.authMethod = .password(keychainID: migrated)
-                hasSavedPassword = credentials.hasSecret(id: migrated)
-            }
-        case .sshKey:
-            if let keyData = edit.keyData {
-                _ = try? saveAuthCredential(
-                    serverID: edit.workingServer.id,
-                    authChoice: .sshKey,
-                    password: "",
-                    keyData: keyData,
-                    passphrase: normalizedPassphrase(edit.sshKeyPassphrase)
-                )
-                updated.authMethod = .keyData(keychainID: stableAuthID)
-                clearPreviousAuthSecret(previousAuthID, stableID: stableAuthID)
-                hasSavedPassword = false
-            } else if case .keyData(let existingID) = edit.workingServer.authMethod {
-                let migrated = migrateSecretIfPossible(from: existingID, to: stableAuthID)
-                updated.authMethod = .keyData(keychainID: migrated)
-            } else if case .keyFile(let existingPath) = edit.workingServer.authMethod {
-                let trimmedPath = existingPath.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let passphrase = normalizedPassphrase(edit.sshKeyPassphrase) {
-                    try? saveString(passphrase, id: KeychainID.authPassphrase(for: edit.workingServer.id))
-                } else {
-                    deleteSecret(id: KeychainID.authPassphrase(for: edit.workingServer.id))
-                }
-                updated.authMethod = trimmedPath.isEmpty ? .none : .keyFile(trimmedPath)
-            } else if case .password(let existingID) = edit.workingServer.authMethod {
-                // Key chosen but no key picked: an unfinished change keeps the saved password.
-                let migrated = migrateSecretIfPossible(from: existingID, to: stableAuthID)
-                updated.authMethod = .password(keychainID: migrated)
-                hasSavedPassword = credentials.hasSecret(id: migrated)
-            } else {
-                updated.authMethod = .none
-            }
-        case .none:
-            clearAuthSecret(id: previousAuthID)
-            deleteSecret(id: KeychainID.passphraseCompanion(for: stableAuthID))
-            updated.authMethod = .none
-            hasSavedPassword = false
+        // One auth decision, applied whole: anything but a commit that reached the Keychain
+        // keeps the stored auth method and its secrets exactly as they were.
+        let (authMethod, committedAuth) = applyAuthDecision(edit.auth, to: originalServer)
+        updated.authMethod = authMethod
+        if case .password(let id) = updated.authMethod {
+            hasSavedPassword = credentials.hasSecret(id: id)
         }
 
         let stableSudoID = KeychainID.sudo(for: edit.workingServer.id)
-        if !edit.savedSudoPassword.isEmpty {
-            _ = try? saveSudoPassword(edit.savedSudoPassword, serverID: edit.workingServer.id)
+        if !edit.savedSudoPassword.isEmpty,
+            (try? saveSudoPassword(edit.savedSudoPassword, serverID: edit.workingServer.id)) != nil
+        {
             if let existingID = edit.workingServer.sudoKeychainID, existingID != stableSudoID {
                 deleteSecret(id: existingID)
             }
@@ -523,8 +567,71 @@ struct ServerSetupCoordinator {
             portText: portText,
             hasSavedPassword: hasSavedPassword,
             hasSavedSudoPassword: hasSavedSudoPassword,
-            shouldClearSavedSudoPassword: shouldClearSavedSudoPassword
+            shouldClearSavedSudoPassword: shouldClearSavedSudoPassword,
+            committedAuth: committedAuth
         )
+    }
+
+    /// Applies one auth decision for `server` and returns the auth method to save and
+    /// whether a commit reached the Keychain. A failed commit changes nothing.
+    private func applyAuthDecision(_ decision: ServerDetailAuthDecision, to server: HostConfig) -> (AuthMethod, Bool) {
+        let stableAuthID = KeychainID.auth(for: server.id)
+        let passphraseID = KeychainID.passphraseCompanion(for: stableAuthID)
+        let previousAuthID = authSecretID(in: server.authMethod)
+
+        switch decision {
+        case .unchanged, .keepPrevious:
+            return (server.authMethod, false)
+        case .commit(.password(let password)):
+            guard writeAtomically([(stableAuthID, Data(password.utf8)), (passphraseID, nil)]) else {
+                return (server.authMethod, false)
+            }
+            clearPreviousAuthSecret(previousAuthID, stableID: stableAuthID)
+            return (.password(keychainID: stableAuthID), true)
+        case .commit(.key(let keyData, let passphrase)):
+            guard writeAtomically([(stableAuthID, keyData), (passphraseID, passphrase.map { Data($0.utf8) })]) else {
+                return (server.authMethod, false)
+            }
+            clearPreviousAuthSecret(previousAuthID, stableID: stableAuthID)
+            return (.keyData(keychainID: stableAuthID), true)
+        case .commit(.keyFilePassphrase(let path, let passphrase)):
+            guard writeAtomically([(KeychainID.authPassphrase(for: server.id), passphrase.map { Data($0.utf8) })]) else {
+                return (server.authMethod, false)
+            }
+            return (.keyFile(path), true)
+        case .commit(.none):
+            clearAuthSecret(id: previousAuthID)
+            deleteSecret(id: passphraseID)
+            return (.none, true)
+        }
+    }
+
+    /// Writes every item (nil deletes) or leaves them all as they were: writes go first,
+    /// and a failed write puts back the items already written. Deletes run only after
+    /// every write succeeded.
+    private func writeAtomically(_ items: [(id: String, data: Data?)]) -> Bool {
+        var written: [(id: String, previous: Data?)] = []
+        for item in items {
+            guard let data = item.data else { continue }
+            let previous = credentials.readData(id: item.id)
+            do {
+                try credentials.saveData(data, id: item.id)
+                written.append((item.id, previous))
+            } catch {
+                for undo in written.reversed() {
+                    if let previous = undo.previous {
+                        try? credentials.saveData(previous, id: undo.id)
+                    } else {
+                        credentials.deleteSecret(id: undo.id)
+                    }
+                }
+                return false
+            }
+        }
+        for item in items where item.data == nil {
+            credentials.deleteSecret(id: item.id)
+        }
+        return true
     }
 
     private func normalizedPassphrase(_ raw: String) -> String? {

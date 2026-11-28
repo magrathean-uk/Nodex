@@ -12,9 +12,13 @@ struct ServerDetailView: View {
     @State private var authChoice: ServerDraft.AuthChoice
     @State private var password: String = ""
     @State private var keyData: Data?
-    /// An encrypted key was imported and its passphrase has not been confirmed yet.
-    @State private var keyAwaitingPassphrase = false
+    /// A key was imported or chosen from the library since the screen opened or Key was selected.
+    @State private var keyPicked = false
     @State private var sshKeyPassphrase: String = ""
+    /// The user typed in the passphrase field since it was loaded or reset.
+    @State private var passphraseEdited = false
+    /// The credential as stored when the screen opened or last saved; the leave decision compares against it.
+    @State private var storedAuth: ServerDetailStoredAuth
     @State private var keyImportError: String?
     @State private var showingPicker = false
     @State private var showKeyLibraryPicker = false
@@ -53,6 +57,7 @@ struct ServerDetailView: View {
         _hasSavedPassword = State(initialValue: form.hasSavedPassword)
         _hasSavedSudoPassword = State(initialValue: form.hasSavedSudoPassword)
         _passwordlessSudo = State(initialValue: form.passwordlessSudo)
+        _storedAuth = State(initialValue: form.storedAuth)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -260,7 +265,7 @@ struct ServerDetailView: View {
                             CardRow(title: "Key Passphrase")
                                 .overlay(alignment: .trailing) {
                                     NoAutofillSecureField(
-                                        text: $sshKeyPassphrase,
+                                        text: passphraseFieldBinding,
                                         placeholder: "Only for encrypted keys"
                                     )
                                     .multilineTextAlignment(.trailing)
@@ -357,6 +362,7 @@ struct ServerDetailView: View {
                             Toggle("", isOn: favoriteBinding)
                                 .labelsHidden()
                                 .accessibilityLabel("Favorite")
+                                .disabled(isDemoServer)
                                 .tint(DS.accentPrimary)
                         }
                     )
@@ -488,8 +494,9 @@ struct ServerDetailView: View {
             if newValue == .password { password = "" }
             if newValue == .sshKey {
                 keyData = nil
-                keyAwaitingPassphrase = false
+                keyPicked = false
                 sshKeyPassphrase = ""
+                passphraseEdited = false
                 keyImportError = nil
             }
         }
@@ -514,7 +521,7 @@ struct ServerDetailView: View {
                             try validatePrivateKeyData(data, passphrase: passphrase)
                             await MainActor.run {
                                 keyData = data
-                                keyAwaitingPassphrase = false
+                                keyPicked = true
                                 if passphrase == nil {
                                     sshKeyPassphrase = ""
                                 }
@@ -525,7 +532,7 @@ struct ServerDetailView: View {
                             if message.localizedCaseInsensitiveContains("encrypted") {
                                 await MainActor.run {
                                     keyData = data
-                                    keyAwaitingPassphrase = true
+                                    keyPicked = true
                                     keyImportError = "Encrypted private key imported. Enter its passphrase to save it."
                                 }
                             } else {
@@ -544,7 +551,7 @@ struct ServerDetailView: View {
             KeyLibraryPickerSheet { record in
                 if let data = SSHKeyStore.shared.keyData(for: record) {
                     keyData = data
-                    keyAwaitingPassphrase = false
+                    keyPicked = true
                     sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
                     keyImportError = nil
                 }
@@ -584,6 +591,19 @@ struct ServerDetailView: View {
         )
     }
 
+    /// The passphrase field; typing marks the passphrase as edited.
+    private var passphraseFieldBinding: Binding<String> {
+        Binding<String>(
+            get: { sshKeyPassphrase },
+            set: { newValue in
+                if newValue != sshKeyPassphrase {
+                    passphraseEdited = true
+                }
+                sshKeyPassphrase = newValue
+            }
+        )
+    }
+
     private func normalizedSSHKeyPassphrase() -> String? {
         sshKeyPassphrase.isEmpty ? nil : sshKeyPassphrase
     }
@@ -603,25 +623,29 @@ struct ServerDetailView: View {
     private func persist() {
         workingServer.groupName = ServerMetadataPolicy.normalizeGroup(groupText)
         workingServer.tags = ServerMetadataPolicy.parseTags(tagsText)
-        confirmImportedKeyPassphraseIfPossible()
-        // Nothing is saved after a delete, for the demo server in demo mode, or for an
-        // unfinished auth change (see ServerDetailLeavePolicy).
+        // The view only gathers inputs: ServerDetailLeavePolicy decides what is saved (nothing
+        // after a delete or for the demo server in demo mode) and ServerDetailAuthPolicy makes
+        // the one auth decision, re-validating any key with the passphrase in the field now.
         guard let edit = ServerDetailLeavePolicy.settingsEdit(
             for: ServerDetailFormState(
                 workingServer: workingServer,
                 authChoice: authChoice,
                 password: password,
                 keyData: keyData,
-                keyAwaitingPassphrase: keyAwaitingPassphrase,
+                keyPicked: keyPicked,
                 sshKeyPassphrase: sshKeyPassphrase,
+                passphraseEdited: passphraseEdited,
                 savedSudoPassword: savedSudoPassword,
                 shouldClearSavedSudoPassword: shouldClearSavedSudoPassword,
                 passwordlessSudo: passwordlessSudo,
-                portText: portText
+                portText: portText,
+                storedAuth: storedAuth
             ),
             savedServers: settings.servers,
             isDemoMode: settings.isDemoMode,
-            demoServerID: settings.demoServerID
+            demoServerID: settings.demoServerID,
+            keyOpens: { data, passphrase in (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil },
+            readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
         ), let result = setup.saveSettingsEdit(edit) else { return }
 
         portText = result.portText
@@ -631,17 +655,13 @@ struct ServerDetailView: View {
         workingServer = result.server
         groupText = result.server.groupName ?? ""
         tagsText = ServerMetadataPolicy.joinedTags(result.server.tags)
-        settings.updateServer(result.server)
-    }
-
-    /// An encrypted key imported without its passphrase counts as picked only once the
-    /// passphrase typed since then opens it.
-    private func confirmImportedKeyPassphraseIfPossible() {
-        guard keyAwaitingPassphrase, let keyData, let passphrase = normalizedSSHKeyPassphrase() else { return }
-        if (try? validatePrivateKeyData(keyData, passphrase: passphrase)) != nil {
-            keyAwaitingPassphrase = false
+        storedAuth = ServerDetailStoredAuth(server: result.server, saved: setup.savedCredentialState(for: result.server))
+        if result.committedAuth {
+            keyPicked = false
+            passphraseEdited = false
             keyImportError = nil
         }
+        settings.updateServer(result.server)
     }
 
     private func handlePowerActionTap(_ action: ServerPowerAction) {
