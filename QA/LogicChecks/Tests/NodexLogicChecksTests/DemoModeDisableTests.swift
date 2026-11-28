@@ -3,14 +3,17 @@ import Testing
 
 @testable import NodexLogicChecks
 
-/// Issue #15: turning demo mode off must remove the demo server from the store, so it
-/// does not come back on the next add or update, or after relaunch. Installs that kept a
-/// stray demo row from older builds lose it on load only while it is still the untouched
-/// fixture with no stored credential; an edited row stays for the user to delete.
+/// Issue #15: turning demo mode off must remove the demo server from the store, so it does
+/// not come back on the next add or update, or after relaunch. Only the untouched fixture is
+/// ever removed (on Exit, and on load for strays from older builds): a row under the demo ID
+/// that differs from the fixture, or that may hold a credential, is a real server and stays.
+/// Starting demo never adopts such a row.
 struct DemoModeDisableTests {
-    private static func functionBody(_ text: String, from start: String, to end: String) throws -> String {
-        let startRange = try #require(text.range(of: start))
-        let endRange = try #require(text.range(of: end, range: startRange.upperBound..<text.endIndex))
+    /// The text between two markers, or "" when either is missing (so every check still runs).
+    private static func functionBody(_ text: String, from start: String, to end: String) -> String {
+        guard let startRange = text.range(of: start),
+            let endRange = text.range(of: end, range: startRange.upperBound..<text.endIndex)
+        else { return "" }
         return String(text[startRange.upperBound..<endRange.lowerBound])
     }
 
@@ -20,35 +23,71 @@ struct DemoModeDisableTests {
             .filter { $0.hasPrefix("if ") || $0.hasPrefix("guard ") || $0.hasPrefix("} else") || $0.hasPrefix("return") }
     }
 
-    /// The exit and load paths in AppViewModel (too large for the source harness) must make
-    /// the tested store calls, unconditionally apart from the listed branches.
+    private static func ordered(_ text: String, _ needles: [String]) -> Bool {
+        let positions = needles.map { text.range(of: $0)?.lowerBound }
+        guard !positions.contains(nil) else { return false }
+        let found = positions.map { $0! }
+        return found == found.sorted()
+    }
+
+    private static func source(_ path: String) throws -> String {
+        try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+    }
+
+    /// Finding 3: AppViewModel's entry never adopts a different row under the demo ID, and Exit
+    /// removes only the untouched fixture (both through the store functions tested below).
     @Test
-    func demoExitAndLoadPathsCallTheStore() throws {
-        let demo = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Demo.swift"), encoding: .utf8)
-        let disable = try Self.functionBody(demo, from: "func disableDemoMode(", to: "func resetAppData(")
+    func demoEntryAndExitUseTheFixtureOnlyStoreCalls() throws {
+        let demo = try Self.source("Nodex/App/AppViewModel+Demo.swift")
+        let enable = Self.functionBody(demo, from: "func enableDemoMode(", to: "func disableDemoMode(")
+        #expect(Self.controlFlowLines(enable) == ["guard serverStore.addFixture(Self.demoServerConfig) else {", "return"])
+        #expect(Self.ordered(enable, ["guard serverStore.addFixture(Self.demoServerConfig) else {", "isDemoMode = true"]))
+        #expect(!enable.contains("serverStore.add(Self.demoServerConfig)"))
+
+        let disable = Self.functionBody(demo, from: "func disableDemoMode(", to: "func resetAppData(")
         #expect(Self.controlFlowLines(disable) == [
             "guard isDemoMode else { return }",
             "if selectedServerID == demoID {",
             "if removeDemoServer {",
             "if selectedServerID == nil {",
         ])
-        let removeBlock = try Self.functionBody(disable, from: "if removeDemoServer {", to: "if selectedServerID == nil {")
-        #expect(removeBlock.contains("serverStore.delete(demoID, metricsStore: metricsStore)"))
+        let removeBlock = Self.functionBody(disable, from: "if removeDemoServer {", to: "if selectedServerID == nil {")
+        #expect(removeBlock.contains("serverStore.removeUntouchedFixture(Self.demoServerConfig, metricsStore: metricsStore)"))
         #expect(removeBlock.contains("servers = serverStore.servers"))
+        #expect(!removeBlock.contains("serverStore.delete("))
         #expect(!disable.contains("servers.removeAll"))
+    }
 
-        let helpers = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"), encoding: .utf8)
-        let load = try Self.functionBody(helpers, from: "func setModelContext(", to: "func saveAutoConnect(")
+    /// Findings 3 and 4: load keeps demo mode only on the exact fixture, then removes an untouched stray.
+    @Test
+    func loadPathKeepsDemoOnlyOnTheFixtureAndPurgesThroughTheStore() throws {
+        let helpers = try Self.source("Nodex/App/AppViewModel+Helpers.swift")
+        let load = Self.functionBody(helpers, from: "func setModelContext(", to: "func saveAutoConnect(")
         #expect(Self.controlFlowLines(load) == [
-            "if isDemoMode && !servers.contains(where: { $0.id == Self.demoServerConfig.id }) {",
+            "if isDemoMode && serverStore.server(for: Self.demoServerConfig.id) != Self.demoServerConfig {",
             "if !isDemoMode,",
             "if selectedServerID == Self.demoServerConfig.id {",
             "if selectedServerID == nil {",
         ])
         #expect(load.contains("serverStore.removeUntouchedFixture(Self.demoServerConfig, metricsStore: metricsStore)"))
-        let loadOrder = ["loadServers()", "if isDemoMode &&", "if !isDemoMode,", "serverStore.removeUntouchedFixture"]
-            .map { load.range(of: $0)?.lowerBound }
-        #expect(!loadOrder.contains(nil) && loadOrder.map { $0! } == loadOrder.map { $0! }.sorted())
+        #expect(Self.ordered(load, ["loadServers()", "if isDemoMode &&", "if !isDemoMode,", "serverStore.removeUntouchedFixture"]))
+    }
+
+    /// Finding 6, and Exit's exact-fixture rule: in demo mode, changes to the demo server stay in
+    /// memory (the saved row stays the fixture) and its favourite is not saved.
+    @Test
+    func demoServerChangesAndFavouriteAreNotSavedInDemoMode() throws {
+        let helpers = try Self.source("Nodex/App/AppViewModel+Helpers.swift")
+        let update = Self.functionBody(helpers, from: "func updateServer(", to: "func deleteServer(")
+        let demoBranch = Self.functionBody(update, from: "if isDemoMode && server.id == Self.demoServerConfig.id {", to: "} else {")
+        #expect(demoBranch.contains("servers[idx] = server"))
+        #expect(!demoBranch.contains("serverStore."))
+        #expect(update.components(separatedBy: "serverStore.update(server)").count - 1 == 1)
+        #expect(Self.ordered(update, ["if isDemoMode && server.id == Self.demoServerConfig.id {", "} else {", "serverStore.update(server)"]))
+
+        let favourite = Self.functionBody(helpers, from: "func toggleFavoriteServer(", to: "var serversSortedForSwitcher")
+        #expect(Self.controlFlowLines(favourite) == ["if isDemoMode && id == Self.demoServerConfig.id {", "return"])
+        #expect(Self.ordered(favourite, ["if isDemoMode && id == Self.demoServerConfig.id {", "return", "serverStore.toggleFavorite(id)"]))
     }
 
     /// The fixture exactly as AppViewModel declares it.
@@ -68,9 +107,183 @@ struct DemoModeDisableTests {
         return String(text[start.upperBound..<index])
     }
 
-    @Test(.timeLimit(.minutes(5)))
-    func demoServerStaysGoneAndUntouchedStraysAreRemovedAcrossRelaunches() throws {
-        let fixture = try Self.demoFixtureExpression()
+    static let prelude = """
+    import Darwin
+    import Foundation
+    import NodexCore
+    import Security
+    import SwiftData
+
+    final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
+        private var items: [String: Data] = [:]
+        /// Reads of these fail as on a locked device; deletes still work.
+        var locked: Set<String> = []
+        func save(id: String, data: Data) throws { items[id] = data }
+        func read(id: String) -> Data? { locked.contains(id) ? nil : items[id] }
+        func delete(id: String) { items.removeValue(forKey: id) }
+        func deleteAll() { items.removeAll() }
+        func status(id: String) -> OSStatus {
+            if locked.contains(id) { return errSecInteractionNotAllowed }
+            return items[id] == nil ? errSecItemNotFound : errSecSuccess
+        }
+        func has(_ id: String) -> Bool { items[id] != nil }
+    }
+
+    """
+
+    /// This commit's store calls for AppViewModel's demo entry, exit and load paths.
+    static let actions = """
+    // BEGIN ACTIONS
+    @MainActor
+    func makeStore(_ secrets: MemorySecureStore) -> ServerPersistenceStore {
+        ServerPersistenceStore(credentialVault: CredentialStore(secureStore: secrets), secretLookup: { secrets.status(id: $0) })
+    }
+    @MainActor func startDemo(_ store: ServerPersistenceStore, _ fixture: HostConfig) -> Bool { store.addFixture(fixture) }
+    @MainActor func exitDemo(_ store: ServerPersistenceStore, _ fixture: HostConfig) {
+        store.removeUntouchedFixture(fixture, metricsStore: MetricsStore.shared)
+    }
+    @MainActor func loadPurge(_ store: ServerPersistenceStore, _ fixture: HostConfig) -> Bool {
+        store.removeUntouchedFixture(fixture, metricsStore: MetricsStore.shared)
+    }
+    // END ACTIONS
+    """
+
+    static func scenarios(fixture: String) -> String {
+        """
+
+        @MainActor
+        func server(_ name: String, host: String) -> HostConfig {
+            HostConfig(
+                id: UUID(), displayName: name, hostname: host, port: 22, username: "root",
+                pollIntervalSeconds: 5, alertLookbackMinutes: 60
+            )
+        }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nodex-demo-\\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        /// A launch: a new container and context on the same on-disk store, and a fresh store load.
+        @MainActor
+        func launch(_ name: String, secrets: MemorySecureStore) throws -> (ServerPersistenceStore, ModelContainer) {
+            let schema = Schema([
+                ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
+            ])
+            let url = directory.appendingPathComponent("\\(name).store")
+            let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: url)])
+            let context = ModelContext(container)
+            KnownHostsStore.shared.configure(context: context)
+            MetricsStore.shared.setModelContext(context)
+            let store = makeStore(secrets)
+            store.setModelContext(context)
+            store.load()
+            return (store, container)
+        }
+
+        Task { @MainActor in
+            do {
+                let demo = \(fixture)
+                let demoID = demo.id
+
+                // Start and Exit on this build, add a real server, relaunch.
+                do {
+                    let secrets = MemorySecureStore()
+                    var (store, container) = try launch("exit", secrets: secrets)
+                    let started = startDemo(store, demo)
+                    exitDemo(store, demo)
+                    store.save()
+                    let listedAfterDisable = store.servers.contains { $0.id == demoID }
+                    store.add(server("Real", host: "real.example"))
+                    let listedAfterAdd = store.servers.contains { $0.id == demoID }
+                    _ = container
+                    (store, container) = try launch("exit", secrets: secrets)
+                    let listedAfterRelaunch = store.servers.contains { $0.id == demoID }
+                    print("exit:started=\\(started),\\(listedAfterDisable),\\(listedAfterAdd),\\(listedAfterRelaunch),\\(store.servers.count)")
+                }
+
+                // Strays left by older builds, loaded on a later launch with demo mode off.
+                @MainActor func stray(_ name: String, edit: (inout HostConfig) -> Void, secret: String?) throws -> String {
+                    let secrets = MemorySecureStore()
+                    var (store, container) = try launch(name, secrets: secrets)
+                    var row = demo
+                    edit(&row)
+                    store.add(row)
+                    store.add(server("Real", host: "real.example"))
+                    if let secret { try secrets.save(id: KeychainID.auth(for: demoID), data: Data(secret.utf8)) }
+                    _ = container
+                    (store, container) = try launch(name, secrets: secrets)
+                    let removed = loadPurge(store, demo)
+                    (store, container) = try launch(name, secrets: secrets)
+                    let present = store.servers.contains { $0.id == demoID }
+                    let secretKept = secrets.has(KeychainID.auth(for: demoID))
+                    return "\\(name):removed=\\(removed),presentAfterRelaunch=\\(present),servers=\\(store.servers.count),secret=\\(secretKept)"
+                }
+                print(try stray("untouched", edit: { _ in }, secret: nil))
+                print(try stray("edited", edit: { $0.hostname = "my.real.host" }, secret: nil))
+                print(try stray("tmux", edit: { $0.tmuxEnabled = true }, secret: nil))
+                print(try stray("credential", edit: { _ in }, secret: "real-password"))
+
+                // Round 2, finding 3: an older build saved the demo row edited into a real password
+                // server. After the upgrade: load, Start Demo, Exit, relaunch.
+                do {
+                    let secrets = MemorySecureStore()
+                    var (store, container) = try launch("adopt", secrets: secrets)
+                    var real = demo
+                    real.hostname = "my.real.host"
+                    real.username = "admin"
+                    real.authMethod = .password(keychainID: KeychainID.auth(for: demoID))
+                    store.add(real)
+                    try secrets.save(id: KeychainID.auth(for: demoID), data: Data("real-password".utf8))
+                    _ = container
+                    (store, container) = try launch("adopt", secrets: secrets)
+                    let purged = loadPurge(store, demo)
+                    let started = startDemo(store, demo)
+                    let unchangedAfterStart = store.server(for: demoID) == real
+                    exitDemo(store, demo)
+                    (store, container) = try launch("adopt", secrets: secrets)
+                    let kept = store.server(for: demoID) == real
+                    let password = secrets.has(KeychainID.auth(for: demoID))
+                    print("r2f3:purged=\\(purged),started=\\(started),unchanged=\\(unchangedAfterStart),kept=\\(kept),password=\\(password)")
+                }
+
+                // Round 2, finding 4: the exact fixture with a stored sudo item, loaded on a locked
+                // device (reads fail, deletes work).
+                do {
+                    let secrets = MemorySecureStore()
+                    var (store, container) = try launch("locked", secrets: secrets)
+                    store.add(demo)
+                    try secrets.save(id: KeychainID.sudo(for: demoID), data: Data("sudo-secret".utf8))
+                    _ = container
+                    secrets.locked = [
+                        KeychainID.auth(for: demoID), KeychainID.authPassphrase(for: demoID), KeychainID.sudo(for: demoID),
+                    ]
+                    (store, container) = try launch("locked", secrets: secrets)
+                    let removed = loadPurge(store, demo)
+                    (store, container) = try launch("locked", secrets: secrets)
+                    let present = store.servers.contains { $0.id == demoID }
+                    print("r2f4:removed=\\(removed),present=\\(present),sudo=\\(secrets.has(KeychainID.sudo(for: demoID)))")
+                }
+                exit(0)
+            } catch {
+                print(error)
+                exit(1)
+            }
+        }
+        dispatchMain()
+        """
+    }
+
+    static let expected = [
+        "exit:started=true,false,false,false,1",
+        "untouched:removed=true,presentAfterRelaunch=false,servers=1,secret=false",
+        "edited:removed=false,presentAfterRelaunch=true,servers=2,secret=false",
+        "tmux:removed=false,presentAfterRelaunch=true,servers=2,secret=false",
+        "credential:removed=false,presentAfterRelaunch=true,servers=2,secret=true",
+        "r2f3:purged=false,started=false,unchanged=true,kept=true,password=true",
+        "r2f4:removed=false,present=true,sudo=true",
+    ]
+
+    static func run(actions: String = DemoModeDisableTests.actions) throws -> [String] {
         let output = try SourceHarness.run(
             sourceFiles: [
                 "Nodex/Models/Stores/ServerPersistenceStore.swift",
@@ -82,111 +295,17 @@ struct DemoModeDisableTests {
                 "Nodex/Models/Models.swift",
                 "Nodex/Core/Utils/Logging.swift",
             ],
-            program: """
-            import Darwin
-            import Foundation
-            import NodexCore
-            import SwiftData
-
-            final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
-                private var items: [String: Data] = [:]
-                func save(id: String, data: Data) throws { items[id] = data }
-                func read(id: String) -> Data? { items[id] }
-                func delete(id: String) { items.removeValue(forKey: id) }
-                func deleteAll() { items.removeAll() }
-            }
-
-            @MainActor
-            func server(_ name: String, host: String) -> HostConfig {
-                HostConfig(
-                    id: UUID(), displayName: name, hostname: host, port: 22, username: "root",
-                    pollIntervalSeconds: 5, alertLookbackMinutes: 60
-                )
-            }
-
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nodex-demo-\\(UUID().uuidString)", isDirectory: true)
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
-            /// A launch: a new container and context on the same on-disk store, and a fresh store load.
-            @MainActor
-            func launch(_ name: String, vault: any CredentialVault) throws -> (ServerPersistenceStore, ModelContainer) {
-                let schema = Schema([
-                    ServerConfigRecord.self,
-                    MetricRecordData.self,
-                    KnownHostKeyRecord.self,
-                    KnownHostTrustEventRecord.self,
-                ])
-                let url = directory.appendingPathComponent("\\(name).store")
-                let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: url)])
-                let context = ModelContext(container)
-                KnownHostsStore.shared.configure(context: context)
-                MetricsStore.shared.setModelContext(context)
-                let store = ServerPersistenceStore(credentialVault: vault)
-                store.setModelContext(context)
-                store.load()
-                return (store, container)
-            }
-
-            Task { @MainActor in
-                do {
-                    let demo = \(fixture)
-                    let demoID = demo.id
-                    let metrics = MetricsStore.shared
-
-                    // Exit on this build: enable, disable, add a real server, relaunch.
-                    do {
-                        let vault = CredentialStore(secureStore: MemorySecureStore())
-                        var (store, container) = try launch("exit", vault: vault)
-                        store.add(demo)                                  // enableDemoMode()
-                        store.delete(demoID, metricsStore: metrics)      // disableDemoMode()
-                        store.save()
-                        let listedAfterDisable = store.servers.contains { $0.id == demoID }
-                        store.add(server("Real", host: "real.example"))  // addServer(_:)
-                        let listedAfterAdd = store.servers.contains { $0.id == demoID }
-                        _ = container
-                        (store, container) = try launch("exit", vault: vault)
-                        let listedAfterRelaunch = store.servers.contains { $0.id == demoID }
-                        print("exit:\\(listedAfterDisable),\\(listedAfterAdd),\\(listedAfterRelaunch),\\(store.servers.count)")
-                    }
-
-                    // Strays left by older builds, loaded on a later launch with demo mode off.
-                    @MainActor func stray(_ name: String, edit: (inout HostConfig) -> Void, secret: String?) throws -> String {
-                        let vault = CredentialStore(secureStore: MemorySecureStore())
-                        var (store, container) = try launch(name, vault: vault)
-                        var row = demo
-                        edit(&row)
-                        store.add(row)
-                        store.add(server("Real", host: "real.example"))
-                        if let secret { try vault.saveString(secret, id: KeychainID.auth(for: demoID)) }
-                        _ = container
-                        (store, container) = try launch(name, vault: vault)
-                        let removed = store.removeUntouchedFixture(demo, metricsStore: metrics)
-                        (store, container) = try launch(name, vault: vault)
-                        let present = store.servers.contains { $0.id == demoID }
-                        let secretKept = vault.hasSecret(id: KeychainID.auth(for: demoID))
-                        return "\\(name):removed=\\(removed),presentAfterRelaunch=\\(present),servers=\\(store.servers.count),secret=\\(secretKept)"
-                    }
-                    print(try stray("untouched", edit: { _ in }, secret: nil))
-                    print(try stray("edited", edit: { $0.hostname = "my.real.host" }, secret: nil))
-                    print(try stray("tmux", edit: { $0.tmuxEnabled = true }, secret: nil))
-                    print(try stray("credential", edit: { _ in }, secret: "real-password"))
-                    exit(0)
-                } catch {
-                    print(error)
-                    exit(1)
-                }
-            }
-            dispatchMain()
-            """,
+            program: prelude + actions + scenarios(fixture: try demoFixtureExpression()),
             linkNodexCore: true
         )
+        return output.split(whereSeparator: \.isNewline).map(String.init)
+    }
 
-        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
-        #expect(lines.contains("exit:false,false,false,1"), "\(lines)")
-        #expect(lines.contains("untouched:removed=true,presentAfterRelaunch=false,servers=1,secret=false"), "\(lines)")
-        #expect(lines.contains("edited:removed=false,presentAfterRelaunch=true,servers=2,secret=false"), "\(lines)")
-        #expect(lines.contains("tmux:removed=false,presentAfterRelaunch=true,servers=2,secret=false"), "\(lines)")
-        #expect(lines.contains("credential:removed=false,presentAfterRelaunch=true,servers=2,secret=true"), "\(lines)")
+    @Test(.timeLimit(.minutes(5)))
+    func onlyTheUntouchedFixtureIsEverRemoved() throws {
+        let lines = try Self.run()
+        for line in Self.expected {
+            #expect(lines.contains(line), "missing \(line) in \(lines)")
+        }
     }
 }

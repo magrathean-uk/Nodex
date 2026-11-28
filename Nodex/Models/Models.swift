@@ -84,6 +84,25 @@ enum KeychainHelper {
         #endif
     }
 
+    /// The Keychain's status for reading one item. Code that deletes on absence must treat
+    /// anything but errSecItemNotFound as present: a locked device answers
+    /// errSecInteractionNotAllowed for an item that exists.
+    static func lookupStatus(id: String) -> OSStatus {
+        #if targetEnvironment(simulator)
+            if readSimulatorFallback(id: id) != nil { return errSecSuccess }
+        #endif
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        var result: AnyObject?
+        return SecItemCopyMatching(query as CFDictionary, &result)
+    }
+
     static func delete(id: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

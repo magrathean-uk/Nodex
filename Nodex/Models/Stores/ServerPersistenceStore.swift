@@ -8,6 +8,7 @@
 
 import Foundation
 import NodexCore
+import Security
 import SwiftData
 import os
 
@@ -21,11 +22,17 @@ final class ServerPersistenceStore {
 
     private var modelContext: ModelContext?
     private let credentialVault: any CredentialVault
+    /// The Keychain's status for one item ID; only errSecItemNotFound means absent.
+    private let secretLookup: (String) -> OSStatus
     private let userDefaultsServersKey = "com.nodex.servers"
     private let userDefaultsFavoriteServersKey = "com.nodex.favoriteServers"
 
-    init(credentialVault: any CredentialVault = AppCredentialStore.live) {
+    init(
+        credentialVault: any CredentialVault = AppCredentialStore.live,
+        secretLookup: @escaping (String) -> OSStatus = KeychainHelper.lookupStatus(id:)
+    ) {
         self.credentialVault = credentialVault
+        self.secretLookup = secretLookup
     }
 
     // MARK: - Context Setup
@@ -151,9 +158,24 @@ final class ServerPersistenceStore {
         save()
     }
 
-    /// Removes a saved copy of `fixture` (the demo server left behind by older builds) only
-    /// while every field still equals the fixture and no credential is stored under its ID.
-    /// A row the user edited may now be a real server, so it is left for manual deletion.
+    // MARK: - Demo fixture
+
+    /// Adds `fixture` (the demo server) for demo mode, or reuses a saved row that still
+    /// equals it exactly. Returns false, changing nothing, when a different server is
+    /// saved under its ID: older builds let users edit the demo server into a real one.
+    func addFixture(_ fixture: HostConfig) -> Bool {
+        if let saved = server(for: fixture.id) {
+            return saved == fixture
+        }
+        add(fixture)
+        return true
+    }
+
+    /// Removes the saved copy of `fixture` (on Exit from demo mode, and on load for strays
+    /// left by older builds) only while every field still equals the fixture and no credential
+    /// may be stored under its ID. Any Keychain answer other than "not found" (for example a
+    /// locked device) counts as a stored credential. A row the user edited may now be a real
+    /// server, so it is left for manual deletion.
     @discardableResult
     func removeUntouchedFixture(_ fixture: HostConfig, metricsStore: MetricsStore) -> Bool {
         guard let saved = server(for: fixture.id), saved == fixture else { return false }
@@ -162,7 +184,7 @@ final class ServerPersistenceStore {
             KeychainID.authPassphrase(for: fixture.id),
             KeychainID.sudo(for: fixture.id),
         ]
-        guard !credentialIDs.contains(where: { credentialVault.hasSecret(id: $0) }) else { return false }
+        guard credentialIDs.allSatisfy({ secretLookup($0) == errSecItemNotFound }) else { return false }
         delete(fixture.id, metricsStore: metricsStore)
         return true
     }

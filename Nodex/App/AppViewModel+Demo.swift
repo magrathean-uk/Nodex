@@ -12,8 +12,13 @@ extension AppViewModel {
     // MARK: - Demo Mode Implementation
 
     func enableDemoMode() {
+        // Never adopt or change a different server saved under the demo ID (older builds let
+        // users edit the demo server into a real one); Exit would then delete it.
+        guard serverStore.addFixture(Self.demoServerConfig) else {
+            triggerHaptic(.warning)
+            return
+        }
         isDemoMode = true
-        serverStore.add(Self.demoServerConfig)
         servers = serverStore.servers
         selectServer(Self.demoServerConfig.id)
         seedDemoMetricHistoryIfNeeded()
@@ -33,9 +38,10 @@ extension AppViewModel {
         if removeDemoServer {
             // Remove through the store: dropping it only from `servers` left it saved,
             // and it came back as a real server on the next add, update or relaunch.
-            // The store's delete also clears the demo server's metrics and favourite.
+            // Only the untouched fixture goes: a different row under the demo ID is a real
+            // server. The store's delete also clears the demo server's metrics and favourite.
             alertHistoryByServerID.removeValue(forKey: demoID)
-            serverStore.delete(demoID, metricsStore: metricsStore)
+            serverStore.removeUntouchedFixture(Self.demoServerConfig, metricsStore: metricsStore)
             servers = serverStore.servers
             favoriteServerIDs = serverStore.favoriteServerIDs
         }

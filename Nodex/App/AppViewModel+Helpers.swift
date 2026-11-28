@@ -105,8 +105,14 @@ extension AppViewModel {
     func updateServer(_ server: HostConfig) {
         if let idx = servers.firstIndex(where: { $0.id == server.id }) {
             let previous = servers[idx]
-            serverStore.update(server)
-            servers = serverStore.servers
+            if isDemoMode && server.id == Self.demoServerConfig.id {
+                // Demo changes (tmux, monitoring) last for the session only: the saved row stays
+                // the exact fixture, so Exit can tell it from a real server and remove it.
+                servers[idx] = server
+            } else {
+                serverStore.update(server)
+                servers = serverStore.servers
+            }
             updateSystemSurfaceCatalog()
             guard server.id == selectedServerID else { return }
 
@@ -177,7 +183,8 @@ extension AppViewModel {
         self.modelContext = context
         serverStore.setModelContext(context)
         loadServers()
-        if isDemoMode && !servers.contains(where: { $0.id == Self.demoServerConfig.id }) {
+        // Demo mode continues only while the saved demo row is exactly the fixture.
+        if isDemoMode && serverStore.server(for: Self.demoServerConfig.id) != Self.demoServerConfig {
             isDemoMode = false
         }
         // Older builds left the demo server saved after Exit; drop it while it is untouched.
@@ -205,6 +212,11 @@ extension AppViewModel {
     }
 
     func toggleFavoriteServer(_ id: UUID) {
+        // The demo server is read-only in demo mode; its favourite is not saved either.
+        if isDemoMode && id == Self.demoServerConfig.id {
+            triggerHaptic(.warning)
+            return
+        }
         serverStore.toggleFavorite(id)
         favoriteServerIDs = serverStore.favoriteServerIDs
         updateSystemSurfaceCatalog()
