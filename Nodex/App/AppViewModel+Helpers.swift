@@ -146,6 +146,9 @@ extension AppViewModel {
             servers = serverStore.servers
             guard saved else { return false }
         }
+        if let saved = servers.first(where: { $0.id == server.id }) {
+            resetCapabilitiesIfTargetChanged(from: previous, to: saved)
+        }
         didSaveServer(from: previous)
         return true
     }

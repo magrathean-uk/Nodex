@@ -24,7 +24,6 @@ final class ServerMonitorSession {
     /// reach it, and so open another trust prompt or mismatch alert, until the user connects (#8).
     private(set) var hostKeyHoldServerID: UUID?
 
-
     func bind(to server: HostConfig) {
         if serverID != server.id {
             serverID = server.id

@@ -448,8 +448,9 @@ extension AppViewModel {
                 on: config, command: .detectDistro, timeout: 5, channel: .ops)
             guard !Task.isCancelled, selectedServerID == config.id else { return }
             // Only the distro, onto the row as saved now: a host or credential saved from Settings
-            // during the await must not be replaced by the copy taken before it. Unchanged saves nothing.
-            guard let detected = detectDistro(from: osRelease) else { return }
+            // during the await must not be replaced by the copy taken before it. An unchanged distro
+            // saves nothing and leaves the Shortcuts catalogue alone.
+            guard let detected = detectDistro(from: osRelease), detected != hostConfig.distro else { return }
             updateServerFields(config.id, [.distro(detected)])
         } catch {
             // Best-effort; keep existing distro if detection fails.

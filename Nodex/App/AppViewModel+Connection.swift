@@ -347,6 +347,20 @@ extension AppViewModel {
         Task { await self.detectAndUpdateDistro() }
     }
 
+    /// Capabilities (container runtime, tmux, sudo) describe the host they were probed on. When a
+    /// commit points the server at another host, port or user, clear them on the row and, for the
+    /// selected server, in memory, so the reconnect's first poll discovers them again (D32).
+    func resetCapabilitiesIfTargetChanged(from previous: HostConfig, to server: HostConfig) {
+        guard previous.hostname != server.hostname || previous.port != server.port
+            || previous.username != server.username
+        else { return }
+        updateServerFields(server.id, [.capabilities(nil)])
+        if server.id == selectedServerID {
+            capabilities = nil
+            capabilitiesReady = false
+            capabilityDetectionError = nil
+        }
+    }
 
     // MARK: - Reconnection
 
