@@ -180,6 +180,16 @@ extension AppViewModel {
         if isDemoMode && !servers.contains(where: { $0.id == Self.demoServerConfig.id }) {
             isDemoMode = false
         }
+        // Older builds left the demo server saved after Exit; drop it while it is untouched.
+        if !isDemoMode,
+            serverStore.removeUntouchedFixture(Self.demoServerConfig, metricsStore: metricsStore)
+        {
+            servers = serverStore.servers
+            favoriteServerIDs = serverStore.favoriteServerIDs
+            if selectedServerID == Self.demoServerConfig.id {
+                selectedServerID = nil
+            }
+        }
         if selectedServerID == nil {
             selectedServerID = servers.first?.id
         }

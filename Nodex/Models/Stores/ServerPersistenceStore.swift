@@ -151,6 +151,22 @@ final class ServerPersistenceStore {
         save()
     }
 
+    /// Removes a saved copy of `fixture` (the demo server left behind by older builds) only
+    /// while every field still equals the fixture and no credential is stored under its ID.
+    /// A row the user edited may now be a real server, so it is left for manual deletion.
+    @discardableResult
+    func removeUntouchedFixture(_ fixture: HostConfig, metricsStore: MetricsStore) -> Bool {
+        guard let saved = server(for: fixture.id), saved == fixture else { return false }
+        let credentialIDs = [
+            KeychainID.auth(for: fixture.id),
+            KeychainID.authPassphrase(for: fixture.id),
+            KeychainID.sudo(for: fixture.id),
+        ]
+        guard !credentialIDs.contains(where: { credentialVault.hasSecret(id: $0) }) else { return false }
+        delete(fixture.id, metricsStore: metricsStore)
+        return true
+    }
+
     func server(for id: UUID) -> HostConfig? {
         servers.first { $0.id == id }
     }
