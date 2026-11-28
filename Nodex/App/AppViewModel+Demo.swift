@@ -31,9 +31,13 @@ extension AppViewModel {
         }
 
         if removeDemoServer {
-            servers.removeAll { $0.id == demoID }
+            // Remove through the store: dropping it only from `servers` left it saved,
+            // and it came back as a real server on the next add, update or relaunch.
+            // The store's delete also clears the demo server's metrics and favourite.
             alertHistoryByServerID.removeValue(forKey: demoID)
-            MetricsStore.shared.clearRecords(for: demoID)
+            serverStore.delete(demoID, metricsStore: metricsStore)
+            servers = serverStore.servers
+            favoriteServerIDs = serverStore.favoriteServerIDs
         }
 
         if selectedServerID == nil {
