@@ -49,7 +49,9 @@ struct ServerSavedCredentialState {
 
 struct ServerSettingsEdit {
     var workingServer: HostConfig
-    var originalServer: HostConfig
+    /// The server as currently saved; nil once it has been deleted, in which case
+    /// the edit is discarded and nothing is written to the Keychain.
+    var originalServer: HostConfig?
     var authChoice: ServerDraft.AuthChoice
     var password: String
     var keyData: Data?
@@ -69,7 +71,11 @@ struct ServerSettingsSaveResult {
 }
 
 struct ServerSetupCoordinator {
-    private let credentials = AppCredentialStore.live
+    private let credentials: any CredentialVault
+
+    init(credentials: any CredentialVault = AppCredentialStore.live) {
+        self.credentials = credentials
+    }
 
     func validationIssue(for draft: ServerDraft, requireCredentials: Bool) -> String? {
         let host = draft.normalizedHost
@@ -246,7 +252,7 @@ struct ServerSetupCoordinator {
 
     func deleteSecret(id: String?) {
         guard let id else { return }
-        credentials.secureStore.delete(id: id)
+        credentials.deleteSecret(id: id)
     }
 
     func clearAuthSecret(id: String?) {
@@ -280,7 +286,10 @@ struct ServerSetupCoordinator {
         )
     }
 
-    func saveSettingsEdit(_ edit: ServerSettingsEdit) -> ServerSettingsSaveResult {
+    /// Saves an edit from the server detail screen. Returns nil, writing nothing,
+    /// when the server is no longer saved (for example it was deleted from that screen).
+    func saveSettingsEdit(_ edit: ServerSettingsEdit) -> ServerSettingsSaveResult? {
+        guard let originalServer = edit.originalServer else { return nil }
         var updated = edit.workingServer
         let stableAuthID = KeychainID.auth(for: edit.workingServer.id)
         var hasSavedPassword = false
@@ -289,18 +298,18 @@ struct ServerSetupCoordinator {
 
         let sanitizedPort = ServerInputNormalizer.sanitizedPort(
             from: edit.portText,
-            fallback: edit.originalServer.port
+            fallback: originalServer.port
         )
         updated.port = sanitizedPort.port
 
         let normalizedHost = ServerInputNormalizer.host(updated.hostname)
         updated.hostname = normalizedHost.isEmpty
-            ? ServerInputNormalizer.host(edit.originalServer.hostname)
+            ? ServerInputNormalizer.host(originalServer.hostname)
             : normalizedHost
 
         let normalizedUsername = ServerInputNormalizer.username(updated.username)
         updated.username = normalizedUsername.isEmpty
-            ? ServerInputNormalizer.username(edit.originalServer.username)
+            ? ServerInputNormalizer.username(originalServer.username)
             : normalizedUsername
 
         updated.displayName = ServerInputNormalizer.displayName(
@@ -340,6 +349,7 @@ struct ServerSetupCoordinator {
                 )
                 updated.authMethod = .keyData(keychainID: stableAuthID)
                 clearPreviousAuthSecret(previousAuthID, stableID: stableAuthID)
+                hasSavedPassword = false
             } else if case .keyData(let existingID) = edit.workingServer.authMethod {
                 let migrated = migrateSecretIfPossible(from: existingID, to: stableAuthID)
                 updated.authMethod = .keyData(keychainID: migrated)
@@ -351,11 +361,14 @@ struct ServerSetupCoordinator {
                     deleteSecret(id: KeychainID.authPassphrase(for: edit.workingServer.id))
                 }
                 updated.authMethod = trimmedPath.isEmpty ? .none : .keyFile(trimmedPath)
+            } else if case .password(let existingID) = edit.workingServer.authMethod {
+                // Key chosen but no key picked: an unfinished change keeps the saved password.
+                let migrated = migrateSecretIfPossible(from: existingID, to: stableAuthID)
+                updated.authMethod = .password(keychainID: migrated)
+                hasSavedPassword = credentials.hasSecret(id: migrated)
             } else {
-                clearAuthSecret(id: previousAuthID)
                 updated.authMethod = .none
             }
-            hasSavedPassword = false
         case .none:
             clearAuthSecret(id: previousAuthID)
             deleteSecret(id: KeychainID.passphraseCompanion(for: stableAuthID))

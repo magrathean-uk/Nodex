@@ -602,8 +602,9 @@ struct ServerDetailView: View {
     private func persist() {
         workingServer.groupName = ServerMetadataPolicy.normalizeGroup(groupText)
         workingServer.tags = ServerMetadataPolicy.parseTags(tagsText)
-        let originalServer = settings.servers.first(where: { $0.id == workingServer.id }) ?? workingServer
-        let result = setup.saveSettingsEdit(
+        // After a delete the server is gone: saveSettingsEdit returns nil and writes nothing.
+        let originalServer = settings.servers.first(where: { $0.id == workingServer.id })
+        guard let result = setup.saveSettingsEdit(
             ServerSettingsEdit(
                 workingServer: workingServer,
                 originalServer: originalServer,
@@ -616,7 +617,7 @@ struct ServerDetailView: View {
                 passwordlessSudo: passwordlessSudo,
                 portText: portText
             )
-        )
+        ) else { return }
 
         portText = result.portText
         hasSavedPassword = result.hasSavedPassword
