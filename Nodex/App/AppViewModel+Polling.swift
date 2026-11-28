@@ -433,9 +433,12 @@ extension AppViewModel {
             let caps = try await monitoringService.fetchCapabilities(host: config)
             guard !Task.isCancelled, selectedServerID == config.id else { return }
             capabilities = caps
-            var updated = config
-            updated.capabilities = caps
-            updateServer(updated)
+            // Onto the row as saved now, never the copy taken before the await (a credential
+            // saved from Settings meanwhile must survive).
+            if var current = servers.first(where: { $0.id == config.id }) {
+                current.capabilities = caps
+                updateServer(current)
+            }
             capabilitiesReady = true
             capabilityDetectionError = nil
         } catch {
@@ -453,12 +456,13 @@ extension AppViewModel {
             let osRelease = try await sshClient.execute(
                 on: config, command: .detectDistro, timeout: 5, channel: .ops)
             guard !Task.isCancelled, selectedServerID == config.id else { return }
-            guard let detected = detectDistro(from: osRelease) else { return }
-            if detected != config.distro {
-                var updated = config
-                updated.distro = detected
-                updateServer(updated)
-            }
+            // Only the distro, onto the row as saved now: a credential saved from Settings during
+            // the await must not be replaced by the copy taken before it.
+            guard let detected = detectDistro(from: osRelease),
+                var current = servers.first(where: { $0.id == config.id }), current.distro != detected
+            else { return }
+            current.distro = detected
+            updateServer(current)
         } catch {
             // Best-effort; keep existing distro if detection fails.
         }

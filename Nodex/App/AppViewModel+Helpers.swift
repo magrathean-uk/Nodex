@@ -102,7 +102,9 @@ extension AppViewModel {
         await connect()
     }
 
-    func updateServer(_ server: HostConfig) {
+    /// False when the server is not in the list or its row could not be saved (nothing changes then).
+    @discardableResult
+    func updateServer(_ server: HostConfig) -> Bool {
         if let idx = servers.firstIndex(where: { $0.id == server.id }) {
             let previous = servers[idx]
             if isDemoMode && server.id == Self.demoServerConfig.id {
@@ -110,11 +112,12 @@ extension AppViewModel {
                 // the exact fixture, so Exit can tell it from a real server and remove it.
                 servers[idx] = server
             } else {
-                serverStore.update(server)
+                let saved = serverStore.update(server)
                 servers = serverStore.servers
+                guard saved else { return false }
             }
             updateSystemSurfaceCatalog()
-            guard server.id == selectedServerID else { return }
+            guard server.id == selectedServerID else { return true }
 
             if previous.publicIPEnabled != server.publicIPEnabled {
                 publicIP = nil
@@ -122,19 +125,16 @@ extension AppViewModel {
                 pollingService.lastSlowPollDate = nil
             }
 
-            let requiresReconnect =
-                previous.hostname != server.hostname
-                || previous.port != server.port
-                || previous.username != server.username
-                || previous.authMethod != server.authMethod
-
-            if requiresReconnect {
+            // A Keychain slot move alone (the same password re-entered) is not a connection change.
+            if ServerReconnectPolicy.requiresReconnect(from: previous, to: server) {
                 disconnect(markManual: false, preservePrefetch: true)
                 if canConnectSelectedServer {
                     Task { await self.connect(preservePrefetch: true) }
                 }
             }
+            return true
         }
+        return false
     }
 
     func deleteServer(_ id: UUID) {

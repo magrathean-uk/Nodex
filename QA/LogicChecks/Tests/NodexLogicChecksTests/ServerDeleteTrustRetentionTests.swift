@@ -29,6 +29,7 @@ struct ServerDeleteTrustRetentionTests {
                 private var items: [String: Data] = [:]
                 func save(id: String, data: Data) throws { items[id] = data }
                 func read(id: String) -> Data? { items[id] }
+                func presence(id: String) -> SecureItemPresence { items[id] == nil ? .absent : .present }
                 func delete(id: String) { items.removeValue(forKey: id) }
                 func deleteAll() { items.removeAll() }
             }

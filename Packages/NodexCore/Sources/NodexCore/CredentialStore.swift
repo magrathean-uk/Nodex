@@ -1,8 +1,18 @@
 import Foundation
 
+/// What a store can say about one item without returning it.
+public enum SecureItemPresence: Sendable {
+    case present
+    case absent
+    /// Any other answer (for example a locked device): the item may exist.
+    case unknown
+}
+
 public protocol SecureStoreAdapter: Sendable {
     func save(id: String, data: Data) throws
     func read(id: String) -> Data?
+    /// Only `.absent` means the item does not exist.
+    func presence(id: String) -> SecureItemPresence
     func delete(id: String)
     func deleteAll()
 }
@@ -10,6 +20,12 @@ public protocol SecureStoreAdapter: Sendable {
 public enum CredentialIdentifiers {
     public static func auth(for serverID: UUID) -> String {
         "auth-\(serverID.uuidString)"
+    }
+
+    /// A server's second auth slot: a commit writes the slot the saved row does not use, so a
+    /// failure never touches the credential the row still reads. As canonical as auth(for:).
+    public static func alternateAuth(for serverID: UUID) -> String {
+        "auth-alt-\(serverID.uuidString)"
     }
 
     public static func sudo(for serverID: UUID) -> String {
@@ -115,15 +131,35 @@ public struct CredentialStore<Store: SecureStoreAdapter>: CredentialVault, Senda
     public func migrateSecret(from oldID: String, to newID: String) throws -> String {
         guard oldID != newID else { return oldID }
         guard let data = secureStore.read(id: oldID) else { return oldID }
-        try secureStore.save(id: newID, data: data)
-
         let oldPassphraseID = CredentialIdentifiers.passphraseCompanion(for: oldID)
         let newPassphraseID = CredentialIdentifiers.passphraseCompanion(for: newID)
-        if let passphraseData = secureStore.read(id: oldPassphraseID) {
-            // A failed copy throws before anything is deleted, so the old ID keeps both items.
-            try secureStore.save(id: newPassphraseID, data: passphraseData)
-            secureStore.delete(id: oldPassphraseID)
+        // A passphrase that may exist but cannot be read aborts the move: the old ID keeps both
+        // items and the caller retries later.
+        let passphraseData: Data?
+        switch secureStore.presence(id: oldPassphraseID) {
+        case .absent:
+            passphraseData = nil
+        case .present:
+            guard let stored = secureStore.read(id: oldPassphraseID) else { throw CredentialStoreError.itemUnreadable }
+            passphraseData = stored
+        case .unknown:
+            throw CredentialStoreError.itemUnreadable
         }
+        // Copy both before deleting anything; a failed copy removes what it wrote, so no staged
+        // item outlives the old ID.
+        do {
+            try secureStore.save(id: newID, data: data)
+            if let passphraseData {
+                try secureStore.save(id: newPassphraseID, data: passphraseData)
+            } else {
+                secureStore.delete(id: newPassphraseID)
+            }
+        } catch {
+            secureStore.delete(id: newID)
+            secureStore.delete(id: newPassphraseID)
+            throw error
+        }
+        secureStore.delete(id: oldPassphraseID)
         secureStore.delete(id: oldID)
         return newID
     }
@@ -174,8 +210,11 @@ public struct CredentialStore<Store: SecureStoreAdapter>: CredentialVault, Senda
 
     public func clearServerSecrets(serverID: UUID, authSecretID: String?, sudoSecretID: String?) {
         clearAuthSecret(id: authSecretID)
+        // Both auth slots (and the key-file passphrase, the stable slot's companion), whatever the
+        // row references: a failed cleanup can leave an item in the other slot.
+        clearAuthSecret(id: CredentialIdentifiers.auth(for: serverID))
+        clearAuthSecret(id: CredentialIdentifiers.alternateAuth(for: serverID))
         secureStore.delete(id: sudoSecretID ?? CredentialIdentifiers.sudo(for: serverID))
-        secureStore.delete(id: CredentialIdentifiers.authPassphrase(for: serverID))
     }
 
     public func resolution(authSecretID: String?, sudoSecretID: String?) -> CredentialResolution {
@@ -190,11 +229,14 @@ public struct CredentialStore<Store: SecureStoreAdapter>: CredentialVault, Senda
 
 public enum CredentialStoreError: LocalizedError, Equatable {
     case stringEncodingFailed
+    case itemUnreadable
 
     public var errorDescription: String? {
         switch self {
         case .stringEncodingFailed:
             return "Could not encode this value for secure storage."
+        case .itemUnreadable:
+            return "A stored item could not be read."
         }
     }
 }

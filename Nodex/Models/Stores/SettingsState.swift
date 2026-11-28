@@ -85,7 +85,9 @@ final class SettingsState {
         return decision
     }
 
-    func updateServer(_ server: HostConfig) {
+    /// False when the server could not be saved.
+    @discardableResult
+    func updateServer(_ server: HostConfig) -> Bool {
         viewModel.updateServer(server)
     }
 

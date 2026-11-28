@@ -46,6 +46,13 @@ struct ServerDetailPersistenceTests {
             if locked.contains(id) { return errSecInteractionNotAllowed }
             return items[id] == nil ? errSecItemNotFound : errSecSuccess
         }
+        func presence(id: String) -> SecureItemPresence {
+            switch status(id: id) {
+            case errSecSuccess: return .present
+            case errSecItemNotFound: return .absent
+            default: return .unknown
+            }
+        }
     }
 
     enum TmuxWorkspacePolicy {
@@ -106,6 +113,8 @@ struct ServerDetailPersistenceTests {
                 keyOpens: keyOpens,
                 readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
             ), let result = coordinator.saveSettingsEdit(edit) else { return false }
+            // The row is saved before any old item goes; a failed row save keeps the draft.
+            guard coordinator.finishSettingsSave(result, rowSaved: store.update(result.server)) else { return false }
             screen.form.workingServer = result.server
             screen.form.hasSavedPassword = result.hasSavedPassword
             screen.form.hasSavedSudoPassword = result.hasSavedSudoPassword
@@ -115,8 +124,19 @@ struct ServerDetailPersistenceTests {
                 screen.form.keyPicked = false
                 screen.form.passphraseEdited = false
             }
-            store.update(result.server)
             return true
+        }
+
+        /// AppViewModel.detectAndUpdateDistro after its SSH await: the distro only, onto the row as saved now.
+        func detected(_ distro: DistroFamily, captured config: HostConfig) {
+            guard var current = store.servers.first(where: { $0.id == config.id }), current.distro != distro else { return }
+            current.distro = distro
+            store.update(current)
+        }
+
+        /// AppViewModel.updateServer's reconnect check.
+        func requiresReconnect(_ previous: HostConfig, _ next: HostConfig) -> Bool {
+            ServerReconnectPolicy.requiresReconnect(from: previous, to: next)
         }
 
         /// AppViewModel.enableDemoMode / disableDemoMode store calls.
@@ -481,12 +501,13 @@ struct ServerDetailPersistenceTests {
                 // The same change saves once writes work.
                 env.leave(screen)
                 print("r3f1retry:\\(state(env, id)),keys=\\(keys())")
-                // Relaunch: loading moves a row on the alternate ID back to the stable one.
+                // Relaunch: both auth slots are canonical, so loading leaves the row where it is.
                 let relaunched = ServerPersistenceStore(credentialVault: env.vault, secretLookup: { env.secrets.status(id: $0) })
                 relaunched.setModelContext(context)
                 relaunched.load()
                 let reloaded = relaunched.server(for: id)?.authMethod
-                print("r3f1relaunch:auth=\\(authName(reloaded)),stable=\\(reloaded?.keychainSecretID == KeychainID.auth(for: id)),item=\\(env.vault.readString(id: KeychainID.auth(for: id)) ?? "nil"),passphrase=\\(env.vault.readString(id: KeychainID.authPassphrase(for: id)) ?? "nil"),keys=\\(keys())")
+                let liveID = reloaded?.keychainSecretID ?? ""
+                print("r3f1relaunch:auth=\\(authName(reloaded)),alternate=\\(liveID == ServerSetupCoordinator.alternateAuthID(for: id)),item=\\(env.vault.readString(id: liveID) ?? "nil"),passphrase=\\(env.vault.readString(id: KeychainID.passphraseCompanion(for: liveID)) ?? "nil"),keys=\\(keys())")
             }
 
             // Round 3, finding 1: replacing a stored encrypted key, same partial failure.
@@ -571,6 +592,212 @@ struct ServerDetailPersistenceTests {
     dispatchMain()
     """
 
+    /// Round 4: the row is saved before any Keychain item it stops referencing goes. A file-backed
+    /// SwiftData store refuses saves through a read-only context on the same file; a fresh store on a
+    /// fresh context models the next launch.
+    static let orderScenarios = """
+
+    @MainActor
+    func makeServer(_ id: UUID, auth: AuthMethod) -> HostConfig {
+        HostConfig(
+            id: id, displayName: "box", hostname: "box.example", port: 22, username: "root",
+            authMethod: auth, pollIntervalSeconds: 5, alertLookbackMinutes: 60
+        )
+    }
+
+    Task { @MainActor in
+        do {
+            let schema = Schema([
+                ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
+            ])
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-order-\\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            func open(_ name: String, allowsSave: Bool = true) throws -> ModelContainer {
+                try ModelContainer(for: schema, configurations: [ModelConfiguration(
+                    name, schema: schema, url: temp.appendingPathComponent(name + ".store"),
+                    allowsSave: allowsSave, cloudKitDatabase: .none
+                )])
+            }
+            @MainActor func relaunch(_ container: ModelContainer, _ env: Env) -> ServerPersistenceStore {
+                let store = ServerPersistenceStore(credentialVault: env.vault, secretLookup: { env.secrets.status(id: $0) })
+                store.setModelContext(ModelContext(container))
+                store.load()
+                return store
+            }
+            @MainActor func seed(_ env: Env) throws -> UUID {
+                let id = UUID()
+                let auth = try env.coordinator.saveAuthCredential(
+                    serverID: id, authChoice: .password, password: "old-password", keyData: nil, passphrase: nil
+                )
+                env.store.add(makeServer(id, auth: auth))
+                return id
+            }
+            @MainActor func legacyKeyServer(_ env: Env) throws -> UUID {
+                let id = UUID()
+                try env.vault.saveData(Data("ENC:pp".utf8), id: "legacy-key")
+                try env.vault.saveString("pp", id: KeychainID.passphraseCompanion(for: "legacy-key"))
+                env.store.add(makeServer(id, auth: .keyData(keychainID: "legacy-key")))
+                return id
+            }
+            /// Choose Key, type its passphrase, import the encrypted key.
+            @MainActor func keyDraft(_ env: Env, _ id: UUID) -> Screen {
+                let screen = env.open(id)
+                screen.choose(.sshKey)
+                screen.typePassphrase("pp")
+                screen.importKey(Data("ENC:pp".utf8))
+                return screen
+            }
+            @MainActor func alt(_ id: UUID) -> String { ServerSetupCoordinator.alternateAuthID(for: id) }
+            @MainActor func slot(_ store: ServerPersistenceStore, _ id: UUID) -> String {
+                guard let liveID = store.server(for: id)?.authMethod.keychainSecretID else { return "missing" }
+                if liveID == KeychainID.auth(for: id) { return "stable" }
+                return liveID == alt(id) ? "alternate" : liveID
+            }
+            /// The row's slot and kind, and whether its credential exists (and a key opens).
+            @MainActor func describe(_ store: ServerPersistenceStore, _ env: Env, _ id: UUID) -> String {
+                let method = store.server(for: id)?.authMethod
+                var kind = "other"
+                var usable = false
+                if case .password(let liveID)? = method {
+                    kind = "password"
+                    usable = env.vault.readData(id: liveID) != nil
+                } else if case .keyData(let liveID)? = method {
+                    kind = "key"
+                    usable = env.vault.readData(id: liveID).map {
+                        keyOpens($0, env.vault.readString(id: KeychainID.passphraseCompanion(for: liveID)))
+                    } ?? false
+                }
+                return "slot=\\(slot(store, id)),auth=\\(kind),usable=\\(usable)"
+            }
+
+            // Finding 1, edit: the row save fails after the new key was written. The password and the
+            // row's reference to it stay, the new items go, and the same leave saves once saves work.
+            do {
+                let writable = try open("edit")
+                let readOnly = try open("edit", allowsSave: false)
+                let env = Env(context: writable.mainContext)
+                let id = try seed(env)
+                let screen = keyDraft(env, id)
+                env.store.setModelContext(readOnly.mainContext)
+                let saved = env.leave(screen)
+                print("r4f1edit:saved=\\(saved),memory=\\(slot(env.store, id)),durable=\\(describe(relaunch(writable, env), env, id)),staged=\\(env.vault.hasSecret(id: alt(id)))")
+                env.store.setModelContext(writable.mainContext)
+                env.leave(screen)
+                print("r4f1editRetry:\\(describe(relaunch(writable, env), env, id)),oldPassword=\\(env.vault.hasSecret(id: KeychainID.auth(for: id)))")
+            }
+
+            // Finding 1, relaunch: loading cannot save. Both auth slots are canonical, so loading moves
+            // nothing and the saved row keeps a usable credential.
+            do {
+                let writable = try open("relaunch")
+                let readOnly = try open("relaunch", allowsSave: false)
+                let env = Env(context: writable.mainContext)
+                let id = try seed(env)
+                env.leave(keyDraft(env, id))
+                let refused = ServerPersistenceStore(credentialVault: env.vault, secretLookup: { env.secrets.status(id: $0) })
+                refused.setModelContext(readOnly.mainContext)
+                refused.load()
+                print("r4f1relaunch:loaded=\\(slot(refused, id)),durable=\\(describe(relaunch(writable, env), env, id))")
+            }
+
+            // Finding 2: distro detection that started before a password change from Settings ends after it.
+            do {
+                let container = try open("distro")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let captured = env.store.server(for: id)!
+                let screen = env.open(id)
+                screen.typePassword("new-password")
+                env.leave(screen)
+                env.detected(.fedora, captured: captured)
+                let durable = relaunch(container, env)
+                let password = durable.server(for: id)?.authMethod.keychainSecretID.flatMap { env.vault.readString(id: $0) } ?? "nil"
+                print("r4f2distro:\\(describe(durable, env, id)),password=\\(password),fedora=\\(durable.server(for: id)?.distro == .fedora)")
+            }
+
+            // Finding 3: the alternate slot's passphrase cannot be read while loading (locked device).
+            do {
+                let container = try open("companion")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                env.leave(keyDraft(env, id))
+                env.secrets.locked = [KeychainID.passphraseCompanion(for: alt(id))]
+                let locked = relaunch(container, env)
+                env.secrets.locked = []
+                print("r4f3alternate:loaded=\\(slot(locked, id)),next=\\(describe(relaunch(container, env), env, id))")
+            }
+
+            // Finding 3, an older ID loading still migrates: an unreadable passphrase aborts the move.
+            do {
+                let container = try open("legacy")
+                let env = Env(context: container.mainContext)
+                let id = try legacyKeyServer(env)
+                env.secrets.locked = [KeychainID.passphraseCompanion(for: "legacy-key")]
+                let locked = relaunch(container, env)
+                env.secrets.locked = []
+                print("r4f3legacy:loaded=\\(slot(locked, id)),stableCopy=\\(env.vault.hasSecret(id: KeychainID.auth(for: id))),next=\\(describe(relaunch(container, env), env, id))")
+            }
+
+            // Medium 4: re-entering the same password only moves its slot, which is not a connection
+            // change; a real auth-kind change still is.
+            do {
+                let container = try open("reconnect")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let before = env.store.server(for: id)!
+                let same = env.open(id)
+                same.typePassword("old-password")
+                env.leave(same)
+                let moved = env.store.server(for: id)!
+                env.leave(keyDraft(env, id))
+                let key = env.store.server(for: id)!
+                print("r4m4reconnect:slotMoved=\\(moved.authMethod != before.authMethod),samePassword=\\(env.requiresReconnect(before, moved)),passwordToKey=\\(env.requiresReconnect(moved, key))")
+            }
+
+            // Medium 5: deleting the server removes both auth slots whatever the row references.
+            do {
+                let container = try open("delete")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                env.leave(keyDraft(env, id))
+                // A failed cleanup's leftover in the slot the row does not reference.
+                try env.vault.saveString("stray", id: KeychainID.auth(for: id))
+                try env.vault.saveString("stray", id: KeychainID.authPassphrase(for: id))
+                env.store.delete(id, metricsStore: MetricsStore.shared)
+                print("r4m5delete:rowGone=\\(env.store.server(for: id) == nil),leftovers=\\(env.secrets.items.keys.filter { $0.contains(id.uuidString) }.count)")
+            }
+
+            // Medium 5: a failed passphrase copy while loading leaves no staged key behind.
+            do {
+                let container = try open("copyFailure")
+                let env = Env(context: container.mainContext)
+                let id = try legacyKeyServer(env)
+                env.secrets.failSaves = [KeychainID.authPassphrase(for: id)]
+                let loaded = relaunch(container, env)
+                print("r4m5copyFailure:loaded=\\(describe(loaded, env, id)),stableCopy=\\(env.vault.hasSecret(id: KeychainID.auth(for: id)))")
+            }
+            exit(0)
+        } catch {
+            print(error)
+            exit(1)
+        }
+    }
+    dispatchMain()
+    """
+
+    static let orderExpected = [
+        "r4f1edit:saved=false,memory=stable,durable=slot=stable,auth=password,usable=true,staged=false",
+        "r4f1editRetry:slot=alternate,auth=key,usable=true,oldPassword=false",
+        "r4f1relaunch:loaded=alternate,durable=slot=alternate,auth=key,usable=true",
+        "r4f2distro:slot=alternate,auth=password,usable=true,password=new-password,fedora=true",
+        "r4f3alternate:loaded=alternate,next=slot=alternate,auth=key,usable=true",
+        "r4f3legacy:loaded=legacy-key,stableCopy=false,next=slot=stable,auth=key,usable=true",
+        "r4m4reconnect:slotMoved=true,samePassword=false,passwordToKey=true",
+        "r4m5delete:rowGone=true,leftovers=0",
+        "r4m5copyFailure:loaded=slot=legacy-key,auth=key,usable=true,stableCopy=false",
+    ]
+
     static let sourceFiles = [
         "Nodex/UI/Screens/Onboarding/ServerSetupCoordinator.swift",
         "Nodex/UI/Screens/Onboarding/ServerDraft.swift",
@@ -610,7 +837,7 @@ struct ServerDetailPersistenceTests {
         // Round 3
         "r3f1rollback:auth=password,item=hunter2,passphrase=nil,keys=1",
         "r3f1retry:auth=key,item=ENC:pp,passphrase=pp,keys=2",
-        "r3f1relaunch:auth=key,stable=true,item=ENC:pp,passphrase=pp,keys=2",
+        "r3f1relaunch:auth=key,alternate=true,item=ENC:pp,passphrase=pp,keys=2",
         "r3f1keyReplace:auth=key,item=ENC:kp,passphrase=kp",
         "r3f1snapshot:auth=password,item=hunter2,passphrase=nil,writes=0",
         "r3f2failed:sudo=old-sudo,ref=true",
@@ -619,7 +846,10 @@ struct ServerDetailPersistenceTests {
         "r3f3:passphrase=decomposed,auth=key",
     ]
 
-    static func run(actions: String = ServerDetailPersistenceTests.actions) throws -> [String] {
+    static func run(
+        actions: String = ServerDetailPersistenceTests.actions,
+        scenarios: String = ServerDetailPersistenceTests.scenarios
+    ) throws -> [String] {
         let output = try SourceHarness.run(
             sourceFiles: sourceFiles,
             program: prelude + actions + scenarios,
@@ -634,6 +864,31 @@ struct ServerDetailPersistenceTests {
         for line in Self.expected {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func rowSavesBeforeOldItemsGoAndBackgroundWritesKeepTheSavedCredential() throws {
+        let lines = try Self.run(scenarios: Self.orderScenarios)
+        for line in Self.orderExpected {
+            #expect(lines.contains(line), "missing \(line) in \(lines)")
+        }
+    }
+
+    /// Round 4: the app code the Env actions mirror (distro detection, the reconnect check, persist()).
+    @Test
+    func backgroundWritesAndReconnectUseTheSavedRowAndIgnoreKeychainSlots() throws {
+        let polling = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Polling.swift"), encoding: .utf8)
+        for name in ["func refreshCapabilities()", "func detectAndUpdateDistro()"] {
+            let body = Self.section(polling, from: name, to: "\n    }\n")
+            #expect(body.contains("servers.first(where: { $0.id == config.id })"), "\(name)")
+            #expect(!body.contains("var updated = config"), "\(name)")
+        }
+        let helpers = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"), encoding: .utf8)
+        let update = Self.section(helpers, from: "func updateServer(_ server: HostConfig)", to: "func deleteServer")
+        #expect(update.contains("ServerReconnectPolicy.requiresReconnect(from: previous, to: server)"))
+        #expect(!update.contains("previous.authMethod != server.authMethod"))
+        let persistBody = Self.section(try Self.viewSource(), from: "private func persist()", to: "private func handlePowerActionTap")
+        #expect(persistBody.contains("setup.finishSettingsSave(result, rowSaved: settings.updateServer(result.server))"))
     }
 
     /// The text between two markers, or "" when either is missing (so every check still runs).

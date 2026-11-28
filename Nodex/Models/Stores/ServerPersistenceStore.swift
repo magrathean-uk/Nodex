@@ -71,13 +71,16 @@ final class ServerPersistenceStore {
 
     // MARK: - Save
 
-    func save() {
+    /// Returns false when the rows could not be saved; the context's unsaved changes are then
+    /// discarded so a later autosave cannot write them.
+    @discardableResult
+    func save() -> Bool {
         guard let context = modelContext else {
             // Fallback to UserDefaults if context not available
             if let data = try? JSONEncoder().encode(servers) {
                 UserDefaults.standard.set(data, forKey: userDefaultsServersKey)
             }
-            return
+            return true
         }
 
         // Delete existing records
@@ -89,7 +92,7 @@ final class ServerPersistenceStore {
             }
         } catch {
             logger.error("Server save failed: \(error.localizedDescription)")
-            return
+            return false
         }
 
         // Insert current servers
@@ -100,8 +103,11 @@ final class ServerPersistenceStore {
 
         do {
             try context.save()
+            return true
         } catch {
             logger.error("Server save failed: \(error.localizedDescription)")
+            context.rollback()
+            return false
         }
     }
 
@@ -115,10 +121,17 @@ final class ServerPersistenceStore {
         return server.id
     }
 
-    func update(_ server: HostConfig) {
-        guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return }
+    /// Returns false, keeping the row as saved before, when it could not be saved.
+    @discardableResult
+    func update(_ server: HostConfig) -> Bool {
+        guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return false }
+        let previous = servers[idx]
         servers[idx] = server
-        save()
+        guard save() else {
+            servers[idx] = previous
+            return false
+        }
+        return true
     }
 
     func delete(_ id: UUID, metricsStore: MetricsStore) {
@@ -279,18 +292,21 @@ final class ServerPersistenceStore {
         for server in servers {
             var updated = server
             let targetAuthID = KeychainID.auth(for: server.id)
+            // Both auth slots are canonical: only older IDs move, so loading never deletes an item a
+            // saved row may still reference.
+            let canonicalAuthIDs = [targetAuthID, CredentialIdentifiers.alternateAuth(for: server.id)]
             switch server.authMethod {
-            case .password(let id):
+            case .password(let id) where !canonicalAuthIDs.contains(id):
                 if migrateKeychainData(from: id, to: targetAuthID) {
                     updated.authMethod = .password(keychainID: targetAuthID)
                     didChange = true
                 }
-            case .keyData(let id):
+            case .keyData(let id) where !canonicalAuthIDs.contains(id):
                 if migrateKeychainData(from: id, to: targetAuthID) {
                     updated.authMethod = .keyData(keychainID: targetAuthID)
                     didChange = true
                 }
-            case .keyFile, .none:
+            default:
                 break
             }
 

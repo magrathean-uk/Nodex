@@ -193,6 +193,25 @@ struct NodexCorePolicyTests {
         #expect(throws: (any Error).self) { try store.migrateSecret(from: oldID, to: newID) }
         #expect(store.readString(id: oldID) == "key")
         #expect(store.readString(id: CredentialIdentifiers.passphraseCompanion(for: oldID)) == "phrase")
+        // No staged copy is left for a later server delete to miss.
+        #expect(store.readData(id: newID) == nil)
+    }
+
+    @Test
+    func migrationKeepsEverythingWhenThePassphraseCannotBeRead() throws {
+        let backing = FakeSecureStore()
+        let store = CredentialStore(secureStore: backing)
+        let oldID = "legacy-key"
+        let newID = "auth-server"
+        try store.saveString("key", id: oldID)
+        try store.saveString("phrase", id: CredentialIdentifiers.passphraseCompanion(for: oldID))
+        backing.locked = [CredentialIdentifiers.passphraseCompanion(for: oldID)]
+
+        #expect(throws: (any Error).self) { try store.migrateSecret(from: oldID, to: newID) }
+        backing.locked = []
+        #expect(store.readString(id: oldID) == "key")
+        #expect(store.readString(id: CredentialIdentifiers.passphraseCompanion(for: oldID)) == "phrase")
+        #expect(store.readData(id: newID) == nil)
     }
 
     @Test
@@ -228,10 +247,18 @@ private final class FakeSecureStore: SecureStoreAdapter, @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Reads of these fail as on a locked device.
+    var locked: Set<String> = []
+
     func read(id: String) -> Data? {
         lock.lock()
         defer { lock.unlock() }
-        return values[id]
+        return locked.contains(id) ? nil : values[id]
+    }
+
+    func presence(id: String) -> SecureItemPresence {
+        if locked.contains(id) { return .unknown }
+        return read(id: id) == nil ? .absent : .present
     }
 
     func delete(id: String) {

@@ -647,6 +647,9 @@ struct ServerDetailView: View {
             keyOpens: { data, passphrase in (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil },
             readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
         ), let result = setup.saveSettingsEdit(edit) else { return }
+        // The row is saved before any Keychain item it stops referencing goes; a failed row save
+        // removes only the items written for it and keeps the draft, so the next leave retries.
+        guard setup.finishSettingsSave(result, rowSaved: settings.updateServer(result.server)) else { return }
 
         portText = result.portText
         hasSavedPassword = result.hasSavedPassword
@@ -661,7 +664,6 @@ struct ServerDetailView: View {
             passphraseEdited = false
             keyImportError = nil
         }
-        settings.updateServer(result.server)
     }
 
     private func handlePowerActionTap(_ action: ServerPowerAction) {

@@ -126,6 +126,9 @@ struct DemoModeDisableTests {
             if locked.contains(id) { return errSecInteractionNotAllowed }
             return items[id] == nil ? errSecItemNotFound : errSecSuccess
         }
+        func presence(id: String) -> SecureItemPresence {
+            locked.contains(id) ? .unknown : items[id] == nil ? .absent : .present
+        }
         func has(_ id: String) -> Bool { items[id] != nil }
     }
 
