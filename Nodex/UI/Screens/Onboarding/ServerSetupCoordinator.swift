@@ -92,6 +92,9 @@ struct ServerSettingsSaveResult {
     var retiredItemIDs: [String] = []
     /// Items written for `server` alone: deleted instead if it cannot be saved.
     var newItemIDs: [String] = []
+    /// A replacement sudo password for the sudo item the saved row already reads: written over it only
+    /// after `server` is saved (finishSettingsSave), so a refused row save leaves the old password.
+    var sudoOverwrite: String?
 }
 
 /// The auth credential as stored when the detail screen opened (or after its last save).
@@ -531,8 +534,11 @@ struct ServerSetupCoordinator {
         guard let originalServer = edit.originalServer else { return nil }
         var updated = edit.workingServer
         var hasSavedPassword = false
-        var hasSavedSudoPassword = credentials.hasSecret(id: edit.workingServer.sudoKeychainID)
+        // Sudo, like auth, starts from the reference the saved row records.
+        let storedSudoID = originalServer.sudoKeychainID
+        var hasSavedSudoPassword = credentials.hasSecret(id: storedSudoID)
         var shouldClearSavedSudoPassword = edit.shouldClearSavedSudoPassword
+        var sudoOverwrite: String?
 
         let sanitizedPort = ServerInputNormalizer.sanitizedPort(
             from: edit.portText,
@@ -567,39 +573,42 @@ struct ServerSetupCoordinator {
             hasSavedPassword = credentials.hasSecret(id: id)
         }
 
-        let stableSudoID = KeychainID.sudo(for: edit.workingServer.id)
+        let stableSudoID = KeychainID.sudo(for: originalServer.id)
+        updated.sudoKeychainID = storedSudoID
         if !edit.savedSudoPassword.isEmpty {
             // A replacement. If its write fails the old password and its reference stay; a pending
             // "Clear saved password" applies only when the field is left empty, never as a fallback.
-            if (try? saveSudoPassword(edit.savedSudoPassword, serverID: edit.workingServer.id)) != nil {
-                if edit.workingServer.sudoKeychainID != stableSudoID {
-                    newItemIDs.append(stableSudoID)
-                }
-                if let existingID = edit.workingServer.sudoKeychainID, existingID != stableSudoID {
-                    retiredItemIDs.append(existingID)
+            if storedSudoID == stableSudoID {
+                // The saved row reads this item: it is overwritten only after the row is saved.
+                sudoOverwrite = edit.savedSudoPassword
+            } else if (try? saveSudoPassword(edit.savedSudoPassword, serverID: originalServer.id)) != nil {
+                newItemIDs.append(stableSudoID)
+                if let storedSudoID {
+                    retiredItemIDs.append(storedSudoID)
                 }
                 updated.sudoKeychainID = stableSudoID
                 hasSavedSudoPassword = true
                 shouldClearSavedSudoPassword = false
             }
         } else if shouldClearSavedSudoPassword {
-            if let existingID = edit.workingServer.sudoKeychainID {
-                retiredItemIDs.append(existingID)
+            if let storedSudoID {
+                retiredItemIDs.append(storedSudoID)
             }
             updated.sudoKeychainID = nil
             hasSavedSudoPassword = false
             shouldClearSavedSudoPassword = false
-        } else if let existingID = edit.workingServer.sudoKeychainID, existingID != stableSudoID {
-            let migrated = migrateSecretIfPossible(from: existingID, to: stableSudoID)
+        } else if let storedSudoID, storedSudoID != stableSudoID {
+            let migrated = migrateSecretIfPossible(from: storedSudoID, to: stableSudoID)
             updated.sudoKeychainID = migrated
             hasSavedSudoPassword = credentials.hasSecret(id: migrated)
         }
 
         updated.passwordlessSudo = edit.passwordlessSudo
         if edit.passwordlessSudo {
-            if let existingID = edit.workingServer.sudoKeychainID {
-                retiredItemIDs.append(existingID)
+            if let storedSudoID {
+                retiredItemIDs.append(storedSudoID)
             }
+            sudoOverwrite = nil
             updated.sudoKeychainID = nil
             hasSavedSudoPassword = false
         }
@@ -613,17 +622,32 @@ struct ServerSetupCoordinator {
             shouldClearSavedSudoPassword: shouldClearSavedSudoPassword,
             committedAuth: auth.committed,
             retiredItemIDs: retiredItemIDs,
-            newItemIDs: newItemIDs
+            newItemIDs: newItemIDs,
+            sudoOverwrite: sudoOverwrite
         )
     }
 
-    /// Call after saving a settings result's server: deletes the items the saved row no longer
-    /// references or, when the row could not be saved, only the items written for it, so the old
-    /// credential stays exactly as the saved row records it. Returns `rowSaved`.
+    /// Call after saving a settings result's server. When the row could not be saved, deletes only the
+    /// items written for it and returns nil: the old credentials stay exactly as the saved row records
+    /// them and the draft stays for a retry. Otherwise deletes the items the saved row no longer
+    /// references, then writes a pending sudo replacement over the item the row reads, and returns the
+    /// result to show; a failed sudo write keeps the old password and the sudo draft.
     @discardableResult
-    func finishSettingsSave(_ result: ServerSettingsSaveResult, rowSaved: Bool) -> Bool {
-        for id in rowSaved ? result.retiredItemIDs : result.newItemIDs { deleteSecret(id: id) }
-        return rowSaved
+    func finishSettingsSave(_ result: ServerSettingsSaveResult, rowSaved: Bool) -> ServerSettingsSaveResult? {
+        guard rowSaved else {
+            for id in result.newItemIDs { deleteSecret(id: id) }
+            return nil
+        }
+        for id in result.retiredItemIDs { deleteSecret(id: id) }
+        var finished = result
+        finished.sudoOverwrite = nil
+        if let password = result.sudoOverwrite,
+            (try? saveSudoPassword(password, serverID: result.server.id)) != nil
+        {
+            finished.hasSavedSudoPassword = true
+            finished.shouldClearSavedSudoPassword = false
+        }
+        return finished
     }
 
     /// One auth decision applied to the Keychain: the auth method to save, whether a commit reached

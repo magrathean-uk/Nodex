@@ -112,9 +112,11 @@ struct ServerDetailPersistenceTests {
                 demoServerID: demoID,
                 keyOpens: keyOpens,
                 readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
-            ), let result = coordinator.saveSettingsEdit(edit) else { return false }
-            // The row is saved before any old item goes; a failed row save keeps the draft.
-            guard coordinator.finishSettingsSave(result, rowSaved: store.update(result.server)) else { return false }
+            ), let attempt = coordinator.saveSettingsEdit(edit),
+                // The row is saved through the one credential commit before any old item goes or the sudo
+                // item it reads is overwritten; a failed row save keeps the draft.
+                let result = coordinator.finishSettingsSave(attempt, rowSaved: store.commitCredentials(attempt.server))
+            else { return false }
             screen.form.workingServer = result.server
             screen.form.hasSavedPassword = result.hasSavedPassword
             screen.form.hasSavedSudoPassword = result.hasSavedSudoPassword
@@ -133,6 +135,21 @@ struct ServerDetailPersistenceTests {
             current.distro = distro
             store.update(current)
         }
+
+        /// AppViewModel.setTmuxWorkspaceEnabled(true) after its SSH awaits: the whole server it took before
+        /// them, tmux on, through updateServer.
+        @discardableResult
+        func enableTmux(captured server: HostConfig) -> Bool {
+            var server = server
+            server.tmuxEnabled = true
+            server.tmuxSessionName = TmuxWorkspacePolicy.defaultSessionName(for: server.id)
+            return store.update(server)
+        }
+
+        /// AppViewModel.commitServerCredentials: the detail screen's commit, the one save that may change
+        /// the row's credential references.
+        @discardableResult
+        func commit(_ server: HostConfig) -> Bool { store.commitCredentials(server) }
 
         /// AppViewModel.updateServer's reconnect check.
         func requiresReconnect(_ previous: HostConfig, _ next: HostConfig) -> Bool {
@@ -544,10 +561,14 @@ struct ServerDetailPersistenceTests {
             // Round 3, finding 2: Clear saved password, type a replacement whose write fails, leave.
             do {
                 let env = Env(context: context)
-                let id = try passwordServer(env)
-                var server = env.store.server(for: id)!
+                // A new row with its sudo password, added as onboarding adds it (update() keeps references).
+                let id = UUID()
+                let auth = try env.coordinator.saveAuthCredential(
+                    serverID: id, authChoice: .password, password: "hunter2", keyData: nil, passphrase: nil
+                )
+                var server = makeServer(id, auth: auth)
                 server.sudoKeychainID = try env.coordinator.saveSudoPassword("old-sudo", serverID: id)
-                env.store.update(server)
+                env.store.add(server)
                 let screen = env.open(id)
                 screen.clearSavedSudo()
                 screen.typeSudo("new-sudo")
@@ -592,10 +613,10 @@ struct ServerDetailPersistenceTests {
     dispatchMain()
     """
 
-    /// Round 4: the row is saved before any Keychain item it stops referencing goes. A file-backed
-    /// SwiftData store refuses saves through a read-only context on the same file; a fresh store on a
-    /// fresh context models the next launch.
-    static let orderScenarios = """
+    /// File-backed SwiftData around a scenario body: open(name, allowsSave:) (a read-only context on the
+    /// same file refuses saves), relaunch (a fresh store on a fresh context models the next launch), seed,
+    /// legacyKeyServer, keyDraft, alt, slot and describe.
+    static let fileStoreHeader = """
 
     @MainActor
     func makeServer(_ id: UUID, auth: AuthMethod) -> HostConfig {
@@ -608,7 +629,8 @@ struct ServerDetailPersistenceTests {
     Task { @MainActor in
         do {
             let schema = Schema([
-                ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
+                ServerConfigRecord.self, SSHKeyRecord.self, MetricRecordData.self, KnownHostKeyRecord.self,
+                KnownHostTrustEventRecord.self,
             ])
             let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-order-\\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
@@ -625,12 +647,15 @@ struct ServerDetailPersistenceTests {
                 store.load()
                 return store
             }
-            @MainActor func seed(_ env: Env) throws -> UUID {
+            /// A password server, with a sudo password on sudo-<id> when asked, added as onboarding adds it.
+            @MainActor func seed(_ env: Env, sudo: Bool = false) throws -> UUID {
                 let id = UUID()
                 let auth = try env.coordinator.saveAuthCredential(
                     serverID: id, authChoice: .password, password: "old-password", keyData: nil, passphrase: nil
                 )
-                env.store.add(makeServer(id, auth: auth))
+                var server = makeServer(id, auth: auth)
+                if sudo { server.sudoKeychainID = try env.coordinator.saveSudoPassword("old-sudo", serverID: id) }
+                env.store.add(server)
                 return id
             }
             @MainActor func legacyKeyServer(_ env: Env) throws -> UUID {
@@ -670,7 +695,26 @@ struct ServerDetailPersistenceTests {
                 }
                 return "slot=\\(slot(store, id)),auth=\\(kind),usable=\\(usable)"
             }
+    """
 
+    static let fileStoreFooter = """
+            exit(0)
+        } catch {
+            print(error)
+            exit(1)
+        }
+    }
+    dispatchMain()
+    """
+
+    static func fileStoreProgram(_ body: String) -> String {
+        fileStoreHeader + "\n" + body + "\n" + fileStoreFooter
+    }
+
+    /// Round 4: the row is saved before any Keychain item it stops referencing goes. A file-backed
+    /// SwiftData store refuses saves through a read-only context on the same file; a fresh store on a
+    /// fresh context models the next launch.
+    static let orderScenarios = fileStoreProgram("""
             // Finding 1, edit: the row save fails after the new key was written. The password and the
             // row's reference to it stay, the new items go, and the same leave saves once saves work.
             do {
@@ -777,14 +821,7 @@ struct ServerDetailPersistenceTests {
                 let loaded = relaunch(container, env)
                 print("r4m5copyFailure:loaded=\\(describe(loaded, env, id)),stableCopy=\\(env.vault.hasSecret(id: KeychainID.auth(for: id)))")
             }
-            exit(0)
-        } catch {
-            print(error)
-            exit(1)
-        }
-    }
-    dispatchMain()
-    """
+    """)
 
     static let orderExpected = [
         "r4f1edit:saved=false,memory=stable,durable=slot=stable,auth=password,usable=true,staged=false",
@@ -796,6 +833,150 @@ struct ServerDetailPersistenceTests {
         "r4m4reconnect:slotMoved=true,samePassword=false,passwordToKey=true",
         "r4m5delete:rowGone=true,leftovers=0",
         "r4m5copyFailure:loaded=slot=legacy-key,auth=key,usable=true,stableCopy=false",
+    ]
+
+    /// Round-5 review (D30): a row's credential references change only through the detail screen's
+    /// commit; every other save keeps them, and a refused save changes no Keychain item and leaves other
+    /// stores' pending changes in the shared context.
+    static let credentialReferenceScenarios = fileStoreProgram("""
+            // (a) Enabling tmux took the server before its SSH awaits; meanwhile the same password was
+            // re-entered in Settings, moving it to the other slot. The whole-server save keeps the new reference.
+            do {
+                let container = try open("tmux")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let captured = env.store.server(for: id)!
+                let screen = env.open(id)
+                screen.typePassword("old-password")
+                env.leave(screen)
+                let saved = env.enableTmux(captured: captured)
+                let durable = relaunch(container, env)
+                print("d30tmux:saved=\\(saved),\\(describe(durable, env, id)),tmux=\\(durable.server(for: id)?.tmuxEnabled == true),memory=\\(slot(env.store, id))")
+            }
+
+            // (a) The same after a switch to a key and a first sudo password: the auth kind and the sudo
+            // reference stay too.
+            do {
+                let container = try open("tmuxKind")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let captured = env.store.server(for: id)!
+                let screen = keyDraft(env, id)
+                screen.typeSudo("new-sudo")
+                env.leave(screen)
+                env.enableTmux(captured: captured)
+                let durable = relaunch(container, env)
+                let sudo = durable.server(for: id)?.sudoKeychainID.flatMap { env.vault.readString(id: $0) } ?? "nil"
+                print("d30tmuxKind:\\(describe(durable, env, id)),sudo=\\(sudo),tmux=\\(durable.server(for: id)?.tmuxEnabled == true)")
+            }
+
+            // (b) Review-5 finding 2: the row already reads sudo-<id>; a host change with a replacement sudo
+            // password is refused by SwiftData. Memory, disk and the sudo password stay as saved.
+            do {
+                let writable = try open("sudo")
+                let readOnly = try open("sudo", allowsSave: false)
+                let env = Env(context: writable.mainContext)
+                let id = try seed(env, sudo: true)
+                let before = env.store.server(for: id)!
+                let sudo = { env.vault.readString(id: KeychainID.sudo(for: id)) ?? "nil" }
+                let screen = env.open(id)
+                screen.setHost("changed.example", user: "root")
+                screen.typeSudo("replacement")
+                env.store.setModelContext(readOnly.mainContext)
+                let refused = env.leave(screen)
+                print("d30sudoRefused:saved=\\(refused),memory=\\(env.store.server(for: id) == before),durable=\\(relaunch(writable, env).server(for: id) == before),sudo=\\(sudo())")
+                // Saves work again but the sudo write fails: the row saves, the old password and the draft stay.
+                env.store.setModelContext(writable.mainContext)
+                env.secrets.failSaves = [KeychainID.sudo(for: id)]
+                let rowSaved = env.leave(screen)
+                let durable = relaunch(writable, env).server(for: id)
+                print("d30sudoWriteFails:saved=\\(rowSaved),host=\\(durable?.hostname ?? "nil"),ref=\\(durable?.sudoKeychainID == KeychainID.sudo(for: id)),sudo=\\(sudo()),draft=\\(screen.form.savedSudoPassword)")
+                env.secrets.failSaves = []
+                env.leave(screen)
+                print("d30sudoRetry:sudo=\\(sudo()),ref=\\(relaunch(writable, env).server(for: id)?.sudoKeychainID == KeychainID.sudo(for: id))")
+            }
+
+            // (c) Review-5 medium 4: a Key Library deletion is pending in the shared context (its own save was
+            // refused) when a server edit's save is refused too. The deletion stays pending, and the server row
+            // the context holds for autosave is the saved one.
+            do {
+                let writable = try open("shared")
+                let readOnly = try open("shared", allowsSave: false)
+                let env = Env(context: writable.mainContext)
+                let id = try seed(env)
+                let before = env.store.server(for: id)!
+                let keyID = KeychainID.sshKey(for: UUID())
+                try env.vault.saveString("library-key", id: keyID)
+                writable.mainContext.insert(SSHKeyRecord(name: "Library", fingerprint: "test", keychainID: keyID, keyType: "ed25519"))
+                try writable.mainContext.save()
+                let context = readOnly.mainContext
+                env.store.setModelContext(context)
+                // SSHKeyStore.delete: the secret goes, the row deletion is staged, its refused save is ignored.
+                let record = try context.fetch(FetchDescriptor<SSHKeyRecord>()).first!
+                env.vault.clearAuthSecret(id: record.keychainID)
+                context.delete(record)
+                try? context.save()
+                let screen = env.open(id)
+                screen.setHost("changed.example", user: "root")
+                let saved = env.leave(screen)
+                let libraryRows = try context.fetch(FetchDescriptor<SSHKeyRecord>()).count
+                let pending = try context.fetch(FetchDescriptor<ServerConfigRecord>()).map { $0.toHostConfig() }
+                print("d30library:saved=\\(saved),libraryRows=\\(libraryRows),pendingServer=\\(pending == [before]),memory=\\(env.store.server(for: id) == before)")
+            }
+
+            // Pin: update() keeps the saved credential references whatever it is given and saves the rest;
+            // only the credential commit changes them.
+            do {
+                let container = try open("pin")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env, sudo: true)
+                let saved = env.store.server(for: id)!
+                var changed = saved
+                changed.authMethod = .keyFile("/tmp/nodex-other-key")
+                changed.sudoKeychainID = nil
+                changed.tmuxEnabled = true
+                let updated = env.store.update(changed)
+                let afterUpdate = relaunch(container, env).server(for: id)!
+                var moved = saved
+                moved.authMethod = .password(keychainID: alt(id))
+                moved.sudoKeychainID = "elsewhere"
+                env.store.update(moved)
+                let afterMove = relaunch(container, env).server(for: id)!
+                let keepsIDs = afterMove.authMethod == saved.authMethod && afterMove.sudoKeychainID == saved.sudoKeychainID
+                let committed = env.commit(changed)
+                let afterCommit = relaunch(container, env).server(for: id)!
+                let commitChanges = afterCommit.authMethod == changed.authMethod && afterCommit.sudoKeychainID == nil
+                print("d30pin:updated=\\(updated),keepsKind=\\(afterUpdate.authMethod == saved.authMethod),keepsSudo=\\(afterUpdate.sudoKeychainID == saved.sudoKeychainID),savesRest=\\(afterUpdate.tmuxEnabled),keepsIDs=\\(keepsIDs),committed=\\(committed),commitChanges=\\(commitChanges)")
+            }
+
+            // Intended: a new server from onboarding (submit, then addServer's add) references its saved
+            // password and sudo password, also after relaunch.
+            do {
+                let container = try open("onboarding")
+                let env = Env(context: container.mainContext)
+                var draft = ServerDraft.prefilled()
+                draft.host = "new.example"
+                draft.username = "root"
+                draft.password = "first-password"
+                draft.sudoPassword = "first-sudo"
+                let result = try env.coordinator.submit(draft: draft, testedCapabilities: nil, testPassed: true)
+                env.store.add(result.server)
+                let id = result.server.id
+                let durable = relaunch(container, env)
+                let sudo = durable.server(for: id)?.sudoKeychainID.flatMap { env.vault.readString(id: $0) } ?? "nil"
+                print("d30onboarding:\\(describe(durable, env, id)),sudo=\\(sudo)")
+            }
+    """)
+
+    static let credentialReferenceExpected = [
+        "d30tmux:saved=true,slot=alternate,auth=password,usable=true,tmux=true,memory=alternate",
+        "d30tmuxKind:slot=alternate,auth=key,usable=true,sudo=new-sudo,tmux=true",
+        "d30sudoRefused:saved=false,memory=true,durable=true,sudo=old-sudo",
+        "d30sudoWriteFails:saved=true,host=changed.example,ref=true,sudo=old-sudo,draft=replacement",
+        "d30sudoRetry:sudo=replacement,ref=true",
+        "d30library:saved=false,libraryRows=0,pendingServer=true,memory=true",
+        "d30pin:updated=true,keepsKind=true,keepsSudo=true,savesRest=true,keepsIDs=true,committed=true,commitChanges=true",
+        "d30onboarding:slot=stable,auth=password,usable=true,sudo=first-sudo",
     ]
 
     static let sourceFiles = [
@@ -874,6 +1055,54 @@ struct ServerDetailPersistenceTests {
         }
     }
 
+    /// Round-5 review (D30), tests (a), (b), (c) and the runtime pin: see credentialReferenceScenarios.
+    @Test(.timeLimit(.minutes(5)))
+    func credentialReferencesChangeOnlyThroughTheDetailScreenCommit() throws {
+        let lines = try Self.run(scenarios: Self.credentialReferenceScenarios)
+        for line in Self.credentialReferenceExpected {
+            #expect(lines.contains(line), "missing \(line) in \(lines)")
+        }
+    }
+
+    /// D30 pin: production code names the credential-commit entry points only in the detail screen's
+    /// persist() and its pass-throughs; every other save goes through updateServer, which never commits.
+    @Test
+    func onlyTheDetailScreenLeaveCommitsCredentialReferences() throws {
+        let root = SourceHarness.repoFile("Nodex")
+        let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects ?? [])
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        var found: [String] = []
+        for url in files {
+            for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//"),
+                    code.contains("commitCredentials(") || code.contains("commitServerCredentials(")
+                else { continue }
+                found.append("\(url.lastPathComponent): \(code)")
+            }
+        }
+        #expect(found.sorted() == Self.credentialCommitLines.sorted(), "\(found.sorted())")
+
+        let helpers = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"), encoding: .utf8)
+        let update = Self.section(helpers, from: "func updateServer(_ server: HostConfig) -> Bool {", to: "\n    }\n")
+        #expect(update.contains("saveServer(server, committingCredentials: false)"))
+        #expect(helpers.components(separatedBy: "committingCredentials: true").count - 1 == 1)
+        let tmux = Self.section(helpers, from: "func setTmuxWorkspaceEnabled(", to: "func captureTmuxWorkspace(")
+        #expect(tmux.contains("updateServer(server)"))
+        #expect(!tmux.contains("commitServerCredentials"))
+    }
+
+    /// Every production line that names a credential-commit entry point.
+    static let credentialCommitLines = [
+        "ServerPersistenceStore.swift: func commitCredentials(_ server: HostConfig) -> Bool {",
+        "AppViewModel+Helpers.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
+        "AppViewModel+Helpers.swift: let saved = committingCredentials ? serverStore.commitCredentials(server) : serverStore.update(server)",
+        "SettingsState.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
+        "SettingsState.swift: viewModel.commitServerCredentials(server)",
+        "ServerDetailView.swift: let result = setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))",
+    ]
+
     /// Round 4: the app code the Env actions mirror (distro detection, the reconnect check, persist()).
     @Test
     func backgroundWritesAndReconnectUseTheSavedRowAndIgnoreKeychainSlots() throws {
@@ -888,7 +1117,7 @@ struct ServerDetailPersistenceTests {
         #expect(update.contains("ServerReconnectPolicy.requiresReconnect(from: previous, to: server)"))
         #expect(!update.contains("previous.authMethod != server.authMethod"))
         let persistBody = Self.section(try Self.viewSource(), from: "private func persist()", to: "private func handlePowerActionTap")
-        #expect(persistBody.contains("setup.finishSettingsSave(result, rowSaved: settings.updateServer(result.server))"))
+        #expect(persistBody.contains("setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))"))
     }
 
     /// The text between two markers, or "" when either is missing (so every check still runs).

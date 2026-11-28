@@ -71,8 +71,9 @@ final class ServerPersistenceStore {
 
     // MARK: - Save
 
-    /// Returns false when the rows could not be saved; the context's unsaved changes are then
-    /// discarded so a later autosave cannot write them.
+    /// Returns false when the rows could not be saved. The shared context is never rolled back: it
+    /// also holds other stores' pending changes (a Key Library deletion, metrics). update and
+    /// commitCredentials put their row back instead (replace).
     @discardableResult
     func save() -> Bool {
         guard let context = modelContext else {
@@ -83,31 +84,23 @@ final class ServerPersistenceStore {
             return true
         }
 
-        // Delete existing records
-        let descriptor = FetchDescriptor<ServerConfigRecord>()
         do {
-            let existing = try context.fetch(descriptor)
-            for record in existing {
-                context.delete(record)
-            }
-        } catch {
-            logger.error("Server save failed: \(error.localizedDescription)")
-            return false
-        }
-
-        // Insert current servers
-        for server in servers {
-            let record = ServerConfigRecord(from: server)
-            context.insert(record)
-        }
-
-        do {
+            try stage(servers, in: context)
             try context.save()
             return true
         } catch {
             logger.error("Server save failed: \(error.localizedDescription)")
-            context.rollback()
             return false
+        }
+    }
+
+    /// Replaces the context's server rows with `servers`; written by the next successful save.
+    private func stage(_ servers: [HostConfig], in context: ModelContext) throws {
+        for record in try context.fetch(FetchDescriptor<ServerConfigRecord>()) {
+            context.delete(record)
+        }
+        for server in servers {
+            context.insert(ServerConfigRecord(from: server))
         }
     }
 
@@ -121,14 +114,48 @@ final class ServerPersistenceStore {
         return server.id
     }
 
-    /// Returns false, keeping the row as saved before, when it could not be saved.
+    /// Saves a change to a saved server's settings (tmux, distro, capabilities, monitoring, journal).
+    /// The row keeps the credential references it has saved, whatever `server` carries: a caller that
+    /// saves a copy taken before an await can never point the row back at a retired, deleted Keychain
+    /// item. Only commitCredentials (the detail screen's leave), add (a new server) and delete change
+    /// them. Returns false, keeping the row as saved before, when it could not be saved.
     @discardableResult
     func update(_ server: HostConfig) -> Bool {
+        guard let stored = self.server(for: server.id) else { return false }
+        return replace(Self.keepingCredentialReferences(of: stored, in: server))
+    }
+
+    /// The server detail screen's leave-time commit: the one update that may change the row's
+    /// credential references. Returns false, keeping the row as saved before, when it could not be saved.
+    @discardableResult
+    func commitCredentials(_ server: HostConfig) -> Bool {
+        replace(server)
+    }
+
+    /// `server` with the credential references of `stored`: the auth method (its kind with its Keychain
+    /// item or key-file path) and the sudo Keychain ID.
+    static func keepingCredentialReferences(of stored: HostConfig, in server: HostConfig) -> HostConfig {
+        var kept = server
+        kept.authMethod = stored.authMethod
+        kept.sudoKeychainID = stored.sudoKeychainID
+        return kept
+    }
+
+    private func replace(_ server: HostConfig) -> Bool {
         guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return false }
         let previous = servers[idx]
         servers[idx] = server
         guard save() else {
+            // Only this row goes back, in memory and in the context, so autosave writes it as saved
+            // before; every other pending change in the shared context stays.
             servers[idx] = previous
+            if let context = modelContext {
+                do {
+                    try stage(servers, in: context)
+                } catch {
+                    logger.error("Server revert failed: \(error.localizedDescription)")
+                }
+            }
             return false
         }
         return true

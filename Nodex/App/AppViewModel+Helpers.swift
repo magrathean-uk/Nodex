@@ -102,17 +102,33 @@ extension AppViewModel {
         await connect()
     }
 
+    /// Saves a settings change (tmux, distro, capabilities, monitoring, journal). The row keeps its
+    /// saved credential references whatever `server` carries (ServerPersistenceStore.update).
     /// False when the server is not in the list or its row could not be saved (nothing changes then).
     @discardableResult
     func updateServer(_ server: HostConfig) -> Bool {
-        if let idx = servers.firstIndex(where: { $0.id == server.id }) {
+        saveServer(server, committingCredentials: false)
+    }
+
+    /// The server detail screen's leave-time save: the one caller that may change the row's credential
+    /// references (ServerPersistenceStore.commitCredentials). False as for updateServer.
+    @discardableResult
+    func commitServerCredentials(_ server: HostConfig) -> Bool {
+        saveServer(server, committingCredentials: true)
+    }
+
+    private func saveServer(_ requested: HostConfig, committingCredentials: Bool) -> Bool {
+        if let idx = servers.firstIndex(where: { $0.id == requested.id }) {
             let previous = servers[idx]
+            let server = committingCredentials
+                ? requested
+                : ServerPersistenceStore.keepingCredentialReferences(of: previous, in: requested)
             if isDemoMode && server.id == Self.demoServerConfig.id {
                 // Demo changes (tmux, monitoring) last for the session only: the saved row stays
                 // the exact fixture, so Exit can tell it from a real server and remove it.
                 servers[idx] = server
             } else {
-                let saved = serverStore.update(server)
+                let saved = committingCredentials ? serverStore.commitCredentials(server) : serverStore.update(server)
                 servers = serverStore.servers
                 guard saved else { return false }
             }

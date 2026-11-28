@@ -646,10 +646,12 @@ struct ServerDetailView: View {
             demoServerID: settings.demoServerID,
             keyOpens: { data, passphrase in (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil },
             readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
-        ), let result = setup.saveSettingsEdit(edit) else { return }
-        // The row is saved before any Keychain item it stops referencing goes; a failed row save
-        // removes only the items written for it and keeps the draft, so the next leave retries.
-        guard setup.finishSettingsSave(result, rowSaved: settings.updateServer(result.server)) else { return }
+        ), let attempt = setup.saveSettingsEdit(edit),
+            // The one credential commit: the row is saved before any Keychain item it stops referencing
+            // goes and before the sudo item it reads is overwritten; a failed row save removes only the
+            // items written for it and keeps the draft, so the next leave retries.
+            let result = setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))
+        else { return }
 
         portText = result.portText
         hasSavedPassword = result.hasSavedPassword
