@@ -17,11 +17,11 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 28 Nov 2026 21:35 GMT (autopilot run 20261128T205510Z): lanes A (226e00c) and B (bfe008f) merged, #9, #10, #14, #15 closed; lane C writing (D32).
+Checkpoint 28 Nov 2026 22:28 GMT (autopilot run 20261128T205510Z): lanes A (226e00c) and B (bfe008f) merged, #9, #10, #14, #15 closed; lane C round 2 writing (D34).
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
 | main | dev-autopilot (D25) | yes | yes | bfe008f; 6.1.0 (2) is live |
-| lane-c-connection (`/Volumes/4TB/dev/work/worktrees/Nodex-laneC`) | dev-autopilot | no | no | from bfe008f; #8, #16, D30 retry, D32 capability reset; writer running |
+| lane-c-connection (`/Volumes/4TB/dev/work/worktrees/Nodex-laneC`) | dev-autopilot | no | no | 3e8c081 round 1 (review: 1 blocker, D34); round 2 writer running |
 
 App Store Connect (asc, 25 Nov 16:15 GMT): 6.1.0 READY_FOR_DISTRIBUTION and downloadable; builds 6.1.0 (1) and (2) VALID, (2) uploaded 19 Nov 08:22 GMT, so tag v6.1.0 on 770affe stands (inference: no later 6.1.0 build exists). Main is ahead of 6.1.0 by PRs #27-31.
 Open PRs: none. Open issues: 12, all approved targets (section 5; #9, #10, #14, #15 closed 28 Nov).
@@ -57,7 +57,7 @@ Reviews keep finding (paste into every coding brief): tests that copy app logic 
 Also found in PR review, no issue filed, fold into the matching lane if cheap: HTTP rules on a host with neither curl nor wget report false recovery (background alerting); an empty `ss` listing from another network namespace suppresses port alerts (accepted, D10); the #28 test is a source-contract check, not a behaviour test (lane C).
 
 ## 6. Lanes and workers
-Running jobs: lane C writer, claude-3 Opus xhigh, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneC-w1` (worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneC`, branch lane-c-connection from bfe008f; brief includes lane B review-5 medium 3 and review-7 medium 1, D32). Next: review on codex2 (Tier A), merge, close #8 and #16.
+Running jobs: lane C round 2 writer, claude-1 Opus xhigh, outdir `/Volumes/4TB/dev/work/jobs/nodex/laneC-w2` (round 1 `laneC-w1` at 3e8c081, review `laneC-review`: blocker 1 host-key hold bypass, mediums 2-4, speculative 5; D34) (worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneC`, branch lane-c-connection from bfe008f; brief includes lane B review-5 medium 3 and review-7 medium 1, D32). Next: fix-diff review on codex2 (Tier A; 14% weekly, resets 29 Nov 08:26), merge, close #8 and #16. Lane D brief ready at `/Volumes/4TB/dev/work/jobs/nodex/laneD-w1/brief.md` (D33; worktree `/Volumes/4TB/dev/work/worktrees/Nodex-laneD`, branch lane-d-keys-auth, create from main after lane C merges).
 - Lane A: merged 226e00c (20e6d91 #9, 226e00c #10), codex2 review clean; worktrees removed.
 - Lane B: merged bfe008f (round 7 2ec3e0f, codex2 review7 verdict merge; medium 1 to lane C, low 2 listed, D32); worktrees removed. History: branch lane-b-detail-demo was at a815616 in `/Volumes/4TB/dev/work/worktrees/Nodex-laneB` (base 226e00c; main has since gained docs-only commits, so rebase before the fast-forward). Writers on claude-3 (outdirs `/Volumes/4TB/dev/work/jobs/nodex/laneB-w1` to `-w6`); reviews on codex2 (`laneB-review`, `-review2` to `-review6`). Rounds 4-6 (D28-D30) fixed the round-3 to round-5 blockers; round 6 (D30) made ServerPersistenceStore.commitCredentials the only path that changes credential references. Round 7 scope is D31: background and toggle writers mutate only their own fields on the current row by ID (review6 finding 1), with a red-then-green test; then one fix-diff review on codex2, then rebase, merge, close #14 and #15 with the SHA. Listed, not fixed: review6 speculative 2, review3 medium 4 and low 5 (D28), w6 remaining edges in its result.md. Writer brief template: `/Volumes/4TB/dev/work/jobs/nodex/laneB-w6/brief.md`.
 - Launch note: start `run-job` from a 2-hour background Bash call (`run_in_background: true, timeout: 7200000`); a REPL `$` call moved to the background is killed at 10 minutes (laneA-w1, exit 143).
