@@ -48,6 +48,7 @@ extension AppViewModel {
         pollTask = Task { [weak self] in
             await self?.pollLoop(serverID: serverID, token: token)
         }
+        resumeRequestedFeaturePolls()
     }
 
     func pollLoop(serverID: UUID, token: UUID) async {

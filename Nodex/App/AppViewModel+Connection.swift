@@ -328,6 +328,17 @@ extension AppViewModel {
         return true
     }
 
+    /// Restarts the feature polls a mounted screen asked for (#16): their tasks end on background,
+    /// reconnect, retry and server switch, and TabView does not run the screen's onAppear again.
+    /// Starting a poll that already runs changes nothing.
+    func resumeRequestedFeaturePolls() {
+        guard isSceneActive else { return }
+        let requested = monitorSession.requestedFeatures
+        if requested.contains(.services) { startServicesPolling() }
+        if requested.contains(.alerts) { startAlertsPolling() }
+        if requested.contains(.docker) { startDockerPolling() }
+    }
+
     /// The distro probe runs once, after a connection succeeded: probing a host that just failed
     /// could open a second trust prompt or mismatch alert beside the reconnect (#8).
     func detectDistroOnce() {

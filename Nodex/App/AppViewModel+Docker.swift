@@ -7,6 +7,7 @@ import SwiftUI
 extension AppViewModel {
 
     func startDockerPolling() {
+        monitorSession.requestFeature(.docker)
         let serverID = hostConfig.id
         featurePollCoordinator.start(
             feature: .docker,
@@ -22,6 +23,7 @@ extension AppViewModel {
     }
 
     func stopDockerPolling() {
+        monitorSession.withdrawFeature(.docker)
         featurePollCoordinator.stop(feature: .docker)
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }

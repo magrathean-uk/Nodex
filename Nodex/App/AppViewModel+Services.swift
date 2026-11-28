@@ -15,6 +15,7 @@ extension AppViewModel {
     // (Network, Services, Docker, etc.)
 
     func startServicesPolling() {
+        monitorSession.requestFeature(.services)
         let serverID = hostConfig.id
         featurePollCoordinator.start(
             feature: .services,
@@ -29,11 +30,13 @@ extension AppViewModel {
     }
 
     func stopServicesPolling() {
+        monitorSession.withdrawFeature(.services)
         featurePollCoordinator.stop(feature: .services)
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     func startAlertsPolling() {
+        monitorSession.requestFeature(.alerts)
         let serverID = hostConfig.id
         featurePollCoordinator.start(
             feature: .alerts,
@@ -48,6 +51,7 @@ extension AppViewModel {
     }
 
     func stopAlertsPolling() {
+        monitorSession.withdrawFeature(.alerts)
         featurePollCoordinator.stop(feature: .alerts)
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }

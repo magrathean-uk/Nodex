@@ -26,6 +26,8 @@ extension AppViewModel {
         if connectionState == .connected {
             if pollTask == nil {
                 startPolling()
+            } else {
+                resumeRequestedFeaturePolls()
             }
             if heartbeatTask == nil {
                 startHeartbeat()
