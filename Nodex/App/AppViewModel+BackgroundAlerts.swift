@@ -88,6 +88,13 @@ extension AppViewModel {
         // Re-arm first so a failure anywhere below never kills the chain.
         scheduleBackgroundHealthCheck()
 
+        // Without the persistent store the server list is empty: every configured
+        // server would look stale and be pruned, and SSHClient refuses to connect.
+        guard modelContext != nil else {
+            logger.info("Background health check skipped: persistent store unavailable")
+            return
+        }
+
         let config = BackgroundAlertStore.loadConfig()
         guard !config.serverIDs.isEmpty, !isDemoMode else { return }
         guard await ExternalProbe.isNetworkAvailable() else {

@@ -1,0 +1,217 @@
+import Foundation
+import Testing
+
+@testable import NodexLogicChecks
+
+/// Issue #10: a SwiftData load failure is surfaced, no SSH connection starts while
+/// the trust store is unavailable, and the versioned schema opens 6.1.0 stores.
+struct PersistentStoreAvailabilityTests {
+    private static let modelSources = [
+        "Nodex/Models/Models.swift",
+        "Nodex/Models/Stores/MetricsStore.swift",
+        "Nodex/Core/Utils/Logging.swift",
+    ]
+
+    @Test
+    func sshEntryPointRefusesWithoutTrustStore() throws {
+        let executor = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor.swift"),
+            encoding: .utf8
+        )
+        let dataContainer = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Models/Data/DataContainer.swift"),
+            encoding: .utf8
+        )
+
+        // performConnect is the only place a TCP connection starts, and only
+        // resolveConnection calls it.
+        #expect(executor.components(separatedBy: "ClientBootstrap(").count == 2)
+        #expect(executor.components(separatedBy: "performConnect(").count == 3)
+        let body = try #require(
+            executor.range(of: "func resolveConnection(").flatMap { start in
+                executor.range(of: "private func finishConnectionAttempt(", range: start.upperBound..<executor.endIndex)
+                    .map { String(executor[start.lowerBound..<$0.lowerBound]) }
+            }
+        )
+        let guardRange = try #require(body.range(of: "KnownHostsStore.shared.isAvailable"))
+        let connectRange = try #require(body.range(of: "performConnect("))
+        #expect(guardRange.lowerBound < connectRange.lowerBound)
+        #expect(!dataContainer.contains("isStoredInMemoryOnly: true"))
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func storeLoadFailureIsReportedAndRetryRecovers() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: [
+                "Nodex/Models/Data/DataContainer.swift",
+                "Nodex/Models/Data/PersistentModels.swift",
+                "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Models/Stores/HostKeyTrustStore.swift",
+            ] + Self.modelSources,
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            Task { @MainActor in
+                let directory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("nodex-store-\\(UUID().uuidString)", isDirectory: true)
+                try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let broken = directory.appendingPathComponent("Broken.store")
+                try! Data(repeating: 0x5A, count: 8192).write(to: broken)
+                let healthy = directory.appendingPathComponent("Nodex.store")
+
+                var openThrew = false
+                do { _ = try DataContainer.openPersistentStore(url: broken) } catch { openThrew = true }
+
+                var useHealthy = false
+                let controller = PersistentStoreController(open: {
+                    try DataContainer.openPersistentStore(url: useHealthy ? healthy : broken)
+                })
+                let first = controller.load()
+                var firstState = "other"
+                if case .unavailable(let message) = controller.state, !message.isEmpty { firstState = "unavailable" }
+
+                let trust = KnownHostsStore()
+                let trustBefore = trust.isAvailable
+
+                useHealthy = true
+                let second = controller.load()
+                var secondState = "other"
+                if case .ready = controller.state { secondState = "ready" }
+                if let second { trust.configure(context: second.mainContext) }
+
+                print("RESULT:\\(openThrew),\\(first == nil),\\(firstState),\\(trustBefore),\\(second != nil),\\(secondState),\\(trust.isAvailable)")
+                exit(0)
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+
+        let result = output.split(whereSeparator: \.isNewline).first { $0.hasPrefix("RESULT:") }
+        #expect(result == "RESULT:true,true,unavailable,false,true,ready,true", "\(output)")
+    }
+
+    /// Creates a store the way 6.1.0 did (unversioned Schema, 6.1.0 model sources)
+    /// in one process, then opens it through the versioned container in another.
+    @Test(.timeLimit(.minutes(5)))
+    func unversionedStoreFrom610OpensThroughVersionedContainer() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nodex-schema-compat-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let storeURL = directory.appendingPathComponent("Nodex.store")
+
+        var shippedSources: [String] = []
+        for path in ["Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Data/MetricRecordData.swift"] {
+            let target = directory.appendingPathComponent("v610-" + URL(fileURLWithPath: path).lastPathComponent)
+            try Data(try Self.gitShow("v6.1.0:" + path).utf8).write(to: target)
+            shippedSources.append(target.path)
+        }
+
+        let created = try SourceHarness.run(
+            sourceFiles: shippedSources + Self.modelSources,
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            Task { @MainActor in
+                do {
+                    // Same schema and configuration as 6.1.0's DataContainer, at a test URL.
+                    let schema = Schema([
+                        ServerConfigRecord.self,
+                        MetricRecordData.self,
+                        KnownHostKeyRecord.self,
+                        KnownHostTrustEventRecord.self,
+                        SSHKeyRecord.self
+                    ])
+                    let config = ModelConfiguration(
+                        "Nodex",
+                        schema: schema,
+                        url: URL(fileURLWithPath: "\(storeURL.path)"),
+                        cloudKitDatabase: .none
+                    )
+                    let container = try ModelContainer(for: schema, configurations: [config])
+                    let context = container.mainContext
+                    let server = HostConfig(
+                        id: UUID(),
+                        displayName: "db",
+                        hostname: "db.example",
+                        port: 22,
+                        username: "root",
+                        pollIntervalSeconds: 5,
+                        alertLookbackMinutes: 60
+                    )
+                    context.insert(ServerConfigRecord(from: server))
+                    context.insert(MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 1, memoryUsage: 2, diskUsage: 3))
+                    context.insert(KnownHostKeyRecord(host: "db.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:shipped", publicKey: "ssh-ed25519 AAAA"))
+                    context.insert(KnownHostTrustEventRecord(host: "db.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:shipped", actionRaw: "trusted"))
+                    context.insert(SSHKeyRecord(name: "laptop", fingerprint: "SHA256:key", keychainID: "kc", keyType: "ed25519"))
+                    try context.save()
+                    print("created")
+                    exit(0)
+                } catch {
+                    print("create failed: \\(error)")
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+        #expect(created.split(whereSeparator: \.isNewline).last == "created")
+
+        let opened = try SourceHarness.run(
+            sourceFiles: [
+                "Nodex/Models/Data/DataContainer.swift",
+                "Nodex/Models/Data/PersistentModels.swift",
+                "Nodex/Models/Data/MetricRecordData.swift",
+            ] + Self.modelSources,
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            Task { @MainActor in
+                do {
+                    let container = try DataContainer.openPersistentStore(url: URL(fileURLWithPath: "\(storeURL.path)"))
+                    let context = container.mainContext
+                    let servers = try context.fetch(FetchDescriptor<ServerConfigRecord>())
+                    let trust = try context.fetch(FetchDescriptor<KnownHostKeyRecord>())
+                    let events = try context.fetchCount(FetchDescriptor<KnownHostTrustEventRecord>())
+                    let metrics = try context.fetchCount(FetchDescriptor<MetricRecordData>())
+                    let keys = try context.fetchCount(FetchDescriptor<SSHKeyRecord>())
+                    context.insert(KnownHostKeyRecord(host: "web.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:new", publicKey: "ssh-ed25519 BBBB"))
+                    try context.save()
+                    print("RESULT:\\(servers.map(\\.hostname)),\\(trust.map(\\.fingerprint)),\\(events),\\(metrics),\\(keys),saved")
+                    exit(0)
+                } catch {
+                    print("open failed: \\(error)")
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+        let result = opened.split(whereSeparator: \.isNewline).first { $0.hasPrefix("RESULT:") }
+        #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,1,1,saved"#, "\(opened)")
+    }
+
+    private static func gitShow(_ object: String) throws -> String {
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = ["-C", SourceHarness.repoRoot.path, "show", object]
+        let stdout = Pipe()
+        git.standardOutput = stdout
+        git.standardError = Pipe()
+        try git.run()
+        let data = stdout.fileHandleForReading.readDataToEndOfFile()
+        git.waitUntilExit()
+        guard git.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else {
+            throw SourceHarnessError.runFailed("git show \(object) failed; the v6.1.0 tag is required")
+        }
+        return text
+    }
+}

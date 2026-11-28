@@ -355,6 +355,12 @@ actor SSHClient {
     // MARK: - Connection Management
 
     func resolveConnection(for server: HostConfig) async throws -> SSHActiveConnection {
+        // The single SSH entry point: refuse while the host-key trust store is
+        // unavailable, or a changed key would be offered as a first-contact key.
+        guard await MainActor.run(body: { KnownHostsStore.shared.isAvailable }) else {
+            throw SSHError.connectionFailed(KnownHostsStoreError.notConfigured.localizedDescription)
+        }
+
         let id = SSHServerID(server)
         let connection: SSHActiveConnection
 

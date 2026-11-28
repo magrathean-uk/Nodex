@@ -158,8 +158,15 @@ final class HostKeyPromptCenter {
     }
 }
 
-enum KnownHostsStoreError: Error {
+enum KnownHostsStoreError: Error, LocalizedError {
     case notConfigured
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured:
+            return "The trusted host key store is unavailable, so Nodex will not connect."
+        }
+    }
 }
 
 @MainActor
@@ -172,6 +179,10 @@ final class KnownHostsStore {
     func configure(context: ModelContext) {
         self.context = context
     }
+
+    /// False until the persistent store has opened. Without it a changed host key
+    /// would look like an unknown one, so no SSH connection may start.
+    var isAvailable: Bool { context != nil }
 
     func trustedHosts() throws -> [KnownHostTrustedRecordSnapshot] {
         guard let context else { throw KnownHostsStoreError.notConfigured }

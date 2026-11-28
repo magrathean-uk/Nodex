@@ -3,32 +3,56 @@ import SwiftUI
 @main
 @MainActor
 struct NodexApp: App {
-    let container = DataContainer.shared
+    @State private var storeController: PersistentStoreController
     @State private var viewModel: AppViewModel
 
     init() {
         UITestBootstrap.prepareProcess()
-        let context = container.mainContext
-        DataMigration.migrateIfNeeded(context: context)
-        UITestBootstrap.resetPersistentStateIfNeeded(using: container)
 
         let viewModel = AppViewModel()
         _viewModel = State(initialValue: viewModel)
+
+        let storeController = PersistentStoreController()
+        _storeController = State(initialValue: storeController)
+        if let container = storeController.load() {
+            Self.attach(container, to: viewModel)
+        }
+        NotificationService.shared.activate()
+    }
+
+    /// Wires every store to the opened container. Until this runs the trust store
+    /// stays unconfigured, so SSHClient refuses to connect.
+    private static func attach(_ container: ModelContainer, to viewModel: AppViewModel) {
+        let context = container.mainContext
+        DataMigration.migrateIfNeeded(context: context)
+        UITestBootstrap.resetPersistentStateIfNeeded(using: container)
 
         viewModel.setModelContext(context)
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
         SSHKeyStore.shared.configure(context: context)
-        NotificationService.shared.activate()
+    }
+
+    private func retryStoreLoad() {
+        if let container = storeController.load() {
+            Self.attach(container, to: viewModel)
+        }
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentGate()
-                .environment(viewModel)
-                .environmentObject(SubscriptionManager.shared)
-                .environment(HostKeyPromptCenter.shared)
-                .modelContainer(container)
+            switch storeController.state {
+            case .ready(let container):
+                ContentGate()
+                    .environment(viewModel)
+                    .environmentObject(SubscriptionManager.shared)
+                    .environment(HostKeyPromptCenter.shared)
+                    .modelContainer(container)
+            case .unavailable(let message):
+                StoreUnavailableView(message: message, onRetry: retryStoreLoad)
+            case .notLoaded:
+                ProgressView()
+            }
         }
         .backgroundTask(.appRefresh(AppViewModel.backgroundHealthCheckTaskID)) { @MainActor in
             await viewModel.runBackgroundHealthCheck()

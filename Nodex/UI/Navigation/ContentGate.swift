@@ -227,6 +227,52 @@ private struct AppLockOverlay: View {
     }
 }
 
+/// Blocking root view shown when the SwiftData store cannot be opened. Nodex does
+/// not fall back to an empty store, because that would hide saved servers and
+/// host-key trust; nothing connects until Retry opens the store.
+struct StoreUnavailableView: View {
+    let message: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            VStack(spacing: AppSpacing.l) {
+                Image(systemName: "externaldrive.badge.exclamationmark")
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(DS.destructive)
+
+                Text("Saved Data Unavailable")
+                    .font(DS.titleFont)
+                    .foregroundStyle(DS.textPrimary)
+
+                Text("Nodex could not open its saved servers and trusted host keys. Nothing has been deleted, and Nodex will not connect to any server until they load.")
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textSecondary)
+                    .multilineTextAlignment(.center)
+
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(DS.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+
+                Button {
+                    onRetry()
+                } label: {
+                    Label("Retry", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(DS.accentPrimary)
+                .controlSize(.large)
+                .accessibilityIdentifier("storeUnavailable.retry")
+            }
+            .padding(AppSpacing.xxl)
+        }
+        .ignoresSafeArea()
+    }
+}
+
 enum PremiumFeature: String, CaseIterable {
     case dockerOverview
     case dockerActions

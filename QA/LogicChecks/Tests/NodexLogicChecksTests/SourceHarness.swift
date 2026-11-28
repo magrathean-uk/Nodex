@@ -104,7 +104,7 @@ struct SourceHarness {
         }
         let (compileStatus, compileOutput) = try runCompiler(
             linkArguments
-                + sourceFiles.map { repoFile($0).path }
+                + sourceFiles.map { $0.hasPrefix("/") ? $0 : repoFile($0).path }
                 + [mainURL.path, "-o", binaryURL.path]
         )
         if compileStatus != 0 {
