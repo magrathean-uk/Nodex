@@ -21,12 +21,17 @@ extension AppViewModel {
             feature: .services,
             configuredPollInterval: { self.configuredPollInterval },
             serverPollInterval: { self.hostConfig.pollIntervalSeconds },
-            canContinue: {
-                !self.isManuallyDisconnected && self.isSceneActive && self.selectedServerID == serverID
-            },
+            canContinue: { self.featurePollMayContinue(.services, on: serverID) },
             poll: { await self.refreshServicesForPolling() }
         )
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
+    }
+
+    /// Whether a feature poll started on `serverID` may fetch again: its screen still asks for it, the
+    /// scene is in the foreground and the user has neither disconnected nor switched servers.
+    func featurePollMayContinue(_ feature: ServerMonitorFeature, on serverID: UUID) -> Bool {
+        monitorSession.requestedFeatures.contains(feature) && !isManuallyDisconnected && isSceneActive
+            && selectedServerID == serverID
     }
 
     func stopServicesPolling() {
@@ -42,9 +47,7 @@ extension AppViewModel {
             feature: .alerts,
             configuredPollInterval: { self.configuredPollInterval },
             serverPollInterval: { self.hostConfig.pollIntervalSeconds },
-            canContinue: {
-                !self.isManuallyDisconnected && self.isSceneActive && self.selectedServerID == serverID
-            },
+            canContinue: { self.featurePollMayContinue(.alerts, on: serverID) },
             poll: { await self.refreshAlertsForPolling() }
         )
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
@@ -366,7 +369,7 @@ extension AppViewModel {
             guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
             // This poll also runs while the connection shows an error; a host-key failure stops it
             // with everything else instead of alerting again every interval.
-            if stopForHostKeyFailure(error) { return .skipped }
+            if stopForHostKeyFailure(error, serverID: host.id) { return .skipped }
             servicesError = error.localizedDescription
             lastServicesUpdated = Date()
             featurePollCoordinator.recordError(.services, message: error.localizedDescription, at: lastServicesUpdated ?? .now)

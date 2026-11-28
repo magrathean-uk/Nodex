@@ -16,6 +16,7 @@ extension AppViewModel {
 
     func sceneDidBecomeActive() {
         isSceneActive = true
+        featurePollCoordinator.isPaused = false
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         BackgroundSessionKeeper.shared.end()
@@ -37,9 +38,15 @@ extension AppViewModel {
 
         // After a rejected or changed host key only the user's tap connects again (#8).
         guard autoConnect, canConnectSelectedServer,
-            monitorSession.allowsAutomaticConnection(to: hostConfig.id)
+            !sshClient.isHeld(hostConfig.id)
         else { return }
         Task { await self.connect(assumeConnected: hasConnectedOnce, preservePrefetch: hasConnectedOnce) }
+    }
+
+    /// An iOS interruption (Control Center, a call banner, the app switcher): feature polls keep their
+    /// cadence and skip the fetches that fall due, and none starts, until the scene is active again (#16).
+    func sceneDidBecomeInactive() {
+        featurePollCoordinator.isPaused = true
     }
 
     func sceneDidEnterBackground() {

@@ -14,9 +14,7 @@ extension AppViewModel {
             runImmediately: true,
             configuredPollInterval: { self.configuredPollInterval },
             serverPollInterval: { self.hostConfig.pollIntervalSeconds },
-            canContinue: {
-                !self.isManuallyDisconnected && self.isSceneActive && self.selectedServerID == serverID
-            },
+            canContinue: { self.featurePollMayContinue(.docker, on: serverID) },
             poll: { await self.refreshDockerForPolling() }
         )
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)

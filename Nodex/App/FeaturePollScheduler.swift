@@ -106,6 +106,9 @@ final class FeaturePollCoordinator {
     private var tasks: [ServerMonitorFeature: Task<Void, Never>] = [:]
     private var taskTokens: [ServerMonitorFeature: UUID] = [:]
     private(set) var snapshots: [ServerMonitorFeature: FeaturePollSnapshot] = [:]
+    /// True while the scene is inactive: running polls keep their cadence and skip the fetches that
+    /// fall due meanwhile (#16).
+    var isPaused = false
 
     init(scheduler: FeaturePollScheduler = FeaturePollScheduler()) {
         self.scheduler = scheduler
@@ -141,6 +144,9 @@ final class FeaturePollCoordinator {
             }
 
             if runImmediately {
+                // A start queued before its screen withdrew the request, or before a teardown
+                // cancelled it, must not fetch (D34).
+                guard !Task.isCancelled, canContinue() else { return }
                 await self.runPoll(feature: feature, poll: poll)
             } else {
                 let delay = self.scheduler.initialDelay(for: feature)
@@ -236,6 +242,7 @@ final class FeaturePollCoordinator {
         feature: ServerMonitorFeature,
         poll: @escaping @MainActor () async -> PollResult
     ) async {
+        guard !isPaused else { return }
         let startedAt = Date()
         setReadiness(.refreshing, for: feature, startedAt: startedAt)
         let result = await poll()

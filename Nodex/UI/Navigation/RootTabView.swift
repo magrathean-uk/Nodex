@@ -63,7 +63,7 @@ struct RootTabView: View {
             case .background:
                 viewModel.sceneDidEnterBackground()
             case .inactive:
-                break
+                viewModel.sceneDidBecomeInactive()
             @unknown default:
                 break
             }

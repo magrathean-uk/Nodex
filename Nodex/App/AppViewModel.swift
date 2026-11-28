@@ -17,7 +17,8 @@ final class AppViewModel {
     }
 
     // MARK: - Services
-    let sshClient: SSHClient
+    /// SSHClient behind the host-key hold: the one path to a server (HostKeyGatedSSHClient).
+    let sshClient: HostKeyGatedSSHClient
     let monitoringService: MonitoringService
     let networkMonitor = NetworkMonitorService()
     let alertEngine = AlertEngine()
@@ -201,7 +202,7 @@ final class AppViewModel {
     // MARK: - Initialization
 
     init() {
-        self.sshClient = SSHClient.shared
+        self.sshClient = HostKeyGatedSSHClient(base: SSHClient.shared)
         self.monitoringService = MonitoringService(sshClient: self.sshClient)
         self.overview = AppViewModel.makeEmptyOverview()
         loadAutoConnect()

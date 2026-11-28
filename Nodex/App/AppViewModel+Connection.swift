@@ -55,9 +55,9 @@ extension AppViewModel {
 
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false) async {
         let target = hostConfig
-        // Connecting is the user's answer to a host-key stop; automatic callers check
-        // monitorSession.allowsAutomaticConnection first (stopForHostKeyFailure).
-        monitorSession.releaseHostKeyHold()
+        // Connecting is the user's answer to a host-key stop (Connect or Retry; its handshake is the
+        // trust flow): it releases this server's hold. Automatic callers check sshClient.isHeld first.
+        sshClient.release(target.id)
         monitorSession.bind(to: target)
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
@@ -112,7 +112,7 @@ extension AppViewModel {
             detectDistroOnce()
         case .failure(let error):
             connectionState = .error(message: displayErrorMessage(error))
-            if stopForHostKeyFailure(error) { return }
+            if stopForHostKeyFailure(error, serverID: target.id) { return }
             if !isManuallyDisconnected {
                 if let sshError = error as? SSHError {
                     switch sshError {
@@ -309,21 +309,24 @@ extension AppViewModel {
         }
     }
 
-    /// The one decision for a rejected or changed host key (#8): end every automatic attempt on the
-    /// selected server (poll loop, heartbeat, reconnect backoff, feature polls, seeds) and keep the
-    /// message on screen. Until the user connects again (connect() releases the hold), nothing
-    /// automatic reaches the host, so it cannot open another trust prompt or mismatch alert.
-    /// Any other error changes nothing and returns false.
+    /// The one decision for a rejected or changed host key (#8): hold the server whose request failed
+    /// (`serverID`), end every automatic attempt on it (poll loop, heartbeat, reconnect backoff, feature
+    /// polls, seeds) and keep the message on screen. Until the user connects again (connect() releases
+    /// the hold), the gated client refuses the server, so nothing reaches the host to open another trust
+    /// prompt or mismatch alert. A late error from a server the user has since left changes nothing on
+    /// the selected one (D34). Any other error changes nothing and returns false.
     @discardableResult
-    func stopForHostKeyFailure(_ error: Error) -> Bool {
-        switch error as? SSHError {
-        case .hostKeyMismatch?, .hostKeyNotTrusted?:
+    func stopForHostKeyFailure(_ error: Error, serverID: UUID) -> Bool {
+        guard let sshError = error as? SSHError else { return false }
+        switch sshError {
+        case .hostKeyMismatch, .hostKeyNotTrusted:
             break
         default:
             return false
         }
+        guard serverID == selectedServerID else { return true }
+        sshClient.hold(serverID, after: sshError)
         cancelAllTasks()
-        monitorSession.holdForHostKey(serverID: hostConfig.id)
         connectionState = .error(message: displayErrorMessage(error))
         return true
     }
@@ -332,7 +335,7 @@ extension AppViewModel {
     /// reconnect, retry and server switch, and TabView does not run the screen's onAppear again.
     /// Starting a poll that already runs changes nothing.
     func resumeRequestedFeaturePolls() {
-        guard isSceneActive else { return }
+        guard isSceneActive, !featurePollCoordinator.isPaused else { return }
         let requested = monitorSession.requestedFeatures
         if requested.contains(.services) { startServicesPolling() }
         if requested.contains(.alerts) { startAlertsPolling() }
@@ -410,7 +413,7 @@ extension AppViewModel {
     func reconnectWithBackoff() async {
         let serverID = hostConfig.id
         guard !isManuallyDisconnected, reconnectTask == nil,
-            monitorSession.allowsAutomaticConnection(to: serverID)
+            !sshClient.isHeld(serverID)
         else { return }
 
         if let issue = connectionIssue(for: hostConfig) {
@@ -474,12 +477,20 @@ extension AppViewModel {
 
                 do {
                     await sshClient.disconnect(server: target)
+                    // The teardown is an await too: a switch, disconnect or Retry meanwhile ends this
+                    // retry before it opens a connection to the server it was for (D34).
+                    guard !Task.isCancelled,
+                        !isManuallyDisconnected,
+                        selectedServerID == serverID,
+                        reconnectTaskToken == token
+                    else { return }
                     _ = try await sshClient.executeDirect(
                         on: target,
                         rawCommand: "echo ok",
                         timeout: 10
                     )
-                    guard selectedServerID == serverID, reconnectTaskToken == token else { return }
+                    guard !Task.isCancelled, selectedServerID == serverID, reconnectTaskToken == token
+                    else { return }
                     consecutiveFailures = 0
                     reconnectAttempt = 0
                     connectionState = .connected
@@ -499,7 +510,7 @@ extension AppViewModel {
                     guard !Task.isCancelled, !isManuallyDisconnected,
                         selectedServerID == serverID, reconnectTaskToken == token
                     else { return }
-                    if stopForHostKeyFailure(error) { return }
+                    if stopForHostKeyFailure(error, serverID: serverID) { return }
                 }
             }
         }

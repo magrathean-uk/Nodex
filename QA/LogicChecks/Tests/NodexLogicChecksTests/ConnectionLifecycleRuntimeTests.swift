@@ -1,10 +1,11 @@
 import Foundation
 import Testing
 
-/// Issues #8 and #16, and the lane B follow-ups D30 and D32: behaviour checks that compile the app's
-/// own connection lifecycle (AppViewModel+Connection.swift whole, ServerMonitorSession,
-/// FeaturePollCoordinator, and the lifecycle functions of the other AppViewModel files, cut from
-/// their source by name) against a fake SSH client, fake remote reads and a fake row store.
+/// Issues #8 and #16, and the lane B follow-ups D30, D32 and D34: behaviour checks that compile the app's
+/// own connection lifecycle (AppViewModel+Connection.swift whole, ServerMonitorSession with the gated
+/// client every remote call goes through, FeaturePollCoordinator, and the lifecycle functions of the
+/// other AppViewModel files, cut from their source by name) against a fake SSH transport behind that
+/// client, fake remote reads that run on it (as MonitoringService does) and a fake row store.
 /// Only stored state and collaborators outside the lifecycle are stand-ins, so a regression in the
 /// app code turns these red.
 struct ConnectionLifecycleRuntimeTests {
@@ -49,6 +50,7 @@ struct ConnectionLifecycleRuntimeTests {
     static let members: [(String, String)] = [
         ("Nodex/App/AppViewModel.swift", "var hostConfig: HostConfig {"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidBecomeActive()"),
+        ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidBecomeInactive()"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidEnterBackground()"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func selectServer("),
         ("Nodex/App/AppViewModel+Helpers.swift", "func switchServerAndReconnect("),
@@ -63,12 +65,17 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Polling.swift", "func refreshCapabilities()"),
         ("Nodex/App/AppViewModel+Polling.swift", "func detectAndUpdateDistro()"),
         ("Nodex/App/AppViewModel+Polling.swift", "func detectDistro(from"),
+        ("Nodex/App/AppViewModel+Polling.swift", "enum RefreshScope {"),
+        ("Nodex/App/AppViewModel+Polling.swift", "func refreshNow(scope:"),
+        ("Nodex/App/AppViewModel+Polling.swift", "func refreshMetricsNow()"),
         ("Nodex/App/AppViewModel+Services.swift", "func startServicesPolling()"),
+        ("Nodex/App/AppViewModel+Services.swift", "func featurePollMayContinue("),
         ("Nodex/App/AppViewModel+Services.swift", "func stopServicesPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func startAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func stopAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServices()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServicesForPolling()"),
+        ("Nodex/App/AppViewModel+Services.swift", "func refreshTopProcesses()"),
         ("Nodex/App/AppViewModel+Docker.swift", "func startDockerPolling()"),
         ("Nodex/App/AppViewModel+Docker.swift", "func stopDockerPolling()"),
     ]
@@ -185,6 +192,51 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// D34 blocker 1: after a rejected key the hold is enforced where every remote call passes, not per
+    /// screen. Opening Services (its initial load and a scheduled poll) makes no contact with the host, and
+    /// an Overview refresh whose metrics call meets a changed key stops there: its top-processes step is
+    /// refused without a connection.
+    @Test(.timeLimit(.minutes(5)))
+    func heldServerIsNeverContactedByScreensOrLaterRefreshSteps() throws {
+        try Self.expectLines([
+            "hold-services-contacts=0",
+            "hold-services-state=Host key not trusted. Tap to reconnect.",
+            "hold-refresh-state=Host key changed. Verify the fingerprint before reconnecting.",
+            "hold-refresh-top-processes=0",
+        ])
+    }
+
+    /// D34 medium 2: a host-key error that A's refresh returns after the user switched to B is A's: B stays
+    /// connected, polled and unheld.
+    @Test(.timeLimit(.minutes(5)))
+    func lateHostKeyErrorFromTheOldServerLeavesTheNewOneAlone() throws {
+        try Self.expectLines([
+            "late-b-state=connected",
+            "late-b-poll-loop=running",
+            "late-b-held=false",
+        ])
+    }
+
+    /// D34 medium 3: a switch to B while A's retry awaits the SSH teardown ends that retry; it never opens
+    /// another connection to A.
+    @Test(.timeLimit(.minutes(5)))
+    func switchDuringRetryTeardownMakesNoFurtherAttemptToTheOldServer() throws {
+        try Self.expectLines([
+            "teardown-attempts=a.example,b.example",
+            "teardown-state=connected",
+        ])
+    }
+
+    /// D34 medium 4: while the scene is inactive a restarted feature poll fetches nothing (and stays
+    /// scheduled); a Docker restart queued before its screen withdrew the request does not fetch.
+    @Test(.timeLimit(.minutes(5)))
+    func noFeatureFetchWhileInactiveOrAfterWithdrawal() throws {
+        try Self.expectLines([
+            "inactive-docker-fetches=0 polls=docker,services",
+            "withdrawn-docker-fetches=0",
+        ])
+    }
+
     static let prelude = #"""
     import Darwin
     import Foundation
@@ -270,60 +322,135 @@ struct ConnectionLifecycleRuntimeTests {
         }
     }
 
+    protocol RemoteCommandExecutor: Sendable {}
+
+    /// The SSH transport behind the app's gated client (HostKeyGatedSSHClient, compiled from source).
     /// Each new connection (executeDirect) takes the next scripted outcome, then fails as the real
-    /// client does when the server's saved credential is gone. A connection attempt to a host with an
-    /// unknown or changed key is what opens a trust prompt or mismatch alert in the app.
-    actor FakeSSH {
-        enum CommandChannel { case fast, ops }
+    /// client does when the server's saved credential is gone. Every command that reaches a host is
+    /// recorded: reaching a host with an unknown or changed key is what opens a trust prompt or mismatch
+    /// alert in the app. The next disconnect can be held to pause a caller inside an SSH teardown.
+    actor SSHClient {
+        enum CommandChannel { case fast, ops, logs }
         private var outcomes: [Error?] = []
         private(set) var directTargets: [HostConfig] = []
+        private(set) var contacts: [String] = []
         private(set) var distroProbes = 0
+        private var holdsNextDisconnect = false
+        private var heldDisconnect: CheckedContinuation<Void, Never>?
+        var isHoldingDisconnect: Bool { heldDisconnect != nil }
         func script(_ next: [Error?]) { outcomes = next }
-        func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval) async throws -> String {
+        func holdNextDisconnect() { holdsNextDisconnect = true }
+        func releaseDisconnect() { heldDisconnect?.resume(); heldDisconnect = nil }
+        private func reach(_ server: HostConfig, _ command: String) { contacts.append("\(server.hostname):\(command)") }
+        func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws -> String {
             directTargets.append(server)
+            reach(server, rawCommand)
             if !outcomes.isEmpty, let error = outcomes.removeFirst() { throw error }
             guard AppCredentialStore.live.hasSecret(id: keychainID(server)) else {
                 throw SSHError.authenticationFailed("saved credential missing")
             }
             return "ok"
         }
-        func execute(on server: HostConfig, rawCommand: String, timeout: TimeInterval, channel: CommandChannel) async throws -> String {
-            "ok"
+        func executeDirect(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10) async throws -> String {
+            try await executeDirect(on: server, rawCommand: "\(command)", timeout: timeout)
         }
-        func execute(on server: HostConfig, command: SSHCommand, timeout: TimeInterval, channel: CommandChannel) async throws -> String {
+        func execute(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String {
+            reach(server, rawCommand)
+            return "ok"
+        }
+        func execute(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String {
+            reach(server, "\(command)")
             distroProbes += 1
             return "ID=debian"
         }
-        func disconnect(server: HostConfig) async {}
+        func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String? = nil) async throws -> String {
+            reach(server, "plan")
+            return "ok"
+        }
+        func executeWithSudo(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String {
+            reach(server, rawCommand)
+            return "ok"
+        }
+        func primeSudoTicket(on server: HostConfig, password: String, channel: CommandChannel = .ops) async throws {
+            reach(server, "sudo")
+        }
+        func disconnect(server: HostConfig) async {
+            guard holdsNextDisconnect else { return }
+            holdsNextDisconnect = false
+            await withCheckedContinuation { heldDisconnect = $0 }
+        }
         func prewarmChannels(for server: HostConfig) async {}
+        func commandMetricsSnapshot() -> [CommandMetricSample] { [] }
+        func cacheSudoPassword(for server: HostConfig, password: String) async {}
+        func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
     }
 
-    /// The core poll and the Services poll take scripted outcomes; discovery reports Podman on
-    /// a.example and Docker elsewhere.
+    struct ProcessInfo {
+        var id: Int, pid: Int, ppid: Int
+        var user: String
+        var cpuPercent: Double, memPercent: Double
+        var command: String
+    }
+
+    /// Remote reads run on the view model's gated client, as MonitoringService does, so each one
+    /// reaches the host only through it. The core poll and the Services poll take scripted outcomes (the
+    /// next core poll can be held until the test answers it); discovery reports Podman on a.example and
+    /// Docker elsewhere.
     @MainActor final class FakeMonitoring {
+        let sshClient: HostKeyGatedSSHClient
+        init(sshClient: HostKeyGatedSSHClient) { self.sshClient = sshClient }
         var pollOutcomes: [Error?] = []
         var servicesOutcomes: [Error?] = []
         private(set) var polls = 0
         private(set) var capabilityProbes: [String] = []
+        var holdNextPoll = false
+        private var heldPoll: CheckedContinuation<Error?, Never>?
+        var isHoldingPoll: Bool { heldPoll != nil }
+        func releasePoll(throwing error: Error?) { heldPoll?.resume(returning: error); heldPoll = nil }
+        private func reach(_ host: HostConfig, _ command: String) async throws {
+            _ = try await sshClient.execute(on: host, rawCommand: command, timeout: 10, channel: .fast)
+        }
         func fastPoll(host: HostConfig) async throws {
+            try await reach(host, "fast-poll")
             polls += 1
+            if holdNextPoll {
+                holdNextPoll = false
+                if let error = await withCheckedContinuation({ heldPoll = $0 }) { throw error }
+            }
             if !pollOutcomes.isEmpty, let error = pollOutcomes.removeFirst() { throw error }
         }
         func fetchServices(host: HostConfig) async throws -> [String] {
+            try await reach(host, "services")
             if !servicesOutcomes.isEmpty, let error = servicesOutcomes.removeFirst() { throw error }
             return ["sshd"]
         }
+        func fetchTopProcesses(host: HostConfig) async throws -> [ProcessInfo] {
+            try await reach(host, "top-processes")
+            return []
+        }
         func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
+            try await reach(host, "capabilities")
             capabilityProbes.append(host.hostname)
             return ServerCapabilities(isPodman: host.hostname == "a.example", hasDocker: true)
         }
         func fetchFastPollDirect(
             host: HostConfig, previousCPUSummary: Double?, previousNetDevRaw: String?
         ) async throws -> (Int, Double, Double?, Int, String, String) {
+            try await reach(host, "fast-poll-direct")
             throw SSHError.timeout
         }
-        func fetchServicesDirect(host: HostConfig) async throws -> [String] { [] }
-        func fetchPublicIPDirect(host: HostConfig) async throws -> String? { nil }
+        func fetchServicesDirect(host: HostConfig) async throws -> [String] {
+            try await reach(host, "services-direct")
+            return []
+        }
+        func fetchPublicIPDirect(host: HostConfig) async throws -> String? {
+            try await reach(host, "public-ip")
+            return nil
+        }
+        func fetchPublicIP(host: HostConfig) async throws -> String? {
+            try await reach(host, "public-ip")
+            return nil
+        }
     }
 
     final class PollingState {
@@ -354,8 +481,14 @@ struct ConnectionLifecycleRuntimeTests {
 
     /// The stored state AppViewModel.swift declares, and the collaborators outside the lifecycle.
     @MainActor final class AppViewModel {
-        let sshClient = FakeSSH()
-        let monitoringService = FakeMonitoring()
+        let sshClient: HostKeyGatedSSHClient
+        let monitoringService: FakeMonitoring
+        init() {
+            // As AppViewModel.init: the view model's client is SSHClient behind the host-key hold, and
+            // the monitoring service runs on it.
+            sshClient = HostKeyGatedSSHClient(base: SSHClient())
+            monitoringService = FakeMonitoring(sshClient: sshClient)
+        }
         let pollingService = PollingState()
         let featurePollCoordinator = FeaturePollCoordinator()
         let monitorSession = ServerMonitorSession()
@@ -364,6 +497,7 @@ struct ConnectionLifecycleRuntimeTests {
         var servers: [HostConfig] = []
         var selectedServerID: UUID?
         var services: [String] = ["seeded"]
+        var processes: [ProcessInfo] = []
         var servicesError: String?
         var lastServicesUpdated: Date?
         var lastUpdated: Date? = Date()
@@ -420,6 +554,8 @@ struct ConnectionLifecycleRuntimeTests {
             featureRuns[.docker, default: 0] += 1
             return .success()
         }
+        @discardableResult func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult { .success() }
+        @discardableResult func refreshDockerNow() async -> FeaturePollCoordinator.PollResult { .success() }
         func pollOnce() async throws { try await monitoringService.fastPoll(host: hostConfig) }
         func pollDemoOnce() async {}
         func startHeartbeat() {}
@@ -475,7 +611,18 @@ struct ConnectionLifecycleRuntimeTests {
         let features = model.featurePollCoordinator.activeFeatures.map(\.rawValue).sorted()
         return features.isEmpty ? "none" : features.joined(separator: ",")
     }
-    @MainActor func attempts(_ model: AppViewModel) async -> Int { await model.sshClient.directTargets.count }
+    @MainActor func attempts(_ model: AppViewModel) async -> Int { await model.sshClient.base.directTargets.count }
+    /// Commands that reached a host (all, or one kind).
+    @MainActor func contacts(_ model: AppViewModel, _ command: String? = nil) async -> Int {
+        await model.sshClient.base.contacts.filter { command == nil || $0.hasSuffix(":" + command!) }.count
+    }
+    @MainActor func addServer(_ model: AppViewModel, _ tag: String) -> HostConfig {
+        let other = HostConfig(hostname: "b.example", authMethod: .password(keychainID: "auth-\(tag)"))
+        AppCredentialStore.live.ids.insert("auth-\(tag)")
+        model.serverStore.servers.append(other)
+        model.servers = model.serverStore.servers
+        return other
+    }
 
     @MainActor func onboardingFirstPoll() async {
         let model = makeModel("onboard")
@@ -512,10 +659,10 @@ struct ConnectionLifecycleRuntimeTests {
 
     @MainActor func failedConnectThenSlotMove() async {
         let model = makeModel("slot")
-        await model.sshClient.script([refused])
+        await model.sshClient.base.script([refused])
         await model.connect()
         await pause()
-        print("gap2-distro-after-failed-connect=\(await model.sshClient.distroProbes)")
+        print("gap2-distro-after-failed-connect=\(await model.sshClient.base.distroProbes)")
         // Settings: the same password re-entered moves it to the other slot during the backoff.
         var moved = model.hostConfig
         moved.authMethod = .password(keychainID: "auth-alt-slot")
@@ -524,15 +671,15 @@ struct ConnectionLifecycleRuntimeTests {
         AppCredentialStore.live.ids.remove("auth-slot")
         await waitFor(4) { model.connectionState == .connected }
         await pause()
-        let retries = await model.sshClient.directTargets.dropFirst().map(keychainID)
+        let retries = await model.sshClient.base.directTargets.dropFirst().map(keychainID)
         print("d30-state=\(state(model))")
         print("d30-retry-used=\(retries.joined(separator: ","))")
-        print("gap2-distro-after-connect=\(await model.sshClient.distroProbes)")
+        print("gap2-distro-after-connect=\(await model.sshClient.base.distroProbes)")
     }
 
     @MainActor func rejectedKeyThenReturn() async {
         let model = makeModel("reject")
-        await model.sshClient.script([rejectedKey])
+        await model.sshClient.base.script([rejectedKey])
         await model.connect()
         print("gap3-state=\(state(model))")
         model.sceneDidEnterBackground()
@@ -546,7 +693,7 @@ struct ConnectionLifecycleRuntimeTests {
 
     @MainActor func changedKeyDuringReconnect() async {
         let model = makeModel("rekey")
-        await model.sshClient.script([refused, changedKey])
+        await model.sshClient.base.script([refused, changedKey])
         await model.connect()
         await waitFor(4) { await attempts(model) >= 2 }
         await pause()
@@ -618,6 +765,89 @@ struct ConnectionLifecycleRuntimeTests {
         print("low2-surface-refreshes=\(model.surfaceRefreshes - before)")
     }
 
+    @MainActor func rejectedKeyThenServices() async {
+        let model = makeModel("hold")
+        await model.sshClient.base.script([rejectedKey])
+        await model.connect()  // the user rejects the unknown key
+        let before = await contacts(model)
+        model.startServicesPolling()  // ServicesView.onAppear
+        _ = await model.refreshServices()  // ServicesView.task: the initial load
+        _ = await model.refreshServicesForPolling()  // a scheduled Services poll
+        await pause()
+        print("hold-services-contacts=\(await contacts(model) - before)")
+        print("hold-services-state=\(state(model))")
+    }
+
+    @MainActor func overviewRefreshMeetsChangedKey() async {
+        let model = makeModel("toolbar")
+        await model.connect()
+        await waitFor(2) { model.monitoringService.polls >= 1 }
+        model.monitoringService.pollOutcomes = [changedKey]
+        await model.refreshNow(scope: .overview)  // the Overview toolbar refresh: metrics, then top processes
+        await pause()
+        print("hold-refresh-state=\(state(model))")
+        print("hold-refresh-top-processes=\(await contacts(model, "top-processes"))")
+    }
+
+    @MainActor func lateChangedKeyAfterSwitch() async {
+        let model = makeModel("late")
+        let other = addServer(model, "late2")
+        await model.connect()
+        await waitFor(2) { model.monitoringService.polls >= 1 }
+        model.monitoringService.holdNextPoll = true  // A's next poll answers only after the switch
+        let refresh = Task { await model.refreshNow(scope: .overview) }  // the toolbar refresh on A
+        await waitFor(2) { model.monitoringService.isHoldingPoll }
+        await model.switchServerAndReconnect(other.id)
+        model.monitoringService.releasePoll(throwing: changedKey)  // A's late answer: its key changed
+        await refresh.value
+        await pause()
+        print("late-b-state=\(state(model))")
+        print("late-b-poll-loop=\(model.pollTask == nil ? "stopped" : "running")")
+        print("late-b-held=\(model.sshClient.isHeld(other.id))")
+    }
+
+    @MainActor func switchDuringRetryTeardown() async {
+        let model = makeModel("teardown")
+        let other = addServer(model, "teardown2")
+        await model.sshClient.base.script([refused])
+        await model.connect()  // refused: the retry starts in about 2 s
+        await model.sshClient.base.holdNextDisconnect()  // the retry's SSH teardown waits
+        await waitFor(4) { await model.sshClient.base.isHoldingDisconnect }
+        await model.switchServerAndReconnect(other.id)
+        await model.sshClient.base.releaseDisconnect()
+        await pause()
+        let hosts = await model.sshClient.base.directTargets.map(\.hostname)
+        print("teardown-attempts=\(hosts.joined(separator: ","))")
+        print("teardown-state=\(state(model))")
+    }
+
+    @MainActor func inactiveSkipsFeatureFetches() async {
+        let model = makeModel("inactive")
+        await model.connect()
+        model.startServicesPolling()  // ServicesView.onAppear
+        model.startDockerPolling()  // DockerView.onAppear
+        await pause()
+        model.sceneDidEnterBackground()
+        model.sceneDidBecomeActive()  // restarts the requested polls; Docker fetches as soon as it runs
+        model.sceneDidBecomeInactive()  // Control Center pulled down before it ran
+        let runs = model.featureRuns[.docker, default: 0]
+        await pause()
+        print("inactive-docker-fetches=\(model.featureRuns[.docker, default: 0] - runs) polls=\(polls(model))")
+    }
+
+    @MainActor func withdrawnDockerStart() async {
+        let model = makeModel("withdraw")
+        await model.connect()
+        model.startDockerPolling()  // DockerView.onAppear
+        await pause()
+        model.sceneDidEnterBackground()
+        model.sceneDidBecomeActive()  // queues Docker's restart; it fetches as soon as it runs
+        let runs = model.featureRuns[.docker, default: 0]
+        model.stopDockerPolling()  // DockerView.onDisappear before it ran
+        await pause()
+        print("withdrawn-docker-fetches=\(model.featureRuns[.docker, default: 0] - runs)")
+    }
+
     DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
         print("harness-timeout")
         exit(3)
@@ -632,6 +862,12 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await featurePollsResume() }
             group.addTask { await hostnameChange() }
             group.addTask { await unchangedDistro() }
+            group.addTask { await rejectedKeyThenServices() }
+            group.addTask { await overviewRefreshMeetsChangedKey() }
+            group.addTask { await lateChangedKeyAfterSwitch() }
+            group.addTask { await switchDuringRetryTeardown() }
+            group.addTask { await inactiveSkipsFeatureFetches() }
+            group.addTask { await withdrawnDockerStart() }
         }
         exit(0)
     }

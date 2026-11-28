@@ -77,8 +77,8 @@ extension AppViewModel {
                     if Task.isCancelled || selectedServerID != serverID { return }
                     // Also before the first success (an optimistic onboarding connect), so the
                     // host-key message and Retry show instead of "connecting".
-                    if stopForHostKeyFailure(error) { return }
-                    handlePollError(error)
+                    if stopForHostKeyFailure(error, serverID: serverID) { return }
+                    handlePollError(error, serverID: serverID)
                     if consecutiveFailures >= maxConsecutiveFailures {
                         await reconnectWithBackoff()
                         return
@@ -350,8 +350,11 @@ extension AppViewModel {
         featurePollCoordinator.recordSuccess(.overview, at: fastStart)
     }
 
-    func handlePollError(_ error: Error) {
-        if stopForHostKeyFailure(error) { return }
+    /// A failed poll or refresh of `serverID`. A late failure from a server the user has since left
+    /// says nothing about the selected one and changes nothing (D34).
+    func handlePollError(_ error: Error, serverID: UUID) {
+        if stopForHostKeyFailure(error, serverID: serverID) { return }
+        guard selectedServerID == serverID else { return }
         consecutiveFailures += 1
         if !hasConnectedOnce {
             if connectionState != .connecting {
@@ -558,7 +561,7 @@ extension AppViewModel {
             }
         } catch {
             if Task.isCancelled { return }
-            handlePollError(error)
+            handlePollError(error, serverID: config.id)
         }
     }
 
