@@ -84,6 +84,9 @@ struct HostKeyHoldRefusal: LocalizedError, Sendable {
 /// contact after it. Calls that do not come through the gate carry none.
 enum HostKeyHoldCheck {
     @TaskLocal static var current: (@Sendable () throws -> Void)?
+    /// The gate's hold for the call's server, which the trust adapter runs on the main actor when the user
+    /// rejects its key, whatever became of the connection that asked (D40).
+    @TaskLocal static var userRejected: (@MainActor @Sendable (SSHError) -> Void)?
 
     static func verify() throws {
         try current?()
@@ -110,6 +113,8 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     }
 
     let base: SSHClient
+    /// The view model's decision for a key the user rejects at a trust prompt during one of these calls (D40).
+    @MainActor var onUserRejectedKey: (@MainActor (UUID, SSHError) -> Void)?
     private let lock = NSLock()
     private var holds: [UUID: Hold] = [:]
 
@@ -117,7 +122,7 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         self.base = base
     }
 
-    /// Holds the server whose request met `error` (a rejected or changed key).
+    /// Holds the server whose request met `error` (a rejected or changed key, or a rejected credential).
     func hold(_ serverID: UUID, after error: SSHError) {
         lock.lock()
         let generation = (holds[serverID]?.generation ?? 0) + 1
@@ -128,6 +133,13 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     func release(_ serverID: UUID) {
         lock.lock()
         holds[serverID]?.isActive = false
+        lock.unlock()
+    }
+
+    /// A saved credential change ends a rejected credential's hold (D40); a host-key hold stays.
+    func releaseCredentialHold(_ serverID: UUID) {
+        lock.lock()
+        if case .authenticationFailed? = holds[serverID]?.error { holds[serverID]?.isActive = false }
         lock.unlock()
     }
 
@@ -170,9 +182,12 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         let check: @Sendable () throws -> Void = { [self] in
             try recheck(serverID, admittedAt: generation)
         }
+        let rejected: @MainActor @Sendable (SSHError) -> Void = { [self] in onUserRejectedKey?(serverID, $0) }
         let result: T
         do {
-            result = try await HostKeyHoldCheck.$current.withValue(check) { try await call() }
+            result = try await HostKeyHoldCheck.$current.withValue(check) {
+                try await HostKeyHoldCheck.$userRejected.withValue(rejected) { try await call() }
+            }
         } catch {
             try check()
             throw error

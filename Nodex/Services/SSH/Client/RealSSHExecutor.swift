@@ -546,6 +546,7 @@ actor SSHClient {
         SSHDiagnosticLog.shared.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authBox = SSHAuthPromiseBox()
         let timing = SSHConnectTimingRecorder()
+        let userRejected = HostKeyHoldCheck.userRejected  // the calling gate's, for a trust prompt (D40)
 
         let bootstrap = ClientBootstrap(group: group)
             .connectTimeout(.seconds(30))
@@ -562,7 +563,7 @@ actor SSHClient {
                     return channel.eventLoop.makeFailedFuture(error)
                 }
 
-                let serverAuth = HostKeyVerifier(server: server, timing: timing)
+                let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected)
                 let handler = NIOSSHHandler(
                     role: .client(
                         .init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),

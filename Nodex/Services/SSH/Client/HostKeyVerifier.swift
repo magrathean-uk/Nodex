@@ -8,15 +8,18 @@ final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
     private let server: HostConfig
     private let trust: any HostKeyTrusting
     private let timing: SSHConnectTimingRecorder?
+    private let userRejected: (@MainActor @Sendable (SSHError) -> Void)?
 
     init(
         server: HostConfig,
         trust: any HostKeyTrusting = KnownHostsTrustAdapter(),
-        timing: SSHConnectTimingRecorder? = nil
+        timing: SSHConnectTimingRecorder? = nil,
+        userRejected: (@MainActor @Sendable (SSHError) -> Void)? = nil
     ) {
         self.server = server
         self.trust = trust
         self.timing = timing
+        self.userRejected = userRejected
     }
 
     func validateHostKey(
@@ -41,9 +44,13 @@ final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
 
         let trust = self.trust
         let timing = self.timing
+        let userRejected = self.userRejected
         Task { @MainActor in
             do {
-                try await trust.validate(host: host, port: port, username: username, info: info)
+                // The calling gate's hold crosses the event-loop hop to the trust prompt (D40).
+                try await HostKeyHoldCheck.$userRejected.withValue(userRejected) {
+                    try await trust.validate(host: host, port: port, username: username, info: info)
+                }
                 timing?.markEnd(.hostKey)
                 Self.complete(promise: validationCompletePromise, result: .success(()))
             } catch {

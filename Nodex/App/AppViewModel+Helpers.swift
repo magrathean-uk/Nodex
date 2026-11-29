@@ -156,6 +156,10 @@ extension AppViewModel {
         }
         if let saved = servers.first(where: { $0.id == server.id }) {
             resetCapabilitiesIfTargetChanged(from: previous, to: saved)
+            // A saved credential change ends a rejected credential's hold (D40).
+            if saved.authMethod != previous.authMethod || saved.username != previous.username {
+                sshClient.releaseCredentialHold(saved.id)
+            }
         }
         didSaveServer(from: previous)
         return true

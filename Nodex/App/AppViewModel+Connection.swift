@@ -372,7 +372,8 @@ extension AppViewModel {
         }
     }
 
-    /// The one decision for a rejected or changed host key (#8): hold the server whose request failed
+    /// The one decision for a rejected or changed host key (#8), or a rejected credential (#18, D40):
+    /// hold the server whose request failed
     /// (`serverID`), end every automatic attempt on it (poll loop, heartbeat, reconnect backoff, feature
     /// polls, seeds) and keep the message on screen. Until the user's Connect or Retry releases the
     /// hold, the gated client refuses the server, so nothing reaches the host to open another trust
@@ -385,14 +386,17 @@ extension AppViewModel {
         if error is HostKeyHoldRefusal { return true }
         guard let sshError = error as? SSHError else { return false }
         switch sshError {
-        case .hostKeyMismatch, .hostKeyNotTrusted:
+        case .hostKeyMismatch, .hostKeyNotTrusted, .authenticationFailed:
             break
         default:
             return false
         }
         guard serverID == selectedServerID else { return true }
         sshClient.hold(serverID, after: sshError)
-        HostKeyPromptCenter.shared.holdPresentation(for: serverID, host: hostConfig.hostname, port: hostConfig.port)
+        switch sshError {
+        case .authenticationFailed: break  // a credential hold: no host-key prompt or alert to hold
+        default: HostKeyPromptCenter.shared.holdPresentation(for: serverID, host: hostConfig.hostname, port: hostConfig.port)
+        }
         cancelAllTasks()
         connectionState = .error(message: displayErrorMessage(error))
         return true
@@ -576,13 +580,8 @@ extension AppViewModel {
                     guard !Task.isCancelled, !isManuallyDisconnected,
                         selectedServerID == serverID, reconnectTaskToken == token
                     else { return }
+                    // A rejected key or credential ends the retries: each would meet it again (#8, #18).
                     if stopForHostKeyFailure(error, serverID: serverID) {
-                        keepMessage = true
-                        return
-                    }
-                    // A rejected credential ends the retries: each would offer it again (#18, D39).
-                    if let sshError = error as? SSHError, case .authenticationFailed = sshError {
-                        connectionState = .error(message: displayErrorMessage(error))
                         keepMessage = true
                         return
                     }

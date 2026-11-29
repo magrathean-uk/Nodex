@@ -13,45 +13,60 @@ final class AcceptAnyHostKey: NIOSSHClientServerAuthenticationDelegate {
     }
 }
 
-/// #18 (D39): the server closes the connection before authentication succeeds. Before any credential
-/// was offered that is a connection failure (reconnect continues); once one was offered, or a rejection
-/// was recorded, it is authenticationFailed (reconnect stops). The pipeline is built as
+/// #18 (D39, D40): the transport ends before authentication succeeds. Before any credential was offered
+/// on that socket it is a connection failure (reconnect continues); once one was offered, or a rejection
+/// was recorded, it is authenticationFailed (reconnect stops), whether the socket closed cleanly or NIO
+/// first delivered a read error (ECONNRESET) through errorCaught. The pipeline is built as
 /// RealSSHExecutor.performConnect installs it: NIOSSHHandler first, which does not pass channelInactive
 /// on, then the app's SSHAuthCompletionHandler, with the app's auth delegate and tracker.
 struct PreAuthCloseTests {
-    enum Kind: Equatable { case connectionFailed, authenticationFailed, other }
+    enum Kind: Equatable { case connectionFailed, authenticationFailed, hostKey, other }
     enum Credential: String, CaseIterable, Sendable { case password, key }
-    enum Before { case nothing, credentialOffered, rejectionRecorded(AuthFailureReason) }
+    enum Before {
+        case nothing, credentialOffered, rejectionRecorded(AuthFailureReason)
+        /// A replacement socket opened through the cached connection (the same tracker) after the
+        /// earlier socket offered its credential, authenticated and dropped.
+        case replacementOfOfferedSocket
+    }
 
-    static func kind(_ error: SSHError) -> Kind {
-        switch error {
-        case .connectionFailed: return .connectionFailed
-        case .authenticationFailed: return .authenticationFailed
+    static let connectionReset = IOError(errnoCode: ECONNRESET, reason: "read(descriptor:pointer:size:)")
+
+    static func kind(_ error: any Error) -> Kind {
+        switch error as? SSHError {
+        case .connectionFailed?: return .connectionFailed
+        case .authenticationFailed?: return .authenticationFailed
+        case .hostKeyMismatch?, .hostKeyNotTrusted?: return .hostKey
         default: return .other
         }
     }
 
-    /// Connects, lets `before` happen, then closes the channel the way a server's EOF does (the
-    /// channel's own close: channelInactive, then the close future, no outbound close through the
-    /// handlers). Returns the auth promise's error at that moment and the mapped error.
-    static func serverCloses(after before: Before, credential: Credential = .password) throws
-        -> (handler: Kind, mapped: Kind)
-    {
-        let id = "auth-\(UUID().uuidString)"
-        let host: HostConfig
-        switch credential {
-        case .password:
-            try AppCredentialStore.live.saveString("not-the-password", id: id)
-            host = HostConfig(authMethod: .password(keychainID: id))
-        case .key:
-            try AppCredentialStore.live.saveData(
-                try GeneratedKey.make(.sshKeygen(["-t", "ed25519"])).privateKey, id: id)
-            host = HostConfig(authMethod: .keyData(keychainID: id))
-        }
-        defer { AppCredentialStore.live.clearAuthSecret(id: id) }
-        let tracker = SSHAuthenticationCoordinator.makeTracker(for: host)
-        let delegate = try SSHAuthenticationCoordinator.createDelegate(for: host, tracker: tracker)
+    struct Socket {
+        let channel: EmbeddedChannel
+        let delegate: NIOSSHClientUserAuthenticationDelegate
+        let promise: EventLoopPromise<Void>
+        let failure: NIOLockedValueBox<(any Error)?>
 
+        /// NIOSSH asks the delegate for a credential once the server accepts ssh-userauth.
+        func offerCredential() throws {
+            let offer = channel.eventLoop.makePromise(of: NIOSSHUserAuthenticationOffer?.self)
+            let offered = NIOLockedValueBox(false)
+            offer.futureResult.whenSuccess { value in offered.withLockedValue { $0 = value != nil } }
+            delegate.nextAuthenticationType(availableMethods: .all, nextChallengePromise: offer)
+            channel.embeddedEventLoop.run()
+            try #require(offered.withLockedValue { $0 }, "the delegate offered no credential")
+        }
+
+        /// The server's EOF: the channel's own close (channelInactive, then the close future), no outbound
+        /// close through the handlers.
+        func serverCloses() {
+            channel._channelCore.close0(error: ChannelError.eof, mode: .all, promise: nil)
+            channel.embeddedEventLoop.run()
+        }
+    }
+
+    /// One socket's pipeline in production order, connected, with a fresh delegate for `host`.
+    static func socket(for host: HostConfig, tracker: AuthAttemptTracker?) throws -> Socket {
+        let delegate = try SSHAuthenticationCoordinator.createDelegate(for: host, tracker: tracker)
         let channel = EmbeddedChannel()
         let promise = channel.eventLoop.makePromise(of: Void.self)
         let failure = NIOLockedValueBox<(any Error)?>(nil)
@@ -65,36 +80,59 @@ struct PreAuthCloseTests {
         )
         try channel.pipeline.syncOperations.addHandler(SSHAuthCompletionHandler(promise: promise, tracker: tracker))
         try channel.connect(to: SocketAddress(ipAddress: "192.0.2.1", port: 22)).wait()
+        return Socket(channel: channel, delegate: delegate, promise: promise, failure: failure)
+    }
 
+    /// Lets `before` happen, delivers `error` through errorCaught first when given (as NIO does for a
+    /// failed socket read before it closes), then closes the channel as a server's EOF does. Returns the
+    /// auth promise's error at that moment and the mapped error.
+    static func serverCloses(
+        after before: Before, credential: Credential = .password, error readError: (any Error)? = nil
+    ) throws -> (handler: Kind, mapped: Kind) {
+        let id = "auth-\(UUID().uuidString)"
+        let host: HostConfig
+        switch credential {
+        case .password:
+            try AppCredentialStore.live.saveString("not-the-password", id: id)
+            host = HostConfig(authMethod: .password(keychainID: id))
+        case .key:
+            try AppCredentialStore.live.saveData(
+                try GeneratedKey.make(.sshKeygen(["-t", "ed25519"])).privateKey, id: id)
+            host = HostConfig(authMethod: .keyData(keychainID: id))
+        }
+        defer { AppCredentialStore.live.clearAuthSecret(id: id) }
+        let tracker = SSHAuthenticationCoordinator.makeTracker(for: host)
+
+        if case .replacementOfOfferedSocket = before {
+            let earlier = try socket(for: host, tracker: tracker)
+            try earlier.offerCredential()
+            earlier.channel.pipeline.fireUserInboundEventTriggered(UserAuthSuccessEvent())
+            earlier.channel.embeddedEventLoop.run()
+            earlier.serverCloses()
+        }
+        let socket = try socket(for: host, tracker: tracker)
         switch before {
-        case .nothing:
+        case .nothing, .replacementOfOfferedSocket:
             break
         case .credentialOffered:
-            // NIOSSH asks the delegate for a credential once the server accepts ssh-userauth.
-            let offer = channel.eventLoop.makePromise(of: NIOSSHUserAuthenticationOffer?.self)
-            let offered = NIOLockedValueBox(false)
-            offer.futureResult.whenSuccess { value in offered.withLockedValue { $0 = value != nil } }
-            delegate.nextAuthenticationType(availableMethods: .all, nextChallengePromise: offer)
-            channel.embeddedEventLoop.run()
-            try #require(offered.withLockedValue { $0 }, "the delegate offered no credential")
+            try socket.offerCredential()
         case .rejectionRecorded(let reason):
             tracker?.markFailure(reason)
         }
+        if let readError {
+            socket.channel.pipeline.fireErrorCaught(readError)
+            socket.channel.embeddedEventLoop.run()
+        }
+        socket.serverCloses()
 
-        channel._channelCore.close0(error: ChannelError.eof, mode: .all, promise: nil)
-        channel.embeddedEventLoop.run()
-
-        let error = failure.withLockedValue { $0 }
-        if error == nil { promise.fail(ChannelError.alreadyClosed) }  // release it; the test fails below
-        let sshError = try #require(
-            error as? SSHError,
-            "the auth promise was \(error.map { "failed with \($0)" } ?? "still pending") after the server closed"
-        )
-        let mapped = SSHConnectionErrorMapper.map(sshError, server: host, authTracker: tracker)
-        return (kind(sshError), kind(mapped))
+        let error = socket.failure.withLockedValue { $0 }
+        if error == nil { socket.promise.fail(ChannelError.alreadyClosed) }  // release it; the test fails below
+        let failure = try #require(error, "the auth promise was still pending after the server closed")
+        let mapped = SSHConnectionErrorMapper.map(failure, server: host, authTracker: tracker)
+        return (kind(failure), kind(mapped))
     }
 
-    /// Blocker 3: fails at once (not at the 30-second auth timeout) as a retryable connection failure.
+    /// Fails at once (not at the 30-second auth timeout) as a retryable connection failure.
     @Test
     func closeBeforeAnyCredentialFailsAtOnceAsAConnectionFailure() throws {
         let result = try Self.serverCloses(after: .nothing)
@@ -102,8 +140,8 @@ struct PreAuthCloseTests {
         #expect(result.mapped == .connectionFailed)
     }
 
-    /// Blocker 4: OpenSSH's MaxAuthTries disconnect can come before any USERAUTH_FAILURE; a close after
-    /// the credential went out must not be retried with that credential.
+    /// OpenSSH's MaxAuthTries disconnect can come before any USERAUTH_FAILURE; a close after the credential
+    /// went out must not be retried with that credential.
     @Test(arguments: Credential.allCases)
     func closeAfterACredentialWasOfferedIsAnAuthenticationFailure(_ credential: Credential) throws {
         let result = try Self.serverCloses(after: .credentialOffered, credential: credential)
@@ -116,5 +154,35 @@ struct PreAuthCloseTests {
         let result = try Self.serverCloses(after: .rejectionRecorded(reason))
         #expect(result.handler == .authenticationFailed)
         #expect(result.mapped == .authenticationFailed)
+    }
+
+    /// Round-2 blocker 4 (D40): a read error (ECONNRESET) that NIO delivers through errorCaught before the
+    /// close, after a credential went out, is a rejection too.
+    @Test(arguments: Credential.allCases)
+    func readErrorAfterACredentialWasOfferedIsAnAuthenticationFailure(_ credential: Credential) throws {
+        let result = try Self.serverCloses(after: .credentialOffered, credential: credential, error: Self.connectionReset)
+        #expect(result.handler == .authenticationFailed)
+        #expect(result.mapped == .authenticationFailed)
+    }
+
+    /// Before any offer the same read error stays a retryable connection failure, and a host-key failure
+    /// delivered through errorCaught keeps its own classification even after an offer.
+    @Test
+    func readErrorBeforeAnOfferAndHostKeyFailuresKeepTheirClassification() throws {
+        #expect(try Self.serverCloses(after: .nothing, error: Self.connectionReset).mapped == .connectionFailed)
+        let changed = SSHError.hostKeyMismatch(host: "h", oldFingerprint: "SHA256:old", newFingerprint: "SHA256:new")
+        let result = try Self.serverCloses(after: .credentialOffered, error: changed)
+        #expect(result.handler == .hostKey)
+        #expect(result.mapped == .hostKey)
+    }
+
+    /// Round-2 medium 5 (D40): the offer belongs to one socket. A replacement socket opened through the
+    /// cached connection after the earlier one offered its credential starts with none, so its close before
+    /// authentication (MaxStartups) is a retryable connection failure.
+    @Test
+    func replacementSocketDoesNotInheritTheEarlierSocketsOffer() throws {
+        let result = try Self.serverCloses(after: .replacementOfOfferedSocket)
+        #expect(result.handler == .connectionFailed)
+        #expect(result.mapped == .connectionFailed)
     }
 }

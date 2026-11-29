@@ -114,6 +114,7 @@ struct HostKeyPromptQueueTests {
             case hostKeyNotTrusted(host: String)
             var errorDescription: String? { "\\(self)" }
         }
+        enum HostKeyHoldCheck { @TaskLocal static var userRejected: (@MainActor @Sendable (SSHError) -> Void)? }
         \(Self.trustSupport)
         \(try Self.trustTypes())
         \(Self.presenterScenarios)

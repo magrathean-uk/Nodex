@@ -160,6 +160,8 @@ struct KnownHostsTrustAdapter: HostKeyTrusting {
                 try records.upsert(host: host, port: port, username: username, info: info)
                 SSHDiagnosticLog.shared.log("HostKeyVerification: user TRUSTED host key — succeeding")
             } else {
+                // The user's decision holds the server now, even if the connection that asked has closed (D40).
+                HostKeyHoldCheck.userRejected?(.hostKeyNotTrusted(host: host))
                 try? records.recordRejected(host: host, port: port, username: username, info: info)
                 SSHDiagnosticLog.shared.log("HostKeyVerification: user REJECTED host key")
                 throw SSHError.hostKeyNotTrusted(host: host)

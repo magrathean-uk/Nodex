@@ -167,6 +167,54 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// #18 (D40, round-2 blocker 3): a rejected credential is a hold at the gate every remote call passes, not
+    /// only the end of the reconnect loop. With Services mounted and polling, a connection that drops and
+    /// whose first retry meets a rejected password makes no further contact from the Services poll, a
+    /// refresh or Auto-connect. A saved credential change releases the hold, and the user's Retry connects.
+    @Test(.timeLimit(.minutes(5)))
+    func rejectedCredentialHoldsTheServerForEveryAutomaticCaller() throws {
+        try Self.expectLines([
+            "credhold-attempts=2 contacts-after=0",
+            "credhold-state=Authentication failed. Tap to reconnect. held=true",
+            "credhold-after-credential-change=held=false",
+            "credhold-after-retry=connected",
+        ])
+    }
+
+    /// D40, round-2 blocker 2: the socket closes while the first-contact prompt is on screen, so the attempt
+    /// ends as a retryable failure and the backoff starts before the user answers. A rejection then holds the
+    /// server as the user decides (through the real trust adapter and presenter): the backoff's retry
+    /// contacts nothing and shows no second prompt. An accept in the same race connects at that retry.
+    @Test(.timeLimit(.minutes(5)))
+    func trustPromptRejectedAfterTheSocketClosedStillHoldsTheServer() throws {
+        try Self.expectLines([
+            "race-first-prompt=race.example",
+            "race-reject-second-prompt=none contacts=0 held=true",
+            "race-reject-state=Host key not trusted. Tap to reconnect.",
+            "race-accept-state=connected prompt=none held=false",
+        ])
+    }
+
+    /// AppViewModel.init's hand-off of the user's trust-prompt rejections to the gate (D40). The stand-in init
+    /// below runs this same statement; the app's own init must contain it.
+    static let rejectionWiring =
+        "sshClient.onUserRejectedKey = { [weak self] serverID, error in self?.stopForHostKeyFailure(error, serverID: serverID) }"
+
+    /// D40 blocker 2, the real app's wiring (AppViewModel.swift and the transport cannot be built here): the view
+    /// model hands the gate its decision, the transport reads the gate's hook inside the gated call, and
+    /// HostKeyVerifier binds it around the trust adapter across the event-loop hop.
+    @Test
+    func userRejectionReachesTheGateThroughTheRealTransport() throws {
+        let model = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel.swift"), encoding: .utf8)
+        #expect(model.contains(Self.rejectionWiring))
+        let connect = try Self.declaration("private func performConnect(", in: "Nodex/Services/SSH/Client/RealSSHExecutor.swift")
+        #expect(connect.contains("let userRejected = HostKeyHoldCheck.userRejected"))
+        #expect(connect.contains("HostKeyVerifier(server: server, timing: timing, userRejected: userRejected)"))
+        let verifier = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/HostKeyVerifier.swift"), encoding: .utf8)
+        #expect(verifier.contains("HostKeyHoldCheck.$userRejected.withValue(userRejected)"))
+    }
+
     /// #8 (3) and (5): with Auto-connect on, returning to the app after rejecting an unknown key, or after
     /// the reconnect met a changed key, makes no new attempt (no new prompt); an explicit Retry does.
     @Test(.timeLimit(.minutes(5)))
@@ -516,6 +564,11 @@ struct ConnectionLifecycleRuntimeTests {
         private var presentedKeys: [String: String] = [:]
         func present(_ fingerprint: String, on hostname: String) { presentedKeys[hostname] = fingerprint }
         func releaseCommand() { heldCommand?.resume(); heldCommand = nil }
+        private var closesDuringPrompt: String?
+        /// The next handshake to `hostname` loses its socket while the trust prompt is on screen: the request
+        /// fails as the real client's pre-auth close does (#18) once releaseCommand() is called, and the
+        /// prompt stays, waiting for the user, as HostKeyVerifier's main-actor task does.
+        func closeDuringNextPrompt(on hostname: String) { closesDuringPrompt = hostname }
         private func waitIfHeld(_ command: String, beforeContact: Bool) async {
             guard let paused = pausedCommand, paused.name == command, paused.beforeContact == beforeContact
             else { return }
@@ -529,10 +582,16 @@ struct ConnectionLifecycleRuntimeTests {
             await waitIfHeld(command, beforeContact: false)
             guard let fingerprint = presentedKeys[server.hostname] else { return }
             let info = HostKeyInfo(keyType: "ssh-ed25519", fingerprint: fingerprint, publicKey: "pub")
-            try await Task { @MainActor in
+            let handshake = Task { @MainActor in
                 try await KnownHostsTrustAdapter(records: FakeKnownHosts.shared)
                     .validate(host: server.hostname, port: server.port, username: server.username, info: info)
-            }.value
+            }
+            if closesDuringPrompt == server.hostname {
+                closesDuringPrompt = nil
+                await withCheckedContinuation { heldCommand = $0 }
+                throw SSHError.connectionFailed("The server closed the connection before authentication completed.")
+            }
+            try await handshake.value
         }
         func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws -> String {
             try await reach(server, rawCommand)
@@ -711,6 +770,7 @@ struct ConnectionLifecycleRuntimeTests {
             // the monitoring service runs on it.
             sshClient = HostKeyGatedSSHClient(base: SSHClient())
             monitoringService = FakeMonitoring(sshClient: sshClient)
+            \#(ConnectionLifecycleRuntimeTests.rejectionWiring)
         }
         let pollingService = PollingState()
         let featurePollCoordinator = FeaturePollCoordinator()
@@ -1350,6 +1410,83 @@ struct ConnectionLifecycleRuntimeTests {
         print("authstop-attempts-later=\(await attempts(model))")
     }
 
+    /// D40 blocker 3: Services open on a connected server, the connection drops, and the backoff's first retry
+    /// meets a rotated password. The credential hold stops every automatic caller: the mounted Services poll,
+    /// a refresh and Auto-connect make no contact. A saved credential change releases it; Retry connects.
+    @MainActor func credentialHoldStopsAutomaticCallers() async {
+        let model = makeModel("credhold")
+        await model.connect()
+        model.startServicesPolling()  // ServicesView.onAppear
+        await model.sshClient.base.script([SSHError.authenticationFailed("Wrong username or password.")])
+        model.monitoringService.pollOutcomes = Array(repeating: refused, count: 5)  // the connection drops
+        await waitFor(20) { await attempts(model) >= 2 }  // five failed polls, then the first retry
+        await pause()
+        let before = await contacts(model)
+        _ = await model.refreshServicesForPolling()  // the mounted Services poll's next run
+        await model.refreshNow(scope: .overview)  // pull to refresh
+        model.sceneDidEnterBackground()
+        model.sceneDidBecomeActive()  // Auto-connect
+        await pause(3_000)  // past the next backoff step
+        print("credhold-attempts=\(await attempts(model)) contacts-after=\(await contacts(model) - before)")
+        print("credhold-state=\(state(model)) held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        var changed = model.hostConfig
+        changed.authMethod = .password(keychainID: "auth-credhold-new")
+        AppCredentialStore.live.ids.insert("auth-credhold-new")
+        _ = model.commitServerCredentials(changed)  // Settings: the password re-entered
+        print("credhold-after-credential-change=held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        await model.retryConnection(serverID: model.hostConfig.id)
+        await pause()
+        print("credhold-after-retry=\(state(model))")
+    }
+
+    /// Runs alone, after onboardingTestOfHeldHost. D40 blocker 2: the socket closes while the first-contact
+    /// prompt is on screen (a retryable failure: the backoff starts), then the user rejects the key. The
+    /// rejection holds the server as the user decides: the backoff's retry contacts nothing and no second
+    /// prompt shows.
+    @MainActor func closeDuringPromptThenReject() async {
+        let center = HostKeyPromptCenter.shared
+        let model = makeModel("race", host: "race.example")  // no saved key for race.example
+        await model.sshClient.base.present("SHA256:race", on: "race.example")
+        await model.sshClient.base.closeDuringNextPrompt(on: "race.example")
+        let first = Task { await model.connect() }
+        await waitFor(4) {
+            let holding = await model.sshClient.base.isHoldingCommand
+            return holding && center.activePrompt != nil
+        }
+        print("race-first-prompt=\(center.activePrompt?.host ?? "none")")
+        await model.sshClient.base.releaseCommand()  // the socket closes; the prompt stays
+        await first.value
+        let before = await contacts(model)
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }  // rejected
+        await pause(3_000)  // past the backoff's first retry (2 s, plus up to 20% jitter)
+        let second = center.activePrompt == nil ? "none" : "shown"
+        print("race-reject-second-prompt=\(second) contacts=\(await contacts(model) - before) held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        print("race-reject-state=\(state(model))")
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }
+        model.disconnect()
+    }
+
+    /// Runs alone, after closeDuringPromptThenReject: the same race with the key accepted connects at the
+    /// backoff's retry without another prompt.
+    @MainActor func closeDuringPromptThenAccept() async {
+        let center = HostKeyPromptCenter.shared
+        let model = makeModel("race-ok", host: "race-ok.example")
+        await model.sshClient.base.present("SHA256:race-ok", on: "race-ok.example")
+        await model.sshClient.base.closeDuringNextPrompt(on: "race-ok.example")
+        let first = Task { await model.connect() }
+        await waitFor(4) {
+            let holding = await model.sshClient.base.isHoldingCommand
+            return holding && center.activePrompt != nil
+        }
+        await model.sshClient.base.releaseCommand()
+        await first.value
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: true) }  // trusted
+        await waitFor(4) { model.connectionState == .connected }
+        let prompt = center.activePrompt == nil ? "none" : "shown"
+        print("race-accept-state=\(state(model)) prompt=\(prompt) held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        model.disconnect()
+    }
+
     DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
         print("harness-timeout")
         exit(3)
@@ -1381,11 +1518,14 @@ struct ConnectionLifecycleRuntimeTests {
                 await heldServerRaisesNoSecondPrompt()
                 await deletedServerTakesItsHolds()
                 await onboardingTestOfHeldHost()
+                await closeDuringPromptThenReject()
+                await closeDuringPromptThenAccept()
             }
             group.addTask { await retryOfferedAfterSwitchToHeldServer() }
             group.addTask { await servicesResultAfterHold() }
             group.addTask { await connectTappedForAnotherServer() }
             group.addTask { await reconnectStopsOnRejectedCredential() }
+            group.addTask { await credentialHoldStopsAutomaticCallers() }
         }
         exit(0)
     }

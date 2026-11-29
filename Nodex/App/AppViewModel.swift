@@ -211,6 +211,7 @@ final class AppViewModel {
         loadAlertOverrides()
         loadSavedLogSearches()
         // serverStore.load() will be called when setModelContext is called
+        sshClient.onUserRejectedKey = { [weak self] serverID, error in self?.stopForHostKeyFailure(error, serverID: serverID) }
     }
 
     func triggerHaptic(_ event: HapticEvent) {

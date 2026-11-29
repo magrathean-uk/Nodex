@@ -28,9 +28,10 @@ final class AuthAttemptTracker: @unchecked Sendable {
         failureBox.withLockedValue { $0 }
     }
 
-    /// Whether a credential went to the server on this connection (one tracker per connection).
+    /// Whether a credential went to the server on the current socket; each socket starts with none (D40).
     var credentialOffered: Bool { offeredBox.withLockedValue { $0 } }
     func markOffered() { offeredBox.withLockedValue { $0 = true } }
+    func beginSocket() { offeredBox.withLockedValue { $0 = false } }
 
     func markFailure(_ reason: AuthFailureReason) {
         failureBox.withLockedValue { value in
@@ -281,12 +282,18 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
             return
         }
         completed = true
-        promise.fail(error)
+        // A read error (ECONNRESET) ends the attempt as a close does (D40); a host-key failure keeps its own.
+        switch error as? SSHError {
+        case .hostKeyMismatch?, .hostKeyNotTrusted?: promise.fail(error)
+        default: promise.fail(rejection() ?? error)
+        }
         context.fireErrorCaught(error)
     }
 
     /// NIOSSHHandler, in front of this handler, does not pass channelInactive on: watch the close (#18).
+    /// The tracker outlives this socket in the cached connection: a replacement starts with no offer (D40).
     func handlerAdded(context: ChannelHandlerContext) {
+        tracker?.beginSocket()
         let handler = NIOLoopBound(self, eventLoop: context.eventLoop)
         context.channel.closeFuture.whenComplete { _ in handler.value.channelClosed() }
     }
@@ -295,17 +302,17 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
         SSHDiagnosticLog.shared.log("SSHAuthCompletionHandler: channel closed (completed=\(self.completed))")
         guard !completed else { return }
         completed = true
-        // Before a credential went out, a close (MaxStartups, fail2ban, sshd restarting) is a retryable
-        // connection failure. After, it is a rejection: OpenSSH's MaxAuthTries disconnect can precede
-        // USERAUTH_FAILURE, and a retry would offer the rejected credential again (D39).
-        if let reason = tracker?.failureReason ?? (tracker?.credentialOffered == true ? .badCredentials : nil) {
-            promise.fail(SSHError.authenticationFailed(
-                SSHAuthenticationCoordinator.failureMessage(for: tracker, reason: reason)
-            ))
-        } else {
-            promise.fail(SSHError.connectionFailed(
-                "The server closed the connection before authentication completed."
-            ))
-        }
+        promise.fail(rejection() ?? SSHError.connectionFailed(
+            "The server closed the connection before authentication completed."
+        ))
+    }
+
+    /// Before a credential went out, the transport ending (MaxStartups, fail2ban, sshd restarting) is a
+    /// retryable connection failure. After, it is a rejection: OpenSSH's MaxAuthTries disconnect can precede
+    /// USERAUTH_FAILURE, and a retry would offer the rejected credential again (D39, D40).
+    private func rejection() -> SSHError? {
+        guard let reason = tracker?.failureReason ?? (tracker?.credentialOffered == true ? .badCredentials : nil)
+        else { return nil }
+        return .authenticationFailed(SSHAuthenticationCoordinator.failureMessage(for: tracker, reason: reason))
     }
 }
