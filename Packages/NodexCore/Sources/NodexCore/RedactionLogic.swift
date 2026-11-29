@@ -56,10 +56,10 @@ public enum RedactionLogic {
     /// patterns. One character class for the name, anchored by a lookbehind so each name is scanned
     /// once (no nested quantifiers). `=` takes its value directly, so an empty value leaves the next
     /// field alone; `:` allows spaces. The value is a quoted string or the rest of the token up to
-    /// whitespace, `;` or a quote (commas stay inside). Already-redacted markers are skipped.
+    /// whitespace or `;`; a quote inside it continues the value unless a delimiter (space, `,`, `;`, `]`, `}`, `)` or another quote) follows it, so a closing JSON quote still ends it. Already-redacted markers are skipped.
     /// Groups: 1 field name, 2 optional closing quote of a JSON-style key.
     static let envStyleSecretPattern =
-        #"(?i)(?<![a-z0-9_.-])([a-z0-9_.-]*(?:password|passwd|passphrase|token|secret(?:[_-]?(?:access[_-]?)?key)?|api[_-]?key|private[_-]?key))(["']?)(?:=|:[ \t]*)(?!\[redacted)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s;"']+|["'][^\r\n]*)"#
+        #"(?i)(?<![a-z0-9_.-])([a-z0-9_.-]*(?:password|passwd|passphrase|token|secret(?:[_-]?(?:access[_-]?)?key)?|api[_-]?key|private[_-]?key))(["']?)(?:=|:[ \t]*)(?!\[redacted)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s;"'](?:[^\s;"']|["'](?=[^\s;,\]})"']))*|["'][^\r\n]*)"#
 
     /// Secret value given as a separate argument (`--api-key VALUE`, `--db-password VALUE`).
     /// Group 1 is the flag; the value is quoted or one token and never starts with `-`.

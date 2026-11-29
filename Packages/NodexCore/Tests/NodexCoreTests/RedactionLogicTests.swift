@@ -118,4 +118,16 @@ struct RedactionLogicTests {
         #expect(policyTime < .milliseconds(500), "policy \(policyTime)")
         #expect(dashTime < .milliseconds(500), "dashes \(dashTime)")
     }
+
+    @Test
+    func envValueWithEmbeddedQuotesLeaksNothing() {
+        let secret = "fixture" + "-secret"
+        let nested = "DEPLOY_TOKEN=authSecret=\"" + secret + "\""
+        for out in [RedactionLogic.redactedSSHLogMessage(nested), RedactionPolicy.redact(nested)] {
+            #expect(!out.contains(secret), "\(out)")
+        }
+        let mixed = "API_KEY=a'b'c"
+        #expect(RedactionLogic.redactedSSHLogMessage(mixed) == "API_KEY=[redacted]")
+        #expect(RedactionPolicy.redact(mixed) == "API_KEY=[REDACTED]")
+    }
 }
