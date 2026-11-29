@@ -137,4 +137,22 @@ struct ActionConfirmationPolicyTests {
         #expect(pending.isCurrent(shownServerID: a))
         #expect(!pending.isCurrent(shownServerID: b))
     }
+
+    @Test func pendingPowerActionNeverConfirmsOnAnotherServerAndReroutesAnExpiredEntitlement() {
+        let a = UUID()
+        let b = UUID()
+        guard case .confirm(let confirmation) = ActionConfirmationPolicy.powerRoute(
+            entitled: true, action: "reboot", savedServer: "server-a")
+        else { Issue.record("entitled power tap must confirm"); return }
+        let pending = PendingPowerAction(serverID: a, action: "reboot", confirmation: confirmation)
+        #expect(pending.confirmation.title.contains("server-a"))
+        #expect(pending.isCurrent(shownServerID: a))
+        #expect(!pending.isCurrent(shownServerID: b))
+        #expect(pending.confirmOutcome(activeServerID: a, entitled: true) == .proceed)
+        // Another server is active (Open Server Shortcut): dismiss, even when entitled.
+        #expect(pending.confirmOutcome(activeServerID: b, entitled: true) == .dismiss)
+        #expect(pending.confirmOutcome(activeServerID: b, entitled: false) == .dismiss)
+        // The trial expired while the dialog was open: paywall, not the password path.
+        #expect(pending.confirmOutcome(activeServerID: a, entitled: false) == .paywall)
+    }
 }

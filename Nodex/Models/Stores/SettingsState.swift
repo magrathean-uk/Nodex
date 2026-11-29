@@ -20,6 +20,9 @@ final class SettingsState {
     /// The saved profile a power command runs on (the same one `serverPowerAction` uses).
     var powerTargetName: String { viewModel.hostConfig.displayName }
 
+    /// The ID of that same profile; a power confirmation captures it next to the name.
+    var powerTargetID: UUID { viewModel.hostConfig.id }
+
     /// The same entitlement `serverPowerAction` enforces, checked before its confirmation.
     var canRunServerPowerActions: Bool { viewModel.premiumActionEntitlement.premiumUnlocked }
 

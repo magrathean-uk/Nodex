@@ -118,6 +118,21 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(confirmed.contains("getSudoPassword"))
         #expect(confirmed.contains("performPowerAction("))
         #expect(Self.callers(of: "confirmPowerAction", in: code) == 1)
+        // The prompt captures the server ID with the name; confirming re-checks ID and entitlement first.
+        #expect(Self.arm(tap, "case .confirm(").contains("PendingPowerAction("))
+        #expect(Self.arm(tap, "case .confirm(").contains("serverID: settings.powerTargetID"))
+        let gate = confirmed.range(of: "confirmOutcome(")
+        #expect(gate != nil)
+        #expect(confirmed.contains("activeServerID: settings.powerTargetID"))
+        #expect(confirmed.contains("entitled: settings.canRunServerPowerActions"))
+        #expect(Self.arm(confirmed, "case .dismiss:").contains("pendingPowerConfirmation = nil"))
+        #expect(Self.arm(confirmed, "case .paywall:").contains("showPowerPaywall = true"))
+        if let gate, let read = confirmed.range(of: "getSudoPassword"), let sheet = confirmed.range(of: "showPowerActionAlert = true") {
+            #expect(gate.lowerBound < read.lowerBound)
+            #expect(gate.lowerBound < sheet.lowerBound)
+        }
+        // An active-server change while the prompt is open dismisses it.
+        #expect(Self.matches(code, #"onChange\(of: settings\.powerTargetID\)[^}]*isCurrent\(shownServerID:[^}]*pendingPowerConfirmation = nil"#))
         // Reached from the confirmed route and from the password sheet, which only opens after it.
         #expect(Self.callers(of: "performPowerAction", in: code) == 2)
         #expect(code.contains(".confirmationDialog("))

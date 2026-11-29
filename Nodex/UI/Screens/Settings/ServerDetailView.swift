@@ -6,7 +6,7 @@ import os
 
 private struct PendingPowerConfirmation {
     let action: ServerPowerAction
-    let confirmation: ActionConfirmation
+    let pending: PendingPowerAction
 }
 
 struct ServerDetailView: View {
@@ -479,7 +479,7 @@ struct ServerDetailView: View {
             persist()
         }
         .confirmationDialog(
-            pendingPowerConfirmation?.confirmation.title ?? "",
+            pendingPowerConfirmation?.pending.confirmation.title ?? "",
             isPresented: Binding(
                 get: { pendingPowerConfirmation != nil },
                 set: { if !$0 { pendingPowerConfirmation = nil } }
@@ -487,12 +487,17 @@ struct ServerDetailView: View {
             titleVisibility: .visible,
             presenting: pendingPowerConfirmation
         ) { pending in
-            Button(pending.confirmation.confirmLabel, role: .destructive) {
-                confirmPowerAction(pending.action)
+            Button(pending.pending.confirmation.confirmLabel, role: .destructive) {
+                confirmPowerAction(pending)
             }
             Button("Cancel", role: .cancel) {}
         } message: { pending in
-            Text(pending.confirmation.message)
+            Text(pending.pending.confirmation.message)
+        }
+        .onChange(of: settings.powerTargetID) { _, activeID in
+            if let open = pendingPowerConfirmation, !open.pending.isCurrent(shownServerID: activeID) {
+                pendingPowerConfirmation = nil
+            }
         }
         .sheet(isPresented: $showPowerPaywall) {
             PaywallView(onSubscribed: { showPowerPaywall = false })
@@ -705,14 +710,31 @@ struct ServerDetailView: View {
         case .paywall:
             showPowerPaywall = true
         case .confirm(let confirmation):
-            pendingPowerConfirmation = PendingPowerConfirmation(action: action, confirmation: confirmation)
+            pendingPowerConfirmation = PendingPowerConfirmation(
+                action: action,
+                pending: PendingPowerAction(
+                    serverID: settings.powerTargetID, action: action.rawValue, confirmation: confirmation))
         case .run:
             break
         }
     }
 
-    /// A saved sudo password skips only the password entry; the confirmation has already happened.
-    private func confirmPowerAction(_ action: ServerPowerAction) {
+    /// Confirming re-checks the server the prompt named and the entitlement before the saved sudo password is
+    /// read or the password sheet opens. A saved password skips only the password entry.
+    private func confirmPowerAction(_ confirmed: PendingPowerConfirmation) {
+        switch confirmed.pending.confirmOutcome(
+            activeServerID: settings.powerTargetID, entitled: settings.canRunServerPowerActions)
+        {
+        case .dismiss:
+            pendingPowerConfirmation = nil
+            return
+        case .paywall:
+            showPowerPaywall = true
+            return
+        case .proceed:
+            break
+        }
+        let action = confirmed.action
         selectedPowerAction = action
         Task {
             if let saved = await settings.getSudoPassword() {

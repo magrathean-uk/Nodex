@@ -147,3 +147,33 @@ public struct PendingClearHistory: Equatable, Sendable {
     /// False once the shown server is another one: the prompt is dismissed, never confirmed.
     public func isCurrent(shownServerID: UUID) -> Bool { serverID == shownServerID }
 }
+
+/// A power prompt: it holds the server it named (and its action), so confirming can never run on another one.
+public struct PendingPowerAction: Equatable, Sendable {
+    public let serverID: UUID
+    public let action: String
+    public let confirmation: ActionConfirmation
+
+    public init(serverID: UUID, action: String, confirmation: ActionConfirmation) {
+        self.serverID = serverID
+        self.action = action
+        self.confirmation = confirmation
+    }
+
+    /// False once the active server is another one: the prompt is dismissed, never confirmed.
+    public func isCurrent(shownServerID: UUID) -> Bool { serverID == shownServerID }
+
+    public enum ConfirmOutcome: Equatable, Sendable {
+        /// The active server changed: run nothing, read no saved password.
+        case dismiss
+        /// The entitlement lapsed while the prompt was open.
+        case paywall
+        case proceed
+    }
+
+    /// Decided on the confirm tap, before any saved-password read or password sheet.
+    public func confirmOutcome(activeServerID: UUID, entitled: Bool) -> ConfirmOutcome {
+        guard isCurrent(shownServerID: activeServerID) else { return .dismiss }
+        return entitled ? .proceed : .paywall
+    }
+}
