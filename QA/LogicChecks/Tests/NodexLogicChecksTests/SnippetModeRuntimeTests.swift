@@ -27,6 +27,7 @@ struct SnippetModeRuntimeTests {
         actor SSHClient {
             enum CommandChannel { case ops }
             private(set) var sent: [String] = []
+            private(set) var hosts: [UUID] = []
             private var holdNextLiteral = false
             private(set) var literalHeld = false
             private var release: CheckedContinuation<Void, Never>?
@@ -34,6 +35,7 @@ struct SnippetModeRuntimeTests {
             func holdNextLiteralWrite() { holdNextLiteral = true }
             func releaseHeld() { release?.resume(); release = nil }
             func execute(on server: HostConfig, rawCommand: String, timeout: TimeInterval, channel: CommandChannel) async throws -> String {
+                hosts.append(server.id)
                 if rawCommand.hasSuffix(" Enter") {
                     sent.append("ENTER")
                 } else if let literal = rawCommand.range(of: " -l -- ") {
@@ -134,8 +136,10 @@ struct SnippetModeRuntimeTests {
         await vm.sshClient.holdNextLiteralWrite()
         let first = Task { @MainActor in await state.runSnippet(date, confirmedFor: server.id) }
         while !(await vm.sshClient.literalHeld) { try? await Task.sleep(nanoseconds: 5_000_000) }
+        let tailBefore = await vm.tmuxSendTail
         let second = Task { @MainActor in await state.runSnippet(uptime) }
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        // The second send has joined the queue once it replaced the tail (no timing involved).
+        while await vm.tmuxSendTail == tailBefore { await Task.yield() }
         await vm.sshClient.releaseHeld()
         _ = await first.value
         _ = await second.value
@@ -148,6 +152,36 @@ struct SnippetModeRuntimeTests {
     func confirmedSendIsNotInterleavedWithALaterSend() throws {
         let lines = try Self.run(scenarios: Self.interleaveScenarios)
         #expect(lines.contains(#"order ["TEXT:date;", "ENTER", "TEXT:uptime"]"#), "\(lines)")
+    }
+
+    static let switchScenarios = #"""
+        let vm = await AppViewModel()
+        let state = await SettingsState(viewModel: vm)
+        let date = QuickCommandSnippet(title: "d", command: "date;", mode: .sendWithConfirmation)
+        let uptime = QuickCommandSnippet(title: "u", command: "uptime", mode: .sendWithConfirmation)
+        let serverA = await vm.hostConfig
+        await vm.sshClient.holdNextLiteralWrite()
+        let first = Task { @MainActor in await state.runSnippet(date, confirmedFor: serverA.id) }
+        while !(await vm.sshClient.literalHeld) { try? await Task.sleep(nanoseconds: 5_000_000) }
+        let tailBefore = await vm.tmuxSendTail
+        let second = Task { @MainActor in await state.runSnippet(uptime, confirmedFor: serverA.id) }
+        while await vm.tmuxSendTail == tailBefore { await Task.yield() }
+        await MainActor.run { vm.hostConfig = HostConfig() }
+        await vm.sshClient.releaseHeld()
+        _ = await first.value
+        let result = await second.value
+        var failed = false
+        if case .failure = result { failed = true }
+        let hosts = await vm.sshClient.hosts
+        print("switch \(await vm.sshClient.sent) \(failed) \(hosts.allSatisfy { $0 == serverA.id })")
+        """#
+
+    /// D62: a confirmed send queued behind another send must not run on a server other than the one that was
+    /// active when it was queued. The first send finishes on A; the queued one sends nothing, not even Enter.
+    @Test(.timeLimit(.minutes(5)))
+    func queuedSendDoesNotRunOnAServerSwitchedToWhileWaiting() throws {
+        let lines = try Self.run(scenarios: Self.switchScenarios)
+        #expect(lines.contains(#"switch ["TEXT:date;", "ENTER"] true true"#), "\(lines)")
     }
 
     static let longScenarios = #"""

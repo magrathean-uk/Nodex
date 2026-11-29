@@ -1177,19 +1177,22 @@ extension AppViewModel {
     }
 
     /// Sends run strictly one at a time (D61): each waits for the previous send to finish before it writes, so one
-    /// send's literal text and its Enter are never split by another send's text.
+    /// send's literal text and its Enter are never split by another send's text. The active server is captured on
+    /// entry (D62): a send that waited in the queue writes nothing if another server is active when its turn comes.
     func sendToTmuxWorkspace(_ text: String, submit: Bool = true) async -> QuickActionResult {
+        let queuedFor = hostConfig.id
         let previous = tmuxSendTail
         let send = Task { @MainActor in
             await previous?.value
-            return await self.sendToTmuxWorkspaceNow(text, submit: submit)
+            return await self.sendToTmuxWorkspaceNow(text, submit: submit, queuedFor: queuedFor)
         }
         tmuxSendTail = Task { _ = await send.value }
         return await send.value
     }
 
-    private func sendToTmuxWorkspaceNow(_ text: String, submit: Bool) async -> QuickActionResult {
+    private func sendToTmuxWorkspaceNow(_ text: String, submit: Bool, queuedFor: UUID) async -> QuickActionResult {
         let server = hostConfig
+        guard server.id == queuedFor else { return .failure("Not sent: the active server changed while this send waited.") }
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failure("Command is empty.") }
