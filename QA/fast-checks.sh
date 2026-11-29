@@ -12,7 +12,9 @@ for scheme in "Nodex Dev" "Nodex"; do
 done
 
 echo "Generated state and secret guard"
-if git ls-files | grep -E '(^|/)(DerivedData|\.build|xcuserdata)/|(^|/)\.env(\..*)?$|\.(mobileprovision|p12|p8|pem|key|log|xcuserstate)$'; then
+tracked=$(git -c core.quotePath=false ls-files) || { echo "git ls-files failed" >&2; exit 1; }
+[ -n "$tracked" ] || { echo "git ls-files listed no tracked files" >&2; exit 1; }
+if printf '%s\n' "$tracked" | grep -iE '(^|/)(DerivedData|\.build|xcuserdata)/|(^|/)\.env(\..*)?$|\.(mobileprovision|p12|p8|pem|key|log|xcuserstate)$'; then
   echo "Tracked generated or secret files found" >&2
   exit 1
 fi
