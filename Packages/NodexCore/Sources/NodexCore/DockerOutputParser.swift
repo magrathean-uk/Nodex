@@ -72,45 +72,81 @@ public enum DockerOutputParser {
 
     public static func stats(raw: String) -> [ParsedContainerStats] {
         jsonObjects(raw).map { json in
-            func parsePercent(_ s: String) -> Double {
-                Double(s.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)) ?? 0
+            // Docker prints strings ("1.7MiB / 3.8GiB"); Podman prints raw numbers
+            // (MemUsage, MemLimit, BlockInput, BlockOutput in bytes, Network per interface).
+            let (memUsed, memLimit): (Int64, Int64) = json["MemUsage"] is String
+                ? splitIO(json["MemUsage"] as? String)
+                : (bytes(json["MemUsage"]), bytes(json["MemLimit"]))
+            var (netRx, netTx) = splitIO(json["NetIO"] as? String)
+            if let nets = json["Network"] as? [String: Any] {
+                for case let iface as [String: Any] in nets.values {
+                    netRx = netRx.addingReportingOverflow(bytes(iface["RxBytes"])).partialValue
+                    netTx = netTx.addingReportingOverflow(bytes(iface["TxBytes"])).partialValue
+                }
             }
-            func splitIO(_ s: String) -> (Int64, Int64) {
-                let parts = s.components(separatedBy: " / ")
-                return (bytes(fromSize: parts.first ?? ""), bytes(fromSize: parts.last ?? ""))
-            }
-            let (memUsed, memLimit) = splitIO(json["MemUsage"] as? String ?? "0B / 0B")
-            let (netRx, netTx) = splitIO(json["NetIO"] as? String ?? "0B / 0B")
-            let (blockR, blockW) = splitIO(json["BlockIO"] as? String ?? "0B / 0B")
+            let (blockR, blockW): (Int64, Int64) = json["BlockIO"] is String
+                ? splitIO(json["BlockIO"] as? String)
+                : (bytes(json["BlockInput"]), bytes(json["BlockOutput"]))
+            let id = json["ID"] as? String ?? json["ContainerID"] as? String ?? json["Container"] as? String ?? ""
+            let name = json["Name"] as? String ?? json["Container"] as? String ?? ""
             return ParsedContainerStats(
-                id: json["ID"] as? String ?? json["Container"] as? String ?? "",
-                name: (json["Name"] as? String ?? json["Container"] as? String ?? "")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "/")),
-                cpuPercent: parsePercent(json["CPUPerc"] as? String ?? "0%"),
+                id: id,
+                name: name.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                cpuPercent: percent(json["CPUPerc"] ?? json["CPU"]),
                 memUsageBytes: memUsed,
                 memLimitBytes: memLimit,
-                memPercent: parsePercent(json["MemPerc"] as? String ?? "0%"),
+                memPercent: percent(json["MemPerc"]),
                 netRxBytes: netRx,
                 netTxBytes: netTx,
                 blockReadBytes: blockR,
                 blockWriteBytes: blockW,
-                pids: Int(json["PIDs"] as? String ?? "0") ?? 0
+                pids: Int(percent(json["PIDs"]))
             )
         }
     }
 
-    public static func bytes(fromSize s: String) -> Int64 {
-        let parts = s.trimmingCharacters(in: .whitespaces).components(separatedBy: " ")
-        guard let num = Double(parts.first ?? "") else { return 0 }
-        let unit = parts.last?.lowercased() ?? ""
+    /// Parses Docker's human sizes ("4.926MiB", "1.2kB", "0B", "4.9 MiB"): kB/MB/GB/TB are
+    /// powers of 1000, KiB/MiB/GiB/TiB powers of 1024. Anything else ("--", "", junk) is 0.
+    public static func bytes(fromSize text: String) -> Int64 {
+        let s = text.trimmingCharacters(in: .whitespaces)
+        let number = s.prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
+        guard let value = Double(number) else { return 0 }
+        let unit = s.dropFirst(number.count).trimmingCharacters(in: .whitespaces).lowercased()
+        let factor: Double
         switch unit {
-        case "b": return Int64(num)
-        case "kb", "kib": return Int64(num * 1024)
-        case "mb", "mib": return Int64(num * 1024 * 1024)
-        case "gb", "gib": return Int64(num * 1024 * 1024 * 1024)
-        case "tb", "tib": return Int64(num * 1024 * 1024 * 1024 * 1024)
-        default: return Int64(num)
+        case "", "b": factor = 1
+        case "kb": factor = 1e3
+        case "mb": factor = 1e6
+        case "gb": factor = 1e9
+        case "tb": factor = 1e12
+        case "pb": factor = 1e15
+        case "kib": factor = 1024
+        case "mib": factor = 1024 * 1024
+        case "gib": factor = 1024 * 1024 * 1024
+        case "tib": factor = 1024 * 1024 * 1024 * 1024
+        case "pib": factor = 1024 * 1024 * 1024 * 1024 * 1024
+        default: return 0
         }
+        let result = (value * factor).rounded()
+        return result < 9.2e18 ? Int64(result) : Int64.max
+    }
+
+    private static func splitIO(_ s: String?) -> (Int64, Int64) {
+        let parts = (s ?? "").components(separatedBy: "/")
+        guard parts.count == 2 else { return (0, 0) }
+        return (bytes(fromSize: parts[0]), bytes(fromSize: parts[1]))
+    }
+
+    private static func bytes(_ value: Any?) -> Int64 {
+        if let s = value as? String { return bytes(fromSize: s) }
+        guard let d = (value as? NSNumber)?.doubleValue, d > 0 else { return 0 }
+        return d < 9.2e18 ? Int64(d) : Int64.max
+    }
+
+    private static func percent(_ value: Any?) -> Double {
+        if let n = value as? NSNumber { return n.doubleValue }
+        let s = (value as? String ?? "").replacingOccurrences(of: "%", with: "")
+        return Double(s.trimmingCharacters(in: .whitespaces)) ?? 0
     }
 
     private static func jsonObjects(_ raw: String) -> [[String: Any]] {
