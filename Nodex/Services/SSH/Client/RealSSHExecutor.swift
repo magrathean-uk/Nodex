@@ -572,7 +572,7 @@ actor SSHClient {
 
                 let authPromise = channel.eventLoop.makePromise(of: Void.self)
                 authBox.promise = authPromise
-                let authHandler = SSHAuthCompletionHandler(promise: authPromise)
+                let authHandler = SSHAuthCompletionHandler(promise: authPromise, tracker: authTracker)
 
                 do {
                     try channel.pipeline.syncOperations.addHandler(handler)

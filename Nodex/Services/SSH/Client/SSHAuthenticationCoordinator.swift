@@ -247,10 +247,12 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
     typealias InboundIn = Any
 
     private let promise: EventLoopPromise<Void>
+    private let tracker: AuthAttemptTracker?
     private var completed = false
 
-    init(promise: EventLoopPromise<Void>) {
+    init(promise: EventLoopPromise<Void>, tracker: AuthAttemptTracker?) {
         self.promise = promise
+        self.tracker = tracker
     }
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
@@ -283,7 +285,18 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
             return
         }
         completed = true
-        promise.fail(SSHError.authenticationFailed("Authentication failed"))
+        // Only a rejection the tracker recorded is final. A clean close before any auth result
+        // (MaxStartups throttling, fail2ban, sshd restarting) is a connection failure, so
+        // reconnect continues (#18).
+        if let reason = tracker?.failureReason {
+            promise.fail(SSHError.authenticationFailed(
+                SSHAuthenticationCoordinator.failureMessage(for: tracker, reason: reason)
+            ))
+        } else {
+            promise.fail(SSHError.connectionFailed(
+                "The server closed the connection before authentication completed."
+            ))
+        }
         context.fireChannelInactive()
     }
 }
