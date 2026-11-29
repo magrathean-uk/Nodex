@@ -35,39 +35,55 @@ public struct ParsedContainerStats: Equatable, Sendable {
 public enum DockerOutputParser {
     public static func containers(raw: String) -> [ParsedContainer] {
         jsonObjects(raw).map { json in
-            let labels = json["Labels"] as? String ?? ""
-            var composeProject: String?
-            var composeService: String?
-            var podName = (json["PodName"] as? String ?? json["Pod"] as? String)?
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            for pair in labels.components(separatedBy: ",") {
-                let kv = pair.components(separatedBy: "=")
-                guard kv.count >= 2 else { continue }
-                let k = kv[0].trimmingCharacters(in: .whitespaces)
-                let v = kv[1...].joined(separator: "=").trimmingCharacters(in: .whitespaces)
-                if ["com.docker.compose.project", "io.podman.compose.project"].contains(k) { composeProject = v }
-                if ["com.docker.compose.service", "io.podman.compose.service"].contains(k) { composeService = v }
-                if ["io.podman.pod.name", "podman.pod.name"].contains(k), !v.isEmpty { podName = v }
+            // Docker: "ID", "Names" and "Labels" are strings. Podman: "Id", "Names" is an
+            // array, "Labels" a map, "Command" an array, and "Created" replaces "CreatedAt".
+            let labels = labelMap(json["Labels"])
+            func label(_ keys: [String]) -> String? {
+                keys.lazy.compactMap { labels[$0] }.first
             }
+            let podName = [label(["io.podman.pod.name", "podman.pod.name"]),
+                           json["PodName"] as? String, json["Pod"] as? String]
+                .compactMap { $0?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+                .first { !$0.isEmpty }
+            let names = json["Names"] as? [String] ?? [json["Names"] as? String ?? ""]
+            let command = json["Command"] as? [String] ?? [json["Command"] as? String ?? ""]
             let portsRaw = json["Ports"] as? String ?? ""
+            let created = json["CreatedAt"] as? String ?? ""
+            let state = (json["State"] as? String ?? "").lowercased()
+            let status = json["Status"] as? String ?? ""
             return ParsedContainer(
-                id: json["ID"] as? String ?? "",
-                name: (json["Names"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                id: json["ID"] as? String ?? json["Id"] as? String ?? "",
+                name: (names.first ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")),
                 image: json["Image"] as? String ?? "",
                 imageID: json["ImageID"] as? String ?? "",
-                state: (json["State"] as? String ?? "").lowercased(),
-                statusString: json["Status"] as? String ?? "",
+                state: state,
+                statusString: status.isEmpty ? state : status,
                 ports: portsRaw.isEmpty ? [] : portsRaw
                     .components(separatedBy: ", ")
                     .map { $0.trimmingCharacters(in: .whitespaces) }
                     .filter { !$0.isEmpty },
-                command: json["Command"] as? String ?? "",
-                createdAt: json["CreatedAt"] as? String ?? "",
-                composeProject: composeProject,
-                composeService: composeService,
+                command: command.joined(separator: " "),
+                createdAt: created.isEmpty ? json["Created"] as? String ?? "" : created,
+                composeProject: label(["com.docker.compose.project", "io.podman.compose.project"]),
+                composeService: label(["com.docker.compose.service", "io.podman.compose.service"]),
                 podName: podName
             )
         }
+    }
+
+    /// Labels as a map (Podman) or as Docker's "k=v,k=v" string.
+    private static func labelMap(_ value: Any?) -> [String: String] {
+        if let map = value as? [String: Any] {
+            return map.compactMapValues { $0 as? String }
+        }
+        var result: [String: String] = [:]
+        for pair in (value as? String ?? "").components(separatedBy: ",") {
+            let kv = pair.components(separatedBy: "=")
+            guard kv.count >= 2 else { continue }
+            result[kv[0].trimmingCharacters(in: .whitespaces)] =
+                kv[1...].joined(separator: "=").trimmingCharacters(in: .whitespaces)
+        }
+        return result
     }
 
     public static func stats(raw: String) -> [ParsedContainerStats] {
