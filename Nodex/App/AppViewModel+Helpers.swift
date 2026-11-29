@@ -207,11 +207,14 @@ extension AppViewModel {
         alertOverridesByServerID.removeValue(forKey: id)
         saveAlertOverrides()
 
-        serverStore.delete(id, metricsStore: metricsStore)
+        let deleted = serverStore.delete(id, metricsStore: metricsStore)
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
-        NodexShortcutServiceCatalogStore.removeServices(for: id)
-        NodexShortcutContainerCatalogStore.removeContainers(for: id)
+        // A refused save keeps the server, so its shortcut entries stay.
+        if deleted {
+            NodexShortcutServiceCatalogStore.removeServices(for: id)
+            NodexShortcutContainerCatalogStore.removeContainers(for: id)
+        }
 
         if selectedServerID == nil {
             selectedServerID = servers.first?.id

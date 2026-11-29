@@ -151,56 +151,70 @@ final class ServerPersistenceStore {
         let previous = servers[idx]
         servers[idx] = server
         guard save() else {
-            // Only this row goes back, in memory and in the context, so autosave writes it as saved
-            // before; every other pending change in the shared context stays.
-            servers[idx] = previous
-            if let context = modelContext {
-                do {
-                    try stage(servers, in: context)
-                } catch {
-                    logger.error("Server revert failed: \(error.localizedDescription)")
-                }
-            }
+            restage(previous: servers.map { $0.id == server.id ? previous : $0 })
             return false
+        }
+        // The old host and port stay trusted until the new row is saved, and only for an edit that
+        // names a complete new host and port.
+        let complete = !server.hostname.trimmingCharacters(in: .whitespaces).isEmpty && (1...65535).contains(server.port)
+        if complete, trustKey(of: previous) != trustKey(of: server) {
+            removeTrustIfUnused(previous)
         }
         return true
     }
 
-    func delete(_ id: UUID, metricsStore: MetricsStore) {
-        guard let server = servers.first(where: { $0.id == id }) else { return }
-        
+    /// Puts `saved` back as the server list, in memory and in the context, after a refused save: only
+    /// the server rows go back, so autosave writes them as saved before and every other pending change
+    /// in the shared context stays.
+    private func restage(previous saved: [HostConfig]) {
+        servers = saved
+        if let context = modelContext {
+            do {
+                try stage(servers, in: context)
+            } catch {
+                logger.error("Server revert failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func trustKey(of server: HostConfig) -> String {
+        KnownHostKeyRecord.makeKey(host: server.hostname, port: server.port)
+    }
+
+    /// Trust records are keyed by host and port, not by user, so the record stays while another saved
+    /// server still connects to the same host and port. Call after the row change is saved.
+    private func removeTrustIfUnused(_ gone: HostConfig) {
+        guard !servers.contains(where: { trustKey(of: $0) == trustKey(of: gone) }) else { return }
+        do {
+            try KnownHostsStore.shared.remove(host: gone.hostname, port: gone.port, username: gone.username)
+        } catch {
+            logger.error("Host key removal failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Saves the row's deletion first; only a saved deletion clears the server's secrets, metrics,
+    /// favourite and host-key record (kept while another saved server uses the same host and port).
+    /// Returns false, with the row and its credentials as before, when it could not be saved.
+    @discardableResult
+    func delete(_ id: UUID, metricsStore: MetricsStore) -> Bool {
+        guard let server = servers.first(where: { $0.id == id }) else { return false }
+        let before = servers
+        servers.removeAll { $0.id == id }
+        guard save() else {
+            restage(previous: before)
+            return false
+        }
+
         credentialVault.clearServerSecrets(
             serverID: server.id,
             authSecretID: server.authMethod.keychainSecretID,
             sudoSecretID: server.sudoKeychainID
         )
-        
-        // Cleanup metrics
         metricsStore.clearRecords(for: id)
-        
-        // Trust records are keyed by host and port, not by user, so keep the record
-        // while another saved server still connects to the same host and port.
-        let trustKey = KnownHostKeyRecord.makeKey(host: server.hostname, port: server.port)
-        let trustStillInUse = servers.contains {
-            $0.id != id && KnownHostKeyRecord.makeKey(host: $0.hostname, port: $0.port) == trustKey
-        }
-        if !trustStillInUse {
-            do {
-                try KnownHostsStore.shared.remove(
-                    host: server.hostname,
-                    port: server.port,
-                    username: server.username
-                )
-            } catch {
-                logger.error("Host key removal failed: \(error.localizedDescription)")
-            }
-        }
-        
-        // Remove from servers array and favorites
-        servers.removeAll { $0.id == id }
+        removeTrustIfUnused(server)
         favoriteServerIDs.remove(id)
         saveFavorites()
-        save()
+        return true
     }
 
     // MARK: - Demo fixture
@@ -230,8 +244,7 @@ final class ServerPersistenceStore {
             KeychainID.sudo(for: fixture.id),
         ]
         guard credentialIDs.allSatisfy({ secretLookup($0) == errSecItemNotFound }) else { return false }
-        delete(fixture.id, metricsStore: metricsStore)
-        return true
+        return delete(fixture.id, metricsStore: metricsStore)
     }
 
     func server(for id: UUID) -> HostConfig? {
