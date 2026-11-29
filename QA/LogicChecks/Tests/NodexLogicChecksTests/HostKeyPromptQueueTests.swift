@@ -44,4 +44,164 @@ struct HostKeyPromptQueueTests {
         #expect(state.activePrompt == first)
         #expect(state.queuedPrompts == [third])
     }
+
+    /// Stand-ins the app's trust adapter (HostKeyTrusting.swift) needs, and saved host keys by host name.
+    static let trustSupport = #"""
+    final class SSHDiagnosticLog: @unchecked Sendable {
+        static let shared = SSHDiagnosticLog()
+        func log(_ message: String) {}
+    }
+    func normalizeSSHFingerprint(_ fingerprint: String) -> String {
+        HostKeyTrustLogic.normalizeFingerprint(fingerprint)
+    }
+    @MainActor final class KnownHostsStore {
+        static let shared = KnownHostsStore()
+        func candidateSnapshots(host: String, port: Int, username: String) throws -> [KnownHostRecordSnapshot] { [] }
+        func markSeen(host: String, port: Int, username: String) throws {}
+        func upsert(host: String, port: Int, username: String, info: HostKeyInfo) throws {}
+        func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws {}
+        func recordMismatch(
+            host: String, port: Int, username: String, keyType: String, oldFingerprint: String, newFingerprint: String
+        ) throws {}
+    }
+    @MainActor final class FakeKnownHosts: HostKeyTrustRecordPersisting {
+        static let shared = FakeKnownHosts()
+        var fingerprints: [String: String] = [:]
+        func snapshots(host: String, port: Int, username: String) throws -> [KnownHostRecordSnapshot] {
+            guard let fingerprint = fingerprints[host] else { return [] }
+            return [KnownHostRecordSnapshot(
+                key: HostKeyTrustLogic.makeKey(host: host, port: port), host: host, port: port, username: username,
+                keyType: "ssh-ed25519", fingerprint: fingerprint, lastSeenAt: Date()
+            )]
+        }
+        func markSeen(host: String, port: Int, username: String) throws {}
+        func upsert(host: String, port: Int, username: String, info: HostKeyInfo) throws {
+            fingerprints[host] = info.fingerprint
+        }
+        func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws {}
+        func recordMismatch(
+            host: String, port: Int, username: String, keyType: String, oldFingerprint: String, newFingerprint: String
+        ) throws {}
+    }
+    """#
+
+    /// The app's prompt and alert values and HostKeyPromptCenter (the presenter), cut from their source.
+    static func trustTypes() throws -> String {
+        let store = "Nodex/Models/Stores/HostKeyTrustStore.swift"
+        let values = try [
+            "struct HostKeyInfo: Equatable {",
+            "struct HostKeyTrustPrompt: Identifiable, Equatable {",
+            "struct HostKeyMismatchAlert: Identifiable, Equatable {",
+        ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: store) }
+        let center = try ConnectionLifecycleRuntimeTests.declaration("final class HostKeyPromptCenter {", in: store)
+        return values.joined(separator: "\n\n") + "\n\n@MainActor\n@Observable\n" + center
+    }
+
+    /// D36 (a), the presenter on its own: the app's trust adapter (HostKeyTrusting.swift) and
+    /// HostKeyPromptCenter, compiled from source, show one alert or prompt per host at a time. A first
+    /// mismatch shows; a second for the same host while it is on screen does not replace it (the handshake
+    /// still fails). Two handshakes to an unknown host at once raise one prompt and both take the user's one
+    /// answer; a different key for that host while the prompt is pending fails closed without a prompt.
+    @Test(.timeLimit(.minutes(5)))
+    func presenterShowsOneAlertOrPromptPerHost() throws {
+        let program = """
+        import Foundation
+        import NodexCore
+        import Observation
+
+        enum SSHError: Error, LocalizedError, Sendable {
+            case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
+            case hostKeyNotTrusted(host: String)
+            var errorDescription: String? { "\\(self)" }
+        }
+        \(Self.trustSupport)
+        \(try Self.trustTypes())
+        \(Self.presenterScenarios)
+        """
+        let output = try SourceHarness.run(
+            sourceFiles: ["Nodex/Services/SSH/Client/HostKeyTrusting.swift"],
+            program: program,
+            linkNodexCore: true
+        )
+        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
+        for line in [
+            "mismatch-first=shown",
+            "mismatch-duplicate=suppressed outcome=changed",
+            "prompt-after-answer=none",
+            "prompt-outcomes=trusted,trusted",
+            "other-key-prompt=none outcome=rejected",
+        ] {
+            #expect(lines.contains(line), "missing \(line) in \(lines)")
+        }
+    }
+
+    static let presenterScenarios = #"""
+    @MainActor func pause(_ milliseconds: UInt64 = 100) async {
+        try? await Task.sleep(nanoseconds: milliseconds * 1_000_000)
+    }
+    @MainActor func waitFor(_ seconds: Double, _ condition: @MainActor () -> Bool) async {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end, !condition() { await pause(20) }
+    }
+    func key(_ fingerprint: String) -> HostKeyInfo {
+        HostKeyInfo(keyType: "ssh-ed25519", fingerprint: fingerprint, publicKey: "pub")
+    }
+    /// One handshake's host-key step, as HostKeyVerifier runs it (its own main-actor task).
+    func handshake(_ host: String, _ fingerprint: String) -> Task<String, Never> {
+        Task { @MainActor in
+            do {
+                try await KnownHostsTrustAdapter(records: FakeKnownHosts.shared)
+                    .validate(host: host, port: 22, username: "root", info: key(fingerprint))
+                return "trusted"
+            } catch SSHError.hostKeyMismatch {
+                return "changed"
+            } catch {
+                return "rejected"
+            }
+        }
+    }
+
+    @MainActor func scenarios() async {
+        let center = HostKeyPromptCenter.shared
+        FakeKnownHosts.shared.fingerprints["m.example"] = "SHA256:old"
+
+        _ = await handshake("m.example", "SHA256:new").value
+        let first = center.activeMismatch?.id
+        print("mismatch-first=\(first == nil ? "none" : "shown")")
+        let duplicate = await handshake("m.example", "SHA256:new").value
+        print("mismatch-duplicate=\(center.activeMismatch?.id == first ? "suppressed" : "shown") outcome=\(duplicate)")
+        center.clearMismatch()
+
+        let a = handshake("u.example", "SHA256:k")
+        await waitFor(2) { center.activePrompt != nil }
+        let b = handshake("u.example", "SHA256:k")
+        await pause()
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: true) }
+        await pause()
+        print("prompt-after-answer=\(center.activePrompt == nil ? "none" : "another")")
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: true) }
+        print("prompt-outcomes=\(await a.value),\(await b.value)")
+
+        let c = handshake("v.example", "SHA256:k1")
+        await waitFor(2) { center.activePrompt != nil }
+        let d = handshake("v.example", "SHA256:k2")  // another key for the same host meanwhile
+        await pause()
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: true) }
+        await pause()
+        let another = center.activePrompt
+        if let prompt = another { center.respondToPrompt(id: prompt.id, trust: true) }
+        _ = await c.value
+        print("other-key-prompt=\(another == nil ? "none" : "shown") outcome=\(await d.value)")
+    }
+
+    DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
+        print("harness-timeout")
+        exit(3)
+    }
+    Task { @MainActor in
+        await scenarios()
+        exit(0)
+    }
+    dispatchMain()
+    """#
 }

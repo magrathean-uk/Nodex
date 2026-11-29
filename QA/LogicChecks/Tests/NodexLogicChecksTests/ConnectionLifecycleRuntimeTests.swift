@@ -1,11 +1,12 @@
 import Foundation
 import Testing
 
-/// Issues #8 and #16, and the lane B follow-ups D30, D32, D34 and D35: behaviour checks that compile the app's
-/// own connection lifecycle (AppViewModel+Connection.swift whole, ServerMonitorSession with the gated
-/// client every remote call goes through, FeaturePollCoordinator, and the lifecycle functions of the
-/// other AppViewModel files, cut from their source by name) against a fake SSH transport behind that
-/// client, fake remote reads that run on it (as MonitoringService does) and a fake row store.
+/// Issues #8 and #16, and the lane B follow-ups D30, D32 and D34 to D36: behaviour checks that compile the
+/// app's own connection lifecycle (AppViewModel+Connection.swift whole, ServerMonitorSession with the gated
+/// client every remote call goes through, FeaturePollCoordinator, the trust adapter and HostKeyPromptCenter
+/// that present host-key prompts and alerts, and the lifecycle functions of the other AppViewModel files,
+/// cut from their source by name) against a fake SSH transport behind that client, fake remote reads that
+/// run on it (as MonitoringService does) and a fake row store.
 /// Only stored state and collaborators outside the lifecycle are stand-ins, so a regression in the
 /// app code turns these red.
 struct ConnectionLifecycleRuntimeTests {
@@ -89,12 +90,15 @@ struct ConnectionLifecycleRuntimeTests {
     static let output: Result<[String], any Error> = Result {
         let members = try Self.members.map { try declaration($0.1, in: $0.0) }.joined(separator: "\n\n")
         let types = try Self.types.map { try declaration($0.1, in: $0.0) }.joined(separator: "\n\n")
-        let program = prelude + "\n" + types + "\n\nextension AppViewModel {\n" + members + "\n}\n" + scenarios
+        let trust = HostKeyPromptQueueTests.trustSupport + "\n" + (try HostKeyPromptQueueTests.trustTypes())
+        let program = prelude + "\n" + trust + "\n" + types + "\n\nextension AppViewModel {\n" + members + "\n}\n"
+            + scenarios
         let output = try SourceHarness.run(
             sourceFiles: [
                 "Nodex/App/AppViewModel+Connection.swift",
                 "Nodex/App/ServerMonitorSession.swift",
                 "Nodex/App/FeaturePollScheduler.swift",
+                "Nodex/Services/SSH/Client/HostKeyTrusting.swift",
             ],
             program: program,
             linkNodexCore: true
@@ -280,6 +284,43 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// D36 (a), the round-3 blocker: a Services request already past the transport's hold check (its
+    /// socket still opening) completes its handshake after an Overview refresh met the changed key and held
+    /// the server. The handshake still fails, but no second mismatch alert shows, even after the user
+    /// dismissed the first; Retry releases the hold and its own handshake shows the alert again. The same
+    /// for an unknown key the user rejected: the late handshake raises no second trust prompt.
+    @Test(.timeLimit(.minutes(5)))
+    func heldServerShowsNoSecondHostKeyAlertOrPrompt() throws {
+        try Self.expectLines([
+            "alert-first=m.example held=true",
+            "alert-held-second=none state=Host key changed. Verify the fingerprint before reconnecting.",
+            "alert-after-retry=m.example",
+            "prompt-first=u.example",
+            "prompt-held-second=none held=true",
+        ])
+    }
+
+    /// D36 (b), round-3 medium 2: a Services result that passed the gate's last check, still on its way
+    /// to the screen when an Overview refresh holds the server, is dropped where it would apply: the
+    /// state stays on the host-key message (so Retry stays) and the list is not replaced.
+    @Test(.timeLimit(.minutes(5)))
+    func servicesResultAfterTheHoldLeavesTheHostKeyMessage() throws {
+        try Self.expectLines([
+            "late-result-state=Host key changed. Verify the fingerprint before reconnecting. services=seeded",
+        ])
+    }
+
+    /// D36 (c), round-3 medium 3: Connect and Retry carry the server they were tapped for. A's Connect
+    /// (and A's Retry) whose task runs after a Shortcuts run selected B releases nothing and contacts
+    /// nobody; both servers stay held.
+    @Test(.timeLimit(.minutes(5)))
+    func connectTappedForAnotherServerDoesNothing() throws {
+        try Self.expectLines([
+            "tap-attempts=0 a-held=true b-held=true",
+            "tap-selected=b.example",
+        ])
+    }
+
     /// D35 blocker 2, the real transport (it cannot be built here): SSHClient runs the gate's hold check
     /// after its trust-store await and before it opens a connection, and before it sends a command.
     @Test
@@ -391,7 +432,10 @@ struct ConnectionLifecycleRuntimeTests {
     /// (HostKeyHoldCheck, compiled from source), as SSHClient does before it opens a connection or sends a
     /// command. The next disconnect can be held to pause a caller inside an SSH teardown, and one named
     /// command can wait inside the transport before its contact (as SSHClient awaits the trust store
-    /// first) or after it (its answer still on the way).
+    /// first) or after it (its answer still on the way, or its socket still opening). A host given a key
+    /// with present(_:on:) runs a handshake on each request after that point, through the app's
+    /// KnownHostsTrustAdapter and HostKeyPromptCenter (compiled from source) in their own main-actor task,
+    /// as HostKeyVerifier does: that is what raises a trust prompt or mismatch alert in the app.
     actor SSHClient {
         enum CommandChannel { case fast, ops, logs }
         private var outcomes: [Error?] = []
@@ -408,6 +452,8 @@ struct ConnectionLifecycleRuntimeTests {
         func holdNextDisconnect() { holdsNextDisconnect = true }
         func releaseDisconnect() { heldDisconnect?.resume(); heldDisconnect = nil }
         func holdNext(_ command: String, beforeContact: Bool) { pausedCommand = (command, beforeContact) }
+        private var presentedKeys: [String: String] = [:]
+        func present(_ fingerprint: String, on hostname: String) { presentedKeys[hostname] = fingerprint }
         func releaseCommand() { heldCommand?.resume(); heldCommand = nil }
         private func waitIfHeld(_ command: String, beforeContact: Bool) async {
             guard let paused = pausedCommand, paused.name == command, paused.beforeContact == beforeContact
@@ -420,6 +466,12 @@ struct ConnectionLifecycleRuntimeTests {
             try HostKeyHoldCheck.verify()
             contacts.append("\(server.hostname):\(command)")
             await waitIfHeld(command, beforeContact: false)
+            guard let fingerprint = presentedKeys[server.hostname] else { return }
+            let info = HostKeyInfo(keyType: "ssh-ed25519", fingerprint: fingerprint, publicKey: "pub")
+            try await Task { @MainActor in
+                try await KnownHostsTrustAdapter(records: FakeKnownHosts.shared)
+                    .validate(host: server.hostname, port: server.port, username: server.username, info: info)
+            }.value
         }
         func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws -> String {
             try await reach(server, rawCommand)
@@ -492,6 +544,12 @@ struct ConnectionLifecycleRuntimeTests {
         private var heldServicesFailure: CheckedContinuation<Void, Never>?
         var isHoldingServicesFailure: Bool { heldServicesFailure != nil }
         func releaseServicesFailure() { heldServicesFailure?.resume(); heldServicesFailure = nil }
+        /// The next successful Services fetch waits after the gated client returned it, before it reaches
+        /// the view model (MonitoringService's parsing and the hop back to the main actor).
+        var holdNextServicesResult = false
+        private var heldServicesResult: CheckedContinuation<Void, Never>?
+        var isHoldingServicesResult: Bool { heldServicesResult != nil }
+        func releaseServicesResult() { heldServicesResult?.resume(); heldServicesResult = nil }
         private func reach(_ host: HostConfig, _ command: String) async throws {
             _ = try await sshClient.execute(on: host, rawCommand: command, timeout: 10, channel: .fast)
         }
@@ -515,6 +573,10 @@ struct ConnectionLifecycleRuntimeTests {
                 throw error
             }
             if !servicesOutcomes.isEmpty, let error = servicesOutcomes.removeFirst() { throw error }
+            if holdNextServicesResult {
+                holdNextServicesResult = false
+                await withCheckedContinuation { heldServicesResult = $0 }
+            }
             return ["sshd"]
         }
         func fetchTopProcesses(host: HostConfig) async throws -> [ProcessInfo] {
@@ -673,9 +735,9 @@ struct ConnectionLifecycleRuntimeTests {
     let changedKey = SSHError.hostKeyMismatch(host: "a.example", oldFingerprint: "SHA256:old", newFingerprint: "SHA256:new")
     let rejectedKey = SSHError.hostKeyNotTrusted(host: "a.example")
 
-    @MainActor func makeModel(_ tag: String) -> AppViewModel {
+    @MainActor func makeModel(_ tag: String, host: String = "a.example") -> AppViewModel {
         let model = AppViewModel()
-        let server = HostConfig(authMethod: .password(keychainID: "auth-\(tag)"))
+        let server = HostConfig(hostname: host, authMethod: .password(keychainID: "auth-\(tag)"))
         AppCredentialStore.live.ids.insert("auth-\(tag)")
         model.serverStore.servers = [server]
         model.servers = [server]
@@ -733,7 +795,7 @@ struct ConnectionLifecycleRuntimeTests {
         model.sceneDidBecomeActive()
         await pause()
         print("gap1-attempts-after-return=\(await attempts(model) - before)")
-        await model.retryConnection()
+        await model.retryConnection(serverID: model.hostConfig.id)
         await pause()
         print("gap1-after-retry=\(state(model)) polls=\(polls(model))")
     }
@@ -779,7 +841,7 @@ struct ConnectionLifecycleRuntimeTests {
         model.sceneDidBecomeActive()
         await pause()
         print("gap3-attempts-after-return=\(await attempts(model))")
-        await model.retryConnection()
+        await model.retryConnection(serverID: model.hostConfig.id)
         await pause()
         print("gap3-after-retry=\(state(model)) attempts=\(await attempts(model))")
     }
@@ -817,7 +879,7 @@ struct ConnectionLifecycleRuntimeTests {
         model.sceneDidBecomeActive()
         await pause()
         print("p16-after-reconnect=\(polls(model))")
-        await model.retryConnection()
+        await model.retryConnection(serverID: model.hostConfig.id)
         await pause()
         print("p16-after-retry=\(polls(model))")
         let other = HostConfig(hostname: "b.example", authMethod: .password(keychainID: "auth-tabs2"))
@@ -952,7 +1014,7 @@ struct ConnectionLifecycleRuntimeTests {
         await model.performIntentRoute(serverID: nil, shouldConnect: true, shouldRefresh: true, scope: .overview)
         await pause()
         print("shortcut-rerun-attempts=\(await attempts(model))")
-        await model.connect(releasingHold: true)  // the Connect button
+        await model.connect(releasingHoldFor: model.hostConfig.id)  // the Connect button
         await pause()
         print("shortcut-after-connect=\(state(model)) attempts=\(await attempts(model))")
     }
@@ -984,7 +1046,7 @@ struct ConnectionLifecycleRuntimeTests {
         _ = model.commitServerCredentials(edited)  // the detail screen's leave reconnects after an edit
         await pause()
         print("queued-edit-attempts=\(await attempts(model) - before) held=\(model.sshClient.isHeld(model.hostConfig.id))")
-        await model.retryConnection()
+        await model.retryConnection(serverID: model.hostConfig.id)
         await pause()
         print("queued-after-retry=\(state(model)) held=\(model.sshClient.isHeld(model.hostConfig.id))")
     }
@@ -1031,7 +1093,7 @@ struct ConnectionLifecycleRuntimeTests {
         let load = Task { await model.refreshServices() }  // ServicesView.task: refused by the gate
         await waitFor(2) { model.monitoringService.isHoldingServicesFailure }
         await model.sshClient.base.holdNextDisconnect()
-        let retry = Task { await model.retryConnection() }  // releases the hold, then the SSH teardown
+        let retry = Task { await model.retryConnection(serverID: model.hostConfig.id) }  // releases, then the teardown
         await waitFor(2) { await model.sshClient.base.isHoldingDisconnect }
         model.monitoringService.releaseServicesFailure()  // the refusal reaches the screen meanwhile
         _ = await load.value
@@ -1040,6 +1102,90 @@ struct ConnectionLifecycleRuntimeTests {
         await pause()
         print("refusal-retry-state=\(state(model)) attempts=\(await attempts(model))")
         print("refusal-retry-held=\(model.sshClient.isHeld(model.hostConfig.id))")
+    }
+
+    /// Runs alone (HostKeyPromptCenter.shared is one presenter for the process).
+    @MainActor func heldServerRaisesNoSecondAlert() async {
+        let center = HostKeyPromptCenter.shared
+        FakeKnownHosts.shared.fingerprints["m.example"] = "SHA256:old"
+        let model = makeModel("alert", host: "m.example")
+        await model.connect()
+        await waitFor(2) { model.monitoringService.polls >= 1 }
+        await pause()
+        await model.sshClient.base.holdNext("services", beforeContact: false)
+        let load = Task { await model.refreshServices() }  // past the hold check, its socket still opening
+        await waitFor(2) { await model.sshClient.base.isHoldingCommand }
+        await model.sshClient.base.present("SHA256:new", on: "m.example")  // the host key changed
+        await model.refreshNow(scope: .overview)
+        await waitFor(2) { model.sshClient.isHeld(model.hostConfig.id) }
+        print("alert-first=\(center.activeMismatch?.host ?? "none") held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        center.clearMismatch()  // the user dismisses it
+        await model.sshClient.base.releaseCommand()  // the Services handshake meets the changed key
+        _ = await load.value
+        await pause()
+        print("alert-held-second=\(center.activeMismatch == nil ? "none" : "shown") state=\(state(model))")
+        await model.retryConnection(serverID: model.hostConfig.id)
+        await pause()
+        print("alert-after-retry=\(center.activeMismatch?.host ?? "none")")
+        center.clearMismatch()
+    }
+
+    /// Runs alone, after heldServerRaisesNoSecondAlert.
+    @MainActor func heldServerRaisesNoSecondPrompt() async {
+        let center = HostKeyPromptCenter.shared
+        let model = makeModel("prompt", host: "u.example")  // no saved key for u.example
+        await model.connect()
+        await waitFor(2) { model.monitoringService.polls >= 1 }
+        await pause()
+        await model.sshClient.base.holdNext("services", beforeContact: false)
+        let load = Task { await model.refreshServices() }
+        await waitFor(2) { await model.sshClient.base.isHoldingCommand }
+        await model.sshClient.base.present("SHA256:unknown", on: "u.example")
+        await waitFor(4) { center.activePrompt != nil }  // the poll loop's next handshake asks
+        print("prompt-first=\(center.activePrompt?.host ?? "none")")
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }  // rejected
+        await waitFor(2) { model.sshClient.isHeld(model.hostConfig.id) }
+        await model.sshClient.base.releaseCommand()  // the Services handshake meets the unknown key
+        await waitFor(1) { center.activePrompt != nil }
+        print("prompt-held-second=\(center.activePrompt == nil ? "none" : "shown") held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }
+        _ = await load.value
+    }
+
+    @MainActor func servicesResultAfterHold() async {
+        let model = makeModel("result")
+        await model.connect()
+        await waitFor(2) { model.monitoringService.polls >= 1 }
+        await pause()
+        model.monitoringService.holdNextServicesResult = true
+        let load = Task { await model.refreshServices() }  // ServicesView.task: its result is on the way
+        await waitFor(2) { model.monitoringService.isHoldingServicesResult }
+        model.monitoringService.pollOutcomes = [changedKey]
+        await model.refreshNow(scope: .overview)
+        await waitFor(2) { model.sshClient.isHeld(model.hostConfig.id) }
+        model.monitoringService.releaseServicesResult()
+        _ = await load.value
+        await pause()
+        print("late-result-state=\(state(model)) services=\(model.services.joined(separator: ","))")
+    }
+
+    @MainActor func connectTappedForAnotherServer() async {
+        let model = makeModel("tap")
+        let other = addServer(model, "tap2")
+        let first = model.hostConfig.id
+        await model.sshClient.base.script([rejectedKey, rejectedKey])
+        await model.connect()  // A: the user rejects the unknown key
+        await model.switchServerAndReconnect(other.id)  // B: rejected too
+        await model.switchServerAndReconnect(first)  // back on A, held: no contact
+        let tappedFor = model.hostConfig.id  // A's Connect button, tapped now
+        // A Shortcuts run selects B before the button's task runs.
+        await model.performIntentRoute(serverID: other.id, shouldConnect: true, shouldRefresh: true, scope: .overview)
+        let before = await attempts(model)
+        await model.connect(releasingHoldFor: tappedFor)  // the button's task
+        await model.retryConnection(serverID: tappedFor)  // and A's Retry, queued the same way
+        await pause()
+        print("tap-attempts=\(await attempts(model) - before) a-held=\(model.sshClient.isHeld(first)) b-held=\(model.sshClient.isHeld(other.id))")
+        print("tap-selected=\(model.hostConfig.hostname)")
     }
 
     DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
@@ -1068,6 +1214,12 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await servicesAdmittedBeforeHold() }
             group.addTask { await servicesAnswerAfterHold() }
             group.addTask { await refusalDuringRetry() }
+            group.addTask {
+                await heldServerRaisesNoSecondAlert()
+                await heldServerRaisesNoSecondPrompt()
+            }
+            group.addTask { await servicesResultAfterHold() }
+            group.addTask { await connectTappedForAnotherServer() }
         }
         exit(0)
     }

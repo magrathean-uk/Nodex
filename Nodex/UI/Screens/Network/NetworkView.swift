@@ -119,7 +119,7 @@ private extension NetworkView {
                             ProgressView().controlSize(.small)
                         } else if showRetry {
                             Button("Retry") {
-                                Task { await viewModel.retryConnection() }
+                                Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)

@@ -81,7 +81,7 @@ extension AppViewModel {
                 lines: lineCount,
                 useRoot: useRoot
             )
-            guard !Task.isCancelled, selectedServerID == serverID else { return .skipped }
+            guard mayApplyResult(for: serverID) else { return .skipped }
             let servicesSnapshot = services
             let historySnapshot = alertHistoryByServerID[serverID] ?? [:]
             let retentionSeconds = alertRetentionSeconds
@@ -145,14 +145,14 @@ extension AppViewModel {
                     return AlertsAggregationResult(history: history, alerts: sortedAlerts)
             }.value
 
-            guard !Task.isCancelled, selectedServerID == serverID else { return .skipped }
+            guard mayApplyResult(for: serverID) else { return .skipped }
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
             applyAlertOverridesForSelectedServer(now: now)
             featurePollCoordinator.recordSuccess(.alerts)
             return .success()
         } catch {
-            guard !Task.isCancelled, selectedServerID == serverID else { return .skipped }
+            guard mayApplyResult(for: serverID) else { return .skipped }
             featurePollCoordinator.recordError(.alerts, message: error.localizedDescription)
             return .failure(error.localizedDescription)
         }
@@ -355,7 +355,7 @@ extension AppViewModel {
         let host = hostConfig
         do {
             let fetchedServices = try await monitoringService.fetchServices(host: host)
-            guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
+            guard mayApplyResult(for: host.id) else { return .skipped }
             services = fetchedServices
             updateServiceShortcutCatalog(for: host.id, services: services)
             servicesError = nil
@@ -366,7 +366,7 @@ extension AppViewModel {
             }
             return .success(lastServicesUpdated ?? .now)
         } catch {
-            guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
+            guard mayApplyResult(for: host.id) else { return .skipped }
             // This poll also runs while the connection shows an error; a host-key failure stops it
             // with everything else instead of alerting again every interval.
             if stopForHostKeyFailure(error, serverID: host.id) { return .skipped }
@@ -396,7 +396,7 @@ extension AppViewModel {
         let host = hostConfig
         do {
             let fetchedProcesses = try await monitoringService.fetchTopProcesses(host: host)
-            guard !Task.isCancelled, selectedServerID == host.id else { return }
+            guard mayApplyResult(for: host.id) else { return }
             processes = fetchedProcesses
         } catch {
             // log error

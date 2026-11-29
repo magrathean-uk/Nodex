@@ -126,7 +126,7 @@ struct AlertsView: View {
                 color: DS.destructive,
                 icon: "exclamationmark.triangle.fill",
                 action: viewModel.isReconnecting
-                    ? nil : { Task { await viewModel.retryConnection() } }
+                    ? nil : { Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) } }
             )
             .transition(.opacity.combined(with: .move(edge: .top)))
         } else if viewModel.connectionState == .disconnected {
@@ -135,7 +135,7 @@ struct AlertsView: View {
                 subtitle: "Connect to view alerts",
                 color: DS.textSecondary,
                 icon: "wifi.slash",
-                action: { Task { await viewModel.connect(releasingHold: true) } }
+                action: { Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) } }
             )
             .transition(.opacity.combined(with: .move(edge: .top)))
         }

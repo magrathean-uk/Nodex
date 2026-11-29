@@ -88,8 +88,36 @@ final class HostKeyPromptCenter {
     private var continuations: [UUID: CheckedContinuation<Bool, Never>] = [:]
     private var promptQueueState = HostKeyPromptQueueState()
     private var promptValues: [UUID: HostKeyTrustPrompt] = [:]
+    /// Handshakes to the host and key of a pending prompt, waiting for its answer (D36).
+    private var promptFollowers: [UUID: [CheckedContinuation<Bool, Never>]] = [:]
+    /// The host ("host:port") of each server the app holds after a rejected or changed key (D36).
+    private var heldEndpoints: [UUID: String] = [:]
+
+    private static func endpoint(_ host: String, _ port: Int) -> String { "\(host.lowercased()):\(port)" }
+
+    /// The app holds `serverID` after a rejected or changed key at host:port (D36): until it releases
+    /// it, no alert or prompt for that host is shown, whatever races in the transport; handshakes to it
+    /// still fail closed.
+    func holdPresentation(for serverID: UUID, host: String, port: Int) {
+        heldEndpoints[serverID] = Self.endpoint(host, port)
+    }
+
+    /// The user's Connect or Retry for the server: its host may show an alert or prompt again.
+    func releasePresentation(for serverID: UUID, host: String, port: Int) {
+        let endpoint = Self.endpoint(host, port)
+        heldEndpoints = heldEndpoints.filter { $0.key != serverID && $0.value != endpoint }
+    }
 
     func requestTrust(prompt: HostKeyTrustPrompt) async -> Bool {
+        // One prompt per host (D36): none for a held host (fails closed). A handshake to a host whose
+        // prompt is pending shows nothing more and takes that prompt's answer for the same key; another
+        // key fails closed.
+        let endpoint = Self.endpoint(prompt.host, prompt.port)
+        if heldEndpoints.values.contains(endpoint) { return false }
+        if let pending = promptValues.values.first(where: { Self.endpoint($0.host, $0.port) == endpoint }) {
+            guard pending.fingerprint == prompt.fingerprint else { return false }
+            return await withCheckedContinuation { promptFollowers[pending.id, default: []].append($0) }
+        }
         let promptID = prompt.id
         return await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { continuation in
@@ -113,7 +141,12 @@ final class HostKeyPromptCenter {
         finishPrompt(id: id, trust: trust)
     }
 
+    /// One alert per host (D36): none while the host is held or its alert is on screen.
     func reportMismatch(_ alert: HostKeyMismatchAlert) {
+        let endpoint = Self.endpoint(alert.host, alert.port)
+        guard !heldEndpoints.values.contains(endpoint),
+            activeMismatch.map({ Self.endpoint($0.host, $0.port) }) != endpoint
+        else { return }
         activeMismatch = alert
     }
 
@@ -133,6 +166,9 @@ final class HostKeyPromptCenter {
             continuations.removeValue(forKey: promptID)?.resume(returning: false)
         }
         continuations.removeAll()
+        promptFollowers.values.joined().forEach { $0.resume(returning: false) }
+        promptFollowers.removeAll()
+        heldEndpoints.removeAll()
         activeMismatch = nil
     }
 
@@ -150,6 +186,7 @@ final class HostKeyPromptCenter {
         if let continuation = continuations.removeValue(forKey: id) {
             continuation.resume(returning: trust)
         }
+        promptFollowers.removeValue(forKey: id)?.forEach { $0.resume(returning: trust) }
         syncActivePromptFromQueue()
     }
 

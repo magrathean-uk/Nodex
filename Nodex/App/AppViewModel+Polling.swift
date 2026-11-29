@@ -63,7 +63,7 @@ extension AppViewModel {
             } else {
                 do {
                     try await performPollOnce()
-                    guard !Task.isCancelled, selectedServerID == serverID else { return }
+                    guard mayApplyResult(for: serverID) else { return }
                     consecutiveFailures = 0
                     if connectionState != .connected {
                         connectionState = .connected
@@ -138,7 +138,7 @@ extension AppViewModel {
                 interval: lastPollInterval
             )
         }.value
-        guard selectedServerID == config.id else { return }
+        guard mayApplyResult(for: config.id) else { return }
         await applyFastPollResult(
             for: config.id,
             snapshot: res.0,
@@ -148,7 +148,7 @@ extension AppViewModel {
             netDevRaw: res.5,
             fastStart: fastStart
         )
-        guard !Task.isCancelled, selectedServerID == config.id else { return }
+        guard mayApplyResult(for: config.id) else { return }
 
         // Slow-changing metrics (mounts, addresses, interface speeds, thermal).
         if pollingService.shouldRunSlowPoll(now: fastStart) {
@@ -160,7 +160,7 @@ extension AppViewModel {
                 let parsed = await Task.detached(priority: .medium) { [staticRaw] in
                     Parsers.parseStaticPollSections(raw: staticRaw)
                 }.value
-                guard !Task.isCancelled, selectedServerID == config.id else { return }
+                guard mayApplyResult(for: config.id) else { return }
                 applyStaticPollEnrichment(parsed: parsed, for: config.id)
             } catch {
                 // A host-key decision must reach the poll loop, not vanish in a log line.
@@ -196,7 +196,7 @@ extension AppViewModel {
                         }
                     }
                     let ip = try? await self.monitoringService.fetchPublicIP(host: config)
-                    guard !Task.isCancelled, self.selectedServerID == config.id else { return }
+                    guard self.mayApplyResult(for: config.id) else { return }
                     self.publicIP = ip ?? self.publicIP
                     self.pollingService.lastPublicIPUpdated = Date()
                 }
@@ -281,7 +281,7 @@ extension AppViewModel {
         netDevRaw: String,
         fastStart: Date
     ) async {
-        guard selectedServerID == serverID, !Task.isCancelled else { return }
+        guard mayApplyResult(for: serverID) else { return }
         previousCPUSummary = cpuSummary
         cpuHistory.append(cpuSummary.totalUsage)
         if cpuHistory.count > 360 { cpuHistory.removeFirst() }
@@ -303,7 +303,7 @@ extension AppViewModel {
             )
             return (updatedInterfaces, currentDiskstats)
         }.value
-        guard !Task.isCancelled, selectedServerID == serverID else { return }
+        guard mayApplyResult(for: serverID) else { return }
 
         network = computed.0
         pollingService.previousNetDevRaw = netDevRaw
@@ -430,7 +430,7 @@ extension AppViewModel {
         let config = hostConfig
         do {
             let caps = try await monitoringService.fetchCapabilities(host: config)
-            guard !Task.isCancelled, selectedServerID == config.id else { return }
+            guard mayApplyResult(for: config.id) else { return }
             capabilities = caps
             // Only the capabilities, onto the row as saved now, never the copy taken before the await
             // (a host or credential saved from Settings meanwhile must survive).
@@ -438,7 +438,7 @@ extension AppViewModel {
             capabilitiesReady = true
             capabilityDetectionError = nil
         } catch {
-            guard !Task.isCancelled, selectedServerID == config.id else { return }
+            guard mayApplyResult(for: config.id) else { return }
             capabilitiesReady = true
             capabilityDetectionError = error.localizedDescription
         }
@@ -451,7 +451,7 @@ extension AppViewModel {
         do {
             let osRelease = try await sshClient.execute(
                 on: config, command: .detectDistro, timeout: 5, channel: .ops)
-            guard !Task.isCancelled, selectedServerID == config.id else { return }
+            guard mayApplyResult(for: config.id) else { return }
             // Only the distro, onto the row as saved now: a host or credential saved from Settings
             // during the await must not be replaced by the copy taken before it. An unchanged distro
             // saves nothing and leaves the Shortcuts catalogue alone.
@@ -554,10 +554,10 @@ extension AppViewModel {
         let config = hostConfig
         do {
             try await performPollOnce()
-            guard !Task.isCancelled, selectedServerID == config.id else { return }
+            guard mayApplyResult(for: config.id) else { return }
             if config.publicIPEnabled, publicIP == nil {
                 let ip = try? await monitoringService.fetchPublicIP(host: config)
-                guard !Task.isCancelled, selectedServerID == config.id else { return }
+                guard mayApplyResult(for: config.id) else { return }
                 publicIP = ip
                 pollingService.lastPublicIPUpdated = Date()
             }
@@ -575,7 +575,7 @@ extension AppViewModel {
         do {
 
             let readings = try await monitoringService.fetchTemperatures(host: config)
-            guard !Task.isCancelled, selectedServerID == config.id else { return }
+            guard mayApplyResult(for: config.id) else { return }
             temperatures = readings
 
         } catch {

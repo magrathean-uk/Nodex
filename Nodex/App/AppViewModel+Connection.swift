@@ -53,16 +53,19 @@ extension AppViewModel {
         return nil
     }
 
-    /// `releasingHold` is true only for the user's Connect or Retry for this server (its handshake is the
-    /// trust flow): the one thing that releases a host-key hold. Automatic callers (Auto-connect, the
-    /// reconnect after an edit, Shortcuts) never do: for a held server they keep the message on screen
+    /// `releasingHoldFor` is set only by the user's Connect or Retry, to the server it was tapped for (its
+    /// handshake is the trust flow): the one thing that releases a host-key hold, and only that server's;
+    /// once another server is selected it does nothing (D36). Automatic callers (Auto-connect, the
+    /// reconnect after an edit, Shortcuts) never release: for a held server they keep the message on screen
     /// and contact nothing, checked here when they run, not when they were queued (D35).
-    func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false, releasingHold: Bool = false)
+    func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false, releasingHoldFor tapped: UUID? = nil)
         async
     {
         let target = hostConfig
-        if releasingHold {
+        if let tapped {
+            guard tapped == target.id else { return }
             sshClient.release(target.id)
+            HostKeyPromptCenter.shared.releasePresentation(for: target.id, host: target.hostname, port: target.port)
         } else if let refusal = sshClient.heldRefusal(for: target.id) {
             connectionState = .error(message: displayErrorMessage(refusal))
             return
@@ -154,10 +157,19 @@ extension AppViewModel {
         scheduleDisconnectTeardown(for: target)
     }
 
-    /// The user's Retry button.
-    func retryConnection() async {
+    /// The user's Retry button, for the server it was tapped for; nothing once another is selected (D36).
+    func retryConnection(serverID: UUID) async {
+        guard serverID == hostConfig.id else { return }
         cancelAllTasks()
-        await connect(releasingHold: true)
+        await connect(releasingHoldFor: serverID)
+    }
+
+    /// Whether a result fetched for `serverID` may be applied now, on the main actor (D36): its task was
+    /// not cancelled, the server is still selected and not held. Every site that sets Connected or
+    /// publishes fetched data checks this as it applies, so a held server's late result, whatever got
+    /// past the gate, is dropped and the host-key message (and its Retry) stays.
+    func mayApplyResult(for serverID: UUID) -> Bool {
+        !Task.isCancelled && selectedServerID == serverID && !sshClient.isHeld(serverID)
     }
 
     /// A Shortcuts or App Intents route (RootTabView): switch to its server or connect the selected one,
@@ -228,7 +240,7 @@ extension AppViewModel {
                         previousCPUSummary: self.previousCPUSummary,
                         previousNetDevRaw: self.pollingService.previousNetDevRaw
                     )
-                guard self.selectedServerID == config.id else { return }
+                guard self.mayApplyResult(for: config.id) else { return }
                 await self.applyFastPollResult(
                     for: config.id,
                     snapshot: snapshot,
@@ -258,7 +270,7 @@ extension AppViewModel {
             do {
                 let result = try await self.monitoringService.fetchServicesDirect(host: config)
                 await MainActor.run {
-                    guard self.selectedServerID == config.id else { return }
+                    guard self.mayApplyResult(for: config.id) else { return }
                     self.services = result
                     self.servicesError = nil
                     self.lastServicesUpdated = Date()
@@ -266,7 +278,7 @@ extension AppViewModel {
                 }
             } catch {
                 await MainActor.run {
-                    guard self.selectedServerID == config.id else { return }
+                    guard self.mayApplyResult(for: config.id) else { return }
                     self.servicesError = error.localizedDescription
                     self.lastServicesUpdated = Date()
                     self.featurePollCoordinator.recordError(
@@ -301,7 +313,7 @@ extension AppViewModel {
                 logger.info("Public IP fetch unavailable: \(error.localizedDescription)")
                 ip = nil
             }
-            guard !Task.isCancelled, self.selectedServerID == config.id else { return }
+            guard self.mayApplyResult(for: config.id) else { return }
             self.publicIP = ip
             self.pollingService.lastPublicIPUpdated = Date()
         }
@@ -354,6 +366,7 @@ extension AppViewModel {
         }
         guard serverID == selectedServerID else { return true }
         sshClient.hold(serverID, after: sshError)
+        HostKeyPromptCenter.shared.holdPresentation(for: serverID, host: hostConfig.hostname, port: hostConfig.port)
         cancelAllTasks()
         connectionState = .error(message: displayErrorMessage(error))
         return true
@@ -428,7 +441,7 @@ extension AppViewModel {
     }
 
     private func ownsConnectionAttempt(_ token: UUID, target: HostConfig) -> Bool {
-        !Task.isCancelled && connectionAttemptToken == token && selectedServerID == target.id
+        connectionAttemptToken == token && mayApplyResult(for: target.id)
     }
 
     private func cancelReconnectAttempt() {
@@ -517,8 +530,7 @@ extension AppViewModel {
                         rawCommand: "echo ok",
                         timeout: 10
                     )
-                    guard !Task.isCancelled, selectedServerID == serverID, reconnectTaskToken == token
-                    else { return }
+                    guard mayApplyResult(for: serverID), reconnectTaskToken == token else { return }
                     consecutiveFailures = 0
                     reconnectAttempt = 0
                     connectionState = .connected

@@ -218,12 +218,12 @@ extension OverviewView {
         case .connecting:
             ProgressView().tint(DS.warning)
         case .disconnected:
-            connectButton(tint: .secondary) { Task { await viewModel.connect(releasingHold: true) } }
+            connectButton(tint: .secondary) { Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) } }
         case .error:
             if viewModel.isReconnecting {
                 ProgressView().tint(DS.destructive)
             } else {
-                connectButton(tint: DS.destructive) { Task { await viewModel.retryConnection() } }
+                connectButton(tint: DS.destructive) { Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) } }
             }
         }
     }

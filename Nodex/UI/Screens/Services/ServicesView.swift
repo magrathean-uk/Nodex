@@ -214,7 +214,7 @@ struct ServicesView: View {
                                 ProgressView().controlSize(.small)
                             } else {
                                 Button("Retry") {
-                                    Task { await viewModel.retryConnection() }
+                                    Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) }
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
@@ -229,7 +229,7 @@ struct ServicesView: View {
                         leadingIcon: "wifi.slash",
                         accessory: {
                             Button("Connect") {
-                                Task { await viewModel.connect(releasingHold: true) }
+                                Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)

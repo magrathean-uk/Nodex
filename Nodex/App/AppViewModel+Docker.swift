@@ -67,7 +67,7 @@ extension AppViewModel {
         }
         do {
             let containers = try await monitoringService.fetchDockerContainers(host: host)
-            guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
+            guard mayApplyResult(for: host.id) else { return .skipped }
             self.dockerContainers = containers
             updateContainerShortcutCatalog(for: host.id, containers: containers)
             self.dockerError = nil
@@ -75,7 +75,7 @@ extension AppViewModel {
             // while the list loaded (#16).
             if dockerTabActive, !featurePollCoordinator.isPaused {
                 let stats = try await monitoringService.fetchDockerStats(host: host)
-                guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
+                guard mayApplyResult(for: host.id) else { return .skipped }
                 var statsMap: [String: DockerContainerStats] = [:]
                 for stat in stats {
                     statsMap[stat.id] = stat
@@ -87,7 +87,7 @@ extension AppViewModel {
             featurePollCoordinator.recordSuccess(.docker)
             return .success()
         } catch {
-            guard !Task.isCancelled, selectedServerID == host.id else { return .skipped }
+            guard mayApplyResult(for: host.id) else { return .skipped }
             self.dockerError = error.localizedDescription
             featurePollCoordinator.recordError(.docker, message: error.localizedDescription)
             return .failure(error.localizedDescription)

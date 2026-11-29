@@ -569,7 +569,7 @@ struct ServerDetailView: View {
             set: { newValue in
                 if newValue {
                     settings.selectServer(workingServer.id)
-                    Task { await settings.connect(releasingHold: true) }
+                    Task { [serverID = workingServer.id] in await settings.connect(releasingHoldFor: serverID) }
                 } else {
                     settings.disconnect()
                 }

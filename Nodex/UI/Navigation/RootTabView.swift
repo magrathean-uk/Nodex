@@ -27,7 +27,7 @@ struct RootTabView: View {
             if showInitialSync && !BuildGate.isDevUnlocked {
                 InitialSyncOverlay(
                     startDate: initialSyncStart,
-                    onRetry: { Task { await viewModel.connect(releasingHold: true) } },
+                    onRetry: { Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) } },
                     onComplete: {
                         withAnimation(DS.contentReveal) {
                             showInitialSync = false
