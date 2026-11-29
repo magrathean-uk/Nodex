@@ -96,6 +96,14 @@ struct SourceHarness {
         let mainURL = tempDirectory.appendingPathComponent("main.swift")
         try program.write(to: mainURL, atomically: true, encoding: .utf8)
 
+        // Models.swift reads UITestBootstrap, which lives in a UIKit file the macOS harness cannot compile.
+        var extraSources: [String] = []
+        if sourceFiles.contains("Nodex/Models/Models.swift"), !sourceFiles.contains("Nodex/App/UITestBootstrap.swift") {
+            let stub = tempDirectory.appendingPathComponent("UITestBootstrapStub.swift")
+            try "enum UITestBootstrap { static let isEnabled = false }\n".write(to: stub, atomically: true, encoding: .utf8)
+            extraSources = [stub.path]
+        }
+
         let binaryURL = tempDirectory.appendingPathComponent("program")
         var linkArguments: [String] = []
         if linkNodexCore {
@@ -105,6 +113,7 @@ struct SourceHarness {
         let (compileStatus, compileOutput) = try runCompiler(
             linkArguments
                 + sourceFiles.map { $0.hasPrefix("/") ? $0 : repoFile($0).path }
+                + extraSources
                 + [mainURL.path, "-o", binaryURL.path]
         )
         if compileStatus != 0 {
