@@ -4,6 +4,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 import os
 
+private struct PendingPowerConfirmation {
+    let action: ServerPowerAction
+    let confirmation: ActionConfirmation
+}
+
 struct ServerDetailView: View {
     private let settings: SettingsState
     private let setup = ServerSetupCoordinator()
@@ -24,6 +29,7 @@ struct ServerDetailView: View {
     @State private var showKeyLibraryPicker = false
     @State private var showPowerActionAlert = false
     @State private var selectedPowerAction: ServerPowerAction?
+    @State private var pendingPowerConfirmation: PendingPowerConfirmation?
     @State private var sudoPassword = ""
     @State private var savedSudoPassword: String = ""  // For persisting to Keychain
     @State private var shouldClearSavedSudoPassword = false
@@ -470,6 +476,22 @@ struct ServerDetailView: View {
         .onDisappear {
             persist()
         }
+        .confirmationDialog(
+            pendingPowerConfirmation?.confirmation.title ?? "",
+            isPresented: Binding(
+                get: { pendingPowerConfirmation != nil },
+                set: { if !$0 { pendingPowerConfirmation = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingPowerConfirmation
+        ) { pending in
+            Button(pending.confirmation.confirmLabel, role: .destructive) {
+                confirmPowerAction(pending.action)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.confirmation.message)
+        }
         .sheet(isPresented: $showPowerActionAlert) {
             PasswordPromptSheet(
                 title: selectedPowerAction?.displayName ?? "Confirm Action",
@@ -668,7 +690,17 @@ struct ServerDetailView: View {
         }
     }
 
+    /// A tap only asks. Nothing runs, and the saved sudo password is not read, until the user confirms.
     private func handlePowerActionTap(_ action: ServerPowerAction) {
+        pendingPowerConfirmation = PendingPowerConfirmation(
+            action: action,
+            confirmation: ActionConfirmationPolicy.power(
+                action: action.rawValue, server: workingServer.displayName)
+        )
+    }
+
+    /// A saved sudo password skips only the password entry; the confirmation has already happened.
+    private func confirmPowerAction(_ action: ServerPowerAction) {
         selectedPowerAction = action
         Task {
             if let saved = await settings.getSudoPassword() {

@@ -465,6 +465,11 @@ private struct ServiceRow: View {
     }
 }
 
+private struct PendingServiceConfirmation {
+    let action: ServiceAction
+    let confirmation: ActionConfirmation
+}
+
 private struct ServiceDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
@@ -478,6 +483,7 @@ private struct ServiceDetailView: View {
     @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
     @State private var shortcutActionConfirmation: ServiceAction?
+    @State private var pendingActionConfirmation: PendingServiceConfirmation?
     @State private var isPerformingAction = false
     @State private var actionHistory: [ServiceActionLogEntry] = []
     @State private var activityTimeline: [ContainerActivityTimelineEntry] = []
@@ -544,9 +550,9 @@ private struct ServiceDetailView: View {
             titleVisibility: .visible
         ) {
             if let action = shortcutActionConfirmation {
-                Button(action.displayName, role: action.isDestructive ? .destructive : nil) {
+                Button(action.displayName) {
                     shortcutActionConfirmation = nil
-                    handleActionTap(action)
+                    beginAction(action)
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -554,6 +560,22 @@ private struct ServiceDetailView: View {
             }
         } message: {
             Text(shortcutActionConfirmationMessage)
+        }
+        .confirmationDialog(
+            pendingActionConfirmation?.confirmation.title ?? "",
+            isPresented: Binding(
+                get: { pendingActionConfirmation != nil },
+                set: { if !$0 { pendingActionConfirmation = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingActionConfirmation
+        ) { pending in
+            Button(pending.confirmation.confirmLabel, role: .destructive) {
+                beginAction(pending.action)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.confirmation.message)
         }
     }
 
@@ -922,11 +944,23 @@ private struct ServiceDetailView: View {
         .padding(.vertical, DS.rowVerticalPadding)
     }
     
+    /// Stop and disable only ask here; every other action starts at once. The Shortcut route uses the same gate.
     private func handleActionTap(_ action: ServiceAction) {
         guard canRunServiceActions else {
             presentPaywall(serviceActionGate.paywallAction)
             return
         }
+        if let confirmation = ActionConfirmationPolicy.service(
+            action: action.rawValue, service: service.name, server: viewModel.hostConfig.displayName)
+        {
+            pendingActionConfirmation = PendingServiceConfirmation(action: action, confirmation: confirmation)
+            return
+        }
+        beginAction(action)
+    }
+
+    /// Runs the action; reached only from a one-tap action or after a confirmation.
+    private func beginAction(_ action: ServiceAction) {
         viewModel.triggerHaptic(.selection)
         selectedAction = action
 
@@ -1127,7 +1161,13 @@ private struct ServiceDetailView: View {
             presentPaywall(serviceActionGate.paywallAction)
             return
         }
-        shortcutActionConfirmation = action
+        if ActionConfirmationPolicy.service(
+            action: action.rawValue, service: service.name, server: viewModel.hostConfig.displayName) != nil
+        {
+            handleActionTap(action)
+        } else {
+            shortcutActionConfirmation = action
+        }
     }
 
     private func appendActionHistory(for action: ServiceAction, sudoPassword: String?) -> UUID {

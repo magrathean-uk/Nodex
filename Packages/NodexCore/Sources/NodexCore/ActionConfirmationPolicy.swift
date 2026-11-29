@@ -1,0 +1,110 @@
+import Foundation
+
+/// Text for a confirmation dialog: the title and message name the server and the target.
+public struct ActionConfirmation: Equatable, Sendable {
+    public let title: String
+    public let message: String
+    public let confirmLabel: String
+
+    public init(title: String, message: String, confirmLabel: String) {
+        self.title = title
+        self.message = message
+        self.confirmLabel = confirmLabel
+    }
+}
+
+/// Which destructive actions must be confirmed before they run, and the wording of the dialog.
+/// Every view asks here, so coverage and wording live in one place. A `nil` result means the
+/// action stays one tap. Actions are passed by their raw value (the app's own enums); an action
+/// this policy does not know confirms, never runs silently.
+public enum ActionConfirmationPolicy {
+    private static func serverName(_ server: String) -> String {
+        let trimmed = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "this server" : trimmed
+    }
+
+    /// Reboot, shutdown and power off always confirm, whether or not a sudo password is saved.
+    public static func power(action: String, server: String) -> ActionConfirmation {
+        let server = serverName(server)
+        switch action {
+        case "reboot":
+            return ActionConfirmation(
+                title: "Reboot \(server)?",
+                message: "\(server) restarts now and Nodex loses its connection until it is back.",
+                confirmLabel: "Reboot")
+        case "shutdown":
+            return ActionConfirmation(
+                title: "Shut down \(server)?",
+                message: "\(server) shuts down in about a minute and stays off until someone starts it.",
+                confirmLabel: "Shut Down")
+        case "poweroff":
+            return ActionConfirmation(
+                title: "Power off \(server)?",
+                message: "\(server) powers off now and stays off until someone starts it.",
+                confirmLabel: "Power Off")
+        default:
+            return ActionConfirmation(
+                title: "Run \(action) on \(server)?",
+                message: "This runs a power action on \(server) and cannot be undone.",
+                confirmLabel: "Run")
+        }
+    }
+
+    /// Stop and disable confirm; start, enable, restart and status stay one tap.
+    public static func service(action: String, service: String, server: String) -> ActionConfirmation? {
+        let server = serverName(server)
+        switch action {
+        case "start", "enable", "restart", "status":
+            return nil
+        case "stop":
+            return ActionConfirmation(
+                title: "Stop \(service) on \(server)?",
+                message: "This stops \(service) on \(server). Anything that depends on it stops working until it is started again.",
+                confirmLabel: "Stop")
+        case "disable":
+            return ActionConfirmation(
+                title: "Disable \(service) on \(server)?",
+                message: "This disables \(service) on \(server), so it no longer starts at boot.",
+                confirmLabel: "Disable")
+        default:
+            return ActionConfirmation(
+                title: "Run \(action) on \(service) on \(server)?",
+                message: "This runs \(action) for \(service) on \(server).",
+                confirmLabel: "Run")
+        }
+    }
+
+    /// Stop, restart and force remove confirm; start stays one tap.
+    public static func container(
+        action: DockerCommandAction, container: String, server: String
+    ) -> ActionConfirmation? {
+        let server = serverName(server)
+        switch action {
+        case .start:
+            return nil
+        case .stop:
+            return ActionConfirmation(
+                title: "Stop \(container) on \(server)?",
+                message: "This stops container \(container) on \(server).",
+                confirmLabel: "Stop")
+        case .restart:
+            return ActionConfirmation(
+                title: "Restart \(container) on \(server)?",
+                message: "This restarts container \(container) on \(server) and interrupts what it is serving.",
+                confirmLabel: "Restart")
+        case .removeForce:
+            return ActionConfirmation(
+                title: "Remove \(container) on \(server)?",
+                message: "This permanently deletes container \(container) on \(server).",
+                confirmLabel: "Remove")
+        }
+    }
+
+    public static func clearHistory(server: String) -> ActionConfirmation {
+        let server = serverName(server)
+        return ActionConfirmation(
+            title: "Clear history for \(server)?",
+            message: "This deletes every saved metric record for \(server) on this device. It cannot be undone.",
+            confirmLabel: "Clear History")
+    }
+}

@@ -610,9 +610,9 @@ struct DockerContainerDetailView: View {
             }
             .alert(item: $pendingDestructiveAction) { request in
                 Alert(
-                    title: Text(request.title),
-                    message: Text(request.message),
-                    primaryButton: .destructive(Text(request.confirmLabel)) {
+                    title: Text(request.confirmation.title),
+                    message: Text(request.confirmation.message),
+                    primaryButton: .destructive(Text(request.confirmation.confirmLabel)) {
                         Task { await runAction(request.action) }
                     },
                     secondaryButton: .cancel()
@@ -855,18 +855,7 @@ struct DockerContainerDetailView: View {
                         } else {
                             actionRow(title: "Start", icon: "play.fill", color: DS.success, action: .start)
                             CardDivider()
-                            actionRow(
-                                title: "Remove",
-                                icon: "trash.fill",
-                                color: DS.destructive,
-                                action: .removeForce,
-                                destructiveAction: DestructiveDockerAction(
-                                    title: "Remove container?",
-                                    message: "This will permanently delete \(container.name).",
-                                    confirmLabel: "Remove",
-                                    action: .removeForce
-                                )
-                            )
+                            actionRow(title: "Remove", icon: "trash.fill", color: DS.destructive, action: .removeForce)
                         }
                     } else {
                         CardRow(
@@ -902,8 +891,7 @@ struct DockerContainerDetailView: View {
         title: String,
         icon: String,
         color: Color,
-        action: DockerCommandAction,
-        destructiveAction: DestructiveDockerAction? = nil
+        action: DockerCommandAction
     ) -> some View {
         CardRow(
             title: actionInProgress == action ? progressTitle(for: action, fallback: title) : title,
@@ -914,11 +902,7 @@ struct DockerContainerDetailView: View {
                     presentPaywall(dockerActionGate.paywallAction)
                     return
                 }
-                if let destructiveAction {
-                    pendingDestructiveAction = destructiveAction
-                } else {
-                    Task { await runAction(action) }
-                }
+                requestAction(action)
             } : nil,
             accessory: {
                 if actionInProgress == action {
@@ -926,6 +910,17 @@ struct DockerContainerDetailView: View {
                 }
             }
         )
+    }
+
+    /// Stop, restart and remove only ask here; start runs at once. The Shortcut route uses the same gate.
+    private func requestAction(_ action: DockerCommandAction) {
+        if let confirmation = ActionConfirmationPolicy.container(
+            action: action, container: container.name, server: viewModel.hostConfig.displayName)
+        {
+            pendingDestructiveAction = DestructiveDockerAction(confirmation: confirmation, action: action)
+        } else {
+            Task { await runAction(action) }
+        }
     }
 
     private func progressTitle(for action: DockerCommandAction, fallback: String) -> String {
@@ -1056,7 +1051,13 @@ struct DockerContainerDetailView: View {
             presentPaywall(dockerActionGate.paywallAction)
             return
         }
-        shortcutActionConfirmation = action
+        if ActionConfirmationPolicy.container(
+            action: action, container: container.name, server: viewModel.hostConfig.displayName) != nil
+        {
+            requestAction(action)
+        } else {
+            shortcutActionConfirmation = action
+        }
     }
 
     private func eventSubtitle(_ event: DockerContainerEvent) -> String {
@@ -1110,9 +1111,7 @@ struct DockerContainerDetailView: View {
 
 private struct DestructiveDockerAction: Identifiable {
     let id = UUID()
-    let title: String
-    let message: String
-    let confirmLabel: String
+    let confirmation: ActionConfirmation
     let action: DockerCommandAction
 }
 

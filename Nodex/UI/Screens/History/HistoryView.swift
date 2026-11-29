@@ -8,6 +8,7 @@
 import Foundation
 import SwiftUI
 import Charts
+import NodexCore
 import os
 
 // MARK: - History View
@@ -21,6 +22,7 @@ struct HistoryView: View {
     @State private var showingExport = false
     @State private var exportURL: URL?
     @State private var showPaywall = false
+    @State private var pendingClearConfirmation: ActionConfirmation?
     
     enum HistoryPeriod: String, CaseIterable {
         case hour = "1h"
@@ -127,7 +129,7 @@ struct HistoryView: View {
                     }
                     
                     Button(role: .destructive) {
-                        metricsStore.clearRecords(for: viewModel.hostConfig.id)
+                        requestClearHistory()
                     } label: {
                         Label("Clear History", systemImage: "trash")
                     }
@@ -136,6 +138,22 @@ struct HistoryView: View {
                         .labelStyle(.iconOnly)
                 }
             }
+        }
+        .confirmationDialog(
+            pendingClearConfirmation?.title ?? "",
+            isPresented: Binding(
+                get: { pendingClearConfirmation != nil },
+                set: { if !$0 { pendingClearConfirmation = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingClearConfirmation
+        ) { confirmation in
+            Button(confirmation.confirmLabel, role: .destructive) {
+                metricsStore.clearRecords(for: viewModel.hostConfig.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { confirmation in
+            Text(confirmation.message)
         }
         .sheet(isPresented: $showingExport) {
             if let url = exportURL {
@@ -338,6 +356,11 @@ struct HistoryView: View {
     
     // MARK: - Export
     
+    /// Clear History only asks; the records are cleared from the confirmation's destructive button.
+    private func requestClearHistory() {
+        pendingClearConfirmation = ActionConfirmationPolicy.clearHistory(server: viewModel.hostConfig.displayName)
+    }
+
     private func exportData() {
         guard canExportHistory else {
             presentPaywall(historyExportGate.paywallAction)
