@@ -217,8 +217,9 @@ enum KeychainHelper {
 
     private static let simulatorFallbackState = SimulatorCredentialFallbackState()
 
+    /// False in Release builds, where `UITestBootstrap` is an inert stub.
     private static var isUITestRuntime: Bool {
-        Foundation.ProcessInfo.processInfo.arguments.contains("-NODEX_UI_TESTING")
+        UITestBootstrap.isEnabled
     }
 
     private static func saveSimulatorFallback(id: String, data: Data) {

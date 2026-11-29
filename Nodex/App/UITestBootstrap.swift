@@ -2,6 +2,10 @@ import Foundation
 import SwiftData
 import UIKit
 
+#if DEBUG
+/// UI-test launch hooks. Compiled only into Debug and Dev builds: a Release (App Store)
+/// build uses the inert stub below, so no launch argument can wipe state or switch the
+/// credential backend there.
 enum UITestBootstrap {
     private static let enabledArgument = "-NODEX_UI_TESTING"
     private static let resetArgument = "-NODEX_UI_TEST_RESET"
@@ -112,3 +116,22 @@ enum UITestBootstrap {
         }
     }
 }
+#else
+/// Release stub: same API as the DEBUG hooks, all inert, so call sites compile unchanged.
+enum UITestBootstrap {
+    struct IdentityFixture {
+        let name: String
+        let text: String
+    }
+
+    static var isEnabled: Bool { false }
+
+    static var keyFixture: IdentityFixture? { nil }
+
+    @MainActor
+    static func prepareProcess() {}
+
+    @MainActor
+    static func resetPersistentStateIfNeeded(using container: ModelContainer) {}
+}
+#endif
