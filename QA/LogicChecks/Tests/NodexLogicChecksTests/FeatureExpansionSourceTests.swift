@@ -359,7 +359,7 @@ struct FeatureExpansionSourceTests {
             encoding: .utf8
         )
         let parser = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/Parsers.swift"),
+            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/DockerOutputParser.swift"),
             encoding: .utf8
         )
         let models = try String(
