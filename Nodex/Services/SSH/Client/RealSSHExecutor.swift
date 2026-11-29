@@ -142,7 +142,7 @@ actor SSHClient {
                 )
                 throw authError
             }
-            if SSHRuntimePolicy.shouldFallback(for: error, readOnly: readOnly) {
+            if SSHRuntimePolicy.shouldFallback(for: error, command: rawCommand, readOnly: readOnly) {
                 await resetRunner(for: server, channel: channel)
                 let connection = try await resolveConnection(for: server)
                 do {
@@ -304,26 +304,20 @@ actor SSHClient {
         input: String? = nil,
         readOnly: Bool = false
     ) async throws -> PTYCommandResult {
-        // Only a read-only probe without input is sent again on a direct channel (#7).
-        let mayFallback = readOnly && (input?.isEmpty ?? true)
+        // Only a read-only probe without input or sudo is sent again on a direct channel, and only once (#7, D48).
         let runner = try await runner(for: server, channel: channel)
         try HostKeyHoldCheck.verify()
         do {
             let result = try await runner.runWithStatus(
                 command: rawCommand, timeout: timeout, input: input)
-            if result.exitCode != -1 || !mayFallback {
+            if result.exitCode != -1 || !SSHRuntimePolicy.mayResend(rawCommand, readOnly: readOnly, input: input) {
                 return result
             }
-            return try await runWithStatusFallback(
-                on: server,
-                rawCommand: rawCommand,
-                timeout: timeout
-            )
         } catch {
             if let authError = authFailureError(for: server) {
                 throw authError
             }
-            if SSHRuntimePolicy.shouldFallback(for: error, readOnly: mayFallback) {
+            if SSHRuntimePolicy.shouldFallback(for: error, command: rawCommand, readOnly: readOnly, input: input) {
                 await resetRunner(for: server, channel: channel)
                 return try await runWithStatusFallback(
                     on: server,
@@ -336,6 +330,8 @@ actor SSHClient {
             }
             throw error
         }
+        // The status line was unreadable: one direct attempt, outside the catch above, so its failure is final.
+        return try await runWithStatusFallback(on: server, rawCommand: rawCommand, timeout: timeout)
     }
 
     func executeWithSudo(

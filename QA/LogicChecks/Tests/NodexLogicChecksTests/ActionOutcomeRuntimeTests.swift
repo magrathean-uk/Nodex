@@ -26,7 +26,7 @@ struct ActionOutcomeRuntimeTests {
         enum HostKeyHoldCheck { static func verify() throws {} }
 
         /// What the remote shell does with a command line: answer with a status, never answer, or drop the
-        /// connection (the shell's output ends) once the line has arrived.
+        /// connection (the shell's output ends) shortly after the line has arrived, as a host going down does.
         enum Reply: Sendable {
             case exit(Int, String)
             case silent
@@ -38,6 +38,7 @@ struct ActionOutcomeRuntimeTests {
         actor FakeShell {
             private(set) var received: [String] = []
             private var session: PTYShellSession?
+            private var lostWrite: String?
             let script: @Sendable (String) -> Reply
             init(script: @escaping @Sendable (String) -> Reply) { self.script = script }
 
@@ -54,13 +55,22 @@ struct ActionOutcomeRuntimeTests {
                 case .silent:
                     break
                 case .drop:
-                    session.drop()
+                    // The host goes down a moment after the line arrived, when its write has long completed.
+                    Task {
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        session.drop()
+                    }
                 }
             }
 
+            /// The connection closes while a line containing `fragment` is still being written: it never arrives.
+            func loseWrite(of fragment: String) { lostWrite = fragment }
+            func losesWrite(_ text: String) -> Bool { lostWrite.map { text.contains($0) } ?? false }
             func dropConnection() { session?.drop() }
             func sent(_ fragment: String) -> Int { received.filter { $0.contains(fragment) }.count }
         }
+
+        struct WriteFailed: Error {}
 
         /// Stands in for the NIO PTY channel: the runner reads `output` and writes with `send`.
         final class PTYShellSession: @unchecked Sendable {
@@ -71,7 +81,15 @@ struct ActionOutcomeRuntimeTests {
                 (output, continuation) = AsyncStream.makeStream()
                 self.shell = shell
             }
-            func send(_ text: String) async throws { await shell.receive(text, on: self) }
+            func send(_ text: String) async throws {
+                if await shell.losesWrite(text) {
+                    // The connection closes under the pending write, which fails a moment later.
+                    drop()
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                    throw WriteFailed()
+                }
+                await shell.receive(text, on: self)
+            }
             func emit(_ text: String) { continuation.yield(Array(text.utf8)) }
             func drop() { continuation.finish() }
             func close() async { continuation.finish() }
@@ -84,7 +102,10 @@ struct ActionOutcomeRuntimeTests {
             let shell: FakeShell
             private var runners: [CommandChannel: PTYCommandRunner] = [:]
             private(set) var directSends: [String] = []
+            private var directFailures: [Error] = []
             init(shell: FakeShell) { self.shell = shell }
+            /// The next direct attempt fails with `error` (it times out, say).
+            func failNextDirect(with error: Error) { directFailures.append(error) }
 
             func runner(for server: HostConfig, channel: CommandChannel) async throws -> PTYCommandRunner {
                 if let runner = runners[channel] { return runner }
@@ -107,6 +128,7 @@ struct ActionOutcomeRuntimeTests {
                 -> PTYCommandResult
             {
                 directSends.append(rawCommand)
+                if !directFailures.isEmpty { throw directFailures.removeFirst() }
                 return PTYCommandResult(output: "direct-ok", exitCode: 0)
             }
             func recordCommandMetric(label: String, started: Date, output: String?, error: Error?, fallbackUsed: Bool) {}
@@ -240,8 +262,11 @@ struct ActionOutcomeRuntimeTests {
 
     static let powerScenarios = #"""
         /// The sudo ticket probe, the password priming and the power command itself, each answered per scenario.
+        /// `writeLost`: the connection closes while the power command is being written. `resetWhenSent`: Nodex
+        /// itself closes the shell (a disconnect or runner reset) while the command awaits its result.
         func power(
-            _ label: String, _ action: ServerPowerAction, probe: Int, prime: Int = 0, command: Reply
+            _ label: String, _ action: ServerPowerAction, probe: Int, prime: Int = 0, command: Reply,
+            writeLost: Bool = false, resetWhenSent: Bool = false
         ) async -> String {
             let shell = FakeShell { line in
                 if line.contains("sudo -S -p") { return .exit(prime, prime == 0 ? "" : "Sorry, try again.") }
@@ -249,8 +274,16 @@ struct ActionOutcomeRuntimeTests {
                 if line.contains(action.command) { return command }
                 return .exit(0, "")
             }
-            let vm = await AppViewModel(sshClient: SSHClient(shell: shell))
-            let result = await vm.serverPowerAction(action, sudoPassword: "pw")
+            if writeLost { await shell.loseWrite(of: action.command) }
+            let client = SSHClient(shell: shell)
+            let vm = await AppViewModel(sshClient: client)
+            let host = await vm.hostConfig
+            let task = Task { await vm.serverPowerAction(action, sudoPassword: "pw") }
+            if resetWhenSent {
+                await waitUntilSent(shell, action.command)
+                await client.resetRunner(for: host, channel: .ops)
+            }
+            let result = await task.value
             let shown: String
             switch result {
             case .success(let message): shown = "tick:\(message)"
@@ -268,12 +301,15 @@ struct ActionOutcomeRuntimeTests {
         async let rejected = power("reboot-sudo-rejected", .reboot, probe: 1, prime: 1, command: .drop)
         async let timedOut = power("shutdown-timeout", .shutdown, probe: 0, command: .silent)
         async let returned = power("reboot-returned", .reboot, probe: 0, command: .exit(0, ""))
-        for line in await [dropped, poweroffDropped, rejected, timedOut, returned] { print(line) }
+        async let writePending = power("poweroff-write-pending", .poweroff, probe: 0, command: .exit(0, ""), writeLost: true)
+        async let localReset = power("poweroff-local-reset", .poweroff, probe: 0, command: .silent, resetWhenSent: true)
+        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, writePending, localReset] { print(line) }
         """#
 
-    /// D46 blocker 4: a power action shows "initiated" when its command went out and the connection then
-    /// dropped (or the command returned). A rejected sudo password is an error and the command is never sent;
-    /// a command whose answer timed out shows the outcome-unknown message, never a tick.
+    /// D46 blocker 4, D48 blocker 1: a power action shows "initiated" when its command's write completed and the
+    /// connection then dropped (or the command returned). A rejected sudo password is an error and the command is
+    /// never sent; a command whose answer timed out, whose write the connection closed under, or whose shell Nodex
+    /// itself closed shows the outcome-unknown message, never a tick.
     @Test(.timeLimit(.minutes(5)))
     func powerActionsReportWhatHappened() throws {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
@@ -287,6 +323,60 @@ struct ActionOutcomeRuntimeTests {
             "reboot-sudo-rejected sent=0 shown=sudo-rejected transcript=failure disconnected=false",
             "shutdown-timeout sent=1 shown=outcome-unknown transcript=failure disconnected=false",
             "reboot-returned sent=1 shown=tick:Reboot initiated transcript=success disconnected=true",
+            "poweroff-write-pending sent=0 shown=outcome-unknown transcript=failure disconnected=false",
+            "poweroff-local-reset sent=1 shown=outcome-unknown transcript=failure disconnected=false",
+        ])
+    }
+
+    static let resendScenarios = #"""
+        /// SudoSession.prime's ticket probe, `sudo -n true`, which its caller marks read-only: its reply never
+        /// comes (it times out after 5 s), or its status line comes back unreadable.
+        func probe(_ label: String, reply: Reply) async {
+            let shell = FakeShell { $0.contains("sudo -n true") ? reply : .exit(0, "") }
+            let client = SSHClient(shell: shell)
+            let outcome: String
+            do {
+                try await SudoSession(server: HostConfig(), client: client).prime(password: "pw", channel: .ops)
+                outcome = "ok"
+            } catch {
+                outcome = describe(error)
+            }
+            let direct = await client.directSends.filter { $0.contains("sudo") }.count
+            print("\(label) shell=\(await shell.sent("sudo -n true")) direct=\(direct) result=\(outcome)")
+        }
+
+        /// A read-only status probe whose status line comes back unreadable; its one direct attempt times out.
+        func unreadableThenDirectTimeout() async {
+            let command = "cat /proc/loadavg"
+            let shell = FakeShell { $0.contains(command) ? .exit(-1, "") : .exit(0, "") }
+            let client = SSHClient(shell: shell)
+            await client.failNextDirect(with: SSHError.timeout)
+            let outcome: String
+            do {
+                let result = try await client.executeWithStatus(on: HostConfig(), rawCommand: command, readOnly: true)
+                outcome = "ok:\(result.exitCode)"
+            } catch {
+                outcome = describe(error)
+            }
+            let direct = await client.directSends.count
+            print("ro-unreadable-direct-timeout shell=\(await shell.sent(command)) direct=\(direct) result=\(outcome)")
+        }
+
+        async let timedOut: Void = probe("sudo-probe-timeout", reply: .silent)
+        async let unreadable: Void = probe("sudo-probe-unreadable", reply: .exit(-1, ""))
+        async let statusTimeout: Void = unreadableThenDirectTimeout()
+        _ = await (timedOut, unreadable, statusTimeout)
+        """#
+
+    /// D48 blocker 2: a command that runs sudo is never sent again on the direct channel, even when its caller
+    /// marks it read-only (SudoSession.prime's ticket probe); and a status probe whose one direct attempt fails
+    /// gets no second direct attempt.
+    @Test(.timeLimit(.minutes(5)))
+    func sudoProbeAndStatusFallbackSendOnce() throws {
+        Self.expect(try Self.run(scenarios: Self.resendScenarios), [
+            "sudo-probe-timeout shell=1 direct=0 result=other:SSH command timed out.",
+            "sudo-probe-unreadable shell=1 direct=0 result=ok",
+            "ro-unreadable-direct-timeout shell=1 direct=1 result=other:SSH command timed out.",
         ])
     }
 }

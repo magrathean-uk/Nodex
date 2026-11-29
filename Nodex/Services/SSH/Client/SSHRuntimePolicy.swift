@@ -6,9 +6,13 @@ enum SSHRuntimePolicy {
         SSHRuntimePolicyLogic.sudoWrapped(command)
     }
 
-    static func shouldFallback(for error: Error, readOnly: Bool) -> Bool {
+    static func mayResend(_ command: String, readOnly: Bool, input: String? = nil) -> Bool {
+        SSHRuntimePolicyLogic.mayResend(command, readOnly: readOnly, input: input)
+    }
+
+    static func shouldFallback(for error: Error, command: String, readOnly: Bool, input: String? = nil) -> Bool {
         guard let logicError = SSHRuntimeErrorLogic(error) else { return false }
-        return SSHRuntimePolicyLogic.shouldFallback(for: logicError, readOnly: readOnly)
+        return SSHRuntimePolicyLogic.shouldFallback(for: logicError, command: command, readOnly: readOnly, input: input)
     }
 
     /// What a mutating or sudo command the shell lost ends with instead of being sent again (#7); nil when

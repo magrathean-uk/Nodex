@@ -145,7 +145,7 @@ struct NetworkStreamGateRuntimeTests {
         print("server-switch stream=\(name(streamed.first)) stop=\(name(switched.vm.stops.first?.serverID))")
         """#
 
-    static let output: Result<[String], any Error> = Result {
+    static func run(prelude: String, scenarios: String) throws -> [String] {
         let monitor = try ConnectionLifecycleRuntimeTests.declaration(
             "actor NetworkMonitorService {", in: "Nodex/Models/Stores/Stores.swift")
         let sample = try ConnectionLifecycleRuntimeTests.declaration(
@@ -162,6 +162,69 @@ struct NetworkStreamGateRuntimeTests {
             linkNodexCore: true
         )
         return output.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    static let output: Result<[String], any Error> = Result { try run(prelude: prelude, scenarios: scenarios) }
+
+    /// The real NetworkMonitorService with a pause inside updates() until the scenario releases it, counting any
+    /// monitor started after a stop. It replaces the view model's monitor for the stop-during-subscribe run.
+    static let barrier = #"""
+
+        actor MonitorWithStartBarrier {
+            let actual = NetworkMonitorService()
+            var subscriber: CheckedContinuation<Void, Never>?
+            var didStop = false
+            var startsAfterStop = 0
+
+            func updates() async -> AsyncStream<[String: (rx: Int64, tx: Int64)]> {
+                let stream = await actual.updates()
+                await withCheckedContinuation { subscriber = $0 }
+                return stream
+            }
+
+            func startMonitoring(
+                host: HostConfig,
+                client: HostKeyGatedSSHClient,
+                onStop: @escaping @Sendable (Error) async -> Void
+            ) async {
+                if didStop { startsAfterStop += 1 }
+                await actual.startMonitoring(host: host, client: client, onStop: onStop)
+            }
+
+            func stopMonitoring() async {
+                await actual.stopMonitoring()
+                didStop = true
+            }
+
+            func releaseSubscriber() {
+                subscriber?.resume()
+                subscriber = nil
+            }
+        }
+
+        let base = SSHClient()
+        let vm = AppViewModel(sshClient: HostKeyGatedSSHClient(base: base), hostConfig: HostConfig())
+        vm.startNetworkStreaming()
+        let monitor = vm.networkMonitor
+        while await monitor.subscriber == nil {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        await vm.stopNetworkStreaming()
+        await monitor.releaseSubscriber()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let starts = await monitor.startsAfterStop
+        let streams = await base.streamsOpened
+        print("stop-during-subscribe streaming=\(vm.isNetworkStreaming) starts-after-stop=\(starts) streams=\(streams)")
+        await vm.stopNetworkStreaming()
+        """#
+
+    static let stopDuringSubscribe: Result<[String], any Error> = Result {
+        let original = "let networkMonitor = NetworkMonitorService()"
+        guard prelude.contains(original) else { throw SourceHarnessError.compileFailed("prelude monitor moved") }
+        return try run(
+            prelude: prelude.replacingOccurrences(of: original, with: "let networkMonitor = MonitorWithStartBarrier()"),
+            scenarios: barrier
+        )
     }
 
     static func expectLines(_ expected: [String]) throws {
@@ -197,5 +260,14 @@ struct NetworkStreamGateRuntimeTests {
             "untrusted-key opened=1 stopped=hostKey streaming=ended",
             "dropped-connection retried=true",
         ])
+    }
+
+    /// D48 medium 3: Stop while a Start awaits its subscription. When the Start resumes it starts no monitor, so
+    /// no stream opens on the server while the app shows streaming off.
+    @Test(.timeLimit(.minutes(5)))
+    func stopDuringSubscribeStartsNoMonitor() throws {
+        let lines = try Self.stopDuringSubscribe.get()
+        let expected = "stop-during-subscribe streaming=false starts-after-stop=0 streams=0"
+        #expect(lines.contains(expected), "missing \(expected) in \(lines)")
     }
 }

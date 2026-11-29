@@ -31,6 +31,9 @@ actor PTYCommandRunner {
 
     private var queue: [PendingCommand] = []
     private var active: PendingCommand?
+    /// The command whose write the session confirmed: only its loss to a closing connection is a drop after
+    /// the command reached the server (D48).
+    private var writtenID: String?
     private var needsSetup = false
 
     private var buffer = ""
@@ -82,7 +85,7 @@ actor PTYCommandRunner {
         sessionTask?.cancel()
         sessionTask = nil
         sessionAttemptID = nil
-        failQueue(error: SSHError.connectionFailed("Shell session closed"), queued: Self.notSent)
+        failQueue(error: SSHError.connectionFailed(SSHRuntimePolicyLogic.localResetMessage), queued: Self.notSent)
         collecting = false
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
@@ -207,6 +210,7 @@ actor PTYCommandRunner {
         }
 
         guard active?.id == next.id, self.session === session else { return }
+        writtenID = next.id
 
         timeoutTask?.cancel()
         timeoutTask = Task {
@@ -242,7 +246,9 @@ actor PTYCommandRunner {
 
     private func handleSessionClosed(_ closedSession: PTYShellSession) async {
         guard let session, session === closedSession else { return }
-        finishActive(result: .failure(SSHError.connectionFailed("Shell session closed")))
+        let written = active.map { $0.id == writtenID } ?? false
+        finishActive(result: .failure(SSHError.connectionFailed(
+            written ? "Shell session closed" : SSHRuntimePolicyLogic.writeUnconfirmedMessage)))
         for pending in queue {
             pending.continuation?.resume(throwing: Self.notSent)
         }

@@ -1027,6 +1027,8 @@ extension AppViewModel {
             guard let self else { return }
             // Subscribed before the stream starts, so a stream that ends at once (a held server) ends this loop.
             let updates = await networkMonitor.updates()
+            // A Stop (or a newer Start) while this awaited its subscription: start no hidden monitor (D48).
+            guard !Task.isCancelled, networkStreamToken == token else { return }
             // Through the gate; a rejected credential or key ends the stream and holds the server (D42).
             await networkMonitor.startMonitoring(host: host, client: sshClient) { [weak self] error in
                 await self?.stopForHostKeyFailure(error, serverID: serverID)

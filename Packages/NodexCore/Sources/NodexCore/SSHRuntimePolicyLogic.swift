@@ -17,6 +17,14 @@ public enum SSHRuntimePolicyLogic {
     /// What the shell runner reports for a command still in its queue, never written, when the shell closed (D46).
     public static let notSentMessage = "Not sent: the shell session closed before Nodex wrote this command; nothing ran."
 
+    /// What the runner reports for the command in flight when the connection closed before its write was
+    /// confirmed: it may or may not have reached the server (D48).
+    public static let writeUnconfirmedMessage = "Connection closed before the command's write was confirmed"
+
+    /// What the runner reports for the command in flight when Nodex itself closed the shell (a disconnect or a
+    /// runner reset) while it awaited its result: not a dropped connection (D48).
+    public static let localResetMessage = "Shell reset by Nodex while the command awaited its result"
+
     /// The command never reached the shell (see notSentMessage): nothing ran.
     public static func wasNotSent(for error: SSHRuntimeErrorLogic) -> Bool {
         guard case .connectionFailed(let message) = error else { return false }
@@ -35,8 +43,9 @@ public enum SSHRuntimePolicyLogic {
     /// command's output (#7).
     public static func outcomeIsUnknown(for error: SSHRuntimeErrorLogic) -> Bool {
         switch error {
-        case .connectionFailed:
-            return shellClosedAfterSend(for: error)
+        case .connectionFailed(let message):
+            return shellClosedAfterSend(for: error) || message == writeUnconfirmedMessage
+                || message == localResetMessage
         case .commandFailed(let message):
             return message.lowercased().hasPrefix("exit -1:")
         case .timeout:
@@ -46,11 +55,25 @@ public enum SSHRuntimePolicyLogic {
         }
     }
 
-    /// A lost or unsent command is sent again on a direct exec channel only when it is read-only. A mutating or
-    /// sudo command is never re-sent automatically: its caller reports that the outcome is unknown, or that it
-    /// was not sent (#7, D46).
-    public static func shouldFallback(for error: SSHRuntimeErrorLogic, readOnly: Bool) -> Bool {
-        readOnly && (outcomeIsUnknown(for: error) || wasNotSent(for: error))
+    /// The command runs sudo (a sudo plan's wrapper, an inline `sudo -n sh -c`, the ticket probe `sudo -n true`):
+    /// the word sudo appears in its text. Matching the word anywhere errs towards never sending it twice (D48).
+    public static func runsSudo(_ command: String) -> Bool {
+        command.range(of: #"\bsudo\b"#, options: .regularExpression) != nil
+    }
+
+    /// Whether a command may ever be sent a second time, on a direct exec channel: only a read-only command that
+    /// takes no input and does not run sudo, whatever its caller's read-only flag says (#7, D46, D48).
+    public static func mayResend(_ command: String, readOnly: Bool, input: String? = nil) -> Bool {
+        readOnly && (input ?? "").isEmpty && !runsSudo(command)
+    }
+
+    /// A lost or unsent command is sent again on a direct exec channel only when it may be re-sent (mayResend).
+    /// A mutating or sudo command is never re-sent automatically: its caller reports that the outcome is unknown,
+    /// or that it was not sent (#7, D46, D48).
+    public static func shouldFallback(
+        for error: SSHRuntimeErrorLogic, command: String, readOnly: Bool, input: String? = nil
+    ) -> Bool {
+        mayResend(command, readOnly: readOnly, input: input) && (outcomeIsUnknown(for: error) || wasNotSent(for: error))
     }
 
     public static func shouldResetRunner(for error: SSHRuntimeErrorLogic) -> Bool {

@@ -141,8 +141,8 @@ struct SSHRuntimePolicyLogicTests {
         ]
         for error in lost {
             #expect(SSHRuntimePolicyLogic.outcomeIsUnknown(for: error), "\(error)")
-            #expect(SSHRuntimePolicyLogic.shouldFallback(for: error, readOnly: true), "\(error)")
-            #expect(!SSHRuntimePolicyLogic.shouldFallback(for: error, readOnly: false), "\(error)")
+            #expect(SSHRuntimePolicyLogic.shouldFallback(for: error, command: Self.load, readOnly: true), "\(error)")
+            #expect(!SSHRuntimePolicyLogic.shouldFallback(for: error, command: Self.load, readOnly: false), "\(error)")
         }
         let reported: [SSHRuntimeErrorLogic] = [
             .commandFailed("printf marker failed"),
@@ -154,7 +154,7 @@ struct SSHRuntimePolicyLogicTests {
         ]
         for error in reported {
             #expect(!SSHRuntimePolicyLogic.outcomeIsUnknown(for: error), "\(error)")
-            #expect(!SSHRuntimePolicyLogic.shouldFallback(for: error, readOnly: true), "\(error)")
+            #expect(!SSHRuntimePolicyLogic.shouldFallback(for: error, command: Self.load, readOnly: true), "\(error)")
         }
     }
 
@@ -166,11 +166,46 @@ struct SSHRuntimePolicyLogicTests {
         #expect(SSHRuntimePolicyLogic.wasNotSent(for: notSent))
         #expect(!SSHRuntimePolicyLogic.outcomeIsUnknown(for: notSent))
         #expect(!SSHRuntimePolicyLogic.shellClosedAfterSend(for: notSent))
-        #expect(SSHRuntimePolicyLogic.shouldFallback(for: notSent, readOnly: true))
-        #expect(!SSHRuntimePolicyLogic.shouldFallback(for: notSent, readOnly: false))
+        #expect(SSHRuntimePolicyLogic.shouldFallback(for: notSent, command: Self.load, readOnly: true))
+        #expect(!SSHRuntimePolicyLogic.shouldFallback(for: notSent, command: Self.load, readOnly: false))
         #expect(SSHRuntimePolicyLogic.shellClosedAfterSend(for: .connectionFailed("Shell session closed")))
         #expect(!SSHRuntimePolicyLogic.shellClosedAfterSend(for: .timeout))
         #expect(!SSHRuntimePolicyLogic.wasNotSent(for: .connectionFailed("Shell session closed")))
+    }
+
+    static let load = "cat /proc/loadavg"
+
+    /// D48: a command that runs sudo is never re-sent, whatever its caller's read-only flag; nor one with input.
+    @Test
+    func sudoAndInputCommandsNeverFallBack() {
+        let lost: [SSHRuntimeErrorLogic] = [
+            .timeout, .commandFailed("Exit -1: "), .connectionFailed("Shell session closed"),
+            .connectionFailed(SSHRuntimePolicyLogic.notSentMessage),
+        ]
+        let sudo = ["sudo -n true", "sudo -n sh -c 'journalctl -n 50'", "journalctl -n 5 | /usr/bin/sudo tee /x"]
+        for error in lost {
+            for command in sudo {
+                #expect(SSHRuntimePolicyLogic.runsSudo(command), "\(command)")
+                #expect(!SSHRuntimePolicyLogic.shouldFallback(for: error, command: command, readOnly: true), "\(command)")
+            }
+            #expect(!SSHRuntimePolicyLogic.shouldFallback(for: error, command: Self.load, readOnly: true, input: "pw"))
+            #expect(SSHRuntimePolicyLogic.shouldFallback(for: error, command: Self.load, readOnly: true), "\(error)")
+        }
+        #expect(!SSHRuntimePolicyLogic.runsSudo("ls /etc/sudoers.d"))
+        #expect(!SSHRuntimePolicyLogic.mayResend("sudo -n true", readOnly: true))
+        #expect(SSHRuntimePolicyLogic.mayResend(Self.load, readOnly: true, input: ""))
+    }
+
+    /// D48: a command lost while its write was unconfirmed, or because Nodex reset the shell, has an unknown
+    /// outcome but is not a dropped connection after a confirmed write (no "initiated" for a power action).
+    @Test
+    func unconfirmedWritesAndLocalResetsAreNotDrops() {
+        for message in [SSHRuntimePolicyLogic.writeUnconfirmedMessage, SSHRuntimePolicyLogic.localResetMessage] {
+            let error = SSHRuntimeErrorLogic.connectionFailed(message)
+            #expect(SSHRuntimePolicyLogic.outcomeIsUnknown(for: error), "\(message)")
+            #expect(!SSHRuntimePolicyLogic.shellClosedAfterSend(for: error), "\(message)")
+            #expect(!SSHRuntimePolicyLogic.wasNotSent(for: error), "\(message)")
+        }
     }
 
     @Test
