@@ -154,6 +154,19 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// #18 (D39, blocker 5): a reconnect retry whose credential is rejected stops the retries (each would
+    /// offer the rejected credential again) and leaves the auth error on screen with Retry offered.
+    @Test(.timeLimit(.minutes(5)))
+    func reconnectStopsWhenTheCredentialIsRejected() throws {
+        try Self.expectLines([
+            "authstop-attempts=2",
+            "authstop-state=Authentication failed. Tap to reconnect.",
+            "authstop-reconnect=none",
+            "authstop-retry-offered=true",
+            "authstop-attempts-later=2",
+        ])
+    }
+
     /// #8 (3) and (5): with Auto-connect on, returning to the app after rejecting an unknown key, or after
     /// the reconnect met a changed key, makes no new attempt (no new prompt); an explicit Retry does.
     @Test(.timeLimit(.minutes(5)))
@@ -1322,6 +1335,21 @@ struct ConnectionLifecycleRuntimeTests {
         print("overlay-retry-after-discarded-attempt=\(model.offersConnectionRetry)")
     }
 
+    @MainActor func reconnectStopsOnRejectedCredential() async {
+        let model = makeModel("authstop")
+        // The network drops, then the first retry meets a rotated password.
+        await model.sshClient.base.script([refused, SSHError.authenticationFailed("Wrong username or password.")])
+        await model.connect()
+        await waitFor(4) { await attempts(model) >= 2 }  // the first retry runs after about 2 s
+        await pause()
+        print("authstop-attempts=\(await attempts(model))")
+        print("authstop-state=\(state(model))")
+        print("authstop-reconnect=\(model.reconnectTask == nil ? "none" : "scheduled")")
+        print("authstop-retry-offered=\(model.offersConnectionRetry)")
+        await pause(5_000)  // past the second retry's backoff (4 s, plus up to 20% jitter)
+        print("authstop-attempts-later=\(await attempts(model))")
+    }
+
     DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
         print("harness-timeout")
         exit(3)
@@ -1357,6 +1385,7 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await retryOfferedAfterSwitchToHeldServer() }
             group.addTask { await servicesResultAfterHold() }
             group.addTask { await connectTappedForAnotherServer() }
+            group.addTask { await reconnectStopsOnRejectedCredential() }
         }
         exit(0)
     }

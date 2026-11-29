@@ -580,6 +580,12 @@ extension AppViewModel {
                         keepMessage = true
                         return
                     }
+                    // A rejected credential ends the retries: each would offer it again (#18, D39).
+                    if let sshError = error as? SSHError, case .authenticationFailed = sshError {
+                        connectionState = .error(message: displayErrorMessage(error))
+                        keepMessage = true
+                        return
+                    }
                 }
             }
         }

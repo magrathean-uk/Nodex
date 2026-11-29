@@ -18,6 +18,7 @@ enum AuthFailureReason {
 final class AuthAttemptTracker: @unchecked Sendable {
     let offerKind: AuthOfferKind
     private let failureBox = NIOLockedValueBox<AuthFailureReason?>(nil)
+    private let offeredBox = NIOLockedValueBox(false)
 
     init(offerKind: AuthOfferKind) {
         self.offerKind = offerKind
@@ -26,6 +27,10 @@ final class AuthAttemptTracker: @unchecked Sendable {
     var failureReason: AuthFailureReason? {
         failureBox.withLockedValue { $0 }
     }
+
+    /// Whether a credential went to the server on this connection (one tracker per connection).
+    var credentialOffered: Bool { offeredBox.withLockedValue { $0 } }
+    func markOffered() { offeredBox.withLockedValue { $0 = true } }
 
     func markFailure(_ reason: AuthFailureReason) {
         failureBox.withLockedValue { value in
@@ -184,6 +189,7 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
             }
 
             self.didOffer = true
+            self.tracker?.markOffered()
             SSHDiagnosticLog.shared.log("SSHAuthDelegate.nextAuth: offering auth")
             nextChallengePromise.succeed(self.offer)
         }
@@ -231,6 +237,7 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
                 return
             }
             let offer = self.remainingOffers.removeFirst()
+            self.tracker?.markOffered()
             SSHDiagnosticLog.shared.log("SSHMultiOfferDelegate.nextAuth: offering key (remaining after=\(self.remainingOffers.count))")
             nextChallengePromise.succeed(offer)
         }
@@ -278,17 +285,20 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
         context.fireErrorCaught(error)
     }
 
-    func channelInactive(context: ChannelHandlerContext) {
-        SSHDiagnosticLog.shared.log("SSHAuthCompletionHandler: channelInactive (completed=\(self.completed))")
-        guard !completed else {
-            context.fireChannelInactive()
-            return
-        }
+    /// NIOSSHHandler, in front of this handler, does not pass channelInactive on: watch the close (#18).
+    func handlerAdded(context: ChannelHandlerContext) {
+        let handler = NIOLoopBound(self, eventLoop: context.eventLoop)
+        context.channel.closeFuture.whenComplete { _ in handler.value.channelClosed() }
+    }
+
+    private func channelClosed() {
+        SSHDiagnosticLog.shared.log("SSHAuthCompletionHandler: channel closed (completed=\(self.completed))")
+        guard !completed else { return }
         completed = true
-        // Only a rejection the tracker recorded is final. A clean close before any auth result
-        // (MaxStartups throttling, fail2ban, sshd restarting) is a connection failure, so
-        // reconnect continues (#18).
-        if let reason = tracker?.failureReason {
+        // Before a credential went out, a close (MaxStartups, fail2ban, sshd restarting) is a retryable
+        // connection failure. After, it is a rejection: OpenSSH's MaxAuthTries disconnect can precede
+        // USERAUTH_FAILURE, and a retry would offer the rejected credential again (D39).
+        if let reason = tracker?.failureReason ?? (tracker?.credentialOffered == true ? .badCredentials : nil) {
             promise.fail(SSHError.authenticationFailed(
                 SSHAuthenticationCoordinator.failureMessage(for: tracker, reason: reason)
             ))
@@ -297,6 +307,5 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
                 "The server closed the connection before authentication completed."
             ))
         }
-        context.fireChannelInactive()
     }
 }
