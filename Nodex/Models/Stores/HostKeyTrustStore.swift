@@ -475,8 +475,10 @@ final class KnownHostsStore {
         }
         let normalizedFingerprint = normalizeSSHFingerprint(record.fingerprint)
         if record.fingerprint != normalizedFingerprint, let context {
+            // Rewriting the stored form is best effort: a failed save rolls back and is logged, and the
+            // normalised fingerprint is still returned for this comparison.
             record.fingerprint = normalizedFingerprint
-            try? context.save()
+            StorePersistence.commit(context, "Normalise saved host key fingerprint")
         }
         return HostKeyInfo(
             keyType: record.keyType,

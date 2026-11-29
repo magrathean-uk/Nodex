@@ -2,9 +2,22 @@ import SwiftUI
 
 private struct HostKeyPromptPresentation: ViewModifier {
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
+    /// Set when removing a saved host key fails, so it never looks like it worked.
+    @State private var removalFailure: String?
 
     func body(content: Content) -> some View {
         content
+            .alert(
+                "Host key not removed",
+                isPresented: Binding(
+                    get: { removalFailure != nil },
+                    set: { if !$0 { removalFailure = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(removalFailure ?? "")
+            }
             .sheet(
                 item: Binding(
                     get: { hostKeyPromptCenter.activePrompt },
@@ -32,14 +45,12 @@ New: \(alert.newFingerprint)
 Verify the server before trusting the new key. Remove saved host key only after confirming the fingerprint out of band.
 """),
                     primaryButton: .destructive(Text("Remove saved host key")) {
-                        do {
+                        removalFailure = StorePersistence.attempt("remove the saved host key") {
                             try KnownHostsStore.shared.remove(
                                 host: alert.host,
                                 port: alert.port,
                                 username: alert.username
                             )
-                        } catch {
-                            // Best-effort; user can retry.
                         }
                     },
                     secondaryButton: .cancel()

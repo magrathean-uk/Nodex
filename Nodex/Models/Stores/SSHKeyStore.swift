@@ -29,7 +29,12 @@ final class SSHKeyStore {
         guard let context else { return }
         let descriptor = FetchDescriptor<SSHKeyRecord>(
             sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
-        keys = (try? context.fetch(descriptor)) ?? []
+        do {
+            keys = try context.fetch(descriptor)
+        } catch {
+            Logger.store.error("SSH key list fetch failed: \(error, privacy: .public)")
+            keys = []
+        }
     }
 
     /// Import raw key bytes, validate, compute fingerprint, and persist.
@@ -70,11 +75,15 @@ final class SSHKeyStore {
         return record
     }
 
-    func delete(_ record: SSHKeyRecord) {
-        guard let context else { return }
-        credentialVault.clearAuthSecret(id: record.keychainID)
-        context.delete(record)
-        try? context.save()
+    /// Removes the row first and the Keychain item only once that save has succeeded, so a failed save
+    /// never leaves a key row whose secret is gone. A failure rolls back and is thrown to the caller.
+    func delete(_ record: SSHKeyRecord) throws {
+        guard let context else { throw SSHKeyStoreError.notConfigured }
+        let keychainID = record.keychainID
+        let vault = credentialVault
+        try StorePersistence.deleteRow(record, in: context, afterSave: {
+            vault.clearAuthSecret(id: keychainID)
+        })
         reload()
     }
 

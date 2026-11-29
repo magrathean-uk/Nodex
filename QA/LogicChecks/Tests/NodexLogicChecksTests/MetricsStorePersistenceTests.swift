@@ -10,6 +10,7 @@ struct MetricsStorePersistenceTests {
             sourceFiles: [
                 "Nodex/Models/Stores/MetricsStore.swift",
                 "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Core/Utils/Logging.swift",
             ],
             program: """
             import Darwin
@@ -55,7 +56,8 @@ struct MetricsStorePersistenceTests {
                 }
             }
             dispatchMain()
-            """
+            """,
+            linkNodexCore: true
         )
 
         #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "3,3")

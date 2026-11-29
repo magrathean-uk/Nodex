@@ -107,7 +107,11 @@ struct SSHKeyLibraryView: View {
                         titleVisibility: .visible
                     ) {
                         Button("Delete Key", role: .destructive) {
-                            keyStore.delete(record)
+                            do {
+                                try keyStore.delete(record)
+                            } catch {
+                                importError = "Failed to delete key: \(error.localizedDescription)"
+                            }
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: {

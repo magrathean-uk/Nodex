@@ -17,8 +17,12 @@ enum DataMigration {
     
     /// Performs one-time migration from UserDefaults to SwiftData.
     /// Safe to call multiple times - will no-op after first successful migration.
-    static func migrateIfNeeded(context: ModelContext) {
-        guard !UserDefaults.standard.bool(forKey: migrationKey) else {
+    static func migrateIfNeeded(
+        context: ModelContext,
+        defaults: UserDefaults = .standard,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) {
+        guard !defaults.bool(forKey: migrationKey) else {
             return
         }
         
@@ -28,15 +32,18 @@ enum DataMigration {
         var foundLegacyMetrics = false
         
         // Migrate servers
-        if let data = UserDefaults.standard.data(forKey: legacyServersKey) {
+        if let data = defaults.data(forKey: legacyServersKey) {
             foundLegacyServers = true
             do {
                 let servers = try JSONDecoder().decode([HostConfig].self, from: data)
-                for server in servers {
-                    let record = ServerConfigRecord(from: server)
-                    context.insert(record)
-                }
-                try context.save()
+                // A failed save rolls the inserts back and keeps the legacy key for the next launch; ids
+                // already stored (an earlier partial run) are skipped, so a retry cannot duplicate rows.
+                var knownIDs = Set(try context.fetch(FetchDescriptor<ServerConfigRecord>()).map(\.id))
+                try StorePersistence.commitThrowing(context, changes: {
+                    for server in servers where knownIDs.insert(server.id).inserted {
+                        context.insert(ServerConfigRecord(from: server))
+                    }
+                }, save: save)
                 migratedServers = true
                 #if DEBUG
                 Logger.data.info("Migrated \(servers.count) servers from UserDefaults")
@@ -49,15 +56,16 @@ enum DataMigration {
         }
         
         // Migrate metrics history
-        if let data = UserDefaults.standard.data(forKey: legacyMetricsKey) {
+        if let data = defaults.data(forKey: legacyMetricsKey) {
             foundLegacyMetrics = true
             do {
                 let metrics = try JSONDecoder().decode([MetricRecord].self, from: data)
-                for metric in metrics {
-                    let record = MetricRecordData(from: metric)
-                    context.insert(record)
-                }
-                try context.save()
+                var knownIDs = Set(try context.fetch(FetchDescriptor<MetricRecordData>()).map(\.id))
+                try StorePersistence.commitThrowing(context, changes: {
+                    for metric in metrics where knownIDs.insert(metric.id).inserted {
+                        context.insert(MetricRecordData(from: metric))
+                    }
+                }, save: save)
                 migratedMetrics = true
                 #if DEBUG
                 Logger.data.info("Migrated \(metrics.count) metric records from UserDefaults")
@@ -70,16 +78,16 @@ enum DataMigration {
         }
         
         if migratedServers {
-            UserDefaults.standard.removeObject(forKey: legacyServersKey)
+            defaults.removeObject(forKey: legacyServersKey)
         }
         if migratedMetrics {
-            UserDefaults.standard.removeObject(forKey: legacyMetricsKey)
+            defaults.removeObject(forKey: legacyMetricsKey)
         }
 
         let shouldMarkMigrated = (!foundLegacyServers || migratedServers)
             && (!foundLegacyMetrics || migratedMetrics)
         if shouldMarkMigrated {
-            UserDefaults.standard.set(true, forKey: migrationKey)
+            defaults.set(true, forKey: migrationKey)
             #if DEBUG
             if foundLegacyServers || foundLegacyMetrics {
                 Logger.data.info("Migration complete, legacy data cleaned up")

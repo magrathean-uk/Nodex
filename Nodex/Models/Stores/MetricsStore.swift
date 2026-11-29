@@ -8,6 +8,7 @@
 import Foundation
 import SwiftUI
 import SwiftData
+import os
 
 // MARK: - Historical Metric Record
 
@@ -45,6 +46,116 @@ struct MetricRecord: Codable, Identifiable {
     }
 }
 
+// MARK: - Retention (D66)
+
+/// One retention rule for metric history, used by the in-memory bucket and by both stores on disk
+/// (SwiftData and the UserDefaults fallback): everything from the newest 24 hours, then at most one
+/// sample per 5 minute window out to 7 days, nothing older. That caps a server near 2880 + 1728 records.
+enum MetricsRetention {
+    static let fullResolutionWindow: TimeInterval = 24 * 60 * 60
+    static let maxAge: TimeInterval = 7 * 24 * 60 * 60
+    static let thinningInterval: TimeInterval = 5 * 60
+
+    static func cutoff(now: Date) -> Date {
+        now.addingTimeInterval(-maxAge)
+    }
+
+    /// Returns the retained records oldest first. The sample kept for a thinned window is its earliest,
+    /// so a record's fate does not change as newer ones arrive and applying this twice changes nothing.
+    static func apply(_ records: [MetricRecord], now: Date = Date()) -> [MetricRecord] {
+        let oldest = cutoff(now: now)
+        let fullResolutionStart = now.addingTimeInterval(-fullResolutionWindow)
+        var kept: [MetricRecord] = []
+        kept.reserveCapacity(records.count)
+        var lastWindow: Int64?
+        for record in records.sorted(by: { $0.timestamp < $1.timestamp }) {
+            if record.timestamp < oldest { continue }
+            if record.timestamp >= fullResolutionStart {
+                kept.append(record)
+                continue
+            }
+            let window = Int64((record.timestamp.timeIntervalSince1970 / thinningInterval).rounded(.down))
+            if window == lastWindow { continue }
+            lastWindow = window
+            kept.append(record)
+        }
+        return kept
+    }
+}
+
+// MARK: - Store persistence helpers (items 15, 16, 34)
+
+/// Shared failure handling for SwiftData stores: a failed change is rolled back so nothing half-applied
+/// stays in the shared context, logged locally (never sent anywhere), and reported to the caller.
+@MainActor
+enum StorePersistence {
+    /// Applies `changes` then saves; on any failure rolls the context back and rethrows.
+    static func commitThrowing(
+        _ context: ModelContext,
+        changes: () throws -> Void = {},
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        do {
+            try changes()
+            try save(context)
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    /// Same, for callers with no way to surface the error themselves: logs it and returns false.
+    @discardableResult
+    static func commit(
+        _ context: ModelContext,
+        _ operation: String,
+        logger: Logger = .store,
+        changes: () throws -> Void = {},
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) -> Bool {
+        do {
+            try commitThrowing(context, changes: changes, save: save)
+            return true
+        } catch {
+            logger.error("\(operation, privacy: .public) failed: \(error, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Deletes a row and saves; only after the save succeeds runs `afterSave` (the Keychain removal).
+    /// A failed save rolls back, leaves the row and the secret alone, and throws.
+    static func deleteRow<Model: PersistentModel>(
+        _ model: Model,
+        in context: ModelContext,
+        logger: Logger = .store,
+        save: (ModelContext) throws -> Void = { try $0.save() },
+        afterSave: () -> Void
+    ) throws {
+        do {
+            try commitThrowing(context, changes: { context.delete(model) }, save: save)
+        } catch {
+            logger.error("Delete failed, row kept: \(error, privacy: .public)")
+            throw error
+        }
+        afterSave()
+    }
+
+    /// Runs a throwing operation; nil on success, otherwise a message to show the user (also logged locally).
+    static func attempt(
+        _ operation: String,
+        logger: Logger = .store,
+        _ body: () throws -> Void
+    ) -> String? {
+        do {
+            try body()
+            return nil
+        } catch {
+            logger.error("Could not \(operation, privacy: .public): \(error, privacy: .public)")
+            return "Could not \(operation): \(error.localizedDescription)"
+        }
+    }
+}
+
 // MARK: - Metrics Store
 
 @Observable @MainActor
@@ -55,7 +166,6 @@ final class MetricsStore {
     private var loadedServers: Set<UUID> = []
     
     private let storageKey = "com.nodex.metrics.history"
-    private let maxRecordsPerServer = 2880 // ~24 hours at 30 second intervals or ~7 days at 5 min intervals
     private var saveTask: Task<Void, Never>?
     private var modelContext: ModelContext?
     private var pendingRecords: [UUID: MetricRecord] = [:]
@@ -68,10 +178,7 @@ final class MetricsStore {
         ensureLoaded(record.serverId)
         var bucket = recordsByServer[record.serverId] ?? []
         bucket.append(record)
-        if bucket.count > maxRecordsPerServer {
-            let excess = bucket.count - maxRecordsPerServer
-            bucket.removeFirst(excess)
-        }
+        bucket = MetricsRetention.apply(bucket)
         recordsByServer[record.serverId] = bucket
         loadedServers.insert(record.serverId)
         pendingRecords[record.id] = record
@@ -198,15 +305,12 @@ final class MetricsStore {
         pendingRecords = pendingRecords.filter { $0.value.serverId != serverId }
         if let context = modelContext {
             let serverIdValue = serverId
-            do {
+            StorePersistence.commit(context, "Clear metric history", logger: .metrics, changes: {
                 try context.delete(
                     model: MetricRecordData.self,
                     where: #Predicate { $0.serverId == serverIdValue }
                 )
-                try context.save()
-            } catch {
-                context.rollback()
-            }
+            })
         } else {
             rewriteFallbackStore(excludingServerID: serverId)
         }
@@ -225,8 +329,9 @@ final class MetricsStore {
             // C1: bulk delete via SQL — avoids materializing every row.
             // Previously: fetch-all + loop-delete (O(N) memory for O(N) rows).
             // Now: O(1) memory, single SQL DELETE under SwiftData.
-            try? context.delete(model: MetricRecordData.self)
-            try? context.save()
+            StorePersistence.commit(context, "Clear all metric history", logger: .metrics, changes: {
+                try context.delete(model: MetricRecordData.self)
+            })
         } else {
             UserDefaults.standard.removeObject(forKey: storageKey)
         }
@@ -241,8 +346,9 @@ final class MetricsStore {
 
         if let context = modelContext {
             // C1: same bulk-delete optimization as `clearAllRecords`.
-            try? context.delete(model: MetricRecordData.self)
-            try? context.save()
+            StorePersistence.commit(context, "Reset metric history", logger: .metrics, changes: {
+                try context.delete(model: MetricRecordData.self)
+            })
         } else {
             UserDefaults.standard.removeObject(forKey: storageKey)
         }
@@ -282,26 +388,24 @@ final class MetricsStore {
         }
         
         guard !pendingRecords.isEmpty else { return }
-        let recordsToPersist = pendingRecords.values
-        for record in recordsToPersist {
-            context.insert(MetricRecordData(from: record))
-        }
-        
+        let recordsToPersist = Array(pendingRecords.values)
         // Trim old records in SwiftData. C1: bulk delete by predicate
         // instead of fetch + loop-delete. The predicate matches the new
         // `[\.timestamp]` index added in C5 (commit 9925b04), so the
         // delete is index-driven SQL with O(1) Swift-side memory.
-        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        try? context.delete(
-            model: MetricRecordData.self,
-            where: #Predicate { $0.timestamp < cutoff }
-        )
-
-        do {
-            try context.save()
+        let cutoff = MetricsRetention.cutoff(now: Date())
+        // A failed insert, prune or save rolls the context back and keeps the samples pending.
+        let saved = StorePersistence.commit(context, "Save metric history", logger: .metrics, changes: {
+            for record in recordsToPersist {
+                context.insert(MetricRecordData(from: record))
+            }
+            try context.delete(
+                model: MetricRecordData.self,
+                where: #Predicate { $0.timestamp < cutoff }
+            )
+        })
+        if saved {
             pendingRecords.removeAll()
-        } catch {
-            context.rollback()
         }
     }
     
@@ -333,23 +437,24 @@ final class MetricsStore {
         guard let context = modelContext else {
             if let data = UserDefaults.standard.data(forKey: storageKey),
                let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) {
-                let filtered = decoded.filter { $0.serverId == serverId }
-                    .sorted { $0.timestamp < $1.timestamp }
-                    .suffix(maxRecordsPerServer)
-                recordsByServer[serverId] = Array(filtered)
+                recordsByServer[serverId] = MetricsRetention.apply(decoded.filter { $0.serverId == serverId })
             }
             return
         }
         
         let serverIdValue = serverId
-        var descriptor = FetchDescriptor<MetricRecordData>(
-            predicate: #Predicate { $0.serverId == serverIdValue },
-            sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
+        let now = Date()
+        let cutoff = MetricsRetention.cutoff(now: now)
+        let descriptor = FetchDescriptor<MetricRecordData>(
+            predicate: #Predicate { $0.serverId == serverIdValue && $0.timestamp >= cutoff },
+            sortBy: [SortDescriptor(\.timestamp)]
         )
-        descriptor.fetchLimit = maxRecordsPerServer
-        
-        if let data = try? context.fetch(descriptor) {
-            recordsByServer[serverId] = data.reversed().map { $0.toMetricRecord() }
+
+        do {
+            let data = try context.fetch(descriptor)
+            recordsByServer[serverId] = MetricsRetention.apply(data.map { $0.toMetricRecord() }, now: now)
+        } catch {
+            Logger.metrics.error("Metric history fetch failed: \(error, privacy: .public)")
         }
     }
 }
