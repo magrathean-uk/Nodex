@@ -614,24 +614,25 @@ extension AppViewModel {
             )
             if action == .reboot || action == .shutdown { disconnect() }
             return .success("\(action.displayName) initiated")
-        } catch {
-            if action == .reboot || action == .shutdown {
-                appendActionTranscript(
-                    ActionTranscriptEntry(
-                        feature: "server.\(action.rawValue)",
-                        target: hostConfig.displayName,
-                        command: action.command,
-                        privilege: "sudo",
-                        summary: "\(action.displayName) initiated (disconnect expected)",
-                        evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
-                        outcome: .success,
-                        timestamp: Date(),
-                        duration: 0
-                    )
+        } catch let lost as RemoteCommandOutcomeUnknown where lost.connectionDropped {
+            // Sent, then the connection dropped: how a power action that took effect ends (D46). A rejected sudo
+            // password, a command never sent, or a timed-out answer (outcome unknown) is an error below.
+            appendActionTranscript(
+                ActionTranscriptEntry(
+                    feature: "server.\(action.rawValue)",
+                    target: hostConfig.displayName,
+                    command: action.command,
+                    privilege: "sudo",
+                    summary: "\(action.displayName) initiated (disconnect expected)",
+                    evidence: ActionTranscriptFormatter.sanitize(lost.localizedDescription),
+                    outcome: .success,
+                    timestamp: Date(),
+                    duration: 0
                 )
-                disconnect()
-                return .success("\(action.displayName) initiated (disconnected)")
-            }
+            )
+            disconnect()
+            return .success("\(action.displayName) initiated (disconnected)")
+        } catch {
             triggerHaptic(.error)
             appendActionTranscript(
                 ActionTranscriptEntry(

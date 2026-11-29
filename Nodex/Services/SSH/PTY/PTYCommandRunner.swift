@@ -17,6 +17,9 @@ actor PTYCommandRunner {
         let continuation: CheckedContinuation<PTYCommandResult, Error>?
     }
 
+    /// What a command still queued, never written, fails with when the shell closes (D46).
+    private static let notSent = SSHError.connectionFailed(SSHRuntimePolicyLogic.notSentMessage)
+
     private let openSession: () async throws -> PTYShellSession
     private let setupCommand = "set +e; stty -echo 2>/dev/null; set +v +x 2>/dev/null; set +o verbose +o xtrace 2>/dev/null; unsetopt verbose xtrace 2>/dev/null; export PS1=''; export PS2=''; export PROMPT=''; export RPROMPT=''; export PROMPT_COMMAND=''; export TERM=xterm-256color"
 
@@ -79,7 +82,7 @@ actor PTYCommandRunner {
         sessionTask?.cancel()
         sessionTask = nil
         sessionAttemptID = nil
-        failQueue(error: SSHError.connectionFailed("Shell session closed"))
+        failQueue(error: SSHError.connectionFailed("Shell session closed"), queued: Self.notSent)
         collecting = false
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
@@ -241,7 +244,7 @@ actor PTYCommandRunner {
         guard let session, session === closedSession else { return }
         finishActive(result: .failure(SSHError.connectionFailed("Shell session closed")))
         for pending in queue {
-            pending.continuation?.resume(throwing: SSHError.connectionFailed("Shell session closed"))
+            pending.continuation?.resume(throwing: Self.notSent)
         }
         queue.removeAll()
         await resetSession()
@@ -268,12 +271,13 @@ actor PTYCommandRunner {
         }
     }
 
-    private func failQueue(error: Error) {
+    /// Fails the command in flight with `error`, and the queued ones (never written) with `queued` if given.
+    private func failQueue(error: Error, queued queuedError: Error? = nil) {
         let pending = active
         active = nil
         pending?.continuation?.resume(throwing: error)
         for item in queue {
-            item.continuation?.resume(throwing: error)
+            item.continuation?.resume(throwing: queuedError ?? error)
         }
         queue.removeAll()
     }

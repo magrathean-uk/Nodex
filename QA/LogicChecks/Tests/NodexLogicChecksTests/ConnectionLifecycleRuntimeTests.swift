@@ -499,6 +499,11 @@ struct ConnectionLifecycleRuntimeTests {
     enum ConnectionQuality { case unknown }
     enum HapticEvent { case warning }
     enum SSHCommand { case detectDistro }
+    extension SSHCommand {
+        func plan(timeout: TimeInterval, readOnly: Bool = false) -> RemoteCommandPlan {
+            RemoteCommandPlan.shell("cat /etc/os-release", timeout: timeout, readOnly: readOnly)
+        }
+    }
     struct SSHDiagnostic {
         let userMessage: String
         static func from(_ error: Error) -> SSHDiagnostic { SSHDiagnostic(userMessage: "SSH connection failed.") }
@@ -615,6 +620,11 @@ struct ConnectionLifecycleRuntimeTests {
             return "ID=debian"
         }
         func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String? = nil) async throws -> String {
+            if plan.rawCommand == "cat /etc/os-release" {  // distro detection, a read-only plan (D46)
+                try await reach(server, "detectDistro")
+                distroProbes += 1
+                return "ID=debian"
+            }
             try await reach(server, "plan")
             return "ok"
         }

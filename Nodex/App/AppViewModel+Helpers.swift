@@ -376,7 +376,7 @@ extension AppViewModel {
                     let start = Date()
                     do {
                         _ = try await sshClient.execute(
-                            on: target, rawCommand: "echo ok", timeout: 10, channel: .ops)
+                            on: target, plan: .shell("echo ok", timeout: 10, readOnly: true))
                         guard !Task.isCancelled, selectedServerID == target.id else { return }
                         let latency = Date().timeIntervalSince(start)
                         updateConnectionQuality(latency: latency)
@@ -1020,11 +1020,15 @@ extension AppViewModel {
         let token = UUID()
         networkStreamToken = token
         isNetworkStreaming = true
-        let serverID = hostConfig.id
+        // The server selected now: a start that runs after a switch still streams, and reports, this one (D46).
+        let host = hostConfig
+        let serverID = host.id
         networkStreamTask = Task { [weak self] in
             guard let self else { return }
+            // Subscribed before the stream starts, so a stream that ends at once (a held server) ends this loop.
+            let updates = await networkMonitor.updates()
             // Through the gate; a rejected credential or key ends the stream and holds the server (D42).
-            await networkMonitor.startMonitoring(host: hostConfig, client: sshClient) { [weak self] error in
+            await networkMonitor.startMonitoring(host: host, client: sshClient) { [weak self] error in
                 await self?.stopForHostKeyFailure(error, serverID: serverID)
             }
             defer {
@@ -1035,7 +1039,7 @@ extension AppViewModel {
                 }
             }
 
-            for await rates in await networkMonitor.updates() {
+            for await rates in updates {
                 guard self.mayApplyResult(for: serverID) else { break }
 
                 // Re-map the network array to apply updates

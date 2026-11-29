@@ -450,7 +450,7 @@ extension AppViewModel {
         let config = hostConfig
         do {
             let osRelease = try await sshClient.execute(
-                on: config, command: .detectDistro, timeout: 5, channel: .ops)
+                on: config, plan: SSHCommand.detectDistro.plan(timeout: 5, readOnly: true))
             guard mayApplyResult(for: config.id) else { return }
             // Only the distro, onto the row as saved now: a host or credential saved from Settings
             // during the await must not be replaced by the copy taken before it. An unchanged distro

@@ -51,7 +51,7 @@ struct CommandFallbackRuntimeTests {
         return found
     }
 
-    static func run(_ scenarios: String) throws -> [String] {
+    static func run(_ scenarios: String, withCallers: Bool = false) throws -> [String] {
         let error = try ConnectionLifecycleRuntimeTests.declaration(
             "enum SSHError: Error, LocalizedError, Sendable {", in: abstractions)
         let channel = try ConnectionLifecycleRuntimeTests.declaration(
@@ -59,23 +59,114 @@ struct CommandFallbackRuntimeTests {
         let members =
             try declarations("func execute(\n        on server: HostConfig,\n        rawCommand: String,", in: executor)
             + declarations("func execute(\n        on server: HostConfig,\n        plan: RemoteCommandPlan,", in: executor)
-        let program = prelude + "\n" + error + "\n" + channel + "\n\nextension SSHClient {\n"
-            + members.joined(separator: "\n\n") + "\n}\n" + harness + scenarios
+        var program = prelude + "\n" + error + "\n" + channel + "\n\nextension SSHClient {\n"
+            + members.joined(separator: "\n\n") + "\n}\n"
+        var sources = ["Nodex/Services/SSH/Client/SSHRuntimePolicy.swift"]
+        if withCallers {
+            let remoteChannel = try ConnectionLifecycleRuntimeTests.declaration(
+                "extension RemoteCommandChannel {", in: abstractions)
+            let callers = try Self.callers.map {
+                try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Stores/Stores.swift")
+            }
+            program += remoteChannel + "\n" + callerPrelude + "\nextension MonitoringService {\n"
+                + callers.joined(separator: "\n\n") + "\n}\n"
+            sources.append("Nodex/Services/SSH/Parsers/SSHCommands.swift")
+        }
         let output = try SourceHarness.run(
-            sourceFiles: ["Nodex/Services/SSH/Client/SSHRuntimePolicy.swift"],
-            program: program,
+            sourceFiles: sources,
+            program: program + harness + scenarios,
             linkNodexCore: true
         )
         return output.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// The app's MonitoringService reads (cut by name from Stores.swift) over the same SSHClient, so the plan
+    /// each one builds (its privilege, any sudo in its command text, its read-only flag) decides the fallback.
+    static let callers = [
+        "func fetchCapabilities(host: HostConfig)",
+        "func fetchSupportBundleBase64(",
+        "func fetchServiceLogs(",
+        "func fetchRecentLogs(",
+        "func fetchServiceJournal(",
+        "func fetchServiceDetails(",
+        "func fetchLogExplorer(",
+        "func fetchDockerStats(",
+        "private func runtimeBinary(for host: HostConfig)",
+    ]
+
+    static let callerPrelude = #"""
+        struct LogEvent: Sendable {}
+        struct DockerContainerStats: Sendable {}
+        enum Parsers {
+            static func parseCapabilities(from raw: String) -> ServerCapabilities { ServerCapabilities() }
+            static func parseJournalEvents(from raw: String) throws -> [LogEvent] { [] }
+            static func parseDockerStats(raw: String) -> [DockerContainerStats] { [] }
+        }
+        actor MonitoringService {
+            let sshClient: SSHClient
+            init(sshClient: SSHClient) { self.sshClient = sshClient }
+        }
+
+        """#
+
+    /// Each read loses its command on the shell (a timeout). The plans are built by the app's own callers.
+    static let callerScenarios = #"""
+        let monitor = MonitoringService(sshClient: client)
+        var sudoDocker = host
+        sudoDocker.capabilities = ServerCapabilities(dockerNeedsSudo: true)
+        var rootUser = host
+        rootUser.username = "root"
+        func lost(_ label: String, _ call: (SSHClient) async throws -> String) async {
+            await scenario(label, shellFails: SSHError.timeout, call)
+        }
+        await lost("capabilities") { _ in _ = try await monitor.fetchCapabilities(host: host); return "parsed" }
+        await lost("support-bundle") { _ in try await monitor.fetchSupportBundleBase64(host: host, includeDocker: true) }
+        let stats = RemoteCommandPlan.shell("docker stats --no-stream", timeout: 15, privilege: .sudo, readOnly: true)
+        await lost("sudo-plan") { try await $0.execute(on: host, plan: stats) }
+        await lost("root-sudo-plan") { try await $0.execute(on: rootUser, plan: stats) }
+        await lost("sudo-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: sudoDocker); return "parsed" }
+        await lost("root-service-logs") { _ in
+            _ = try await monitor.fetchServiceLogs(host: host, service: "nginx.service", lines: 50, useRoot: true)
+            return "parsed"
+        }
+        await lost("root-recent-logs") { _ in
+            _ = try await monitor.fetchRecentLogs(host: host, minutesBack: 30, useRoot: true)
+            return "parsed"
+        }
+        await lost("root-service-journal") { _ in
+            _ = try await monitor.fetchServiceJournal(host: host, serviceName: "nginx.service", lines: 50, useRoot: true)
+            return "parsed"
+        }
+        await lost("root-service-details") { _ in
+            _ = try await monitor.fetchServiceDetails(host: host, serviceName: "nginx.service", useRoot: true)
+            return "parsed"
+        }
+        await lost("root-log-explorer") { _ in
+            try await monitor.fetchLogExplorer(host: host, request: LogExplorerRequest(minutesBack: 30, lines: 100), useRoot: true)
+        }
+        await lost("user-service-logs") { _ in
+            _ = try await monitor.fetchServiceLogs(host: host, service: "nginx.service", lines: 50, useRoot: false)
+            return "parsed"
+        }
+        await lost("user-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host); return "parsed" }
+        """#
+
+    static let callerLines: Result<[String], any Error> = Result {
+        try run(callerScenarios, withCallers: true)
     }
 
     static let prelude = #"""
         import Foundation
         import NodexCore
 
+        struct ServerCapabilities: Sendable {
+            var dockerNeedsSudo = false
+            var isPodman = false
+        }
         struct HostConfig: Sendable {
             var id = UUID()
             var username = "admin"
+            var capabilities: ServerCapabilities? = nil
         }
         struct SSHServerID: Hashable, Sendable {
             let id: UUID
@@ -249,6 +340,35 @@ struct CommandFallbackRuntimeTests {
             "ro-lost-status shell=1 direct=1 result=ok:direct-ok",
             "ro-failed-printf-output shell=1 direct=0 result=command-failed",
             "ro-auth shell=1 direct=0 result=auth-failed",
+        ])
+    }
+
+    /// D46 blockers 1 and 2: capability discovery (its tmux probe creates and kills a session) and the support
+    /// bundle (it writes a remote directory and archive) change the server, so a lost run is not sent again.
+    @Test(.timeLimit(.minutes(5)))
+    func stateChangingProbesNeverFallBack() throws {
+        Self.expect(try Self.callerLines.get(), [
+            "capabilities shell=1 direct=0 result=outcome-unknown",
+            "support-bundle shell=1 direct=0 result=outcome-unknown",
+        ])
+    }
+
+    /// D46 blocker 3: a privileged command never falls back, whether sudo comes from the plan (SudoSession,
+    /// also for a root login) or sits in the command text (root journal, service-log, service-detail and log
+    /// explorer reads). The same reads without root keep their fallback.
+    @Test(.timeLimit(.minutes(5)))
+    func privilegedReadsNeverFallBack() throws {
+        Self.expect(try Self.callerLines.get(), [
+            "sudo-plan shell=1 direct=0 result=outcome-unknown",
+            "root-sudo-plan shell=1 direct=0 result=outcome-unknown",
+            "sudo-docker-stats shell=1 direct=0 result=outcome-unknown",
+            "root-service-logs shell=1 direct=0 result=outcome-unknown",
+            "root-recent-logs shell=1 direct=0 result=outcome-unknown",
+            "root-service-journal shell=1 direct=0 result=outcome-unknown",
+            "root-service-details shell=1 direct=0 result=outcome-unknown",
+            "root-log-explorer shell=1 direct=0 result=outcome-unknown",
+            "user-service-logs shell=1 direct=1 result=ok:parsed",
+            "user-docker-stats shell=1 direct=1 result=ok:parsed",
         ])
     }
 }

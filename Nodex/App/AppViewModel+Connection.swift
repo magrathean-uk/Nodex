@@ -235,11 +235,11 @@ extension AppViewModel {
             _ = try await sshClient.executeDirect(on: config, rawCommand: "echo ok", timeout: 12)
             Task {
                 _ = try? await self.sshClient.execute(
-                    on: config, rawCommand: "echo ok", timeout: 12, channel: .fast)
+                    on: config, plan: .shell("echo ok", timeout: 12, channel: .fast, readOnly: true))
             }
             Task {
                 _ = try? await self.sshClient.execute(
-                    on: config, rawCommand: "echo ok", timeout: 12, channel: .ops)
+                    on: config, plan: .shell("echo ok", timeout: 12, readOnly: true))
             }
             return .success(())
         } catch {

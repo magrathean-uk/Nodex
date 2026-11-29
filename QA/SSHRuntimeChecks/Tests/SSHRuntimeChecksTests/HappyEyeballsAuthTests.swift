@@ -109,4 +109,29 @@ struct HappyEyeballsAuthTests {
         first.close()
         #expect(try Self.outcome(of: box, for: second) == .succeeded)
     }
+
+    /// D46 low 9: the tests above drive the box directly, so this fails if performConnect itself stops awaiting
+    /// the authentication of the channel the connection race returned before it hands that channel back.
+    @Test
+    func performConnectAwaitsTheWinnersAuthentication() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Nodex/Services/SSH/Client/RealSSHExecutor.swift"), encoding: .utf8)
+        let start = try #require(source.range(of: "func performConnect("))
+        let rest = source[start.lowerBound...]
+        let end = try #require(rest.range(of: "\n    }\n"))
+        let body = String(rest[..<end.lowerBound])
+        let race = try #require(body.range(of: "channel = try await bootstrap.connect("))
+        let lookup = try #require(body.range(of: "let authResult = authAttempts.authenticationResult(for: channel)"))
+        let wait = try #require(
+            body.range(of: #"try await withSSHTimeout\(\s*seconds: \d+,\s*future: authResult,"#, options: .regularExpression))
+        let handBack = try #require(body.range(of: "return channel", options: .backwards))
+        #expect(race.lowerBound < lookup.lowerBound)
+        #expect(lookup.lowerBound < wait.lowerBound)
+        #expect(wait.lowerBound < handBack.lowerBound)
+        // No earlier way out with the channel (the initializer's "return channel.eventLoop..." is not one).
+        #expect(body[..<wait.lowerBound].range(of: #"return channel(?!\.)"#, options: .regularExpression) == nil)
+    }
 }

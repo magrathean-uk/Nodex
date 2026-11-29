@@ -158,6 +158,21 @@ struct SSHRuntimePolicyLogicTests {
         }
     }
 
+    /// D46: a command the runner never wrote is not sent, not of unknown outcome; only a read-only one may use
+    /// the direct channel. A shell that closed after a write is a dropped connection.
+    @Test
+    func unsentCommandsAreNotOfUnknownOutcome() {
+        let notSent = SSHRuntimeErrorLogic.connectionFailed(SSHRuntimePolicyLogic.notSentMessage)
+        #expect(SSHRuntimePolicyLogic.wasNotSent(for: notSent))
+        #expect(!SSHRuntimePolicyLogic.outcomeIsUnknown(for: notSent))
+        #expect(!SSHRuntimePolicyLogic.shellClosedAfterSend(for: notSent))
+        #expect(SSHRuntimePolicyLogic.shouldFallback(for: notSent, readOnly: true))
+        #expect(!SSHRuntimePolicyLogic.shouldFallback(for: notSent, readOnly: false))
+        #expect(SSHRuntimePolicyLogic.shellClosedAfterSend(for: .connectionFailed("Shell session closed")))
+        #expect(!SSHRuntimePolicyLogic.shellClosedAfterSend(for: .timeout))
+        #expect(!SSHRuntimePolicyLogic.wasNotSent(for: .connectionFailed("Shell session closed")))
+    }
+
     @Test
     func runnerResetCoversConnectionAndCorruptedShellOnly() {
         #expect(SSHRuntimePolicyLogic.shouldResetRunner(for: .timeout))

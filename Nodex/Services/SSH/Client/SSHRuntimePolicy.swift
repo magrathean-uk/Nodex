@@ -18,7 +18,10 @@ enum SSHRuntimePolicy {
             SSHRuntimePolicyLogic.outcomeIsUnknown(for: logicError)
         else { return nil }
         let reason = error.localizedDescription.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        return RemoteCommandOutcomeUnknown(lostBecause: reason)
+        return RemoteCommandOutcomeUnknown(
+            lostBecause: reason,
+            connectionDropped: SSHRuntimePolicyLogic.shellClosedAfterSend(for: logicError)
+        )
     }
 
     static func shouldResetRunner(for error: Error) -> Bool {
@@ -51,6 +54,9 @@ private extension SSHRuntimeErrorLogic {
 /// status was unreadable). It may have run, so it is not sent again; the user checks the server first (#7).
 struct RemoteCommandOutcomeUnknown: LocalizedError, Sendable {
     let lostBecause: String
+    /// The shell closed after the command was written (the connection dropped), rather than timing out or losing
+    /// its status line: what a reboot or power-off that took effect looks like (D46).
+    let connectionDropped: Bool
 
     var errorDescription: String? {
         "Outcome unknown: the command may have run, but its result was lost (\(lostBecause)). "
@@ -116,20 +122,20 @@ struct SudoSession {
     let server: HostConfig
     let client: SSHClient
 
+    /// Runs a privileged command (through sudo, or as the root login). It is never sent again on another channel
+    /// when the shell loses it, whatever its plan says: its caller reports the outcome unknown (D46).
     func run(
         rawCommand: String,
         timeout: TimeInterval,
-        transport: RemoteCommandTransport,
-        readOnly: Bool = false
+        transport: RemoteCommandTransport
     ) async throws -> String {
         if server.username.lowercased() == "root" {
-            return try await runUser(rawCommand: rawCommand, timeout: timeout, transport: transport, readOnly: readOnly)
+            return try await runUser(rawCommand: rawCommand, timeout: timeout, transport: transport)
         }
         return try await runUser(
             rawCommand: SSHRuntimePolicy.sudoWrapped(rawCommand),
             timeout: timeout,
-            transport: transport,
-            readOnly: readOnly
+            transport: transport
         )
     }
 
@@ -162,8 +168,7 @@ struct SudoSession {
     private func runUser(
         rawCommand: String,
         timeout: TimeInterval,
-        transport: RemoteCommandTransport,
-        readOnly: Bool
+        transport: RemoteCommandTransport
     ) async throws -> String {
         switch transport {
         case .direct:
@@ -174,7 +179,7 @@ struct SudoSession {
                 rawCommand: rawCommand,
                 timeout: timeout,
                 channel: SSHClient.CommandChannel(channel),
-                readOnly: readOnly
+                readOnly: false
             )
         }
     }

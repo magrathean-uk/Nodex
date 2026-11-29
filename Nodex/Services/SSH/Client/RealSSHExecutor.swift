@@ -196,8 +196,7 @@ actor SSHClient {
             return try await session.run(
                 rawCommand: plan.rawCommand,
                 timeout: plan.timeout,
-                transport: plan.transport,
-                readOnly: plan.isReadOnly
+                transport: plan.transport
             )
         }
 

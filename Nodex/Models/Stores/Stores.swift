@@ -275,7 +275,8 @@ actor MonitoringService {
     }
 
     func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
-        let raw = try await sshClient.execute(on: host, plan: SSHCommand.capabilities.plan(timeout: 15, readOnly: true))
+        // Not read-only: its tmux probe creates and kills a session, so a lost run is not sent again (D46).
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.capabilities.plan(timeout: 15))
         return Parsers.parseCapabilities(from: raw)
     }
 
@@ -348,7 +349,7 @@ actor MonitoringService {
                 baseCommand,
                 timeout: 30,
                 privilege: .user,
-                readOnly: true
+                readOnly: !useRoot  // sudo in the command text is never re-sent (D46)
             )
         )
         return try Parsers.parseJournalEvents(from: raw)
@@ -370,7 +371,7 @@ actor MonitoringService {
                 baseCommand,
                 timeout: 30,
                 privilege: .user,
-                readOnly: true
+                readOnly: !useRoot
             )
         )
         return
@@ -388,7 +389,7 @@ actor MonitoringService {
                 command,
                 timeout: 20,
                 privilege: .user,
-                readOnly: true
+                readOnly: !useRoot
             )
         )
         guard let details = SystemdServiceDetailsPolicy.parse(raw) else {
@@ -416,7 +417,7 @@ actor MonitoringService {
                 timeout: 30,
                 channel: .logs,
                 privilege: .user,
-                readOnly: true
+                readOnly: !useRoot
             )
         )
         return try Parsers.parseJournalEvents(from: raw)
@@ -427,14 +428,14 @@ actor MonitoringService {
             logLines: 800,
             includeDocker: includeDocker
         )
+        // Not read-only: it writes a remote directory and archive, so a lost run is not sent again (D46).
         return try await sshClient.execute(
             on: host,
             plan: RemoteCommandPlan.shell(
                 command,
                 timeout: 90,
                 channel: .logs,
-                privilege: .user,
-                readOnly: true
+                privilege: .user
             )
         )
     }
@@ -446,7 +447,7 @@ actor MonitoringService {
         }
         return try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: .user, readOnly: true)
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: .user, readOnly: !useRoot)
         )
     }
 
