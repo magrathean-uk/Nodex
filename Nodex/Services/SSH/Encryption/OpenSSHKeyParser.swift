@@ -283,17 +283,13 @@ public struct OpenSSHPrivateKeyParser {
     {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Handle traditional PEM formats (SEC1, PKCS#1 and PKCS#8) before the OpenSSH path.
-        if trimmed.contains("BEGIN EC PRIVATE KEY") || trimmed.contains("BEGIN PRIVATE KEY") {
-            if let key = parseECPEMKeyMaterial(from: trimmed) {
+        // Traditional PEM (SEC1, PKCS#1, PKCS#8) before the OpenSSH path, from its one private-key block.
+        if let block = try traditionalPEMBlock(in: trimmed) {
+            if block.label != "RSA PRIVATE KEY", let key = parseECPEMKeyMaterial(block) {
                 return key
             }
-            if trimmed.contains("BEGIN EC PRIVATE KEY") {
-                throw OpenSSHKeyParserError.invalidFormat
-            }
-        }
-        if trimmed.contains("BEGIN RSA PRIVATE KEY") || trimmed.contains("BEGIN PRIVATE KEY") {
-            return try parseRSAPEMKeyMaterial(from: trimmed)
+            guard block.label != "EC PRIVATE KEY" else { throw OpenSSHKeyParserError.invalidFormat }
+            return try parseRSAPEMKeyMaterial(from: block.pem)
         }
 
         var privateKeyBuffer = try parsePrivateKeyBuffer(from: text, passphrase: passphrase)
@@ -501,84 +497,70 @@ public struct OpenSSHPrivateKeyParser {
         return Data(bytes.prefix(size))
     }
 
-    // MARK: - Traditional PEM EC key parsing (SEC1 and PKCS#8)
+    // MARK: - Traditional PEM blocks and EC keys (SEC1 and PKCS#8)
 
-    /// Unencrypted EC keys on the curves NIOSSH supports (P-256, P-384, P-521). Named-curve keys
-    /// go through CryptoKit. Keys CryptoKit refuses, SEC1 with explicit curve parameters (macOS
-    /// `ssh-keygen -m PEM`) or an unpadded scalar (LibreSSL P-521), are rebuilt from the scalar
-    /// and accepted only when the embedded public key matches it on that curve.
-    private static func parseECPEMKeyMaterial(from pem: String) -> ParsedKeyMaterial? {
-        if let key = try? P256.Signing.PrivateKey(pemRepresentation: pem) { return .ecdsaP256(key) }
-        if let key = try? P384.Signing.PrivateKey(pemRepresentation: pem) { return .ecdsaP384(key) }
-        if let key = try? P521.Signing.PrivateKey(pemRepresentation: pem) { return .ecdsaP521(key) }
-
-        guard !pem.contains("ENCRYPTED") else { return nil }
-        let b64 = pem.components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("-----") }
-            .joined()
-        // The PKCS#8 wrapper is algorithm-agnostic: its OCTET STRING holds the SEC1 key.
-        guard let der = Data(base64Encoded: b64),
-            let sec1 = pem.contains("BEGIN PRIVATE KEY") ? extractPKCS8RSAInner(der) : der,
-            let (scalar, point) = sec1Components(sec1)
-        else {
-            return nil
-        }
-        func padded(to size: Int) -> Data? {
-            scalar.count <= size ? Data(repeating: 0, count: size - scalar.count) + scalar : nil
-        }
-        if let raw = padded(to: 32), let key = try? P256.Signing.PrivateKey(rawRepresentation: raw),
-            key.publicKey.x963Representation == point
-        {
-            return .ecdsaP256(key)
-        }
-        if let raw = padded(to: 48), let key = try? P384.Signing.PrivateKey(rawRepresentation: raw),
-            key.publicKey.x963Representation == point
-        {
-            return .ecdsaP384(key)
-        }
-        if let raw = padded(to: 66), let key = try? P521.Signing.PrivateKey(rawRepresentation: raw),
-            key.publicKey.x963Representation == point
-        {
-            return .ecdsaP521(key)
-        }
-        return nil
+    private struct PEMBlock {
+        let label: String
+        let lines: [String]  // between BEGIN and END, headers included
+        var pem: String { (["-----BEGIN \(label)-----"] + lines + ["-----END \(label)-----"]).joined(separator: "\n") }
+        /// The DER body; nil when the block has headers (encrypted PEM) or bad Base64.
+        var der: Data? { lines.contains { $0.contains(":") } ? nil : Data(base64Encoded: lines.joined()) }
     }
 
-    /// SEC1 ECPrivateKey: SEQUENCE { INTEGER 1, OCTET STRING scalar, [0] params, [1] BIT STRING point }.
-    private static func sec1Components(_ der: Data) -> (scalar: Data, point: Data)? {
-        let der = Data(der)
-        var idx = 0
-        guard derReadTag(&idx, der) == 0x30 else { return nil }
-        _ = derReadLength(&idx, der)
-        guard (try? derReadInteger(&idx, der)) == Data([1]), derReadTag(&idx, der) == 0x04 else {
-            return nil
-        }
-        let scalarLength = derReadLength(&idx, der)
-        guard idx + scalarLength <= der.count else { return nil }
-        let scalar = der.subdata(in: idx..<idx + scalarLength)
-        idx += scalarLength
-        while idx < der.count {
-            let tag = derReadTag(&idx, der)
-            let length = derReadLength(&idx, der)
-            guard idx + length <= der.count else { return nil }
-            if tag == 0xA1 {
-                guard derReadTag(&idx, der) == 0x03 else { return nil }
-                let bitsLength = derReadLength(&idx, der)
-                guard bitsLength > 1, idx + bitsLength <= der.count, der[idx] == 0 else { return nil }
-                return (scalar, der.subdata(in: idx + 1..<idx + bitsLength))
+    /// The file's one SEC1, PKCS#1 or PKCS#8 private-key block, or nil when it has none. Other blocks
+    /// are ignored and bodies of separate blocks are never joined; two key blocks are refused.
+    private static func traditionalPEMBlock(in text: String) throws -> PEMBlock? {
+        var found: [PEMBlock] = []
+        var open: (label: String, lines: [String])?
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if let block = open {
+                if line == "-----END \(block.label)-----" {
+                    if ["EC PRIVATE KEY", "PRIVATE KEY", "RSA PRIVATE KEY"].contains(block.label) {
+                        found.append(PEMBlock(label: block.label, lines: block.lines))
+                    }
+                    open = nil
+                } else {
+                    open?.lines.append(line)
+                }
+            } else if line.hasPrefix("-----BEGIN "), line.hasSuffix("-----") {
+                open = (String(line.dropFirst(11).dropLast(5)), [])
             }
-            idx += length
         }
-        return nil
+        guard found.count <= 1 else { throw OpenSSHKeyParserError.invalidFormat }
+        return found.first
     }
+
+    /// Unencrypted EC keys on the curves NIOSSH supports, read only by CryptoKit. CryptoKit picks the
+    /// curve from the scalar's length and does not check the curve the key declares, so the block must
+    /// name exactly one supported curve and only that curve's initialiser is tried. Keys CryptoKit
+    /// refuses (explicit curve parameters, LibreSSL's short P-521 scalars) are refused (D39).
+    private static func parseECPEMKeyMaterial(_ block: PEMBlock) -> ParsedKeyMaterial? {
+        guard let der = block.der else { return nil }
+        let declared = [p256CurveOID, p384CurveOID, p521CurveOID].filter { der.range(of: $0) != nil }
+        guard declared.count == 1 else { return nil }
+        switch declared[0] {
+        case p256CurveOID:
+            return (try? P256.Signing.PrivateKey(pemRepresentation: block.pem)).map { .ecdsaP256($0) }
+        case p384CurveOID:
+            return (try? P384.Signing.PrivateKey(pemRepresentation: block.pem)).map { .ecdsaP384($0) }
+        default:
+            return (try? P521.Signing.PrivateKey(pemRepresentation: block.pem)).map { .ecdsaP521($0) }
+        }
+    }
+
+    // Named-curve OIDs with their tag and length: prime256v1, secp384r1, secp521r1.
+    private static let p256CurveOID = Data([0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07])
+    private static let p384CurveOID = Data([0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22])
+    private static let p521CurveOID = Data([0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x23])
+    private static let rsaEncryptionOID: [UInt8] = [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01]
 
     // MARK: - Traditional PEM RSA key parsing (PKCS#1 and PKCS#8)
 
     private static func parseRSAPEMKeyMaterial(from text: String) throws -> ParsedKeyMaterial {
-        // Reject encrypted traditional PEM keys early.
+        // Encrypted traditional PEM cannot be read with a passphrase here; it gets the conversion hint.
         if text.contains("Proc-Type") && text.contains("ENCRYPTED") {
-            throw OpenSSHKeyParserError.encryptedKeyUnsupported
+            throw OpenSSHKeyParserError.invalidFormat
         }
 
         let b64 = text.components(separatedBy: "\n")
@@ -591,9 +573,9 @@ public struct OpenSSHPrivateKeyParser {
 
         let pkcs1DER: Data
         if text.contains("BEGIN PRIVATE KEY") && !text.contains("BEGIN RSA PRIVATE KEY") {
-            // PKCS#8 wraps the PKCS#1 blob in an OCTET STRING.
+            // PKCS#8 wraps the PKCS#1 blob in an OCTET STRING; other algorithms (Ed25519) are unsupported.
             guard let inner = extractPKCS8RSAInner(der) else {
-                throw OpenSSHKeyParserError.invalidKeyData
+                throw OpenSSHKeyParserError.invalidFormat
             }
             pkcs1DER = inner
         } else {
@@ -607,8 +589,9 @@ public struct OpenSSHPrivateKeyParser {
     private static func parsePKCS1RSA(_ der: Data) throws -> RSAKeyMaterial {
         var idx = 0
 
-        guard derReadTag(&idx, der) == 0x30 else { throw OpenSSHKeyParserError.invalidKeyData }
-        _ = derReadLength(&idx, der)
+        guard derReadTag(&idx, der) == 0x30, derReadLength(&idx, der) != nil else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
 
         // version must be 0
         let version = try derReadInteger(&idx, der)
@@ -635,24 +618,21 @@ public struct OpenSSHPrivateKeyParser {
         )
     }
 
-    /// Extracts the inner PKCS#1 DER blob from a PKCS#8 SEQUENCE.
+    /// Extracts the inner PKCS#1 DER blob from a PKCS#8 SEQUENCE, or nil when it is not RSA.
     /// PKCS#8 structure: SEQUENCE { INTEGER version, SEQUENCE AlgorithmId, OCTET STRING key }
     private static func extractPKCS8RSAInner(_ der: Data) -> Data? {
         var idx = 0
-        guard derReadTag(&idx, der) == 0x30 else { return nil }
-        _ = derReadLength(&idx, der)
+        guard derReadTag(&idx, der) == 0x30, derReadLength(&idx, der) != nil else { return nil }
         // Skip version INTEGER (value 0)
-        guard derReadTag(&idx, der) == 0x02 else { return nil }
-        let versionLen = derReadLength(&idx, der)
+        guard derReadTag(&idx, der) == 0x02, let versionLen = derReadLength(&idx, der) else { return nil }
         idx += versionLen
-        // Skip AlgorithmIdentifier SEQUENCE
-        guard derReadTag(&idx, der) == 0x30 else { return nil }
-        let algLen = derReadLength(&idx, der)
+        // AlgorithmIdentifier SEQUENCE: rsaEncryption only
+        guard derReadTag(&idx, der) == 0x30, let algLen = derReadLength(&idx, der),
+            der.dropFirst(idx).prefix(algLen).starts(with: rsaEncryptionOID)
+        else { return nil }
         idx += algLen
         // OCTET STRING containing the PKCS#1 blob
-        guard derReadTag(&idx, der) == 0x04 else { return nil }
-        let octetLen = derReadLength(&idx, der)
-        guard idx + octetLen <= der.count else { return nil }
+        guard derReadTag(&idx, der) == 0x04, let octetLen = derReadLength(&idx, der) else { return nil }
         return Data(der[idx..<idx + octetLen])
     }
 
@@ -663,19 +643,19 @@ public struct OpenSSHPrivateKeyParser {
         return data[data.index(data.startIndex, offsetBy: idx)]
     }
 
-    private static func derReadLength(_ idx: inout Int, _ data: Data) -> Int {
-        guard idx < data.count else { return 0 }
-        let first = Int(data[data.index(data.startIndex, offsetBy: idx)])
-        idx += 1
-        if first < 0x80 { return first }
-        let numBytes = first & 0x7F
-        var length = 0
-        for _ in 0..<numBytes {
-            guard idx < data.count else { return 0 }
-            length = (length << 8) | Int(data[data.index(data.startIndex, offsetBy: idx)])
-            idx += 1
+    /// A DER length that fits in the bytes after it, or nil, so hostile lengths throw instead of trapping.
+    private static func derReadLength(_ idx: inout Int, _ data: Data) -> Int? {
+        guard let first = derReadTag(&idx, data) else { return nil }
+        var length = Int(first)
+        if first >= 0x80 {
+            guard (1...4).contains(first & 0x7F) else { return nil }
+            length = 0
+            for _ in 0..<(first & 0x7F) {
+                guard let byte = derReadTag(&idx, data) else { return nil }
+                length = length << 8 | Int(byte)
+            }
         }
-        return length
+        return length <= data.count - idx ? length : nil
     }
 
     private static func derReadInteger(_ idx: inout Int, _ data: Data) throws -> Data {
@@ -683,8 +663,7 @@ public struct OpenSSHPrivateKeyParser {
             data[data.index(data.startIndex, offsetBy: idx)] == 0x02
         else { throw OpenSSHKeyParserError.invalidKeyData }
         idx += 1
-        let length = derReadLength(&idx, data)
-        guard length > 0, idx + length <= data.count else {
+        guard let length = derReadLength(&idx, data), length > 0, idx + length <= data.count else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
         let bytes = Data(data[data.index(data.startIndex, offsetBy: idx)..<data.index(data.startIndex, offsetBy: idx + length)])
