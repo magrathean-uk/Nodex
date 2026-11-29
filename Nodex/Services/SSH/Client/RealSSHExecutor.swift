@@ -566,7 +566,7 @@ actor SSHClient {
     ) async throws -> Channel {
         SSHDiagnosticLog.shared.reset()
         SSHDiagnosticLog.shared.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
-        let authBox = SSHAuthPromiseBox()
+        let authAttempts = SSHAuthPromiseBox()
         let timing = SSHConnectTimingRecorder()
         let userRejected = HostKeyHoldCheck.userRejected  // the calling gate's, for a trust prompt (D40)
 
@@ -593,13 +593,9 @@ actor SSHClient {
                     inboundChildChannelInitializer: nil
                 )
 
-                let authPromise = channel.eventLoop.makePromise(of: Void.self)
-                authBox.promise = authPromise
-                let authHandler = SSHAuthCompletionHandler(promise: authPromise, tracker: authTracker)
-
                 do {
-                    try channel.pipeline.syncOperations.addHandler(handler)
-                    try channel.pipeline.syncOperations.addHandler(authHandler)
+                    // Happy Eyeballs runs this once per connection attempt: each keeps its own auth promise (D42).
+                    try authAttempts.installHandlers(handler, on: channel, tracker: authTracker)
                     return channel.eventLoop.makeSucceededVoidFuture()
                 } catch {
                     return channel.eventLoop.makeFailedFuture(error)
@@ -618,20 +614,23 @@ actor SSHClient {
             throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
         }
 
-        if let authPromise = authBox.promise {
-            do {
-                try await withSSHTimeout(
-                    seconds: 30,
-                    future: authPromise.futureResult,
-                    onCancel: { channel.close(promise: nil) }
-                )
-                timing.markEnd(.auth)
-                SSHDiagnosticLog.shared.log("performConnect: SSH auth SUCCEEDED")
-            } catch {
-                SSHDiagnosticLog.shared.log("performConnect: SSH auth FAILED — \(error)")
-                try? await channel.close()
-                throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
-            }
+        // The authentication of the attempt that won the connection race, never another attempt's (D42).
+        guard let authResult = authAttempts.authenticationResult(for: channel) else {
+            try? await channel.close()
+            throw SSHError.connectionFailed("The connection opened without its authentication handler.")
+        }
+        do {
+            try await withSSHTimeout(
+                seconds: 30,
+                future: authResult,
+                onCancel: { channel.close(promise: nil) }
+            )
+            timing.markEnd(.auth)
+            SSHDiagnosticLog.shared.log("performConnect: SSH auth SUCCEEDED")
+        } catch {
+            SSHDiagnosticLog.shared.log("performConnect: SSH auth FAILED — \(error)")
+            try? await channel.close()
+            throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
         }
 
         timing.emitIfEnabled()

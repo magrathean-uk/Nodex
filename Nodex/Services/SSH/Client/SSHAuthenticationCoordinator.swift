@@ -245,8 +245,30 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
     }
 }
 
+/// Each connection attempt's authentication promise, kept by the attempt's channel. NIO's Happy Eyeballs connect
+/// runs the channel initializer once per attempt (a host with more than one address whose first handshake takes
+/// over 250 ms gets a second attempt), so performConnect awaits the promise of the channel the race returned: a
+/// losing attempt's close or success cannot complete it (D42).
 final class SSHAuthPromiseBox: @unchecked Sendable {
-    var promise: EventLoopPromise<Void>?
+    private let attempts = NIOLockedValueBox<[(channel: Channel, promise: EventLoopPromise<Void>)]>([])
+
+    /// One attempt's pipeline: the SSH handler, then the attempt's own SSHAuthCompletionHandler.
+    func installHandlers(_ sshHandler: NIOSSHHandler, on channel: Channel, tracker: AuthAttemptTracker?) throws {
+        let promise = channel.eventLoop.makePromise(of: Void.self)
+        do {
+            try channel.pipeline.syncOperations.addHandler(sshHandler)
+            try channel.pipeline.syncOperations.addHandler(SSHAuthCompletionHandler(promise: promise, tracker: tracker))
+        } catch {
+            promise.fail(error)
+            throw error
+        }
+        attempts.withLockedValue { $0.append((channel, promise)) }
+    }
+
+    /// The authentication result of the attempt whose channel this is; nil for a channel set up elsewhere.
+    func authenticationResult(for channel: Channel) -> EventLoopFuture<Void>? {
+        attempts.withLockedValue { attempts in attempts.first { $0.channel === channel }?.promise.futureResult }
+    }
 }
 
 /// Listens for `UserAuthSuccessEvent` in the NIO pipeline and fulfils a promise when auth completes.
