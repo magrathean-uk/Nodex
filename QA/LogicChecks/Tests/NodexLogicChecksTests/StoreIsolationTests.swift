@@ -1,0 +1,288 @@
+import Foundation
+import Testing
+
+@testable import NodexLogicChecks
+
+/// Issue #26 items 15, 16, 31, 34, round 2 (lane I8, D66, D68): time-weighted averages, store writes on
+/// short-lived contexts, one-save host-key removal, persisted thinning, bounded retry queue. Real store code.
+struct StoreIsolationTests {
+    private static let modelSources = [
+        "Nodex/Models/Models.swift",
+        "Nodex/Models/Data/PersistentModels.swift",
+        "Nodex/Models/Data/MetricRecordData.swift",
+        "Nodex/Models/Stores/MetricsStore.swift",
+        "Nodex/Core/Utils/Logging.swift",
+    ]
+
+    private static func stripped(_ path: String) throws -> String {
+        SourceScan.stripCommentsAndStrings(
+            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        )
+    }
+
+    // MARK: - High 1: averages weight each sample by the time it covers
+
+    @Test(.timeLimit(.minutes(5)))
+    func weekAverageIsTimeWeightedAfterThinningAndIgnoresNonFiniteValues() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: Self.modelSources,
+            program: """
+            import Foundation
+
+            let now = Date()
+            let serverID = UUID()
+            let samples = 7 * 2880
+            var records: [MetricRecord] = []
+            // Seven days at 30 s: six days at 0 %, the newest day at 100 %.
+            for i in 0..<samples {
+                let age = Double(samples - 1 - i) * 30
+                records.append(MetricRecord(serverId: serverID, timestamp: now.addingTimeInterval(-age),
+                                            cpuUsage: age < 86_400 ? 100 : 0, memoryUsage: 0, diskUsage: 0))
+            }
+            let thinned = MetricsRetention.apply(records, now: now)
+            let week = MetricsAggregation.aggregate(thinned, period: "168h")!
+            print(String(format: "week avg=%.1f max=%.0f", week.avgCpu, week.maxCpu))
+
+            // NaN and infinite samples neither poison the averages nor the maxima.
+            let t0 = now.addingTimeInterval(-300)
+            let odd = [
+                MetricRecord(serverId: serverID, timestamp: t0, cpuUsage: 10, memoryUsage: 40, diskUsage: 5, cpuTemperature: 50),
+                MetricRecord(serverId: serverID, timestamp: t0.addingTimeInterval(30), cpuUsage: .nan, memoryUsage: .infinity, diskUsage: 5, cpuTemperature: .nan),
+                MetricRecord(serverId: serverID, timestamp: t0.addingTimeInterval(60), cpuUsage: 30, memoryUsage: 40, diskUsage: 5, cpuTemperature: 70),
+            ]
+            let a = MetricsAggregation.aggregate(odd, period: "1h")!
+            print(String(format: "odd cpu=%.1f/%.1f mem=%.1f/%.1f temp=%.1f", a.avgCpu, a.maxCpu, a.avgMemory, a.maxMemory, a.avgTemperature ?? -1))
+
+            // A polling gap does not stretch one sample over hours: 10 min cap per side.
+            let gap = [
+                MetricRecord(serverId: serverID, timestamp: t0, cpuUsage: 0, memoryUsage: 0, diskUsage: 0),
+                MetricRecord(serverId: serverID, timestamp: t0.addingTimeInterval(3 * 3600), cpuUsage: 100, memoryUsage: 0, diskUsage: 0),
+            ]
+            print(String(format: "gap avg=%.1f", MetricsAggregation.aggregate(gap, period: "3h")!.avgCpu))
+            """,
+            linkNodexCore: true
+        )
+
+        let lines = output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").map(String.init)
+        #expect(lines.count == 3)
+        #expect(lines.first == "week avg=14.3 max=100")
+        #expect(lines.dropFirst().first == "odd cpu=20.0/30.0 mem=40.0/40.0 temp=60.0")
+        #expect(lines.last == "gap avg=50.0")
+    }
+
+    // MARK: - High 2, items 4 and 5: metric writes on a short-lived context
+
+    @Test(.timeLimit(.minutes(5)))
+    func metricWritesLeaveUnrelatedStagedWorkAloneThinOnDiskAndBoundTheRetryQueue() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: Self.modelSources,
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            struct Boom: Error {}
+
+            Task { @MainActor in
+                do {
+                    let container = try ModelContainer(
+                        for: Schema([MetricRecordData.self, ServerConfigRecord.self, SSHKeyRecord.self]),
+                        configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                    let shared = container.mainContext
+                    let store = MetricsStore.shared
+                    store.setModelContext(shared)
+                    store.resetAll()
+                    var lines: [String] = []
+
+                    func unrelated() -> ServerConfigRecord {
+                        ServerConfigRecord(from: HostConfig(id: UUID(), displayName: "staged", hostname: "h", port: 22, username: "u", pollIntervalSeconds: 30, alertLookbackMinutes: 5))
+                    }
+
+                    // Item 4: three days of 30 s rows on disk; one save thins what retention would thin.
+                    let now = Date()
+                    let server = UUID()
+                    for i in 0..<(3 * 2880) {
+                        shared.insert(MetricRecordData(serverId: server, timestamp: now.addingTimeInterval(-Double(3 * 2880 - 1 - i) * 30), cpuUsage: 1, memoryUsage: 0, diskUsage: 0))
+                    }
+                    try shared.save()
+                    store.setModelContext(shared)
+                    store.addRecord(serverId: server, cpu: 5, memory: 0, disk: 0)
+
+                    // High 2: an unrelated staged insert survives a failed metric save, and the samples stay queued.
+                    shared.insert(unrelated())
+                    store.flush(save: { _ in throw Boom() })
+                    lines.append("failed staged=\\(shared.insertedModelsArray.count) pending=\\(store.pendingRecordCount)")
+
+                    store.flush()
+                    let rows = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>()).filter { $0.serverId == server }.count
+                    lines.append("saved staged=\\(shared.insertedModelsArray.count) pending=\\(store.pendingRecordCount) thinned=\\(rows >= 3400 && rows <= 3500) rows=\\(rows > 3500 ? "many" : "ok")")
+
+                    // The cached read path re-thins as samples age past 24 h (clock passed in).
+                    let aged = UUID()
+                    let base = floor(now.addingTimeInterval(-(23 * 3600 + 50 * 60)).timeIntervalSince1970 / 300) * 300
+                    store.addRecord(MetricRecord(serverId: aged, timestamp: Date(timeIntervalSince1970: base + 10), cpuUsage: 1, memoryUsage: 0, diskUsage: 0))
+                    store.addRecord(MetricRecord(serverId: aged, timestamp: Date(timeIntervalSince1970: base + 70), cpuUsage: 2, memoryUsage: 0, diskUsage: 0))
+                    let fresh = store.records(for: aged, since: .distantPast).count
+                    let later = store.records(for: aged, since: .distantPast, now: now.addingTimeInterval(20 * 60)).count
+                    lines.append("cache fresh=\\(fresh) aged=\\(later)")
+
+                    // Item 5: a failing disk never lets the queue grow past what retention keeps.
+                    store.setModelContext(shared)
+                    store.resetAll()
+                    let queued = UUID()
+                    let total = 4 * 2880
+                    for i in 0..<total {
+                        store.addRecord(MetricRecord(serverId: queued, timestamp: now.addingTimeInterval(-Double(total - 1 - i) * 30), cpuUsage: 1, memoryUsage: 0, diskUsage: 0))
+                    }
+                    for d in 0..<3 {
+                        store.addRecord(MetricRecord(serverId: queued, timestamp: now.addingTimeInterval(-8 * 86_400 - Double(d)), cpuUsage: 1, memoryUsage: 0, diskUsage: 0))
+                    }
+                    let before = store.pendingRecordCount
+                    store.flush(save: { _ in throw Boom() })
+                    let after = store.pendingRecordCount
+                    lines.append("queue before=\\(before) bounded=\\(after >= 3600 && after <= 3800) after=\\(after > 3800 ? "many" : "ok")")
+
+                    print(lines.joined(separator: "\\n"))
+                    exit(0)
+                } catch {
+                    print(error)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+
+        let expected = [
+            "failed staged=1 pending=1",
+            "saved staged=1 pending=0 thinned=true rows=ok",
+            "cache fresh=2 aged=1",
+            "queue before=11523 bounded=true after=ok",
+        ].joined(separator: "\n")
+        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == expected)
+    }
+
+    // MARK: - High 2: a failed key-row delete leaves unrelated staged work; the shared context sees a good delete
+
+    @Test(.timeLimit(.minutes(5)))
+    func failedRowDeleteKeepsUnrelatedStagedWorkAndGoodDeleteIsVisibleEverywhere() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: Self.modelSources,
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            struct Boom: Error {}
+
+            Task { @MainActor in
+                do {
+                    let container = try ModelContainer(
+                        for: Schema([SSHKeyRecord.self, ServerConfigRecord.self, MetricRecordData.self]),
+                        configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                    let shared = container.mainContext
+                    let row = SSHKeyRecord(name: "k", fingerprint: "SHA256:x", keychainID: "kc", keyType: "ed25519")
+                    shared.insert(row)
+                    try shared.save()
+
+                    shared.insert(ServerConfigRecord(from: HostConfig(id: UUID(), displayName: "staged", hostname: "h", port: 22, username: "u", pollIntervalSeconds: 30, alertLookbackMinutes: 5)))
+                    var cleared = false
+                    do {
+                        try StorePersistence.deleteRow(row, in: shared, save: { _ in throw Boom() }, afterSave: { cleared = true })
+                    } catch {}
+                    let rowsAfterFailure = try ModelContext(container).fetch(FetchDescriptor<SSHKeyRecord>()).count
+                    print("failed staged=\\(shared.insertedModelsArray.count) cleared=\\(cleared) rows=\\(rowsAfterFailure)")
+
+                    var order: [String] = []
+                    try StorePersistence.deleteRow(row, in: shared, save: { try $0.save(); order.append("save") }, afterSave: { order.append("clear") })
+                    let sharedRows = try shared.fetch(FetchDescriptor<SSHKeyRecord>()).count
+                    let freshRows = try ModelContext(container).fetch(FetchDescriptor<SSHKeyRecord>()).count
+                    print("deleted order=\\(order.joined(separator: ">")) shared=\\(sharedRows) fresh=\\(freshRows) staged=\\(shared.insertedModelsArray.count)")
+                    exit(0)
+                } catch {
+                    print(error)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+
+        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == [
+            "failed staged=1 cleared=false rows=1",
+            "deleted order=save>clear shared=0 fresh=0 staged=1",
+        ].joined(separator: "\n"))
+    }
+
+    // MARK: - High 3: host-key removal is one save, so the audit trail and the stored key agree
+
+    @Test(.timeLimit(.minutes(5)))
+    func failedHostKeyRemovalWritesNeitherAuditEntryNorDeletion() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: Self.modelSources + ["Nodex/Models/Stores/HostKeyTrustStore.swift"],
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            struct Boom: Error {}
+
+            Task { @MainActor in
+                do {
+                    let container = try ModelContainer(
+                        for: Schema([KnownHostKeyRecord.self, KnownHostTrustEventRecord.self, ServerConfigRecord.self, MetricRecordData.self]),
+                        configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                    let shared = container.mainContext
+                    let store = KnownHostsStore.shared
+                    store.configure(context: shared)
+                    try store.upsert(host: "db.example", port: 22, username: "root",
+                                     info: HostKeyInfo(keyType: "ssh-ed25519", fingerprint: "SHA256:abc", publicKey: "ssh-ed25519 AAAA"))
+
+                    @MainActor func forgotten() throws -> Int {
+                        try store.recentAuditEvents(limit: 50).filter { $0.action == .forgotten }.count
+                    }
+                    shared.insert(ServerConfigRecord(from: HostConfig(id: UUID(), displayName: "staged", hostname: "h", port: 22, username: "u", pollIntervalSeconds: 30, alertLookbackMinutes: 5)))
+
+                    var threw = false
+                    do { try store.remove(host: "db.example", port: 22, username: "root", save: { _ in throw Boom() }) } catch { threw = true }
+                    // An unrelated later save must not carry a leftover deletion or audit row with it.
+                    try shared.save()
+                    let keysAfterFailure = try ModelContext(container).fetch(FetchDescriptor<KnownHostKeyRecord>()).count
+                    let freshAudit = try ModelContext(container).fetch(FetchDescriptor<KnownHostTrustEventRecord>()).filter { $0.actionRaw == HostKeyTrustAuditAction.forgotten.rawValue }.count
+                    print("failed threw=\\(threw) keys=\\(keysAfterFailure) count=\\(try store.count()) forgotten=\\(try forgotten()) freshForgotten=\\(freshAudit)")
+
+                    try store.remove(host: "db.example", port: 22, username: "root")
+                    print("removed keys=\\(try ModelContext(container).fetch(FetchDescriptor<KnownHostKeyRecord>()).count) count=\\(try store.count()) forgotten=\\(try forgotten())")
+                    exit(0)
+                } catch {
+                    print(error)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+
+        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == [
+            "failed threw=true keys=1 count=1 forgotten=0 freshForgotten=0",
+            "removed keys=0 count=0 forgotten=1",
+        ].joined(separator: "\n"))
+    }
+
+    // MARK: - No rollback on the shared context (comments and strings stripped)
+
+    @Test
+    func noStoreRollsBackTheSharedContext() throws {
+        for path in [
+            "Nodex/Models/Stores/MetricsStore.swift",
+            "Nodex/Models/Stores/SSHKeyStore.swift",
+            "Nodex/Models/Stores/HostKeyTrustStore.swift",
+            "Nodex/Models/Data/DataMigration.swift",
+        ] {
+            #expect(!(try Self.stripped(path)).contains("rollback"), "\(path) must not roll back the shared context")
+        }
+    }
+}

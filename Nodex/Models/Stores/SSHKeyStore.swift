@@ -63,16 +63,10 @@ final class SSHKeyStore {
             keychainID: keychainID,
             keyType: keyType
         )
-        context.insert(record)
-        do {
-            try context.save()
-            didPersistRecord = true
-        } catch {
-            context.rollback()
-            throw error
-        }
+        try StorePersistence.commitThrowing(context, changes: { $0.insert(record) })
+        didPersistRecord = true
         reload()
-        return record
+        return keys.first { $0.id == id } ?? record
     }
 
     /// Removes the row first and the Keychain item only once that save has succeeded, so a failed save

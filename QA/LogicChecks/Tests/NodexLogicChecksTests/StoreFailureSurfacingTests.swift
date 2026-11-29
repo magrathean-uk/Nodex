@@ -168,8 +168,8 @@ struct StoreFailureSurfacingTests {
                     lines.append("delete order=\\(order.joined(separator: ">")) rows=\\(remaining)")
 
                     // Item 15: commit() rolls back and says so.
-                    let ok = StorePersistence.commit(context, "test", changes: {
-                        context.insert(SSHKeyRecord(name: "n", fingerprint: "f", keychainID: "k2", keyType: "rsa"))
+                    let ok = StorePersistence.commit(context, "test", changes: { scratch in
+                        scratch.insert(SSHKeyRecord(name: "n", fingerprint: "f", keychainID: "k2", keyType: "rsa"))
                     }, save: { _ in throw Boom() })
                     lines.append("commit ok=\\(ok) inserted=\\(context.insertedModelsArray.count)")
 

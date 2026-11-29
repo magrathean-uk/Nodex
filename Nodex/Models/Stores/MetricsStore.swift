@@ -83,38 +83,90 @@ enum MetricsRetention {
     }
 }
 
+// MARK: - Aggregation (D68)
+
+/// Averages for History and the summary tiles. Thinning keeps one sample per 5 minutes after 24 hours, so a
+/// plain mean would over-weight the newest day; each sample counts for the time it represents instead.
+enum MetricsAggregation {
+    /// Each sample covers half the gap to each neighbour, each half capped so a polling gap does not stretch
+    /// one sample over hours.
+    static let maxHalfGap: TimeInterval = 10 * 60
+
+    /// Time-weighted mean of the finite values; nil when there are none.
+    static func timeWeightedMean(_ points: [(date: Date, value: Double)]) -> Double? {
+        let finite = points.filter { $0.value.isFinite }.sorted { $0.date < $1.date }
+        guard !finite.isEmpty else { return nil }
+        var weightedSum = 0.0
+        var totalWeight = 0.0
+        for (index, point) in finite.enumerated() {
+            var weight = 0.0
+            if index > 0 {
+                weight += min(point.date.timeIntervalSince(finite[index - 1].date) / 2, maxHalfGap)
+            }
+            if index + 1 < finite.count {
+                weight += min(finite[index + 1].date.timeIntervalSince(point.date) / 2, maxHalfGap)
+            }
+            weightedSum += point.value * weight
+            totalWeight += weight
+        }
+        if totalWeight > 0 { return weightedSum / totalWeight }
+        return finite.map(\.value).reduce(0, +) / Double(finite.count)
+    }
+
+    static func aggregate(_ data: [MetricRecord], period: String) -> MetricsStore.AggregatedMetrics? {
+        guard !data.isEmpty else { return nil }
+        func series(_ value: (MetricRecord) -> Double?) -> [(date: Date, value: Double)] {
+            data.compactMap { record in
+                value(record).flatMap { $0.isFinite ? (date: record.timestamp, value: $0) : nil }
+            }
+        }
+        let cpu = series { $0.cpuUsage }
+        let memory = series { $0.memoryUsage }
+        let disk = series { $0.diskUsage }
+        let temperature = series { $0.cpuTemperature }
+        return MetricsStore.AggregatedMetrics(
+            period: period,
+            avgCpu: timeWeightedMean(cpu) ?? 0,
+            maxCpu: cpu.map(\.value).max() ?? 0,
+            avgMemory: timeWeightedMean(memory) ?? 0,
+            maxMemory: memory.map(\.value).max() ?? 0,
+            avgDisk: timeWeightedMean(disk) ?? 0,
+            avgTemperature: timeWeightedMean(temperature)
+        )
+    }
+}
+
 // MARK: - Store persistence helpers (items 15, 16, 34)
 
-/// Shared failure handling for SwiftData stores: a failed change is rolled back so nothing half-applied
-/// stays in the shared context, logged locally (never sent anywhere), and reported to the caller.
+/// Shared failure handling for SwiftData stores. Every write runs on a short-lived context made on the same
+/// container and is saved once; a failure just discards that context, so nothing another part of the app has
+/// staged in the shared context is touched (no rollback of the shared context anywhere). Failures are
+/// logged locally (never sent anywhere) and reported to the caller.
 @MainActor
 enum StorePersistence {
-    /// Applies `changes` then saves; on any failure rolls the context back and rethrows.
+    /// Runs `changes` on a short-lived context, then one save; any failure is rethrown and the context dropped.
     static func commitThrowing(
-        _ context: ModelContext,
-        changes: () throws -> Void = {},
+        _ shared: ModelContext,
+        changes: (ModelContext) throws -> Void = { _ in },
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
-        do {
-            try changes()
-            try save(context)
-        } catch {
-            context.rollback()
-            throw error
-        }
+        let scratch = ModelContext(shared.container)
+        scratch.autosaveEnabled = false
+        try changes(scratch)
+        try save(scratch)
     }
 
     /// Same, for callers with no way to surface the error themselves: logs it and returns false.
     @discardableResult
     static func commit(
-        _ context: ModelContext,
+        _ shared: ModelContext,
         _ operation: String,
         logger: Logger = .store,
-        changes: () throws -> Void = {},
+        changes: (ModelContext) throws -> Void = { _ in },
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) -> Bool {
         do {
-            try commitThrowing(context, changes: changes, save: save)
+            try commitThrowing(shared, changes: changes, save: save)
             return true
         } catch {
             logger.error("\(operation, privacy: .public) failed: \(error, privacy: .public)")
@@ -123,7 +175,7 @@ enum StorePersistence {
     }
 
     /// Deletes a row and saves; only after the save succeeds runs `afterSave` (the Keychain removal).
-    /// A failed save rolls back, leaves the row and the secret alone, and throws.
+    /// A failed save leaves the row and the secret alone and throws.
     static func deleteRow<Model: PersistentModel>(
         _ model: Model,
         in context: ModelContext,
@@ -131,8 +183,11 @@ enum StorePersistence {
         save: (ModelContext) throws -> Void = { try $0.save() },
         afterSave: () -> Void
     ) throws {
+        let id = model.persistentModelID
         do {
-            try commitThrowing(context, changes: { context.delete(model) }, save: save)
+            try commitThrowing(context, changes: { scratch in
+                if let row = scratch.model(for: id) as? Model { scratch.delete(row) }
+            }, save: save)
         } catch {
             logger.error("Delete failed, row kept: \(error, privacy: .public)")
             throw error
@@ -169,6 +224,7 @@ final class MetricsStore {
     private var saveTask: Task<Void, Never>?
     private var modelContext: ModelContext?
     private var pendingRecords: [UUID: MetricRecord] = [:]
+    private var lastThinned: [UUID: Date] = [:]
     
     private init() {}
     
@@ -209,9 +265,17 @@ final class MetricsStore {
     
     // MARK: - Query Records
     
-    func records(for serverId: UUID, since date: Date) -> [MetricRecord] {
+    var pendingRecordCount: Int { pendingRecords.count }
+
+    func records(for serverId: UUID, since date: Date, now: Date = Date()) -> [MetricRecord] {
         ensureLoaded(serverId)
-        guard let bucket = recordsByServer[serverId] else { return [] }
+        guard var bucket = recordsByServer[serverId] else { return [] }
+        // Samples age past 24 h while cached: thin them as a cold load would.
+        let kept = MetricsRetention.apply(bucket, now: now)
+        if kept.count != bucket.count {
+            recordsByServer[serverId] = kept
+            bucket = kept
+        }
         return bucket.filter { $0.timestamp >= date }
     }
 
@@ -250,27 +314,7 @@ final class MetricsStore {
     }
     
     func aggregatedMetrics(for serverId: UUID, last hours: Int) -> AggregatedMetrics? {
-        let data = records(for: serverId, lastHours: hours)
-        guard !data.isEmpty else { return nil }
-        
-        let avgCpu = data.map(\.cpuUsage).reduce(0, +) / Double(data.count)
-        let maxCpu = data.map(\.cpuUsage).max() ?? 0
-        let avgMemory = data.map(\.memoryUsage).reduce(0, +) / Double(data.count)
-        let maxMemory = data.map(\.memoryUsage).max() ?? 0
-        let avgDisk = data.map(\.diskUsage).reduce(0, +) / Double(data.count)
-        
-        let temps = data.compactMap(\.cpuTemperature)
-        let avgTemp = temps.isEmpty ? nil : temps.reduce(0, +) / Double(temps.count)
-        
-        return AggregatedMetrics(
-            period: "\(hours)h",
-            avgCpu: avgCpu,
-            maxCpu: maxCpu,
-            avgMemory: avgMemory,
-            maxMemory: maxMemory,
-            avgDisk: avgDisk,
-            avgTemperature: avgTemp
-        )
+        MetricsAggregation.aggregate(records(for: serverId, lastHours: hours), period: "\(hours)h")
     }
     
     // MARK: - Export
@@ -305,8 +349,8 @@ final class MetricsStore {
         pendingRecords = pendingRecords.filter { $0.value.serverId != serverId }
         if let context = modelContext {
             let serverIdValue = serverId
-            StorePersistence.commit(context, "Clear metric history", logger: .metrics, changes: {
-                try context.delete(
+            StorePersistence.commit(context, "Clear metric history", logger: .metrics, changes: { scratch in
+                try scratch.delete(
                     model: MetricRecordData.self,
                     where: #Predicate { $0.serverId == serverIdValue }
                 )
@@ -329,8 +373,8 @@ final class MetricsStore {
             // C1: bulk delete via SQL — avoids materializing every row.
             // Previously: fetch-all + loop-delete (O(N) memory for O(N) rows).
             // Now: O(1) memory, single SQL DELETE under SwiftData.
-            StorePersistence.commit(context, "Clear all metric history", logger: .metrics, changes: {
-                try context.delete(model: MetricRecordData.self)
+            StorePersistence.commit(context, "Clear all metric history", logger: .metrics, changes: { scratch in
+                try scratch.delete(model: MetricRecordData.self)
             })
         } else {
             UserDefaults.standard.removeObject(forKey: storageKey)
@@ -346,8 +390,8 @@ final class MetricsStore {
 
         if let context = modelContext {
             // C1: same bulk-delete optimization as `clearAllRecords`.
-            StorePersistence.commit(context, "Reset metric history", logger: .metrics, changes: {
-                try context.delete(model: MetricRecordData.self)
+            StorePersistence.commit(context, "Reset metric history", logger: .metrics, changes: { scratch in
+                try scratch.delete(model: MetricRecordData.self)
             })
         } else {
             UserDefaults.standard.removeObject(forKey: storageKey)
@@ -362,17 +406,19 @@ final class MetricsStore {
             try? await Task.sleep(nanoseconds: 5 * 1_000_000_000)
             guard !Task.isCancelled else { return }
             self?.saveTask = nil
-            self?.saveRecords()
+            self?.flush()
         }
     }
     
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
+        lastThinned.removeAll()
         loadedServers.removeAll()
         recordsByServer.removeAll()
     }
     
-    private func saveRecords() {
+    /// Writes the queued samples now; the 5 second timer calls this, and tests call it directly.
+    func flush(save: (ModelContext) throws -> Void = { try $0.save() }) {
         guard let context = modelContext else {
             let cached = recordsByServer.values.flatMap { $0 }
             let persisted = (UserDefaults.standard.data(forKey: storageKey))
@@ -389,24 +435,60 @@ final class MetricsStore {
         
         guard !pendingRecords.isEmpty else { return }
         let recordsToPersist = Array(pendingRecords.values)
-        // Trim old records in SwiftData. C1: bulk delete by predicate
-        // instead of fetch + loop-delete. The predicate matches the new
-        // `[\.timestamp]` index added in C5 (commit 9925b04), so the
-        // delete is index-driven SQL with O(1) Swift-side memory.
-        let cutoff = MetricsRetention.cutoff(now: Date())
-        // A failed insert, prune or save rolls the context back and keeps the samples pending.
-        let saved = StorePersistence.commit(context, "Save metric history", logger: .metrics, changes: {
+        let now = Date()
+        // Age prune: bulk delete by predicate on the timestamp index, O(1) Swift-side memory.
+        let cutoff = MetricsRetention.cutoff(now: now)
+        // Thinning (D66): rows from 24 h to 7 d keep one per 5 minutes on disk too, so a cold fetch reads
+        // about 4600 rows per server. Per server at most once per thinning interval (always on the first save).
+        let toThin = Set(recordsToPersist.map(\.serverId)).filter { id in
+            lastThinned[id].map { now.timeIntervalSince($0) >= MetricsRetention.thinningInterval } ?? true
+        }
+        // One short-lived context, one save: a failed insert, prune, thinning or save is discarded whole and
+        // the samples stay queued.
+        let saved = StorePersistence.commit(context, "Save metric history", logger: .metrics, changes: { scratch in
             for record in recordsToPersist {
-                context.insert(MetricRecordData(from: record))
+                scratch.insert(MetricRecordData(from: record))
             }
-            try context.delete(
+            try scratch.delete(
                 model: MetricRecordData.self,
                 where: #Predicate { $0.timestamp < cutoff }
             )
-        })
+            for serverId in toThin {
+                try Self.thinPersistedRows(for: serverId, in: scratch, now: now)
+            }
+        }, save: save)
         if saved {
             pendingRecords.removeAll()
+            for serverId in toThin { lastThinned[serverId] = now }
+        } else {
+            boundPendingRecords(now: now)
         }
+    }
+
+    /// Deletes the rows between 24 h and 7 d old that MetricsRetention would thin away.
+    private static func thinPersistedRows(for serverId: UUID, in context: ModelContext, now: Date) throws {
+        let oldest = MetricsRetention.cutoff(now: now)
+        let dayStart = now.addingTimeInterval(-MetricsRetention.fullResolutionWindow)
+        let descriptor = FetchDescriptor<MetricRecordData>(
+            predicate: #Predicate { $0.serverId == serverId && $0.timestamp >= oldest && $0.timestamp < dayStart },
+            sortBy: [SortDescriptor(\.timestamp)]
+        )
+        let rows = try context.fetch(descriptor)
+        let kept = Set(MetricsRetention.apply(rows.map { $0.toMetricRecord() }, now: now).map(\.id))
+        for row in rows where !kept.contains(row.id) {
+            context.delete(row)
+        }
+    }
+
+    /// While the disk keeps failing the queue is held to what retention keeps, so it cannot grow without bound.
+    private func boundPendingRecords(now: Date) {
+        var kept: [UUID: MetricRecord] = [:]
+        for group in Dictionary(grouping: pendingRecords.values, by: \.serverId).values {
+            for record in MetricsRetention.apply(group, now: now) {
+                kept[record.id] = record
+            }
+        }
+        pendingRecords = kept
     }
     
     private func rewriteFallbackStore(excludingServerID serverId: UUID?) {

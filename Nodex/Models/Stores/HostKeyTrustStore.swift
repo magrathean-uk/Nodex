@@ -306,7 +306,24 @@ final class KnownHostsStore {
         detail: String? = nil
     ) throws {
         guard let context else { throw KnownHostsStoreError.notConfigured }
+        try stageAuditEvent(
+            in: context, host: host, port: port, username: username,
+            keyType: keyType, fingerprint: fingerprint, action: action, detail: detail
+        )
+        try context.save()
+    }
 
+    /// Inserts an audit event and prunes the oldest beyond the cap; the caller saves.
+    private func stageAuditEvent(
+        in context: ModelContext,
+        host: String,
+        port: Int,
+        username: String,
+        keyType: String,
+        fingerprint: String,
+        action: HostKeyTrustAuditAction,
+        detail: String? = nil
+    ) throws {
         let record = KnownHostTrustEventRecord(
             host: host,
             port: port,
@@ -328,8 +345,6 @@ final class KnownHostsStore {
                 context.delete(staleRecord)
             }
         }
-
-        try context.save()
     }
 
     private func fetchRecordByKey(_ key: String, context: ModelContext) throws -> KnownHostKeyRecord? {
@@ -477,8 +492,10 @@ final class KnownHostsStore {
         if record.fingerprint != normalizedFingerprint, let context {
             // Rewriting the stored form is best effort: a failed save rolls back and is logged, and the
             // normalised fingerprint is still returned for this comparison.
-            record.fingerprint = normalizedFingerprint
-            StorePersistence.commit(context, "Normalise saved host key fingerprint")
+            let recordID = record.persistentModelID
+            StorePersistence.commit(context, "Normalise saved host key fingerprint", changes: { scratch in
+                (scratch.model(for: recordID) as? KnownHostKeyRecord)?.fingerprint = normalizedFingerprint
+            })
         }
         return HostKeyInfo(
             keyType: record.keyType,
@@ -537,37 +554,47 @@ final class KnownHostsStore {
         }
     }
 
-    func remove(host: String, port: Int, username: String) throws {
+    func remove(
+        host: String,
+        port: Int,
+        username: String,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
         guard let context else { throw KnownHostsStoreError.notConfigured }
         let normalizedHost = host.lowercased()
         let descriptor = FetchDescriptor<KnownHostKeyRecord>(
             predicate: #Predicate { $0.host == normalizedHost && $0.port == port }
         )
-        let records = try context.fetch(descriptor)
-        for record in records {
-            try appendAuditEvent(
-                host: record.host,
-                port: record.port,
-                username: record.username,
-                keyType: record.keyType,
-                fingerprint: record.fingerprint,
-                action: .forgotten,
-                detail: "Saved host key was removed from the trust store."
-            )
-            context.delete(record)
-        }
-        if records.isEmpty {
-            try appendAuditEvent(
-                host: normalizedHost,
-                port: port,
-                username: username,
-                keyType: "unknown",
-                fingerprint: "unknown",
-                action: .forgotten,
-                detail: "Saved host key was removed from the trust store."
-            )
-        }
-        try context.save()
+        // The audit entries and the deletions are staged on one short-lived context and saved once: either
+        // both persist or neither does, and the shared context is never touched on failure.
+        try StorePersistence.commitThrowing(context, changes: { scratch in
+            let records = try scratch.fetch(descriptor)
+            for record in records {
+                try stageAuditEvent(
+                    in: scratch,
+                    host: record.host,
+                    port: record.port,
+                    username: record.username,
+                    keyType: record.keyType,
+                    fingerprint: record.fingerprint,
+                    action: .forgotten,
+                    detail: "Saved host key was removed from the trust store."
+                )
+                scratch.delete(record)
+            }
+            if records.isEmpty {
+                try stageAuditEvent(
+                    in: scratch,
+                    host: normalizedHost,
+                    port: port,
+                    username: username,
+                    keyType: "unknown",
+                    fingerprint: "unknown",
+                    action: .forgotten,
+                    detail: "Saved host key was removed from the trust store."
+                )
+            }
+        }, save: save)
     }
 
     func count() throws -> Int {

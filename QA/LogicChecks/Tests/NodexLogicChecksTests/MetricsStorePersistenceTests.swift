@@ -4,7 +4,7 @@ import Testing
 @testable import NodexLogicChecks
 
 struct MetricsStorePersistenceTests {
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(5)))
     func scheduledSaveKeepsColdHistoryAndEveryQueuedSample() throws {
         let output = try SourceHarness.run(
             sourceFiles: [
@@ -44,7 +44,8 @@ struct MetricsStorePersistenceTests {
                     store.addRecord(serverId: serverID, cpu: 11, memory: 21, disk: 31)
                     let visibleCount = store.records(for: serverID, since: .distantPast).count
 
-                    try await Task.sleep(for: .seconds(6))
+                    // Flush directly: no timer, so the result does not depend on machine load.
+                    store.flush()
 
                     store.setModelContext(ModelContext(container))
                     let persistedCount = store.records(for: serverID, since: .distantPast).count

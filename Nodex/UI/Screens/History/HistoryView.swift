@@ -203,26 +203,7 @@ struct HistoryView: View {
     }
 
     private func aggregatedMetrics(from data: [MetricRecord]) -> MetricsStore.AggregatedMetrics? {
-        guard !data.isEmpty else { return nil }
-
-        let avgCpu = data.map(\.cpuUsage).reduce(0, +) / Double(data.count)
-        let maxCpu = data.map(\.cpuUsage).max() ?? 0
-        let avgMemory = data.map(\.memoryUsage).reduce(0, +) / Double(data.count)
-        let maxMemory = data.map(\.memoryUsage).max() ?? 0
-        let avgDisk = data.map(\.diskUsage).reduce(0, +) / Double(data.count)
-
-        let temps = data.compactMap(\.cpuTemperature)
-        let avgTemp = temps.isEmpty ? nil : temps.reduce(0, +) / Double(temps.count)
-
-        return MetricsStore.AggregatedMetrics(
-            period: "\(selectedPeriod.hours)h",
-            avgCpu: avgCpu,
-            maxCpu: maxCpu,
-            avgMemory: avgMemory,
-            maxMemory: maxMemory,
-            avgDisk: avgDisk,
-            avgTemperature: avgTemp
-        )
+        MetricsAggregation.aggregate(data, period: "\(selectedPeriod.hours)h")
     }
     
     // MARK: - Summary Section

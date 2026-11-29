@@ -39,9 +39,9 @@ enum DataMigration {
                 // A failed save rolls the inserts back and keeps the legacy key for the next launch; ids
                 // already stored (an earlier partial run) are skipped, so a retry cannot duplicate rows.
                 var knownIDs = Set(try context.fetch(FetchDescriptor<ServerConfigRecord>()).map(\.id))
-                try StorePersistence.commitThrowing(context, changes: {
+                try StorePersistence.commitThrowing(context, changes: { scratch in
                     for server in servers where knownIDs.insert(server.id).inserted {
-                        context.insert(ServerConfigRecord(from: server))
+                        scratch.insert(ServerConfigRecord(from: server))
                     }
                 }, save: save)
                 migratedServers = true
@@ -61,9 +61,9 @@ enum DataMigration {
             do {
                 let metrics = try JSONDecoder().decode([MetricRecord].self, from: data)
                 var knownIDs = Set(try context.fetch(FetchDescriptor<MetricRecordData>()).map(\.id))
-                try StorePersistence.commitThrowing(context, changes: {
+                try StorePersistence.commitThrowing(context, changes: { scratch in
                     for metric in metrics where knownIDs.insert(metric.id).inserted {
-                        context.insert(MetricRecordData(from: metric))
+                        scratch.insert(MetricRecordData(from: metric))
                     }
                 }, save: save)
                 migratedMetrics = true
