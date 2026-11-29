@@ -15,8 +15,34 @@ enum SSHKeyMaterialParser {
         )
     }
 
+    /// Import validation runs the same parse as the connection and the key library, so a key
+    /// accepted here is the key the connection offers (D33).
     static func validate(_ data: Data, passphrase: String? = nil) throws {
-        _ = try parsePrivateKey(from: data, passphrase: passphrase)
+        let keys: [NIOSSHPrivateKey]
+        do {
+            keys = try parseKeyVariants(data, passphrase: passphrase)
+        } catch OpenSSHKeyParserError.invalidFormat {
+            throw SSHError.connectionFailed(
+                "Unsupported private key format. Supported: OpenSSH Ed25519/RSA/ECDSA, PEM RSA and unencrypted PEM ECDSA (P-256, P-384, P-521)."
+            )
+        } catch OpenSSHKeyParserError.encryptedKeyUnsupported {
+            throw SSHError.connectionFailed(
+                "This private key is encrypted. Enter its passphrase and try again."
+            )
+        } catch {
+            throw SSHError.connectionFailed(error.localizedDescription)
+        }
+        guard !keys.isEmpty else {
+            throw SSHError.connectionFailed("No valid SSH key found in the imported file.")
+        }
+    }
+
+    /// The key library's fingerprint for imported key data, from the shared parse.
+    static func keyLibraryFingerprint(_ data: Data, passphrase: String?) throws -> String {
+        guard let key = try parseKeyVariants(data, passphrase: passphrase).last else {
+            throw SSHError.connectionFailed("No valid SSH key found in the imported file.")
+        }
+        return publicKeyFingerprint(key)
     }
 
     /// Returns a SHA256 fingerprint string matching `ssh-keygen -l -E sha256` output.
@@ -30,42 +56,6 @@ enum SSHKeyMaterialParser {
         return normalizeSSHFingerprint("SHA256:\(b64)")
     }
 
-    private static func parsePrivateKey(from data: Data, passphrase: String? = nil) throws -> NIOSSHPrivateKey {
-        do {
-            return try OpenSSHPrivateKeyParser.parse(
-                data,
-                passphrase: normalizedPassphrase(passphrase)
-            )
-        } catch OpenSSHKeyParserError.invalidFormat {
-            // Fall back to traditional PEM parsing below.
-        } catch OpenSSHKeyParserError.encryptedKeyUnsupported {
-            throw SSHError.connectionFailed(
-                "This private key is encrypted. Enter its passphrase and try again."
-            )
-        } catch {
-            throw SSHError.connectionFailed(error.localizedDescription)
-        }
-
-        guard let pem = String(data: data, encoding: .utf8) else {
-            throw SSHError.connectionFailed("SSH key must be UTF-8 text data.")
-        }
-        return try parsePrivateKey(from: pem)
-    }
-
-    private static func parsePrivateKey(from pem: String) throws -> NIOSSHPrivateKey {
-        if let key = try? P256.Signing.PrivateKey(pemRepresentation: pem) {
-            return NIOSSHPrivateKey(p256Key: key)
-        }
-        if let key = try? P384.Signing.PrivateKey(pemRepresentation: pem) {
-            return NIOSSHPrivateKey(p384Key: key)
-        }
-        if let key = try? P521.Signing.PrivateKey(pemRepresentation: pem) {
-            return NIOSSHPrivateKey(p521Key: key)
-        }
-        throw SSHError.connectionFailed(
-            "Unsupported private key format. Supported: OpenSSH Ed25519/RSA/ECDSA and unencrypted ECDSA PEM."
-        )
-    }
 }
 
 func validatePrivateKeyData(_ data: Data, passphrase: String? = nil) throws {

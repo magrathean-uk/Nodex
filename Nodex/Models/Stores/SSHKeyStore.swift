@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import NodexCore
 import SwiftData
@@ -94,23 +93,11 @@ final class SSHKeyStore {
     // MARK: - Helpers
 
     private func computeFingerprint(_ data: Data, passphrase: String?) throws -> String {
-        let variants = try OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: passphrase)
-        guard let key = variants.last ?? variants.first else {
-            throw SSHKeyStoreError.invalidKey("No key variants parsed")
-        }
-        let line = String(openSSHPublicKey: key.publicKey)  // "ssh-ed25519 AAAA..."
-        let parts = line.split(separator: " ", maxSplits: 1)
-        guard parts.count >= 2, let keyBytes = Data(base64Encoded: String(parts[1])) else {
-            return "unknown"
-        }
-        let digest = SHA256.hash(data: keyBytes)
-        let b64 = Data(digest).base64EncodedString()
-            .trimmingCharacters(in: CharacterSet(charactersIn: "="))
-        return normalizeSSHFingerprint("SHA256:\(b64)")
+        try SSHKeyMaterialParser.keyLibraryFingerprint(data, passphrase: passphrase)
     }
 
     private func inferKeyType(_ data: Data, passphrase: String?) throws -> String {
-        guard let variants = try? OpenSSHPrivateKeyParser.parseKeyVariants(data, passphrase: passphrase),
+        guard let variants = try? SSHKeyMaterialParser.parseKeyVariants(data, passphrase: passphrase),
               let v = variants.first else {
             throw SSHKeyStoreError.invalidKey("Could not determine key type")
         }

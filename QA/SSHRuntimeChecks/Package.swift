@@ -1,0 +1,43 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+// Compiles the app's real SSH key parser, auth coordinator and error mapper (symlinked into
+// Sources/SSHRuntimeChecks) against the vendored swift-nio-ssh, so behaviour tests exercise
+// shipped code instead of copies. Stubs.swift supplies only the app types those files reference.
+let package = Package(
+    name: "NodexSSHRuntimeChecks",
+    platforms: [
+        .macOS(.v13)
+    ],
+    dependencies: [
+        .package(path: "../../Packages/NodexCore"),
+        .package(path: "../../Packages/swift-nio-ssh"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.103.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "1.0.0"..<"4.0.0"),
+    ],
+    targets: [
+        .target(
+            name: "SSHRuntimeChecks",
+            dependencies: [
+                "NodexCore",
+                .product(name: "NIOSSH", package: "swift-nio-ssh"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+                .product(name: "NIOFoundationCompat", package: "swift-nio"),
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
+            ]
+        ),
+        .testTarget(
+            name: "SSHRuntimeChecksTests",
+            dependencies: [
+                "SSHRuntimeChecks",
+                "NodexCore",
+                .product(name: "NIOSSH", package: "swift-nio-ssh"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOEmbedded", package: "swift-nio"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+            ]
+        ),
+    ]
+)

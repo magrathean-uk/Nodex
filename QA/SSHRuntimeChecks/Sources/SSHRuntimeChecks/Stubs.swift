@@ -1,0 +1,66 @@
+import Foundation
+import NIOConcurrencyHelpers
+import NodexCore
+
+// Minimal stand-ins for the app types the symlinked sources reference. No parsing or
+// authentication logic lives here; that all comes from the app files.
+
+enum SSHError: Error, Sendable {
+    case notImplemented
+    case connectionFailed(String)
+    case commandFailed(String)
+    case authenticationFailed(String)
+    case parseError(String)
+    case timeout
+    case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
+    case hostKeyNotTrusted(host: String)
+}
+
+enum AuthMethod: Sendable {
+    case password(keychainID: String)
+    case keyFile(String)
+    case keyData(keychainID: String)
+    case none
+
+    var diagnosticDescription: String { "stub" }
+}
+
+struct HostConfig: Sendable {
+    var id = UUID()
+    var username = "tester"
+    var authMethod: AuthMethod
+}
+
+final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
+    private let items = NIOLockedValueBox<[String: Data]>([:])
+    func save(id: String, data: Data) throws { items.withLockedValue { $0[id] = data } }
+    func read(id: String) -> Data? { items.withLockedValue { $0[id] } }
+    func presence(id: String) -> SecureItemPresence { read(id: id) == nil ? .absent : .present }
+    func delete(id: String) { _ = items.withLockedValue { $0.removeValue(forKey: id) } }
+    func deleteAll() { items.withLockedValue { $0.removeAll() } }
+}
+
+enum AppCredentialStore {
+    static let live = CredentialStore(secureStore: MemorySecureStore())
+}
+
+final class SSHDiagnosticLog: @unchecked Sendable {
+    static let shared = SSHDiagnosticLog()
+    func reset() {}
+    func log(_ msg: String) {}
+    func dump() -> String { "" }
+}
+
+enum BcryptKDF {
+    static func deriveKey(password: Data, salt: Data, rounds: UInt32, length: Int) throws -> Data {
+        throw OpenSSHKeyParserError.unsupportedCipher
+    }
+}
+
+func redactedSSHLogMessage(_ message: String) -> String {
+    RedactionLogic.redactedSSHLogMessage(message)
+}
+
+func normalizeSSHFingerprint(_ fingerprint: String) -> String {
+    HostKeyTrustLogic.normalizeFingerprint(fingerprint)
+}
