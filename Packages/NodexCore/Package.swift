@@ -12,6 +12,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "NodexCore"),
-        .testTarget(name: "NodexCoreTests", dependencies: ["NodexCore"])
+        .testTarget(name: "NodexCoreTests", dependencies: ["NodexCore"], exclude: ["Fixtures"])
     ]
 )

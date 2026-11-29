@@ -918,146 +918,52 @@ internal enum Parsers {
     // MARK: - Docker Parsing
 
     static func parseDockerContainers(raw: String) -> [DockerContainer] {
-        raw.split(separator: "\n", omittingEmptySubsequences: true)
-            .compactMap { line -> DockerContainer? in
-                let trimmed = String(line).trimmingCharacters(in: .whitespaces)
-                guard !trimmed.isEmpty, trimmed.hasPrefix("{") else { return nil }
-                guard let data = trimmed.data(using: .utf8),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                else { return nil }
-
-                let idRaw = json["ID"] as? String ?? ""
-                let name = (json["Names"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let image = json["Image"] as? String ?? ""
-                let imageID = json["ImageID"] as? String ?? ""
-                let statusStr = json["Status"] as? String ?? ""
-                let stateStr = (json["State"] as? String ?? "").lowercased()
-                let portsRaw = json["Ports"] as? String ?? ""
-                let command = json["Command"] as? String ?? ""
-                let created = json["CreatedAt"] as? String ?? ""
-                let labels = json["Labels"] as? String ?? ""
-
-                let status: DockerContainerStatus
-                switch stateStr {
-                case "running": status = .running
-                case "exited": status = .exited
-                case "paused": status = .paused
-                case "restarting": status = .restarting
-                case "created": status = .created
-                case "dead": status = .dead
-                case "removing": status = .removing
-                default: status = .unknown
-                }
-
-                // Parse ports: "0.0.0.0:80->80/tcp, :::80->80/tcp" → ["80->80/tcp"]
-                let ports = portsRaw.isEmpty ? [] : portsRaw
-                    .components(separatedBy: ", ")
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty }
-
-                // Parse compose and pod labels from "key=value,key=value" format
-                var composeProject: String?
-                var composeService: String?
-                var podName = (json["PodName"] as? String ?? json["Pod"] as? String)?
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                for pair in labels.components(separatedBy: ",") {
-                    let kv = pair.components(separatedBy: "=")
-                    guard kv.count >= 2 else { continue }
-                    let k = kv[0].trimmingCharacters(in: .whitespaces)
-                    let v = kv[1...].joined(separator: "=").trimmingCharacters(in: .whitespaces)
-                    if [
-                        "com.docker.compose.project",
-                        "io.podman.compose.project"
-                    ].contains(k) { composeProject = v }
-                    if [
-                        "com.docker.compose.service",
-                        "io.podman.compose.service"
-                    ].contains(k) { composeService = v }
-                    if [
-                        "io.podman.pod.name",
-                        "podman.pod.name"
-                    ].contains(k), !v.isEmpty { podName = v }
-                }
-
-                return DockerContainer(
-                    id: idRaw,
-                    shortID: String(idRaw.prefix(12)),
-                    name: name,
-                    image: image,
-                    imageID: imageID,
-                    status: status,
-                    statusString: statusStr,
-                    ports: ports,
-                    composeProject: composeProject,
-                    composeService: composeService,
-                    podName: podName,
-                    createdAt: created,
-                    command: command
-                )
+        DockerOutputParser.containers(raw: raw).map { c in
+            let status: DockerContainerStatus
+            switch c.state {
+            case "running": status = .running
+            case "exited": status = .exited
+            case "paused": status = .paused
+            case "restarting": status = .restarting
+            case "created": status = .created
+            case "dead": status = .dead
+            case "removing": status = .removing
+            default: status = .unknown
             }
+            return DockerContainer(
+                id: c.id,
+                shortID: String(c.id.prefix(12)),
+                name: c.name,
+                image: c.image,
+                imageID: c.imageID,
+                status: status,
+                statusString: c.statusString,
+                ports: c.ports,
+                composeProject: c.composeProject,
+                composeService: c.composeService,
+                podName: c.podName,
+                createdAt: c.createdAt,
+                command: c.command
+            )
+        }
     }
 
     static func parseDockerStats(raw: String) -> [DockerContainerStats] {
-        raw.split(separator: "\n", omittingEmptySubsequences: true)
-            .compactMap { line -> DockerContainerStats? in
-                let trimmed = String(line).trimmingCharacters(in: .whitespaces)
-                guard !trimmed.isEmpty, trimmed.hasPrefix("{") else { return nil }
-                guard let data = trimmed.data(using: .utf8),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                else { return nil }
-
-                let id = json["ID"] as? String ?? json["Container"] as? String ?? ""
-                let name = (json["Name"] as? String ?? json["Container"] as? String ?? "")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-
-                func parsePercent(_ s: String) -> Double {
-                    Double(s.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)) ?? 0
-                }
-
-                func parseBytes(_ s: String) -> Int64 {
-                    let parts = s.trimmingCharacters(in: .whitespaces).components(separatedBy: " ")
-                    guard let num = Double(parts.first ?? "") else { return 0 }
-                    let unit = parts.last?.lowercased() ?? ""
-                    switch unit {
-                    case "b": return Int64(num)
-                    case "kb", "kib": return Int64(num * 1024)
-                    case "mb", "mib": return Int64(num * 1024 * 1024)
-                    case "gb", "gib": return Int64(num * 1024 * 1024 * 1024)
-                    case "tb", "tib": return Int64(num * 1024 * 1024 * 1024 * 1024)
-                    default: return Int64(num)
-                    }
-                }
-
-                let cpuStr = json["CPUPerc"] as? String ?? "0%"
-                let memStr = json["MemUsage"] as? String ?? "0B / 0B"
-                let memPercStr = json["MemPerc"] as? String ?? "0%"
-                let netStr = json["NetIO"] as? String ?? "0B / 0B"
-                let blockStr = json["BlockIO"] as? String ?? "0B / 0B"
-                let pidsStr = json["PIDs"] as? String ?? "0"
-
-                func splitIO(_ s: String) -> (Int64, Int64) {
-                    let parts = s.components(separatedBy: " / ")
-                    return (parseBytes(parts.first ?? ""), parseBytes(parts.last ?? ""))
-                }
-
-                let (memUsed, memLimit) = splitIO(memStr)
-                let (netRx, netTx) = splitIO(netStr)
-                let (blockR, blockW) = splitIO(blockStr)
-
-                return DockerContainerStats(
-                    id: id,
-                    name: name,
-                    cpuPercent: parsePercent(cpuStr),
-                    memUsageBytes: memUsed,
-                    memLimitBytes: memLimit,
-                    memPercent: parsePercent(memPercStr),
-                    netRxBytes: netRx,
-                    netTxBytes: netTx,
-                    blockReadBytes: blockR,
-                    blockWriteBytes: blockW,
-                    pids: Int(pidsStr) ?? 0
-                )
-            }
+        DockerOutputParser.stats(raw: raw).map { s in
+            DockerContainerStats(
+                id: s.id,
+                name: s.name,
+                cpuPercent: s.cpuPercent,
+                memUsageBytes: s.memUsageBytes,
+                memLimitBytes: s.memLimitBytes,
+                memPercent: s.memPercent,
+                netRxBytes: s.netRxBytes,
+                netTxBytes: s.netTxBytes,
+                blockReadBytes: s.blockReadBytes,
+                blockWriteBytes: s.blockWriteBytes,
+                pids: s.pids
+            )
+        }
     }
 
     static func parseDockerEvents(raw: String) -> [DockerContainerEvent] {
