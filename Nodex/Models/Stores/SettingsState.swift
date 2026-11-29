@@ -23,6 +23,10 @@ final class SettingsState {
     /// The ID of that same profile; a power confirmation captures it next to the name.
     var powerTargetID: UUID { viewModel.hostConfig.id }
 
+    /// The active profile a snippet is typed on; its confirmation captures both.
+    var snippetTargetName: String { viewModel.hostConfig.displayName }
+    var snippetTargetID: UUID { viewModel.hostConfig.id }
+
     /// The same entitlement `serverPowerAction` enforces, checked before its confirmation.
     var canRunServerPowerActions: Bool { viewModel.premiumActionEntitlement.premiumUnlocked }
 
@@ -173,8 +177,18 @@ final class SettingsState {
         await viewModel.killTmuxWorkspace()
     }
 
-    func runSnippet(_ snippet: QuickCommandSnippet) async -> QuickActionResult {
-        await viewModel.sendToTmuxWorkspace(snippet.command)
+    /// Insert-only snippets are typed without Enter. A send-with-confirmation snippet is never sent from the tap:
+    /// it runs only when `confirmedFor` is the active server's ID, the one its confirmation named.
+    func runSnippet(_ snippet: QuickCommandSnippet, confirmedFor serverID: UUID? = nil) async -> QuickActionResult {
+        switch snippet.mode {
+        case .insertOnly:
+            return await viewModel.sendToTmuxWorkspace(snippet.command, submit: false)
+        case .sendWithConfirmation:
+            guard let serverID, serverID == viewModel.hostConfig.id else {
+                return .failure("Not sent: confirm the snippet on the server it names.")
+            }
+            return await viewModel.sendToTmuxWorkspace(snippet.command, submit: true)
+        }
     }
 
     func importSSHConfigHosts(_ candidates: [SSHConfigHostCandidate]) -> Int {

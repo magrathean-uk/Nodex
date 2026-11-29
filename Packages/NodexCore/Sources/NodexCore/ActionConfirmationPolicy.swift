@@ -134,6 +134,38 @@ public enum ActionConfirmationPolicy {
     }
 }
 
+extension ActionConfirmationPolicy {
+    /// The longest command the dialog shows; a longer one is cut for display only, the sent text is never altered.
+    static let snippetDisplayLimit = 200
+
+    /// A send-with-confirmation snippet types its command into the tmux workspace and presses Enter.
+    public static func snippet(command: String, server: String) -> ActionConfirmation {
+        let server = serverName(server)
+        let shown =
+            command.count > snippetDisplayLimit ? String(command.prefix(snippetDisplayLimit)) + "…" : command
+        return ActionConfirmation(
+            title: "Send snippet to \(server)?",
+            message: "This types \(shown) into the tmux workspace on \(server) and presses Enter.",
+            confirmLabel: "Send")
+    }
+}
+
+/// A snippet prompt: it holds the snippet and the server it named, so confirming sends exactly that command there.
+public struct PendingSnippetRun: Equatable, Sendable {
+    public let snippet: QuickCommandSnippet
+    public let serverID: UUID
+    public let confirmation: ActionConfirmation
+
+    public init(snippet: QuickCommandSnippet, serverID: UUID, serverName: String) {
+        self.snippet = snippet
+        self.serverID = serverID
+        self.confirmation = ActionConfirmationPolicy.snippet(command: snippet.command, server: serverName)
+    }
+
+    /// False once the active server is another one: the prompt is dismissed, never confirmed.
+    public func isCurrent(shownServerID: UUID) -> Bool { serverID == shownServerID }
+}
+
 /// A Clear History prompt: it holds the server it named and clears exactly that one.
 public struct PendingClearHistory: Equatable, Sendable {
     public let serverID: UUID

@@ -1147,6 +1147,7 @@ private struct SnippetsToolView: View {
     @State private var command = ""
     @State private var statusMessage: String?
     @State private var isRunning = false
+    @State private var pendingSnippet: PendingSnippetRun?
 
     var body: some View {
         ScreenScaffold(
@@ -1188,12 +1189,29 @@ private struct SnippetsToolView: View {
                         value: snippet.mode == .insertOnly ? "Insert" : "Confirm",
                         leadingIcon: "terminal",
                         leadingIconColor: DS.textSecondary,
-                        action: { Task { await run(snippet) } },
+                        action: { tap(snippet) },
                         accessory: { if isRunning { ProgressView().controlSize(.small) } }
                     )
                     if index < snippets.count - 1 { CardDivider() }
                 }
             }
+        }
+        .confirmationDialog(
+            pendingSnippet?.confirmation.title ?? "",
+            isPresented: Binding(
+                get: { pendingSnippet != nil },
+                set: { if !$0 { pendingSnippet = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingSnippet
+        ) { pending in
+            Button(pending.confirmation.confirmLabel) { confirm(pending) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.confirmation.message)
+        }
+        .onChange(of: settings.snippetTargetID) { _, activeID in
+            if let open = pendingSnippet, !open.isCurrent(shownServerID: activeID) { pendingSnippet = nil }
         }
     }
 
@@ -1220,10 +1238,25 @@ private struct SnippetsToolView: View {
         statusMessage = "Defaults restored."
     }
 
-    private func run(_ snippet: QuickCommandSnippet) async {
+    /// A row tap: an insert-only snippet is typed at once; any other waits for the dialog's confirm button.
+    private func tap(_ snippet: QuickCommandSnippet) {
+        switch snippet.mode {
+        case .insertOnly:
+            Task { await run { await settings.runSnippet(snippet) } }
+        case .sendWithConfirmation:
+            pendingSnippet = PendingSnippetRun(
+                snippet: snippet, serverID: settings.snippetTargetID, serverName: settings.snippetTargetName)
+        }
+    }
+
+    private func confirm(_ pending: PendingSnippetRun) {
+        Task { await run { await settings.runSnippet(pending.snippet, confirmedFor: pending.serverID) } }
+    }
+
+    private func run(_ send: () async -> QuickActionResult) async {
         isRunning = true
         defer { isRunning = false }
-        switch await settings.runSnippet(snippet) {
+        switch await send() {
         case .success(let message):
             statusMessage = message.isEmpty ? "Sent." : message
         case .failure(let message):
