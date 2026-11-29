@@ -278,6 +278,9 @@ Verify the server before trusting the new key. Remove saved host key only after 
             setup.clearTemporaryCredentials(testMaterial)
             authTestRunning = false
         }
+        // The user's explicit test of this host: its first trust prompt shows even while a saved server
+        // for it is held (D37).
+        viewModel.allowHostKeyPromptForUserTest(of: config)
 
         do {
             // Test connection

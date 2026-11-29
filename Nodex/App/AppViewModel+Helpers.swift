@@ -194,6 +194,9 @@ extension AppViewModel {
             disconnect(markManual: false)
             selectedServerID = nil
         }
+        if let deleted = servers.first(where: { $0.id == id }) {
+            releaseHostKeyHolds(ofDeleted: deleted)
+        }
         
         // Remove alert history for this server
         alertHistoryByServerID.removeValue(forKey: id)
@@ -1013,6 +1016,7 @@ extension AppViewModel {
         let token = UUID()
         networkStreamToken = token
         isNetworkStreaming = true
+        let serverID = hostConfig.id
         networkStreamTask = Task { [weak self] in
             guard let self else { return }
             await networkMonitor.startMonitoring(host: hostConfig)
@@ -1025,7 +1029,7 @@ extension AppViewModel {
             }
 
             for await rates in await networkMonitor.updates() {
-                guard !Task.isCancelled else { break }
+                guard self.mayApplyResult(for: serverID) else { break }
 
                 // Re-map the network array to apply updates
                 self.network = self.network.map { sample in

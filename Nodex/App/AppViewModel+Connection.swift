@@ -82,6 +82,8 @@ extension AppViewModel {
             cancelAllTasks()
         }
         let attemptToken = beginConnectionAttempt()
+        connectAttemptInFlight = (attemptToken, target.id)
+        defer { if connectAttemptInFlight?.token == attemptToken { connectAttemptInFlight = nil } }
         await waitForPendingDisconnectTeardown()
         guard ownsConnectionAttempt(attemptToken, target: target) else { return }
         if connectionState != .connected {
@@ -162,6 +164,30 @@ extension AppViewModel {
         guard serverID == hostConfig.id else { return }
         cancelAllTasks()
         await connect(releasingHoldFor: serverID)
+    }
+
+    /// Whether to offer Retry now (D37): the selected server shows an error and no connect attempt for it
+    /// is running. Derived from current state, never from a change of the error, so a switch to a server
+    /// with an identical message, or an attempt that ends where it started, still offers it.
+    var offersConnectionRetry: Bool {
+        guard case .error = connectionState else { return false }
+        guard let attempt = connectAttemptInFlight else { return true }
+        return attempt.token != connectionAttemptToken || attempt.serverID != selectedServerID
+    }
+
+    /// Onboarding's Test Connection, an explicit user action (D37): the host it tests may show a trust
+    /// prompt or mismatch alert again, even while a saved server for that host is held (that server's
+    /// gate hold stays). Automatic paths never call this.
+    func allowHostKeyPromptForUserTest(of config: HostConfig) {
+        HostKeyPromptCenter.shared.releasePresentation(for: config.id, host: config.hostname, port: config.port)
+    }
+
+    /// A deleted server's host-key holds go with it (D37): the gate's, and the presenter's for its host,
+    /// so a server added later for the same host and port shows its first trust prompt. Only deletion
+    /// calls this.
+    func releaseHostKeyHolds(ofDeleted server: HostConfig) {
+        sshClient.release(server.id)
+        HostKeyPromptCenter.shared.releasePresentation(for: server.id, host: server.hostname, port: server.port)
     }
 
     /// Whether a result fetched for `serverID` may be applied now, on the main actor (D36): its task was

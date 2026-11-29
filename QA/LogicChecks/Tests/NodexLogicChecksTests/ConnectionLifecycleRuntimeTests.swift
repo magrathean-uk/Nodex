@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// Issues #8 and #16, and the lane B follow-ups D30, D32 and D34 to D36: behaviour checks that compile the
+/// Issues #8 and #16, and the lane B follow-ups D30, D32 and D34 to D37: behaviour checks that compile the
 /// app's own connection lifecycle (AppViewModel+Connection.swift whole, ServerMonitorSession with the gated
 /// client every remote call goes through, FeaturePollCoordinator, the trust adapter and HostKeyPromptCenter
 /// that present host-key prompts and alerts, and the lifecycle functions of the other AppViewModel files,
@@ -58,6 +58,8 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Helpers.swift", "func updateServerFields("),
         ("Nodex/App/AppViewModel+Helpers.swift", "func commitServerCredentials("),
         ("Nodex/App/AppViewModel+Helpers.swift", "private func didSaveServer("),
+        ("Nodex/App/AppViewModel+Helpers.swift", "func addServer("),
+        ("Nodex/App/AppViewModel+Helpers.swift", "func deleteServer("),
         ("Nodex/App/AppViewModel+Polling.swift", "func startPolling()"),
         ("Nodex/App/AppViewModel+Polling.swift", "func pollLoop("),
         ("Nodex/App/AppViewModel+Polling.swift", "func performPollOnce()"),
@@ -319,6 +321,52 @@ struct ConnectionLifecycleRuntimeTests {
             "tap-attempts=0 a-held=true b-held=true",
             "tap-selected=b.example",
         ])
+    }
+
+    /// D37 (a), round-4 blocker 1: deleting a server takes its host-key holds with it. The user rejects the
+    /// first unknown key for d.example (held), deletes the server, adds d.example:22 again with "Later" and
+    /// gives it a password in Settings: that leave's reconnect (automatic) shows the new server's first
+    /// trust prompt, through the real adapter and presenter.
+    @Test(.timeLimit(.minutes(5)))
+    func deletedServerTakesItsHostKeyHoldsWithIt() throws {
+        try Self.expectLines([
+            "deleted-first-prompt=d.example",
+            "deleted-held=true after-delete=false",
+            "deleted-readded-prompt=d.example",
+        ])
+    }
+
+    /// D37 (b): onboarding's Test Connection, an explicit user action, shows the first trust prompt for a
+    /// host whose saved server is held (that server stays held). The harness cannot build the SwiftUI
+    /// onboarding view, so the scenario calls the view model function its Test Connection calls, then runs
+    /// the test's first request on the transport as SSHClient.shared does; the source check pins that call
+    /// ahead of the test's first SSH request.
+    @Test(.timeLimit(.minutes(5)))
+    func onboardingTestOfAHeldHostShowsTheFirstPrompt() throws {
+        try Self.expectLines(["onboarding-test-prompt=o.example server-held=true"])
+        let test = try Self.declaration(
+            "private func testAuthentication() async {", in: "Nodex/UI/Screens/Onboarding/OnboardingView.swift")
+        let release = try #require(test.range(of: "viewModel.allowHostKeyPromptForUserTest(of: config)"))
+        let firstRequest = try #require(test.range(of: "SSHClient.shared.executeDirectWithRetry("))
+        #expect(release.lowerBound < firstRequest.lowerBound)
+    }
+
+    /// D37 (c), round-4 medium 2: Retry on the initial-sync overlay follows the selected server's current
+    /// state, not a change of it. A's Retry is in flight (Retry hidden) when a queued Shortcut selects held
+    /// B with an identical message: Retry shows for B, and stays once A's discarded attempt ends. The
+    /// overlay reads that state instead of latching its own.
+    @Test(.timeLimit(.minutes(5)))
+    func overlayRetryFollowsTheSelectedServersState() throws {
+        try Self.expectLines([
+            "overlay-retry-a=true",
+            "overlay-retry-during-attempt=false",
+            "overlay-retry-after-switch=true same-message=true",
+            "overlay-retry-after-discarded-attempt=true",
+        ])
+        let overlay = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/InitialSyncOverlay.swift"), encoding: .utf8)
+        #expect(overlay.contains("viewModel.offersConnectionRetry"))
+        #expect(!overlay.contains("@State private var hasError"))
     }
 
     /// D35 blocker 2, the real transport (it cannot be built here): SSHClient runs the gate's hold check
@@ -619,7 +667,10 @@ struct ConnectionLifecycleRuntimeTests {
     /// ServerPersistenceStore.commitCredentials does.
     @MainActor final class FakeServerStore {
         var servers: [HostConfig] = []
+        var favoriteServerIDs: Set<UUID> = []
         func save() {}
+        func add(_ server: HostConfig) { servers.append(server) }
+        func delete(_ id: UUID, metricsStore: FakeMetricsStore) { servers.removeAll { $0.id == id } }
         func update(_ id: UUID, _ changes: [ServerFieldChange]) -> Bool {
             guard let index = servers.firstIndex(where: { $0.id == id }) else { return false }
             for change in changes { change.apply(to: &servers[index]) }
@@ -633,6 +684,10 @@ struct ConnectionLifecycleRuntimeTests {
             return true
         }
     }
+
+    final class FakeMetricsStore {}
+    enum NodexShortcutServiceCatalogStore { static func removeServices(for id: UUID) {} }
+    enum NodexShortcutContainerCatalogStore { static func removeContainers(for id: UUID) {} }
 
     /// The stored state AppViewModel.swift declares, and the collaborators outside the lifecycle.
     @MainActor final class AppViewModel {
@@ -648,6 +703,11 @@ struct ConnectionLifecycleRuntimeTests {
         let featurePollCoordinator = FeaturePollCoordinator()
         let monitorSession = ServerMonitorSession()
         let serverStore = FakeServerStore()
+        let metricsStore = FakeMetricsStore()
+        var favoriteServerIDs: Set<UUID> = []
+        var alertHistoryByServerID: [UUID: [String]] = [:]
+        var alertOverridesByServerID: [UUID: [String]] = [:]
+        func saveAlertOverrides() {}
         var connectionState: ConnectionState = .disconnected
         var servers: [HostConfig] = []
         var selectedServerID: UUID?
@@ -673,6 +733,7 @@ struct ConnectionLifecycleRuntimeTests {
         var reconnectTask: Task<Void, Never>?
         var reconnectTaskToken = UUID()
         var connectionAttemptToken = UUID()
+        var connectAttemptInFlight: (token: UUID, serverID: UUID)?
         var seedTask: Task<Void, Never>?
         var seedTaskToken = UUID()
         var servicesSeedTask: Task<Void, Never>?
@@ -1188,6 +1249,79 @@ struct ConnectionLifecycleRuntimeTests {
         print("tap-selected=\(model.hostConfig.hostname)")
     }
 
+    /// Runs alone, after heldServerRaisesNoSecondPrompt.
+    @MainActor func deletedServerTakesItsHolds() async {
+        let center = HostKeyPromptCenter.shared
+        let model = makeModel("deleted", host: "d.example")  // no saved key for d.example
+        let deleted = model.hostConfig
+        await model.sshClient.base.present("SHA256:first", on: "d.example")
+        let first = Task { await model.connect() }
+        await waitFor(4) { center.activePrompt != nil }
+        print("deleted-first-prompt=\(center.activePrompt?.host ?? "none")")
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }  // rejected: held
+        await first.value
+        let held = model.sshClient.isHeld(deleted.id)
+        model.deleteServer(deleted.id)  // Settings: Delete Server
+        print("deleted-held=\(held) after-delete=\(model.sshClient.isHeld(deleted.id))")
+        // Add Server again for d.example:22 with "Later" (RootTabView.handleOnboardingComplete adds it and,
+        // without credentials, does not connect); the detail screen then saves a password, and its leave
+        // reconnects (an automatic connect).
+        var fresh = HostConfig(hostname: "d.example")
+        model.addServer(fresh)
+        fresh.authMethod = .password(keychainID: "auth-deleted2")
+        AppCredentialStore.live.ids.insert("auth-deleted2")
+        _ = model.commitServerCredentials(fresh)
+        await waitFor(2) { center.activePrompt != nil }
+        print("deleted-readded-prompt=\(center.activePrompt?.host ?? "none")")
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }
+        await pause()
+    }
+
+    /// Runs alone, after deletedServerTakesItsHolds.
+    @MainActor func onboardingTestOfHeldHost() async {
+        let center = HostKeyPromptCenter.shared
+        let model = makeModel("onboard-test", host: "o.example")  // no saved key for o.example
+        await model.sshClient.base.present("SHA256:first", on: "o.example")
+        let first = Task { await model.connect() }
+        await waitFor(4) { center.activePrompt != nil }
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }  // rejected: held
+        await first.value
+        // Add Server for o.example:22 with a password: OnboardingView.testAuthentication on its temporary
+        // config, then the test's first request through SSHClient.shared (no gate: a new server ID).
+        let config = HostConfig(hostname: "o.example", authMethod: .password(keychainID: "auth-onboard-temp"))
+        AppCredentialStore.live.ids.insert("auth-onboard-temp")
+        model.allowHostKeyPromptForUserTest(of: config)
+        let test = Task { _ = try? await model.sshClient.base.executeDirect(on: config, rawCommand: "echo ok", timeout: 12) }
+        await waitFor(2) { center.activePrompt != nil }
+        print("onboarding-test-prompt=\(center.activePrompt?.host ?? "none") server-held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }
+        await test.value
+    }
+
+    @MainActor func retryOfferedAfterSwitchToHeldServer() async {
+        let model = makeModel("overlay")
+        let other = addServer(model, "overlay2")
+        let first = model.hostConfig.id
+        await model.sshClient.base.script([rejectedKey, rejectedKey])
+        await model.connect()  // A: the user rejects the unknown key; the overlay shows the message
+        await model.switchServerAndReconnect(other.id)  // B: rejected too
+        await model.switchServerAndReconnect(first)  // back on A, held: the same message
+        await pause()
+        print("overlay-retry-a=\(model.offersConnectionRetry)")
+        // The overlay's Retry for A (RootTabView: connect(releasingHoldFor:)): its attempt waits in A's teardown.
+        await model.sshClient.base.holdNextDisconnect()
+        let retry = Task { await model.connect(releasingHoldFor: first) }
+        await waitFor(2) { await model.sshClient.base.isHoldingDisconnect }
+        print("overlay-retry-during-attempt=\(model.offersConnectionRetry)")
+        let before = state(model)
+        // A queued Shortcut selects B, held: the same message as A's.
+        await model.performIntentRoute(serverID: other.id, shouldConnect: true, shouldRefresh: true, scope: .overview)
+        print("overlay-retry-after-switch=\(model.offersConnectionRetry) same-message=\(state(model) == before)")
+        await model.sshClient.base.releaseDisconnect()
+        await retry.value
+        print("overlay-retry-after-discarded-attempt=\(model.offersConnectionRetry)")
+    }
+
     DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
         print("harness-timeout")
         exit(3)
@@ -1217,7 +1351,10 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask {
                 await heldServerRaisesNoSecondAlert()
                 await heldServerRaisesNoSecondPrompt()
+                await deletedServerTakesItsHolds()
+                await onboardingTestOfHeldHost()
             }
+            group.addTask { await retryOfferedAfterSwitchToHeldServer() }
             group.addTask { await servicesResultAfterHold() }
             group.addTask { await connectTappedForAnotherServer() }
         }

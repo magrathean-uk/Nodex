@@ -135,6 +135,8 @@ final class AppViewModel {
     var reconnectTask: Task<Void, Never>?
     var reconnectTaskToken = UUID()
     var connectionAttemptToken = UUID()
+    /// The connect attempt running now and its server: Retry is not offered for it meanwhile (D37).
+    var connectAttemptInFlight: (token: UUID, serverID: UUID)?
     var seedTask: Task<Void, Never>?
     var seedTaskToken = UUID()
     var servicesSeedTask: Task<Void, Never>?

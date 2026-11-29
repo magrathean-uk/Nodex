@@ -9,8 +9,6 @@ struct InitialSyncOverlay: View {
 
     @State private var progress: Double = 0.12
     @State private var status = "Connecting to server"
-    @State private var hasError = false
-    @State private var errorMessage = ""
     @State private var isStalled = false
     @State private var elapsedSeconds: TimeInterval = 0
     @State private var isFinishing = false
@@ -32,12 +30,12 @@ struct InitialSyncOverlay: View {
                         .frame(height: 10)
                         .animation(DS.springResponsive, value: progress)
 
-                    Text(status)
+                    Text(displayedStatus)
                         .font(DS.titleFont)
                         .foregroundStyle(DS.textPrimary)
                         .multilineTextAlignment(.center)
                         .contentTransition(.opacity)
-                        .animation(DS.microFade, value: status)
+                        .animation(DS.microFade, value: displayedStatus)
 
                     Text(helperMessage)
                         .font(DS.rowSubtitleFont)
@@ -116,10 +114,7 @@ struct InitialSyncOverlay: View {
         case .connected:
             setProgress(max(progress, 0.45))
             status = "Fetching metrics"
-            hasError = false
-        case .error(let message):
-            hasError = true
-            errorMessage = message
+        case .error:
             status = "Connection failed"
         case .disconnected:
             setProgress(max(progress, 0.1))
@@ -135,8 +130,6 @@ struct InitialSyncOverlay: View {
     private func complete() {
         guard !isFinishing else { return }
         isFinishing = true
-        hasError = false
-        errorMessage = ""
         status = "Ready"
         setProgress(1.0)
         Task {
@@ -151,8 +144,6 @@ struct InitialSyncOverlay: View {
     }
 
     private func resetForRetry() {
-        hasError = false
-        errorMessage = ""
         status = "Connecting to server"
         setProgress(0.12)
         isFinishing = false
@@ -165,9 +156,15 @@ struct InitialSyncOverlay: View {
         }
     }
 
+    /// Retry and the error follow the selected server's current state, not a change of it (D37): a switch
+    /// to a server with an identical message still shows Retry.
+    private var hasError: Bool { !isFinishing && viewModel.offersConnectionRetry }
+
+    private var displayedStatus: String { hasError ? "Connection failed" : status }
+
     private var helperMessage: String {
-        if hasError {
-            return errorMessage
+        if hasError, case .error(let message) = viewModel.connectionState {
+            return message
         }
         if isStalled {
             return "This is taking longer than usual. Still syncing."
