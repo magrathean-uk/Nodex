@@ -710,11 +710,18 @@ actor NetworkMonitorService {
         continuations.removeValue(forKey: id)
     }
 
-    func startMonitoring(host: HostConfig) {
+    /// Streams through the view model's gated client, so a server held for a rejected credential or host key
+    /// opens no connection (D42). A rejected credential or key, or the hold's refusal, ends the stream instead of
+    /// retrying it; `onStop` hands that error to the view model.
+    func startMonitoring(
+        host: HostConfig,
+        client: HostKeyGatedSSHClient,
+        onStop: @escaping @Sendable (Error) async -> Void
+    ) {
         cancelStream(resetSnapshot: true)
         streamTask = Task { [weak self] in
             guard let self else { return }
-            await self.monitorLoop(host: host)
+            await self.monitorLoop(host: host, client: client, onStop: onStop)
         }
     }
 
@@ -734,7 +741,11 @@ actor NetworkMonitorService {
         }
     }
 
-    private func monitorLoop(host: HostConfig) async {
+    private func monitorLoop(
+        host: HostConfig,
+        client: HostKeyGatedSSHClient,
+        onStop: @Sendable (Error) async -> Void
+    ) async {
         let command =
             "while true; do cat /proc/net/dev; printf '\\n__NDX_END__\\n'; sleep 0.5; done"
 
@@ -742,7 +753,7 @@ actor NetworkMonitorService {
             lastSnapshot = [:]
             var parser = NetworkStreamFrameParser(marker: "__NDX_END__", maxBufferedBytes: 256 * 1_024)
             do {
-                let stream = try await SSHClient.shared.executeStream(on: host, command: command)
+                let stream = try await client.executeStream(on: host, command: command)
                 for try await chunk in stream {
                     if Task.isCancelled { break }
                     let snapshots = parser.appendString(chunk)
@@ -752,11 +763,26 @@ actor NetworkMonitorService {
                 }
             } catch {
                 if Task.isCancelled { break }
+                if Self.endsStream(error) {
+                    for continuation in continuations.values { continuation.finish() }
+                    continuations.removeAll()
+                    await onStop(error)
+                    return
+                }
                 Logger.network.error("Network stream error: \(error)")
             }
 
             if Task.isCancelled { break }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+    }
+
+    /// Another connection would meet the same rejection, or the hold refuses it.
+    private static func endsStream(_ error: Error) -> Bool {
+        if error is HostKeyHoldRefusal { return true }
+        switch error as? SSHError {
+        case .authenticationFailed?, .hostKeyMismatch?, .hostKeyNotTrusted?: return true
+        default: return false
         }
     }
 

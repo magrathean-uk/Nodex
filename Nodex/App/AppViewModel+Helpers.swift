@@ -1023,7 +1023,10 @@ extension AppViewModel {
         let serverID = hostConfig.id
         networkStreamTask = Task { [weak self] in
             guard let self else { return }
-            await networkMonitor.startMonitoring(host: hostConfig)
+            // Through the gate; a rejected credential or key ends the stream and holds the server (D42).
+            await networkMonitor.startMonitoring(host: hostConfig, client: sshClient) { [weak self] error in
+                await self?.stopForHostKeyFailure(error, serverID: serverID)
+            }
             defer {
                 Task { @MainActor in
                     guard self.networkStreamToken == token else { return }

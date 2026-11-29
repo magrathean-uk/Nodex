@@ -243,6 +243,11 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         }
     }
 
+    /// The Network tab's live stream (D42): refused for a held server like every other call.
+    func executeStream(on server: HostConfig, command: String) async throws -> AsyncThrowingStream<String, Error> {
+        try await gated(server) { try await base.executeStream(on: server, command: command) }
+    }
+
     func primeSudoTicket(on server: HostConfig, password: String, channel: SSHClient.CommandChannel = .ops)
         async throws
     {

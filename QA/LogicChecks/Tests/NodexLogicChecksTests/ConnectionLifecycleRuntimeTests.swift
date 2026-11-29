@@ -631,6 +631,10 @@ struct ConnectionLifecycleRuntimeTests {
             await withCheckedContinuation { heldDisconnect = $0 }
         }
         func prewarmChannels(for server: HostConfig) async {}
+        func executeStream(on server: HostConfig, command: String) async throws -> AsyncThrowingStream<String, Error> {
+            try await reach(server, "stream")
+            return AsyncThrowingStream { $0.finish() }
+        }
         func commandMetricsSnapshot() -> [CommandMetricSample] { [] }
         func cacheSudoPassword(for server: HostConfig, password: String) async {}
         func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
