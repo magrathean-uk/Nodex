@@ -6,9 +6,19 @@ enum SSHRuntimePolicy {
         SSHRuntimePolicyLogic.sudoWrapped(command)
     }
 
-    static func shouldFallback(for error: Error) -> Bool {
+    static func shouldFallback(for error: Error, readOnly: Bool) -> Bool {
         guard let logicError = SSHRuntimeErrorLogic(error) else { return false }
-        return SSHRuntimePolicyLogic.shouldFallback(for: logicError)
+        return SSHRuntimePolicyLogic.shouldFallback(for: logicError, readOnly: readOnly)
+    }
+
+    /// What a mutating or sudo command the shell lost ends with instead of being sent again (#7); nil when
+    /// `error` is an outcome the command reported itself.
+    static func outcomeUnknown(after error: Error) -> RemoteCommandOutcomeUnknown? {
+        guard let logicError = SSHRuntimeErrorLogic(error),
+            SSHRuntimePolicyLogic.outcomeIsUnknown(for: logicError)
+        else { return nil }
+        let reason = error.localizedDescription.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return RemoteCommandOutcomeUnknown(lostBecause: reason)
     }
 
     static func shouldResetRunner(for error: Error) -> Bool {
@@ -34,6 +44,17 @@ private extension SSHRuntimeErrorLogic {
         default:
             return nil
         }
+    }
+}
+
+/// A mutating or sudo command whose result the shell runner lost (it timed out, its session closed, or its exit
+/// status was unreadable). It may have run, so it is not sent again; the user checks the server first (#7).
+struct RemoteCommandOutcomeUnknown: LocalizedError, Sendable {
+    let lostBecause: String
+
+    var errorDescription: String? {
+        "Outcome unknown: the command may have run, but its result was lost (\(lostBecause)). "
+            + "Nodex did not send it again; check the server before you retry."
     }
 }
 
@@ -98,15 +119,17 @@ struct SudoSession {
     func run(
         rawCommand: String,
         timeout: TimeInterval,
-        transport: RemoteCommandTransport
+        transport: RemoteCommandTransport,
+        readOnly: Bool = false
     ) async throws -> String {
         if server.username.lowercased() == "root" {
-            return try await runUser(rawCommand: rawCommand, timeout: timeout, transport: transport)
+            return try await runUser(rawCommand: rawCommand, timeout: timeout, transport: transport, readOnly: readOnly)
         }
         return try await runUser(
             rawCommand: SSHRuntimePolicy.sudoWrapped(rawCommand),
             timeout: timeout,
-            transport: transport
+            transport: transport,
+            readOnly: readOnly
         )
     }
 
@@ -116,7 +139,8 @@ struct SudoSession {
             on: server,
             rawCommand: "sudo -n true",
             timeout: 5,
-            channel: channel
+            channel: channel,
+            readOnly: true
         )
         if check.exitCode == 0 { return }
         let lower = check.output.lowercased()
@@ -138,7 +162,8 @@ struct SudoSession {
     private func runUser(
         rawCommand: String,
         timeout: TimeInterval,
-        transport: RemoteCommandTransport
+        transport: RemoteCommandTransport,
+        readOnly: Bool
     ) async throws -> String {
         switch transport {
         case .direct:
@@ -148,7 +173,8 @@ struct SudoSession {
                 on: server,
                 rawCommand: rawCommand,
                 timeout: timeout,
-                channel: SSHClient.CommandChannel(channel)
+                channel: SSHClient.CommandChannel(channel),
+                readOnly: readOnly
             )
         }
     }

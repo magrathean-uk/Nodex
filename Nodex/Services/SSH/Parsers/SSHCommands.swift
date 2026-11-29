@@ -249,20 +249,23 @@ extension SSHCommand {
   func plan(
     timeout: TimeInterval,
     channel: SSHClient.CommandChannel = .ops,
-    privilege: RemoteCommandPrivilege = .user
+    privilege: RemoteCommandPrivilege = .user,
+    readOnly: Bool = false
   ) -> RemoteCommandPlan {
     RemoteCommandPlan.shell(
       raw,
       timeout: timeout,
       channel: RemoteCommandChannel(channel),
-      privilege: privilege
+      privilege: privilege,
+      readOnly: readOnly
     )
   }
 
   func directPlan(
     timeout: TimeInterval,
-    privilege: RemoteCommandPrivilege = .user
+    privilege: RemoteCommandPrivilege = .user,
+    readOnly: Bool = false
   ) -> RemoteCommandPlan {
-    RemoteCommandPlan.direct(raw, timeout: timeout, privilege: privilege)
+    RemoteCommandPlan.direct(raw, timeout: timeout, privilege: privilege, readOnly: readOnly)
   }
 }

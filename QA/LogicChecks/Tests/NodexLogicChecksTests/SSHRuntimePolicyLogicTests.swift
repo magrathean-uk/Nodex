@@ -132,14 +132,30 @@ struct SSHRuntimePolicyLogicTests {
         }
     }
 
+    /// #7: only a read-only command the runner lost (timeout, closed shell, unreadable status) falls back to
+    /// a direct channel. A mutating command never does, and command output never decides it.
     @Test
-    func fallbackCoversShellFailuresAndTimeoutsButNotAuth() {
-        #expect(SSHRuntimePolicyLogic.shouldFallback(for: .connectionFailed("shell session closed")))
-        #expect(SSHRuntimePolicyLogic.shouldFallback(for: .commandFailed("Exit -1: marker __NODEX")))
-        #expect(SSHRuntimePolicyLogic.shouldFallback(for: .commandFailed("printf marker failed")))
-        #expect(SSHRuntimePolicyLogic.shouldFallback(for: .timeout))
-        #expect(!SSHRuntimePolicyLogic.shouldFallback(for: .authenticationFailed))
-        #expect(!SSHRuntimePolicyLogic.shouldFallback(for: .parseError))
+    func fallbackCoversLostReadOnlyCommandsOnly() {
+        let lost: [SSHRuntimeErrorLogic] = [
+            .connectionFailed("shell session closed"), .commandFailed("Exit -1: marker __NODEX"), .timeout,
+        ]
+        for error in lost {
+            #expect(SSHRuntimePolicyLogic.outcomeIsUnknown(for: error), "\(error)")
+            #expect(SSHRuntimePolicyLogic.shouldFallback(for: error, readOnly: true), "\(error)")
+            #expect(!SSHRuntimePolicyLogic.shouldFallback(for: error, readOnly: false), "\(error)")
+        }
+        let reported: [SSHRuntimeErrorLogic] = [
+            .commandFailed("printf marker failed"),
+            .commandFailed("Exit 1: printf: __nodex_tmp: invalid number"),
+            .commandFailed("Exit 2: rsync said exit -1: weird"),
+            .connectionFailed("network gone"),
+            .authenticationFailed,
+            .parseError,
+        ]
+        for error in reported {
+            #expect(!SSHRuntimePolicyLogic.outcomeIsUnknown(for: error), "\(error)")
+            #expect(!SSHRuntimePolicyLogic.shouldFallback(for: error, readOnly: true), "\(error)")
+        }
     }
 
     @Test
@@ -179,13 +195,10 @@ struct SSHRuntimePolicyLogicTests {
         #expect(SSHRuntimePolicyLogic.shouldResetRunner(for: .commandFailed("Shell Session Closed")))
     }
 
-    /// Fallback-eligible signals that are NOT shell-corruption (e.g. `printf`
-    /// route failures) must keep the runner alive — fallback retries on a
-    /// fresh channel via the existing shell. Resetting would unnecessarily
-    /// tear down a healthy PTY.
+    /// Ordinary command failures, whatever their output says, keep the runner alive. Resetting would
+    /// unnecessarily tear down a healthy PTY.
     @Test
-    func runnerResetIgnoresFallbackOnlyAndOrdinaryCommandFailures() {
-        // `printf` is in shouldFallback's match set but NOT in shouldResetRunner's.
+    func runnerResetIgnoresOrdinaryCommandFailures() {
         #expect(!SSHRuntimePolicyLogic.shouldResetRunner(for: .commandFailed("printf marker failed")))
         // Ordinary script failures do not reset.
         #expect(!SSHRuntimePolicyLogic.shouldResetRunner(for: .commandFailed("permission denied")))

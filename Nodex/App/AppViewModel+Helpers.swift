@@ -1154,9 +1154,12 @@ extension AppViewModel {
             )
             let output = try await sshClient.execute(
                 on: server,
-                rawCommand: TmuxWorkspacePolicy.captureCommand(sessionName: session, lines: lines),
-                timeout: 10,
-                channel: .ops
+                plan: .shell(
+                    TmuxWorkspacePolicy.captureCommand(sessionName: session, lines: lines),
+                    timeout: 10,
+                    readOnly: true
+                ),
+                sudoPassword: nil
             )
             return .success(output.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {

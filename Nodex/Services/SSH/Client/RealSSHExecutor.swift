@@ -98,11 +98,25 @@ actor SSHClient {
         throw lastError ?? SSHError.commandFailed("Max retries exceeded")
     }
 
+    /// A command sent this way is treated as mutating: the shell losing it is never followed by a re-send.
     func execute(
         on server: HostConfig,
         rawCommand: String,
         timeout: TimeInterval = 10,
         channel: CommandChannel = .ops
+    ) async throws -> String {
+        try await execute(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel, readOnly: false)
+    }
+
+    /// Runs a command on a shell channel. When the shell loses it (a timeout, a closed shell session or an
+    /// unreadable exit status), a read-only command is sent again on a direct exec channel; any other ends with
+    /// RemoteCommandOutcomeUnknown and is never sent twice (#7).
+    func execute(
+        on server: HostConfig,
+        rawCommand: String,
+        timeout: TimeInterval,
+        channel: CommandChannel,
+        readOnly: Bool
     ) async throws -> String {
         let started = Date()
         let runner = try await runner(for: server, channel: channel)
@@ -128,7 +142,7 @@ actor SSHClient {
                 )
                 throw authError
             }
-            if SSHRuntimePolicy.shouldFallback(for: error) {
+            if SSHRuntimePolicy.shouldFallback(for: error, readOnly: readOnly) {
                 await resetRunner(for: server, channel: channel)
                 let connection = try await resolveConnection(for: server)
                 do {
@@ -162,6 +176,9 @@ actor SSHClient {
                 error: error,
                 fallbackUsed: false
             )
+            if !readOnly, let unknown = SSHRuntimePolicy.outcomeUnknown(after: error) {
+                throw unknown
+            }
             throw error
         }
     }
@@ -179,7 +196,8 @@ actor SSHClient {
             return try await session.run(
                 rawCommand: plan.rawCommand,
                 timeout: plan.timeout,
-                transport: plan.transport
+                transport: plan.transport,
+                readOnly: plan.isReadOnly
             )
         }
 
@@ -195,7 +213,8 @@ actor SSHClient {
                 on: server,
                 rawCommand: plan.rawCommand,
                 timeout: plan.timeout,
-                channel: SSHClient.CommandChannel(channel)
+                channel: SSHClient.CommandChannel(channel),
+                readOnly: plan.isReadOnly
             )
         }
     }
@@ -283,14 +302,17 @@ actor SSHClient {
         rawCommand: String,
         timeout: TimeInterval = 10,
         channel: CommandChannel = .ops,
-        input: String? = nil
+        input: String? = nil,
+        readOnly: Bool = false
     ) async throws -> PTYCommandResult {
+        // Only a read-only probe without input is sent again on a direct channel (#7).
+        let mayFallback = readOnly && (input?.isEmpty ?? true)
         let runner = try await runner(for: server, channel: channel)
         try HostKeyHoldCheck.verify()
         do {
             let result = try await runner.runWithStatus(
                 command: rawCommand, timeout: timeout, input: input)
-            if result.exitCode != -1 || !(input?.isEmpty ?? true) {
+            if result.exitCode != -1 || !mayFallback {
                 return result
             }
             return try await runWithStatusFallback(
@@ -302,7 +324,7 @@ actor SSHClient {
             if let authError = authFailureError(for: server) {
                 throw authError
             }
-            if input?.isEmpty ?? true, SSHRuntimePolicy.shouldFallback(for: error) {
+            if SSHRuntimePolicy.shouldFallback(for: error, readOnly: mayFallback) {
                 await resetRunner(for: server, channel: channel)
                 return try await runWithStatusFallback(
                     on: server,

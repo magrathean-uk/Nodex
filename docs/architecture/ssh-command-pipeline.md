@@ -11,7 +11,7 @@ Nodex keeps the direct-SSH trust model: new SSH connections pass a host-key veri
 5. Install `NIOSSHHandler` with `HostKeyVerifier` before SSH authentication completes.
 6. `HostKeyVerifier` checks SwiftData-backed known hosts. Matching keys are marked seen, mismatches report a blocking alert, and unknown keys request explicit user trust.
 7. Wait for `UserAuthSuccessEvent` via `SSHAuthCompletionHandler`; map failures through `SSHConnectionErrorMapper` with redacted diagnostics.
-8. Run command work through either cached PTY shell runners or `SSHDirectCommandRunner` fallback channels.
+8. Run command work through either cached PTY shell runners or `SSHDirectCommandRunner` fallback channels. Only a read-only `RemoteCommandPlan` (`isReadOnly`, false by default) is sent again on a direct channel when the shell loses it (timeout, closed shell session, unreadable status). A mutating or sudo command is never re-sent: it ends with `RemoteCommandOutcomeUnknown`, which the UI shows as "Outcome unknown".
 9. For status-bearing commands, parse the `__NODEX_STATUS__` marker from direct fallback output.
 10. Reset shell runners only for timeout, broken shell, and channel corruption signals. Authentication and parse failures do not retry silently.
 11. Disconnect closes shell runners, clears auth trackers, clears in-memory sudo tickets, and closes the root channel.

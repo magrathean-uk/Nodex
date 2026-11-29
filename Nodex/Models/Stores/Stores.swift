@@ -126,15 +126,15 @@ actor MonitoringService {
     }
 
     func fetchFastPollRaw(host: HostConfig) async throws -> String {
-        try await sshClient.execute(on: host, plan: SSHCommand.fastPollCore.plan(timeout: 30, channel: .fast))
+        try await sshClient.execute(on: host, plan: SSHCommand.fastPollCore.plan(timeout: 30, channel: .fast, readOnly: true))
     }
 
     func fetchFastPollRawDirect(host: HostConfig) async throws -> String {
-        try await sshClient.execute(on: host, plan: SSHCommand.fastPoll.directPlan(timeout: 20))
+        try await sshClient.execute(on: host, plan: SSHCommand.fastPoll.directPlan(timeout: 20, readOnly: true))
     }
 
     func fetchStaticPollRaw(host: HostConfig) async throws -> String {
-        try await sshClient.execute(on: host, plan: SSHCommand.staticPoll.plan(timeout: 25, channel: .fast))
+        try await sshClient.execute(on: host, plan: SSHCommand.staticPoll.plan(timeout: 25, channel: .fast, readOnly: true))
     }
 
     func fetchFastPollDirect(
@@ -211,7 +211,7 @@ actor MonitoringService {
 
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .fast)
+            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .fast, readOnly: true)
         )
         let sections = Parsers.splitSections(raw: raw)
 
@@ -229,21 +229,21 @@ actor MonitoringService {
 
     func fetchPublicIP(host: HostConfig) async throws -> String? {
         // Use .ops channel so the public IP lookup (can take 3–5 sec) never blocks .fast metrics
-        let raw = try await sshClient.execute(on: host, plan: SSHCommand.slowPoll.plan(timeout: 12))
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.slowPoll.plan(timeout: 12, readOnly: true))
         let sections = Parsers.splitSections(raw: raw)
         let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
         return ipInfo.ipv4
     }
 
     func fetchPublicIPDirect(host: HostConfig) async throws -> String? {
-        let raw = try await sshClient.execute(on: host, plan: SSHCommand.slowPoll.directPlan(timeout: 20))
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.slowPoll.directPlan(timeout: 20, readOnly: true))
         let sections = Parsers.splitSections(raw: raw)
         let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
         return ipInfo.ipv4
     }
 
     func fetchServices(host: HostConfig) async throws -> [ServiceInfo] {
-        let raw = try await sshClient.execute(on: host, plan: SSHCommand.services.plan(timeout: 25))
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.services.plan(timeout: 25, readOnly: true))
         let sections = Parsers.splitSections(raw: raw)
         return Parsers.parseServices(
             allRaw: sections["SERVICES"] ?? raw,
@@ -252,7 +252,7 @@ actor MonitoringService {
     }
 
     func fetchServicesDirect(host: HostConfig) async throws -> [ServiceInfo] {
-        let raw = try await sshClient.execute(on: host, plan: SSHCommand.services.directPlan(timeout: 18))
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.services.directPlan(timeout: 18, readOnly: true))
         let sections = Parsers.splitSections(raw: raw)
         return Parsers.parseServices(
             allRaw: sections["SERVICES"] ?? raw,
@@ -264,18 +264,18 @@ actor MonitoringService {
         let command = "ps -eo pid,ppid,user,%cpu,%mem,comm --sort=-%cpu | head -n 11"
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 15)
+            plan: RemoteCommandPlan.shell(command, timeout: 15, readOnly: true)
         )
         return Parsers.parseTopProcesses(psRaw: raw)
     }
 
     func fetchTemperatures(host: HostConfig) async throws -> SystemTemperatures {
-        let raw = try await sshClient.execute(on: host, plan: SSHCommand.temperature.plan(timeout: 15))
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.temperature.plan(timeout: 15, readOnly: true))
         return Parsers.parseTemperatures(from: raw)
     }
 
     func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
-        let raw = try await sshClient.execute(on: host, plan: SSHCommand.capabilities.plan(timeout: 15))
+        let raw = try await sshClient.execute(on: host, plan: SSHCommand.capabilities.plan(timeout: 15, readOnly: true))
         return Parsers.parseCapabilities(from: raw)
     }
 
@@ -284,7 +284,7 @@ actor MonitoringService {
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         let raw = try await sshClient.execute(
             on: host,
-            plan: cmd.plan(timeout: 15, privilege: privilege)
+            plan: cmd.plan(timeout: 15, privilege: privilege, readOnly: true)
         )
         return await Task.detached(priority: .userInitiated) {
             Parsers.parseDockerContainers(raw: raw)
@@ -296,7 +296,7 @@ actor MonitoringService {
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         let raw = try await sshClient.execute(
             on: host,
-            plan: cmd.plan(timeout: 15, privilege: privilege)
+            plan: cmd.plan(timeout: 15, privilege: privilege, readOnly: true)
         )
         return await Task.detached(priority: .userInitiated) {
             Parsers.parseDockerStats(raw: raw)
@@ -329,7 +329,7 @@ actor MonitoringService {
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         return try await sshClient.execute(
             on: host,
-            plan: cmd.plan(timeout: 15, privilege: privilege)
+            plan: cmd.plan(timeout: 15, privilege: privilege, readOnly: true)
         )
     }
 
@@ -347,7 +347,8 @@ actor MonitoringService {
             plan: RemoteCommandPlan.shell(
                 baseCommand,
                 timeout: 30,
-                privilege: .user
+                privilege: .user,
+                readOnly: true
             )
         )
         return try Parsers.parseJournalEvents(from: raw)
@@ -368,7 +369,8 @@ actor MonitoringService {
             plan: RemoteCommandPlan.shell(
                 baseCommand,
                 timeout: 30,
-                privilege: .user
+                privilege: .user,
+                readOnly: true
             )
         )
         return
@@ -385,7 +387,8 @@ actor MonitoringService {
             plan: RemoteCommandPlan.shell(
                 command,
                 timeout: 20,
-                privilege: .user
+                privilege: .user,
+                readOnly: true
             )
         )
         guard let details = SystemdServiceDetailsPolicy.parse(raw) else {
@@ -412,7 +415,8 @@ actor MonitoringService {
                 command,
                 timeout: 30,
                 channel: .logs,
-                privilege: .user
+                privilege: .user,
+                readOnly: true
             )
         )
         return try Parsers.parseJournalEvents(from: raw)
@@ -429,7 +433,8 @@ actor MonitoringService {
                 command,
                 timeout: 90,
                 channel: .logs,
-                privilege: .user
+                privilege: .user,
+                readOnly: true
             )
         )
     }
@@ -441,7 +446,7 @@ actor MonitoringService {
         }
         return try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: .user)
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: .user, readOnly: true)
         )
     }
 
@@ -449,14 +454,14 @@ actor MonitoringService {
         let command = ProcessInspectorPolicy.listCommand(sort: sort, limit: limit)
         return try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .ops)
+            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .ops, readOnly: true)
         )
     }
 
     func fetchStorageHealth(host: HostConfig) async throws -> StorageHealthReport {
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(StorageHealthPolicy.command, timeout: 45, channel: .ops)
+            plan: RemoteCommandPlan.shell(StorageHealthPolicy.command, timeout: 45, channel: .ops, readOnly: true)
         )
         return StorageHealthPolicy.parse(raw)
     }
@@ -464,7 +469,7 @@ actor MonitoringService {
     func fetchSecurityUpdateReport(host: HostConfig) async throws -> SecurityUpdateReport {
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(SecurityUpdatePolicy.command, timeout: 45, channel: .ops)
+            plan: RemoteCommandPlan.shell(SecurityUpdatePolicy.command, timeout: 45, channel: .ops, readOnly: true)
         )
         return SecurityUpdatePolicy.parse(raw)
     }
@@ -472,7 +477,7 @@ actor MonitoringService {
     func fetchAutoDiscoveryReport(host: HostConfig) async throws -> [DiscoveredWorkload] {
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(AutoDiscoveryPolicy.command, timeout: 30, channel: .ops)
+            plan: RemoteCommandPlan.shell(AutoDiscoveryPolicy.command, timeout: 30, channel: .ops, readOnly: true)
         )
         return AutoDiscoveryPolicy.discover(from: raw)
     }
@@ -480,7 +485,7 @@ actor MonitoringService {
     func runUptimeChecks(host: HostConfig, checks: [UptimeCheck]) async throws -> [UptimeCheckResult] {
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(UptimeCheckPolicy.command(for: checks), timeout: 45, channel: .ops)
+            plan: RemoteCommandPlan.shell(UptimeCheckPolicy.command(for: checks), timeout: 45, channel: .ops, readOnly: true)
         )
         return UptimeCheckPolicy.parse(raw)
     }
@@ -497,7 +502,7 @@ actor MonitoringService {
         """
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .ops)
+            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .ops, readOnly: true)
         )
         let sections = Parsers.splitSections(raw: raw)
         var values = PrometheusTextParser.parse(sections["PROMETHEUS"] ?? "")
@@ -525,7 +530,7 @@ actor MonitoringService {
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         return try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege)
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege, readOnly: true)
         )
     }
 
@@ -544,7 +549,7 @@ actor MonitoringService {
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege)
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege, readOnly: true)
         )
         return await Task.detached(priority: .userInitiated) {
             Parsers.parseDockerEvents(raw: raw)
@@ -570,7 +575,7 @@ actor MonitoringService {
         }
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 25, channel: .ops)
+            plan: RemoteCommandPlan.shell(command, timeout: 25, channel: .ops, readOnly: true)
         )
         return BackgroundHostFactsPolicy.parse(raw)
     }
@@ -581,7 +586,7 @@ actor MonitoringService {
         }
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .ops)
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .ops, readOnly: true)
         )
         return parseHealthProbe(raw)
     }

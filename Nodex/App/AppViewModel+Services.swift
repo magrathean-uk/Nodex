@@ -443,7 +443,8 @@ extension AppViewModel {
                 plan: RemoteCommandPlan.shell(
                     command,
                     timeout: 30,
-                    privilege: shouldUseSudo ? .sudo : .user
+                    privilege: shouldUseSudo ? .sudo : .user,
+                    readOnly: action == .status
                 ),
                 sudoPassword: shouldUseSudo ? (sudoPassword ?? "") : nil
             )
