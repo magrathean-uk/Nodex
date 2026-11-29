@@ -17,14 +17,14 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 29 Nov 2026 05:37 GMT (autopilot run 20261129T053540Z): lanes A (226e00c), B (bfe008f), C (3abc8eb), D (2cd76f1) and E (345bf2f) merged; #8, #9, #10, #14, #15, #16, #17, #18, #19, #21 closed. Wave 2 started: lane G part 1 writer running (D45).
+Checkpoint 29 Nov 2026 08:20 GMT (autopilot run 20261129T053540Z): lanes A (226e00c), B (bfe008f), C (3abc8eb), D (2cd76f1), E (345bf2f) and G part 1 (3f5b163) merged; #7, #8, #9, #10, #14, #15, #16, #17, #18, #19, #21 closed. Lane G part 2 (#13) writer running (D47, D49).
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
-| main | dev-autopilot (D25) | yes | yes | 345bf2f; 6.1.0 (2) is live |
-| lane-g-guards, `/Volumes/4TB/dev/work/worktrees/Nodex-laneG` | laneG-w1 (claude-3 Opus xhigh) | no | no | at db8936b from 4e925f1; #7 plus D42 transport fixes; round 3 running (D45, D46, D48) |
+| main | dev-autopilot (D25) | yes | yes | 3f5b163; 6.1.0 (2) is live |
+| lane-g2-confirm, `/Volumes/4TB/dev/work/worktrees/Nodex-laneG2` | laneG2-w1 (claude-3 Sonnet high) | no | no | from 3f5b163; #13 confirmations (D47) |
 
 App Store Connect (asc, 25 Nov 16:15 GMT): 6.1.0 READY_FOR_DISTRIBUTION and downloadable; builds 6.1.0 (1) and (2) VALID, (2) uploaded 19 Nov 08:22 GMT, so tag v6.1.0 on 770affe stands (inference: no later 6.1.0 build exists). Main is ahead of 6.1.0 by PRs #27-31.
-Open PRs: none. Open issues: 6 (#7, #13, #22, #23, #24, #26), all approved targets, plus the widgets (section 5; #9, #10, #14, #15 closed 28 Nov; #8, #16, #17, #18, #19, #21 closed 29 Nov).
+Open PRs: none. Open issues: 5 (#13, #22, #23, #24, #26), all approved targets, plus the widgets (section 5; #9, #10, #14, #15 closed 28 Nov; #8, #16, #17, #18, #19, #21 closed 29 Nov).
 Worker ledger: `~/dev/records/nodex/worker-runs.tsv` (one TSV line per worker run).
 Uncommitted work: none.
 Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (770affe), release-2026-04-29, release-2026-05-06. No GitHub Releases.
@@ -37,7 +37,7 @@ Gate: no hosted CI (D24). Each lane runs only the targeted tests for what it cha
 | 6.2.0 widgets and the rest | lanes E, F, H, I, then smoke checklist, version bump, upload | todo |
 
 Resumed 28 Nov 2026 (D25): the herd chat gave Nodex the slot under G's DEC-046; the D23 hold is lifted and dev-autopilot owns the backlog.
-Next: 1. Wave 2, one worker and one Mac build at a time (section 9): lane G (#7 then #13, with the D42 additions: Network live stream through the gate, Happy Eyeballs authBox.promise), Tier A, Claude writer and codex2 review (fall back to a fresh Claude account on a content-filter stop, D41); then H, then F and I. 2. When lanes A-D and G are merged: one live simulator pass for #7, #8, #16 and #18, the full gate on the frozen commit, the smoke checklist, the 6.1.1 bump and an `asc` upload (docs/development/release.md); then stop with `needs-g` for the submission step (section 8).
+Next: 1. Wave 2, one worker and one Mac build at a time (section 9): lane G part 2 (#13, running), then H, then F and I. 2. When lanes A-D and G are merged: one live simulator pass for #7, #8, #16 and #18, the full gate on the frozen commit, the smoke checklist, the 6.1.1 bump and an `asc` upload (docs/development/release.md); then stop with `needs-g` for the submission step (section 8).
 
 Lanes (one branch per lane, one module, about 500 changed lines; a lane that grows splits; owned files are the start point, not a fence for genuinely needed callers):
 | Lane | Issues | Owned files (main start point) | Tier | Wave |
