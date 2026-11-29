@@ -10,8 +10,8 @@ public enum RedactionPolicy {
         )
         value = replaceRegex(
             value,
-            pattern: #"(?i)(password|passphrase|sudoPassword|authSecret|privateKey)\s*[:=]\s*[^\s,;]+"#,
-            with: "$1=[REDACTED]"
+            pattern: RedactionLogic.secretAssignmentPattern,
+            with: "$1$2=[REDACTED]"
         )
         value = replaceRegex(
             value,

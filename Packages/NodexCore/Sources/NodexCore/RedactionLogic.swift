@@ -3,11 +3,7 @@ import Foundation
 public enum RedactionLogic {
     public static func redactedSSHLogMessage(_ message: String) -> String {
         var value = message
-        value = redactingRegex(
-            pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)"#,
-            in: value,
-            template: "$1=[redacted]"
-        )
+        value = redactingRegex(pattern: secretAssignmentPattern, in: value, template: "$1$2=[redacted]")
         value = redactingRegex(
             pattern: #"(?i)\b(username|user)\s*[:=]\s*([^\s,;]+)"#,
             in: value,
@@ -50,6 +46,13 @@ public enum RedactionLogic {
         )
         return value
     }
+
+    /// Secret-named field assignments, including env-style names (`MYSQL_ROOT_PASSWORD=`,
+    /// `AWS_SECRET_ACCESS_KEY=`, `X-Api-Key:`). The keyword may end a longer name but must be
+    /// followed directly by the separator, so "secretary" or "token count" stay readable; a key
+    /// with no value on its line is left alone. Groups: 1 field name, 2 optional closing quote of a JSON-style key.
+    static let secretAssignmentPattern =
+        #"(?i)\b([a-z0-9_.-]*(?:password|passwd|passphrase|token|secret(?:[_-]?access[_-]?key)?|api[_-]?key|private[_-]?key))(["']?)[ \t]*[:=][ \t]*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)"#
 
     private static func redactingRegex(pattern: String, in value: String, template: String) -> String {
         guard let regex = try? NSRegularExpression(pattern: pattern) else {
