@@ -508,12 +508,15 @@ public struct OpenSSHPrivateKeyParser {
     }
 
     /// The file's one SEC1, PKCS#1 or PKCS#8 private-key block, or nil when it has none. Other blocks
-    /// are ignored and bodies of separate blocks are never joined; two key blocks are refused.
+    /// are ignored and bodies of separate blocks are never joined; two key blocks of any kind (OpenSSH and
+    /// encrypted PKCS#8 included) are refused (D40).
     private static func traditionalPEMBlock(in text: String) throws -> PEMBlock? {
         var found: [PEMBlock] = []
+        var keyBlocks = 0
         var open: (label: String, lines: [String])?
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("-----BEGIN "), line.hasSuffix("PRIVATE KEY-----") { keyBlocks += 1 }
             if let block = open {
                 if line == "-----END \(block.label)-----" {
                     if ["EC PRIVATE KEY", "PRIVATE KEY", "RSA PRIVATE KEY"].contains(block.label) {
@@ -527,32 +530,65 @@ public struct OpenSSHPrivateKeyParser {
                 open = (String(line.dropFirst(11).dropLast(5)), [])
             }
         }
-        guard found.count <= 1 else { throw OpenSSHKeyParserError.invalidFormat }
+        guard keyBlocks <= 1 else { throw OpenSSHKeyParserError.invalidFormat }
         return found.first
     }
 
-    /// Unencrypted EC keys on the curves NIOSSH supports, read only by CryptoKit. CryptoKit picks the
-    /// curve from the scalar's length and does not check the curve the key declares, so the block must
-    /// name exactly one supported curve and only that curve's initialiser is tried. Keys CryptoKit
-    /// refuses (explicit curve parameters, LibreSSL's short P-521 scalars) are refused (D39).
+    /// Unencrypted EC keys on the curves NIOSSH supports, read only by CryptoKit. CryptoKit does not check
+    /// the curve the key declares, so the curve is read where the structure declares it (SEC1 [0], PKCS#8
+    /// AlgorithmIdentifier parameters; never searched for in the payload) and only that curve's
+    /// initialiser is tried. Absent or explicit parameters, another curve, any other structure and keys
+    /// CryptoKit refuses (LibreSSL's short P-521 scalars) are refused (D39, D40).
     private static func parseECPEMKeyMaterial(_ block: PEMBlock) -> ParsedKeyMaterial? {
-        guard let der = block.der else { return nil }
-        let declared = [p256CurveOID, p384CurveOID, p521CurveOID].filter { der.range(of: $0) != nil }
-        guard declared.count == 1 else { return nil }
-        switch declared[0] {
+        guard let der = block.der,
+            let curve = block.label == "EC PRIVATE KEY" ? sec1Curve(der) : pkcs8ECCurve(der)
+        else { return nil }
+        switch curve {
         case p256CurveOID:
             return (try? P256.Signing.PrivateKey(pemRepresentation: block.pem)).map { .ecdsaP256($0) }
         case p384CurveOID:
             return (try? P384.Signing.PrivateKey(pemRepresentation: block.pem)).map { .ecdsaP384($0) }
-        default:
+        case p521CurveOID:
             return (try? P521.Signing.PrivateKey(pemRepresentation: block.pem)).map { .ecdsaP521($0) }
+        default:
+            return nil
         }
     }
 
-    // Named-curve OIDs with their tag and length: prime256v1, secp384r1, secp521r1.
-    private static let p256CurveOID = Data([0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07])
-    private static let p384CurveOID = Data([0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22])
-    private static let p521CurveOID = Data([0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x23])
+    /// SEC1 SEQUENCE { INTEGER 1, OCTET STRING, [0] OID OPTIONAL, [1] OPTIONAL }: its [0] curve, else the
+    /// one PKCS#8 declared (`inherited`); both present must agree. nil for any other structure.
+    private static func sec1Curve(_ der: Data, inherited: Data? = nil) -> Data? {
+        var end = 0, idx = 0, inner = 0
+        guard let key = derElement(&end, der, tag: 0x30), end == der.count,
+            derElement(&idx, key, tag: 0x02) == Data([1]), derElement(&idx, key, tag: 0x04) != nil
+        else { return nil }
+        var curve = inherited
+        if let parameters = derElement(&idx, key, tag: 0xA0) {
+            guard let declared = derElement(&inner, parameters, tag: 0x06), inner == parameters.count,
+                inherited == nil || inherited == declared
+            else { return nil }
+            curve = declared
+        }
+        _ = derElement(&idx, key, tag: 0xA1)  // the public key, which CryptoKit reads
+        return idx == key.count ? curve : nil
+    }
+
+    /// PKCS#8 SEQUENCE { INTEGER, SEQUENCE { OID id-ecPublicKey, OID curve }, OCTET STRING (SEC1), ... }.
+    private static func pkcs8ECCurve(_ der: Data) -> Data? {
+        var end = 0, idx = 0, inner = 0
+        guard let info = derElement(&end, der, tag: 0x30), end == der.count, derElement(&idx, info, tag: 0x02) != nil,
+            let algorithm = derElement(&idx, info, tag: 0x30), derElement(&inner, algorithm, tag: 0x06) == ecPublicKeyOID,
+            let curve = derElement(&inner, algorithm, tag: 0x06), inner == algorithm.count,
+            let key = derElement(&idx, info, tag: 0x04)
+        else { return nil }
+        return sec1Curve(key, inherited: curve)
+    }
+
+    // Object identifier contents: prime256v1, secp384r1, secp521r1, id-ecPublicKey.
+    private static let p256CurveOID = Data([0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07])
+    private static let p384CurveOID = Data([0x2B, 0x81, 0x04, 0x00, 0x22])
+    private static let p521CurveOID = Data([0x2B, 0x81, 0x04, 0x00, 0x23])
+    private static let ecPublicKeyOID = Data([0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01])
     private static let rsaEncryptionOID: [UInt8] = [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01]
 
     // MARK: - Traditional PEM RSA key parsing (PKCS#1 and PKCS#8)
@@ -589,9 +625,9 @@ public struct OpenSSHPrivateKeyParser {
     private static func parsePKCS1RSA(_ der: Data) throws -> RSAKeyMaterial {
         var idx = 0
 
-        guard derReadTag(&idx, der) == 0x30, derReadLength(&idx, der) != nil else {
-            throw OpenSSHKeyParserError.invalidKeyData
-        }
+        // Every field is read inside the SEQUENCE's declared end (low 7).
+        guard let der = derElement(&idx, der, tag: 0x30) else { throw OpenSSHKeyParserError.invalidKeyData }
+        idx = 0
 
         // version must be 0
         let version = try derReadInteger(&idx, der)
@@ -622,7 +658,8 @@ public struct OpenSSHPrivateKeyParser {
     /// PKCS#8 structure: SEQUENCE { INTEGER version, SEQUENCE AlgorithmId, OCTET STRING key }
     private static func extractPKCS8RSAInner(_ der: Data) -> Data? {
         var idx = 0
-        guard derReadTag(&idx, der) == 0x30, derReadLength(&idx, der) != nil else { return nil }
+        guard let der = derElement(&idx, der, tag: 0x30) else { return nil }
+        idx = 0
         // Skip version INTEGER (value 0)
         guard derReadTag(&idx, der) == 0x02, let versionLen = derReadLength(&idx, der) else { return nil }
         idx += versionLen
@@ -634,6 +671,15 @@ public struct OpenSSHPrivateKeyParser {
         // OCTET STRING containing the PKCS#1 blob
         guard derReadTag(&idx, der) == 0x04, let octetLen = derReadLength(&idx, der) else { return nil }
         return Data(der[idx..<idx + octetLen])
+    }
+
+    /// The contents of the element at `idx` when it has `tag` (nil, nothing read, otherwise), never past
+    /// `data`'s end, so a caller reading inside it stays inside the element's declared end (D40).
+    private static func derElement(_ idx: inout Int, _ data: Data, tag: UInt8) -> Data? {
+        var next = idx
+        guard derReadTag(&next, data) == tag, let length = derReadLength(&next, data) else { return nil }
+        idx = next + length
+        return Data([UInt8](data.dropFirst(next).prefix(length)))
     }
 
     @discardableResult

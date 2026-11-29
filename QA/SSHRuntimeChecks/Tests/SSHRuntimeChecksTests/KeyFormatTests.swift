@@ -164,6 +164,8 @@ func expectRefusedWithConversionHint(_ data: Data, passphrase: String? = nil) {
     } catch SSHError.connectionFailed(let message) {
         #expect(message.contains("Unsupported private key format"), "\(message)")
         #expect(message.contains("ssh-keygen -p -f <key>"), "\(message)")
+        // Low 8: true for every refused format (ssh-keygen -p cannot convert PKCS#8 Ed25519).
+        #expect(message.contains("Export or re-create the key in OpenSSH format"), "\(message)")
     } catch {
         Issue.record("unexpected error \(error)")
     }
@@ -317,6 +319,71 @@ struct ECPEMKeyFormatTests {
             try SSHKeyMaterialParser.validate(data)
             #expect(openSSHLine(try connectionOfferedKey(data)) == expected)
         }
+    }
+
+    /// A P-256 key whose scalar starts with `pattern`: bytes that look like a curve OID inside key data.
+    static func p256Key(carrying pattern: [UInt8]) throws -> P256.Signing.PrivateKey {
+        try P256.Signing.PrivateKey(rawRepresentation: pattern + (pattern.count..<32).map { _ in UInt8.random(in: 0...255) })
+    }
+
+    /// Round-2 blocker 1 (D40): the curve is read where the structure declares it, never found by
+    /// scanning the payload. A key with no declared curve whose key data holds the P-256 OID is refused; a
+    /// named P-256 key whose key data holds the P-384 OID is accepted with its own public key.
+    @Test
+    func curveComesFromWhereTheKeyDeclaresIt() throws {
+        let undeclared = try Self.p256Key(carrying: DER.p256)
+        expectRefusedWithConversionHint(DER.pem("EC PRIVATE KEY", DER.sec1(undeclared, declaring: nil)))
+        expectRefusedWithConversionHint(DER.pem("PRIVATE KEY", DER.tlv(0x30, DER.tlv(0x02, [0])
+            + DER.tlv(0x30, DER.ecPublicKey) + DER.tlv(0x04, DER.sec1(undeclared, declaring: nil)))))
+        let named = try Self.p256Key(carrying: DER.p384)
+        let expected = openSSHLine(NIOSSHPrivateKey(p256Key: named))
+        for data in [DER.pem("EC PRIVATE KEY", DER.sec1(named, declaring: DER.p256)),
+                     DER.pem("PRIVATE KEY", DER.pkcs8(named, declaring: DER.p256))] {
+            try SSHKeyMaterialParser.validate(data)
+            #expect(openSSHLine(try connectionOfferedKey(data)) == expected)
+            #expect(try SSHKeyMaterialParser.keyLibraryFingerprint(data, passphrase: nil)
+                == SSHKeyMaterialParser.publicKeyFingerprint(NIOSSHPrivateKey(p256Key: named)))
+        }
+    }
+
+    /// Round-2 medium 6: the single-key rule counts every private-key block, OpenSSH and encrypted PKCS#8
+    /// included, so a bundle is refused instead of importing whichever key the parser reads.
+    @Test
+    func bundleWithMoreThanOnePrivateKeyIsRefused() throws {
+        let openSSH = try GeneratedKey.make(.sshKeygen(["-t", "ed25519"])).privateKey
+        let ec = DER.pem("EC PRIVATE KEY", DER.sec1(P256.Signing.PrivateKey(), declaring: DER.p256))
+        let encrypted = DER.pem("ENCRYPTED PRIVATE KEY", DER.tlv(0x30, DER.filler))
+        for bundle in [openSSH + ec, ec + openSSH, encrypted + ec, ec + encrypted, openSSH + openSSH] {
+            #expect(throws: SSHError.self) { try SSHKeyMaterialParser.validate(bundle) }
+            #expect(throws: (any Error).self) { _ = try connectionOfferedKey(bundle) }
+            #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.keyLibraryFingerprint(bundle, passphrase: nil) }
+        }
+    }
+
+    /// Round-2 low 7: an RSA key whose outer SEQUENCE declares an end before its remaining fields is
+    /// refused even when the complete fields follow that end (PKCS#1 and the PKCS#8 wrapper).
+    enum RSAWrapper: String, CaseIterable, Sendable {
+        case pkcs1, pkcs8
+        var format: String { self == .pkcs1 ? "PEM" : "PKCS8" }
+        var label: String { self == .pkcs1 ? "RSA PRIVATE KEY" : "PRIVATE KEY" }
+        /// The bytes the shortened SEQUENCE still covers: the version, and for PKCS#8 the AlgorithmIdentifier.
+        var declared: UInt8 { self == .pkcs1 ? 3 : 18 }
+    }
+
+    @Test(arguments: RSAWrapper.allCases)
+    func rsaFieldsPastTheDeclaredSequenceEndAreRefused(_ wrapper: RSAWrapper) throws {
+        let (label, declared) = (wrapper.label, wrapper.declared)
+        let pem = String(decoding: try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "2048", "-m", wrapper.format])).privateKey,
+                         as: UTF8.self)
+        try #require(pem.contains("BEGIN \(label)-----"))
+        var der = [UInt8](try #require(Data(base64Encoded: pem.split(separator: "\n").filter { !$0.hasPrefix("-----") }.joined())))
+        try #require(der[0] == 0x30 && der[1] == 0x82)
+        der[2] = 0
+        der[3] = declared  // the remaining fields follow unchanged
+        let data = DER.pem(label, der)
+        #expect(throws: SSHError.self) { try SSHKeyMaterialParser.validate(data) }
+        #expect(throws: (any Error).self) { _ = try connectionOfferedKey(data) }
+        #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.keyLibraryFingerprint(data, passphrase: nil) }
     }
 
     @Test(arguments: [

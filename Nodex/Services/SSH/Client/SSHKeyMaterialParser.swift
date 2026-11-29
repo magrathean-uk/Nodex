@@ -45,7 +45,7 @@ enum SSHKeyMaterialParser {
             if let key = try parseKeyVariants(data, passphrase: passphrase).first { return key }
         } catch OpenSSHKeyParserError.invalidFormat {
             throw SSHError.connectionFailed(
-                "Unsupported private key format. Nodex reads OpenSSH keys (Ed25519, ECDSA, RSA) and unencrypted PEM keys (RSA, or ECDSA on the named P-256, P-384 or P-521 curve). Convert this key to OpenSSH format with: ssh-keygen -p -f <key>"
+                "Unsupported private key format. Nodex reads OpenSSH keys (Ed25519, ECDSA, RSA) and unencrypted PEM keys (RSA, or ECDSA on the named P-256, P-384 or P-521 curve). Export or re-create the key in OpenSSH format, for example with ssh-keygen -p -f <key> for PEM RSA and ECDSA keys."
             )
         } catch OpenSSHKeyParserError.encryptedKeyUnsupported {
             throw SSHError.connectionFailed(
