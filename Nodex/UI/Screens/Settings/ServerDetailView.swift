@@ -42,6 +42,7 @@ struct ServerDetailView: View {
     @State private var groupText: String = ""
     @State private var tagsText: String = ""
     @State private var showDeleteConfirmation = false
+    @State private var showDeleteFailure = false
     @State private var hasSavedPassword: Bool
     @State private var hasSavedSudoPassword: Bool
     @State private var passwordlessSudo: Bool
@@ -469,12 +470,20 @@ struct ServerDetailView: View {
         }
         .alert("Delete \(workingServer.displayName)?", isPresented: $showDeleteConfirmation) {
             Button("Delete", role: .destructive) {
-                settings.deleteServer(workingServer.id)
-                dismiss()
+                if settings.deleteServer(workingServer.id) {
+                    dismiss()
+                } else {
+                    showDeleteFailure = true
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This will remove the server and all its saved credentials. This cannot be undone.")
+        }
+        .alert("Server not deleted", isPresented: $showDeleteFailure) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The change could not be saved, so \(workingServer.displayName) and its settings are unchanged. Try again.")
         }
         .onDisappear {
             persist()

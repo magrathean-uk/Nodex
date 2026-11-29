@@ -187,39 +187,43 @@ extension AppViewModel {
         }
     }
 
-    func deleteServer(_ id: UUID) {
+    /// False when the server was not deleted (the demo server, or the saved row could not be removed).
+    @discardableResult
+    func deleteServer(_ id: UUID) -> Bool {
         if isDemoMode && id == Self.demoServerConfig.id {
             triggerHaptic(.warning)
-            return
+            return false
         }
-        
+
+        // A refused save keeps the server whole: connection, selection, holds, alert settings and
+        // shortcut entries stay as they are.
+        let removed = servers.first(where: { $0.id == id })
+        guard serverStore.delete(id, metricsStore: metricsStore) else { return false }
+
         // Disconnect if active
         if selectedServerID == id {
             disconnect(markManual: false)
             selectedServerID = nil
         }
-        if let deleted = servers.first(where: { $0.id == id }) {
-            releaseHostKeyHolds(ofDeleted: deleted)
+        if let removed {
+            releaseHostKeyHolds(ofDeleted: removed)
         }
-        
+
         // Remove alert history for this server
         alertHistoryByServerID.removeValue(forKey: id)
         alertOverridesByServerID.removeValue(forKey: id)
         saveAlertOverrides()
 
-        let deleted = serverStore.delete(id, metricsStore: metricsStore)
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
-        // A refused save keeps the server, so its shortcut entries stay.
-        if deleted {
-            NodexShortcutServiceCatalogStore.removeServices(for: id)
-            NodexShortcutContainerCatalogStore.removeContainers(for: id)
-        }
+        NodexShortcutServiceCatalogStore.removeServices(for: id)
+        NodexShortcutContainerCatalogStore.removeContainers(for: id)
 
         if selectedServerID == nil {
             selectedServerID = servers.first?.id
         }
         updateSystemSurfaceCatalog()
+        return true
     }
 
     func saveServers() {

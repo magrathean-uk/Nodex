@@ -397,6 +397,16 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// Review finding 1 (D70): the store's refusal leaves the connection, selection, host-key holds and alert
+    /// overrides alone; a later successful delete runs the teardown.
+    @Test(.timeLimit(.minutes(5)))
+    func refusedDeleteLeavesTheServerUntouched() throws {
+        try Self.expectLines([
+            "refused-delete result=false selected=true held=true overrides=true servers=2",
+            "refused-delete-retry result=true selected=true held=false overrides=false servers=1",
+        ])
+    }
+
     /// D37 (b): onboarding's Test Connection, an explicit user action, shows the first trust prompt for a
     /// host whose saved server is held (that server stays held). The harness cannot build the SwiftUI
     /// onboarding view, so the scenario calls the view model function its Test Connection calls, then runs
@@ -756,7 +766,13 @@ struct ConnectionLifecycleRuntimeTests {
         var favoriteServerIDs: Set<UUID> = []
         func save() {}
         func add(_ server: HostConfig) { servers.append(server) }
-        func delete(_ id: UUID, metricsStore: FakeMetricsStore) { servers.removeAll { $0.id == id } }
+        /// A refused save keeps the row, as ServerPersistenceStore.delete does.
+        var refuseDelete = false
+        func delete(_ id: UUID, metricsStore: FakeMetricsStore) -> Bool {
+            if refuseDelete { return false }
+            servers.removeAll { $0.id == id }
+            return true
+        }
         func update(_ id: UUID, _ changes: [ServerFieldChange]) -> Bool {
             guard let index = servers.firstIndex(where: { $0.id == id }) else { return false }
             for change in changes { change.apply(to: &servers[index]) }
@@ -1364,6 +1380,22 @@ struct ConnectionLifecycleRuntimeTests {
         await pause()
     }
 
+    /// Review finding 1: a refused delete changes nothing else; the retry that succeeds does the teardown.
+    @MainActor func refusedDeleteKeepsTheServer() async {
+        let model = makeModel("refused")
+        let other = addServer(model, "refused2")
+        let id = model.hostConfig.id
+        await model.sshClient.base.script([rejectedKey])
+        await model.connect()  // the user rejects the unknown key: held
+        model.alertOverridesByServerID[id] = ["snoozed"]
+        model.serverStore.refuseDelete = true
+        let refusedResult = model.deleteServer(id)
+        print("refused-delete result=\(refusedResult) selected=\(model.selectedServerID == id) held=\(model.sshClient.isHeld(id)) overrides=\(model.alertOverridesByServerID[id] != nil) servers=\(model.servers.count)")
+        model.serverStore.refuseDelete = false
+        let retryResult = model.deleteServer(id)
+        print("refused-delete-retry result=\(retryResult) selected=\(model.selectedServerID == other.id) held=\(model.sshClient.isHeld(id)) overrides=\(model.alertOverridesByServerID[id] != nil) servers=\(model.servers.count)")
+    }
+
     /// Runs alone, after deletedServerTakesItsHolds.
     @MainActor func onboardingTestOfHeldHost() async {
         let center = HostKeyPromptCenter.shared
@@ -1535,6 +1567,7 @@ struct ConnectionLifecycleRuntimeTests {
                 await closeDuringPromptThenReject()
                 await closeDuringPromptThenAccept()
             }
+            group.addTask { await refusedDeleteKeepsTheServer() }
             group.addTask { await retryOfferedAfterSwitchToHeldServer() }
             group.addTask { await servicesResultAfterHold() }
             group.addTask { await connectTappedForAnotherServer() }

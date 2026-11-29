@@ -112,7 +112,9 @@ final class SettingsState {
         viewModel.commitServerCredentials(server)
     }
 
-    func deleteServer(_ id: UUID) {
+    /// False when the server was not deleted; nothing else changed then.
+    @discardableResult
+    func deleteServer(_ id: UUID) -> Bool {
         viewModel.deleteServer(id)
     }
 
