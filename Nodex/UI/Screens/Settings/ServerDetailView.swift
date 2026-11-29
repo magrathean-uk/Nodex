@@ -30,6 +30,8 @@ struct ServerDetailView: View {
     @State private var showPowerActionAlert = false
     @State private var selectedPowerAction: ServerPowerAction?
     @State private var pendingPowerConfirmation: PendingPowerConfirmation?
+    @State private var showPowerPaywall = false
+    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @State private var sudoPassword = ""
     @State private var savedSudoPassword: String = ""  // For persisting to Keychain
     @State private var shouldClearSavedSudoPassword = false
@@ -492,6 +494,10 @@ struct ServerDetailView: View {
         } message: { pending in
             Text(pending.confirmation.message)
         }
+        .sheet(isPresented: $showPowerPaywall) {
+            PaywallView(onSubscribed: { showPowerPaywall = false })
+                .environmentObject(subscriptionManager)
+        }
         .sheet(isPresented: $showPowerActionAlert) {
             PasswordPromptSheet(
                 title: selectedPowerAction?.displayName ?? "Confirm Action",
@@ -690,13 +696,19 @@ struct ServerDetailView: View {
         }
     }
 
-    /// A tap only asks. Nothing runs, and the saved sudo password is not read, until the user confirms.
+    /// A tap checks the entitlement, then only asks. Nothing runs, and the saved sudo password is not read,
+    /// until the user confirms. The dialog names the saved profile the command runs on, not unsaved form edits.
     private func handlePowerActionTap(_ action: ServerPowerAction) {
-        pendingPowerConfirmation = PendingPowerConfirmation(
-            action: action,
-            confirmation: ActionConfirmationPolicy.power(
-                action: action.rawValue, server: workingServer.displayName)
-        )
+        switch ActionConfirmationPolicy.powerRoute(
+            entitled: settings.canRunServerPowerActions, action: action.rawValue, savedServer: settings.powerTargetName)
+        {
+        case .paywall:
+            showPowerPaywall = true
+        case .confirm(let confirmation):
+            pendingPowerConfirmation = PendingPowerConfirmation(action: action, confirmation: confirmation)
+        case .run:
+            break
+        }
     }
 
     /// A saved sudo password skips only the password entry; the confirmation has already happened.

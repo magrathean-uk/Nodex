@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import NodexCore
 
@@ -80,5 +81,60 @@ struct ActionConfirmationPolicyTests {
     @Test func blankServerNameFallsBack() {
         let confirmation = ActionConfirmationPolicy.power(action: "reboot", server: "  \n")
         #expect(confirmation.title == "Reboot this server?")
+    }
+
+    // MARK: Routes (round 2)
+
+    @Test func freeUserGetsThePaywallForEveryRouteAndNoConfirmation() {
+        #expect(ActionConfirmationPolicy.powerRoute(entitled: false, action: "reboot", savedServer: "web-1") == .paywall)
+        #expect(
+            ActionConfirmationPolicy.serviceRoute(entitled: false, action: "stop", service: "nginx", server: "web-1")
+                == .paywall)
+        #expect(
+            ActionConfirmationPolicy.serviceRoute(entitled: false, action: "start", service: "nginx", server: "web-1")
+                == .paywall)
+        for action in DockerCommandAction.allCases {
+            #expect(
+                ActionConfirmationPolicy.containerRoute(entitled: false, action: action, container: "db", server: "web-1")
+                    == .paywall)
+        }
+    }
+
+    @Test func entitledPowerRouteConfirmsAndNamesTheSavedServer() {
+        // The caller passes the saved profile; an unsaved form edit never reaches the policy.
+        let route = ActionConfirmationPolicy.powerRoute(entitled: true, action: "poweroff", savedServer: "prod.example")
+        #expect(route == .confirm(ActionConfirmationPolicy.power(action: "poweroff", server: "prod.example")))
+        guard case .confirm(let confirmation) = route else {
+            Issue.record("not a confirmation")
+            return
+        }
+        #expect(confirmation.title.contains("prod.example"))
+    }
+
+    @Test func entitledServiceAndContainerRoutesConfirmOnlyWhatThePolicyConfirms() {
+        #expect(
+            ActionConfirmationPolicy.serviceRoute(entitled: true, action: "start", service: "nginx", server: "web-1")
+                == .run)
+        if case .confirm = ActionConfirmationPolicy.serviceRoute(
+            entitled: true, action: "stop", service: "nginx", server: "web-1")
+        {} else { Issue.record("service stop must confirm") }
+        #expect(
+            ActionConfirmationPolicy.containerRoute(entitled: true, action: .start, container: "db", server: "web-1")
+                == .run)
+        for action in [DockerCommandAction.stop, .restart, .removeForce] {
+            if case .confirm = ActionConfirmationPolicy.containerRoute(
+                entitled: true, action: action, container: "db", server: "web-1")
+            {} else { Issue.record("container \(action) must confirm") }
+        }
+    }
+
+    @Test func pendingClearHistoryKeepsTheServerItNamedAndDropsWhenAnotherIsShown() {
+        let a = UUID()
+        let b = UUID()
+        let pending = PendingClearHistory(serverID: a, serverName: "server-a")
+        #expect(pending.serverID == a)
+        #expect(pending.confirmation.title.contains("server-a"))
+        #expect(pending.isCurrent(shownServerID: a))
+        #expect(!pending.isCurrent(shownServerID: b))
     }
 }

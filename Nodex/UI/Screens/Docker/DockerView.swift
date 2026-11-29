@@ -608,6 +608,10 @@ struct DockerContainerDetailView: View {
                 await loadActivity()
                 armPendingShortcutActionIfNeeded()
             }
+            // A repeated Shortcut for a detail that is already open sets a new route: arm it again.
+            .onChange(of: viewModel.pendingContainerRoute) { _, _ in
+                armPendingShortcutActionIfNeeded()
+            }
             .alert(item: $pendingDestructiveAction) { request in
                 Alert(
                     title: Text(request.confirmation.title),
@@ -897,13 +901,7 @@ struct DockerContainerDetailView: View {
             title: actionInProgress == action ? progressTitle(for: action, fallback: title) : title,
             leadingIcon: icon,
             leadingIconColor: color,
-            action: actionInProgress == nil ? {
-                guard canManageContainers else {
-                    presentPaywall(dockerActionGate.paywallAction)
-                    return
-                }
-                requestAction(action)
-            } : nil,
+            action: actionInProgress == nil ? { requestAction(action) } : nil,
             accessory: {
                 if actionInProgress == action {
                     ProgressView().controlSize(.small)
@@ -914,13 +912,20 @@ struct DockerContainerDetailView: View {
 
     /// Stop, restart and remove only ask here; start runs at once. The Shortcut route uses the same gate.
     private func requestAction(_ action: DockerCommandAction) {
-        if let confirmation = ActionConfirmationPolicy.container(
-            action: action, container: container.name, server: viewModel.hostConfig.displayName)
-        {
+        switch containerRoute(for: action) {
+        case .paywall:
+            presentPaywall(dockerActionGate.paywallAction)
+        case .confirm(let confirmation):
             pendingDestructiveAction = DestructiveDockerAction(confirmation: confirmation, action: action)
-        } else {
+        case .run:
             Task { await runAction(action) }
         }
+    }
+
+    private func containerRoute(for action: DockerCommandAction) -> ActionConfirmationPolicy.Route {
+        ActionConfirmationPolicy.containerRoute(
+            entitled: canManageContainers, action: action, container: container.name,
+            server: viewModel.hostConfig.displayName)
     }
 
     private func progressTitle(for action: DockerCommandAction, fallback: String) -> String {
@@ -1047,15 +1052,12 @@ struct DockerContainerDetailView: View {
             return
         }
         viewModel.pendingContainerRoute = nil
-        guard canManageContainers else {
+        switch containerRoute(for: action) {
+        case .paywall:
             presentPaywall(dockerActionGate.paywallAction)
-            return
-        }
-        if ActionConfirmationPolicy.container(
-            action: action, container: container.name, server: viewModel.hostConfig.displayName) != nil
-        {
-            requestAction(action)
-        } else {
+        case .confirm:
+            requestAction(action)  // the same confirmation gate as a tap
+        case .run:
             shortcutActionConfirmation = action
         }
     }

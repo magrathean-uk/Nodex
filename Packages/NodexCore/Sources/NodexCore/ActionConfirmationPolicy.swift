@@ -100,6 +100,31 @@ public enum ActionConfirmationPolicy {
         }
     }
 
+    /// Where a tap or a Shortcut lands, decided before anything is shown or run: the paywall comes first
+    /// (no confirmation, password lookup or sheet for a free user), then the confirmation, then the action.
+    public enum Route: Equatable, Sendable {
+        case paywall
+        case confirm(ActionConfirmation)
+        case run
+    }
+
+    /// `savedServer` is the profile the command runs on, never the unsaved form.
+    public static func powerRoute(entitled: Bool, action: String, savedServer: String) -> Route {
+        entitled ? .confirm(power(action: action, server: savedServer)) : .paywall
+    }
+
+    public static func serviceRoute(entitled: Bool, action: String, service: String, server: String) -> Route {
+        guard entitled else { return .paywall }
+        return self.service(action: action, service: service, server: server).map(Route.confirm) ?? .run
+    }
+
+    public static func containerRoute(
+        entitled: Bool, action: DockerCommandAction, container: String, server: String
+    ) -> Route {
+        guard entitled else { return .paywall }
+        return self.container(action: action, container: container, server: server).map(Route.confirm) ?? .run
+    }
+
     public static func clearHistory(server: String) -> ActionConfirmation {
         let server = serverName(server)
         return ActionConfirmation(
@@ -107,4 +132,18 @@ public enum ActionConfirmationPolicy {
             message: "This deletes every saved metric record for \(server) on this device. It cannot be undone.",
             confirmLabel: "Clear History")
     }
+}
+
+/// A Clear History prompt: it holds the server it named and clears exactly that one.
+public struct PendingClearHistory: Equatable, Sendable {
+    public let serverID: UUID
+    public let confirmation: ActionConfirmation
+
+    public init(serverID: UUID, serverName: String) {
+        self.serverID = serverID
+        self.confirmation = ActionConfirmationPolicy.clearHistory(server: serverName)
+    }
+
+    /// False once the shown server is another one: the prompt is dismissed, never confirmed.
+    public func isCurrent(shownServerID: UUID) -> Bool { serverID == shownServerID }
 }

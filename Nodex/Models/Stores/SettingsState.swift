@@ -17,6 +17,12 @@ final class SettingsState {
         viewModel.servers
     }
     
+    /// The saved profile a power command runs on (the same one `serverPowerAction` uses).
+    var powerTargetName: String { viewModel.hostConfig.displayName }
+
+    /// The same entitlement `serverPowerAction` enforces, checked before its confirmation.
+    var canRunServerPowerActions: Bool { viewModel.premiumActionEntitlement.premiumUnlocked }
+
     var selectedServerID: UUID? {
         get { viewModel.selectedServerID }
         set { viewModel.selectedServerID = newValue }

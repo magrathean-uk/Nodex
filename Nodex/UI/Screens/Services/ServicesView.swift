@@ -519,6 +519,10 @@ private struct ServiceDetailView: View {
             await loadTimeline()
             armPendingShortcutActionIfNeeded()
         }
+        // A repeated Shortcut for a detail that is already open sets a new route: arm it again.
+        .onChange(of: viewModel.pendingServiceRoute) { _, _ in
+            armPendingShortcutActionIfNeeded()
+        }
         .sheet(isPresented: $showPasswordPrompt) {
             PasswordPromptSheet(
                 title: "Enter Sudo Password",
@@ -946,17 +950,20 @@ private struct ServiceDetailView: View {
     
     /// Stop and disable only ask here; every other action starts at once. The Shortcut route uses the same gate.
     private func handleActionTap(_ action: ServiceAction) {
-        guard canRunServiceActions else {
+        switch serviceRoute(for: action) {
+        case .paywall:
             presentPaywall(serviceActionGate.paywallAction)
-            return
-        }
-        if let confirmation = ActionConfirmationPolicy.service(
-            action: action.rawValue, service: service.name, server: viewModel.hostConfig.displayName)
-        {
+        case .confirm(let confirmation):
             pendingActionConfirmation = PendingServiceConfirmation(action: action, confirmation: confirmation)
-            return
+        case .run:
+            beginAction(action)
         }
-        beginAction(action)
+    }
+
+    private func serviceRoute(for action: ServiceAction) -> ActionConfirmationPolicy.Route {
+        ActionConfirmationPolicy.serviceRoute(
+            entitled: canRunServiceActions, action: action.rawValue, service: service.name,
+            server: viewModel.hostConfig.displayName)
     }
 
     /// Runs the action; reached only from a one-tap action or after a confirmation.
@@ -1157,15 +1164,12 @@ private struct ServiceDetailView: View {
             return
         }
         viewModel.pendingServiceRoute = nil
-        guard canRunServiceActions else {
+        switch serviceRoute(for: action) {
+        case .paywall:
             presentPaywall(serviceActionGate.paywallAction)
-            return
-        }
-        if ActionConfirmationPolicy.service(
-            action: action.rawValue, service: service.name, server: viewModel.hostConfig.displayName) != nil
-        {
-            handleActionTap(action)
-        } else {
+        case .confirm:
+            handleActionTap(action)  // the same confirmation gate as a tap
+        case .run:
             shortcutActionConfirmation = action
         }
     }

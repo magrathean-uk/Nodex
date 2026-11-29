@@ -22,7 +22,7 @@ struct HistoryView: View {
     @State private var showingExport = false
     @State private var exportURL: URL?
     @State private var showPaywall = false
-    @State private var pendingClearConfirmation: ActionConfirmation?
+    @State private var pendingClearConfirmation: PendingClearHistory?
     
     enum HistoryPeriod: String, CaseIterable {
         case hour = "1h"
@@ -140,20 +140,25 @@ struct HistoryView: View {
             }
         }
         .confirmationDialog(
-            pendingClearConfirmation?.title ?? "",
+            pendingClearConfirmation?.confirmation.title ?? "",
             isPresented: Binding(
                 get: { pendingClearConfirmation != nil },
                 set: { if !$0 { pendingClearConfirmation = nil } }
             ),
             titleVisibility: .visible,
             presenting: pendingClearConfirmation
-        ) { confirmation in
-            Button(confirmation.confirmLabel, role: .destructive) {
-                metricsStore.clearRecords(for: viewModel.hostConfig.id)
+        ) { pending in
+            Button(pending.confirmation.confirmLabel, role: .destructive) {
+                metricsStore.clearRecords(for: pending.serverID)
             }
             Button("Cancel", role: .cancel) {}
-        } message: { confirmation in
-            Text(confirmation.message)
+        } message: { pending in
+            Text(pending.confirmation.message)
+        }
+        .onChange(of: viewModel.hostConfig.id) { _, shownID in
+            if let pending = pendingClearConfirmation, !pending.isCurrent(shownServerID: shownID) {
+                pendingClearConfirmation = nil
+            }
         }
         .sheet(isPresented: $showingExport) {
             if let url = exportURL {
@@ -358,7 +363,8 @@ struct HistoryView: View {
     
     /// Clear History only asks; the records are cleared from the confirmation's destructive button.
     private func requestClearHistory() {
-        pendingClearConfirmation = ActionConfirmationPolicy.clearHistory(server: viewModel.hostConfig.displayName)
+        let shown = viewModel.hostConfig
+        pendingClearConfirmation = PendingClearHistory(serverID: shown.id, serverName: shown.displayName)
     }
 
     private func exportData() {

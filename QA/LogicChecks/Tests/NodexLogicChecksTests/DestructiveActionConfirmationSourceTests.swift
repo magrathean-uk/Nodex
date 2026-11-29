@@ -83,19 +83,38 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.occurrences(stripped, "performAction(") == 1)
     }
 
+    /// True when the (comment- and string-stripped) code matches the regular expression.
+    private static func matches(_ code: String, _ pattern: String) -> Bool {
+        code.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// The text of one `case` arm of a switch: from the label to the next `case` (or the end).
+    private static func arm(_ code: String, _ label: String) -> String {
+        guard let start = code.range(of: label) else { return "" }
+        let rest = code[start.upperBound...]
+        let end = rest.range(of: "case .")?.lowerBound ?? rest.endIndex
+        return String(rest[..<end])
+    }
+
     // MARK: Power (ServerDetailView)
 
     @Test
-    func powerTapConfirmsBeforeUsingASavedSudoPassword() throws {
+    func powerTapChecksEntitlementThenConfirmsBeforeUsingASavedSudoPassword() throws {
         let code = try Self.code("Nodex/UI/Screens/Settings/ServerDetailView.swift")
         let tap = Self.functionBody(code, "handlePowerActionTap")
         #expect(!tap.isEmpty)
-        #expect(tap.contains("ActionConfirmationPolicy.power("))
+        #expect(tap.contains("ActionConfirmationPolicy.powerRoute("))
+        #expect(tap.contains("entitled: settings.canRunServerPowerActions"))
+        // Names the saved profile the command runs on, never the unsaved form.
+        #expect(tap.contains("savedServer: settings.powerTargetName"))
+        #expect(!tap.contains("workingServer"))
+        #expect(Self.arm(tap, "case .paywall:").contains("showPowerPaywall = true"))
+        #expect(Self.arm(tap, "case .confirm(").contains("pendingPowerConfirmation = "))
         #expect(!tap.contains("performPowerAction("))
         #expect(!tap.contains("getSudoPassword"))
-        // The saved password is read, and the action run, only after the confirmation.
+        // The tap row reaches the gate, and the saved password is read and the action run only after confirming.
+        #expect(Self.callers(of: "handlePowerActionTap", in: code) == 1)
         let confirmed = Self.functionBody(code, "confirmPowerAction")
-        #expect(!confirmed.isEmpty)
         #expect(confirmed.contains("getSudoPassword"))
         #expect(confirmed.contains("performPowerAction("))
         #expect(Self.callers(of: "confirmPowerAction", in: code) == 1)
@@ -103,23 +122,36 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.callers(of: "performPowerAction", in: code) == 2)
         #expect(code.contains(".confirmationDialog("))
         #expect(code.contains("role: .destructive"))
+        #expect(code.contains("PaywallView("))
     }
 
     // MARK: Services (ServiceDetailView)
 
     @Test
-    func serviceTapConfirmsDestructiveActionsOnTheNormalRoute() throws {
+    func serviceTapAndShortcutShareOneGate() throws {
         let code = try Self.code("Nodex/UI/Screens/Services/ServicesView.swift")
+        let route = Self.functionBody(code, "serviceRoute")
+        #expect(route.contains("ActionConfirmationPolicy.serviceRoute("))
+        #expect(route.contains("entitled: canRunServiceActions"))
         let tap = Self.functionBody(code, "handleActionTap")
-        #expect(!tap.isEmpty)
-        #expect(tap.contains("ActionConfirmationPolicy.service("))
+        #expect(tap.contains("serviceRoute(for: action)"))
+        #expect(Self.arm(tap, "case .paywall:").contains("presentPaywall("))
+        #expect(Self.arm(tap, "case .confirm(").contains("pendingActionConfirmation = "))
+        #expect(!Self.arm(tap, "case .confirm(").contains("beginAction("))
+        #expect(Self.arm(tap, "case .run:").contains("beginAction("))
         #expect(!tap.contains("performAction("))
-        #expect(!tap.contains("getSudoPassword"))
-        let begin = Self.functionBody(code, "beginAction")
-        #expect(!begin.isEmpty)
-        #expect(begin.contains("performAction("))
-        // Callers of beginAction: the tap (non-destructive branch), the Shortcut dialog (non-destructive
-        // only) and the destructive confirmation.
+        // Shortcut: consumed, then the same route; a confirming action goes through the tap's gate.
+        let shortcut = Self.functionBody(code, "armPendingShortcutActionIfNeeded")
+        #expect(shortcut.contains("viewModel.pendingServiceRoute = nil"))
+        #expect(shortcut.contains("serviceRoute(for: action)"))
+        #expect(Self.matches(shortcut, #"case \.confirm:\s*handleActionTap\(action\)"#))
+        #expect(Self.matches(shortcut, #"case \.run:\s*shortcutActionConfirmation = action"#))
+        #expect(!shortcut.contains("beginAction("))
+        // A repeated request on an already-open detail arms again (not only the task keyed by the ID).
+        #expect(Self.matches(code, #"onChange\(of: viewModel\.pendingServiceRoute\)\s*\{[^}]*armPendingShortcutActionIfNeeded\(\)"#))
+        #expect(Self.callers(of: "armPendingShortcutActionIfNeeded", in: code) == 2)
+        #expect(Self.callers(of: "handleActionTap", in: code) >= 2)
+        // beginAction: one-tap run, the Shortcut dialog (non-destructive only) and the destructive confirmation.
         #expect(Self.callers(of: "beginAction", in: code) == 3)
         #expect(Self.callers(of: "performAction", in: code) == 3)  // begin, sudo prompt sheet, nothing else
         #expect(code.contains("role: .destructive"))
@@ -128,22 +160,31 @@ struct DestructiveActionConfirmationSourceTests {
     // MARK: Containers (DockerContainerDetailView)
 
     @Test
-    func containerTapConfirmsStopRestartAndRemove() throws {
+    func containerTapAndShortcutShareOneGate() throws {
         let code = try Self.code("Nodex/UI/Screens/Docker/DockerView.swift")
         let row = Self.functionBody(code, "actionRow")
         #expect(!row.isEmpty)
         #expect(row.contains("requestAction("))
         #expect(!row.contains("runAction("))
-        // The gate: runAction appears in it only after the policy decided there is nothing to confirm.
+        let route = Self.functionBody(code, "containerRoute")
+        #expect(route.contains("ActionConfirmationPolicy.containerRoute("))
+        #expect(route.contains("entitled: canManageContainers"))
         let request = Self.functionBody(code, "requestAction")
-        let policyAt = request.range(of: "ActionConfirmationPolicy.container(")
-        let runAt = request.range(of: "runAction(")
-        #expect(policyAt != nil && runAt != nil)
-        if let policyAt, let runAt {
-            #expect(policyAt.lowerBound < runAt.lowerBound)
-            #expect(request[policyAt.upperBound..<runAt.lowerBound].contains("} else {"))
-        }
+        #expect(request.contains("containerRoute(for: action)"))
+        #expect(Self.arm(request, "case .paywall:").contains("presentPaywall("))
+        #expect(Self.arm(request, "case .confirm(").contains("pendingDestructiveAction = "))
+        #expect(!Self.arm(request, "case .confirm(").contains("runAction("))
+        #expect(Self.arm(request, "case .run:").contains("runAction("))
         #expect(Self.occurrences(request, "runAction(") == 1)
+        // Shortcut: consumed, then the same route; a confirming action goes through requestAction.
+        let shortcut = Self.functionBody(code, "armPendingShortcutActionIfNeeded")
+        #expect(shortcut.contains("viewModel.pendingContainerRoute = nil"))
+        #expect(shortcut.contains("containerRoute(for: action)"))
+        #expect(Self.matches(shortcut, #"case \.confirm:\s*requestAction\(action\)"#))
+        #expect(Self.matches(shortcut, #"case \.run:\s*shortcutActionConfirmation = action"#))
+        #expect(!shortcut.contains("runAction("))
+        #expect(Self.matches(code, #"onChange\(of: viewModel\.pendingContainerRoute\)\s*\{[^}]*armPendingShortcutActionIfNeeded\(\)"#))
+        #expect(Self.callers(of: "armPendingShortcutActionIfNeeded", in: code) == 2)
         // Other runAction callers: the confirmation's destructive button and the Shortcut dialog
         // (which only ever holds start).
         #expect(Self.callers(of: "runAction", in: code) == 3)
@@ -153,20 +194,23 @@ struct DestructiveActionConfirmationSourceTests {
     // MARK: History
 
     @Test
-    func clearHistoryConfirmsBeforeClearing() throws {
+    func clearHistoryConfirmsAndClearsTheServerItNamed() throws {
         let code = try Self.code("Nodex/UI/Screens/History/HistoryView.swift")
-        #expect(code.contains("ActionConfirmationPolicy.clearHistory("))
-        #expect(Self.occurrences(code, "metricsStore.clearRecords(") == 1)
         let request = Self.functionBody(code, "requestClearHistory")
         #expect(!request.isEmpty)
+        #expect(request.contains("PendingClearHistory(serverID:"))
         #expect(!request.contains("clearRecords("))
+        #expect(Self.callers(of: "requestClearHistory", in: code) == 1)
+        // The only clearRecords call clears the captured ID, from the dialog's destructive button.
+        #expect(Self.occurrences(code, "metricsStore.clearRecords(") == 1)
+        #expect(Self.occurrences(code, "metricsStore.clearRecords(for: pending.serverID)") == 1)
         #expect(code.contains(".confirmationDialog("))
-        // The only clearRecords call sits inside the confirmation's destructive button.
         guard let dialog = code.range(of: ".confirmationDialog("),
             let clear = code.range(of: "metricsStore.clearRecords(")
         else { Issue.record("missing dialog or clear call"); return }
         #expect(clear.lowerBound > dialog.lowerBound)
-        let between = String(code[dialog.lowerBound..<clear.lowerBound])
-        #expect(between.contains("role: .destructive"))
+        #expect(code[dialog.lowerBound..<clear.lowerBound].contains("role: .destructive"))
+        // A change of the shown server dismisses the prompt.
+        #expect(Self.matches(code, #"onChange\(of: viewModel\.hostConfig\.id\)[^}]*isCurrent\(shownServerID:[^}]*pendingClearConfirmation = nil"#))
     }
 }
