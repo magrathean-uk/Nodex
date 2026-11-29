@@ -564,9 +564,15 @@ extension AppViewModel {
         }
     }
 
-    func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async
+    /// Runs only on the server the confirmation named: `expectedServerID` is checked when the target is resolved
+    /// and again immediately before the command is sent (D55), so a server switch during any await sends nothing.
+    func serverPowerAction(_ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String) async
         -> QuickActionResult
     {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            triggerHaptic(.warning)
+            return .failure(PowerExecutionGuard.refusal)
+        }
         if isDemoMode {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
@@ -590,6 +596,10 @@ extension AppViewModel {
         } catch {
             triggerHaptic(.warning)
             return .failure(error.localizedDescription)
+        }
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            triggerHaptic(.warning)
+            return .failure(PowerExecutionGuard.refusal)
         }
         do {
             let startedAt = Date()

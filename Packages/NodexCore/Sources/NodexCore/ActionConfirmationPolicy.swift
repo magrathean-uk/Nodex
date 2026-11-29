@@ -177,3 +177,13 @@ public struct PendingPowerAction: Equatable, Sendable {
         return entitled ? .proceed : .paywall
     }
 }
+
+/// The execution-layer rule for a confirmed power action: it runs only on the server whose ID the
+/// confirmation captured. `serverPowerAction` asks here when it resolves its target and again just
+/// before it sends the command, so no path (direct confirm, saved password, password sheet) can reach
+/// another server, whatever happened during an await in between.
+public enum PowerExecutionGuard {
+    public static let refusal = "The active server changed. Nothing was sent."
+
+    public static func allows(expected: UUID, active: UUID) -> Bool { expected == active }
+}

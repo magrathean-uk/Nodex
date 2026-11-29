@@ -140,6 +140,37 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(code.contains("PaywallView("))
     }
 
+    /// D55: the captured server ID reaches serverPowerAction on every path, the sheet holds the confirmation (not just
+    /// the action) and closes when the active server changes, and the execution layer checks the ID before it sends.
+    @Test
+    func powerExecutionIsBoundToTheCapturedServerOnEveryPath() throws {
+        let view = try Self.code("Nodex/UI/Screens/Settings/ServerDetailView.swift")
+        #expect(Self.occurrences(view, ".serverPowerAction(") == 1)
+        let perform = Self.functionBody(view, "performPowerAction")
+        #expect(perform.contains("expectedServerID: confirmed.pending.serverID"))
+        #expect(Self.matches(view, #"selectedPowerAction: PendingPowerConfirmation\?"#))
+        // Both entry points (saved password, password sheet) pass the confirmation itself, never a bare action.
+        #expect(Self.occurrences(view, "performPowerAction(confirmed,") == 2)
+        #expect(Self.matches(view, #"onChange\(of: settings\.powerTargetID\)[\s\S]*?if let open = selectedPowerAction, !open\.pending\.isCurrent\(shownServerID: activeID\)\s*\{[^}]*showPowerActionAlert = false[^}]*selectedPowerAction = nil"#))
+        // A sudo retry prompt never reopens for a server that is no longer active.
+        #expect(Self.matches(perform, #"shouldPromptForSudo\(error\)\s*&&\s*confirmed\.pending\.isCurrent\(shownServerID:"#))
+
+        let services = try Self.code("Nodex/App/AppViewModel+Services.swift")
+        let body = Self.functionBody(services, "serverPowerAction")
+        let guardCall = "PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id)"
+        #expect(Self.occurrences(body, guardCall) == 2)
+        let first = body.range(of: guardCall)
+        let send = body.range(of: "sshClient.execute(")
+        let second = first.flatMap { body.range(of: guardCall, range: $0.upperBound..<body.endIndex) }
+        let demo = body.range(of: "if isDemoMode")
+        if let first, let second, let send, let demo {
+            #expect(first.lowerBound < demo.lowerBound)
+            #expect(second.lowerBound < send.lowerBound)
+        } else {
+            Issue.record("serverPowerAction must guard before its demo path and again before sshClient.execute")
+        }
+    }
+
     // MARK: Services (ServiceDetailView)
 
     @Test

@@ -145,8 +145,8 @@ final class SettingsState {
         viewModel.disconnect()
     }
 
-    func serverPowerAction(_ action: ServerPowerAction, sudoPassword: String) async -> QuickActionResult {
-        await viewModel.serverPowerAction(action, sudoPassword: sudoPassword)
+    func serverPowerAction(_ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String) async -> QuickActionResult {
+        await viewModel.serverPowerAction(action, expectedServerID: expectedServerID, sudoPassword: sudoPassword)
     }
 
     func tmuxSessionName(for server: HostConfig) -> String {

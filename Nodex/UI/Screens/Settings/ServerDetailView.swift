@@ -28,7 +28,8 @@ struct ServerDetailView: View {
     @State private var showingPicker = false
     @State private var showKeyLibraryPicker = false
     @State private var showPowerActionAlert = false
-    @State private var selectedPowerAction: ServerPowerAction?
+    /// The confirmed action the password sheet will run, with the server ID its confirmation captured.
+    @State private var selectedPowerAction: PendingPowerConfirmation?
     @State private var pendingPowerConfirmation: PendingPowerConfirmation?
     @State private var showPowerPaywall = false
     @EnvironmentObject private var subscriptionManager: SubscriptionManager
@@ -498,6 +499,12 @@ struct ServerDetailView: View {
             if let open = pendingPowerConfirmation, !open.pending.isCurrent(shownServerID: activeID) {
                 pendingPowerConfirmation = nil
             }
+            // The password sheet closes the same way: its action never runs on the server that became active.
+            if let open = selectedPowerAction, !open.pending.isCurrent(shownServerID: activeID) {
+                showPowerActionAlert = false
+                selectedPowerAction = nil
+                sudoPassword = ""
+            }
         }
         .sheet(isPresented: $showPowerPaywall) {
             PaywallView(onSubscribed: { showPowerPaywall = false })
@@ -505,16 +512,16 @@ struct ServerDetailView: View {
         }
         .sheet(isPresented: $showPowerActionAlert) {
             PasswordPromptSheet(
-                title: selectedPowerAction?.displayName ?? "Confirm Action",
+                title: selectedPowerAction?.action.displayName ?? "Confirm Action",
                 message:
-                    "Are you sure you want to \(selectedPowerAction?.displayName.lowercased() ?? "perform this action")? This action cannot be undone.",
-                confirmTitle: selectedPowerAction?.displayName ?? "Execute",
+                    "Are you sure you want to \(selectedPowerAction?.action.displayName.lowercased() ?? "perform this action")? This action cannot be undone.",
+                confirmTitle: selectedPowerAction?.action.displayName ?? "Execute",
                 confirmRole: .destructive,
                 password: $sudoPassword,
                 onConfirm: { password in
                     sudoPassword = password
-                    if let action = selectedPowerAction {
-                        performPowerAction(action, sudoPassword: password)
+                    if let confirmed = selectedPowerAction {
+                        performPowerAction(confirmed, sudoPassword: password)
                     }
                 },
                 onCancel: {
@@ -734,11 +741,10 @@ struct ServerDetailView: View {
         case .proceed:
             break
         }
-        let action = confirmed.action
-        selectedPowerAction = action
+        selectedPowerAction = confirmed
         Task {
             if let saved = await settings.getSudoPassword() {
-                performPowerAction(action, sudoPassword: saved, allowPromptOnFailure: true)
+                performPowerAction(confirmed, sudoPassword: saved, allowPromptOnFailure: true)
             } else {
                 await MainActor.run {
                     showPowerActionAlert = true
@@ -748,7 +754,7 @@ struct ServerDetailView: View {
     }
 
     private func performPowerAction(
-        _ action: ServerPowerAction,
+        _ confirmed: PendingPowerConfirmation,
         sudoPassword: String,
         allowPromptOnFailure: Bool = false
     ) {
@@ -756,7 +762,8 @@ struct ServerDetailView: View {
         powerActionResult = nil
 
         Task {
-            let result = await settings.serverPowerAction(action, sudoPassword: sudoPassword)
+            let result = await settings.serverPowerAction(
+                confirmed.action, expectedServerID: confirmed.pending.serverID, sudoPassword: sudoPassword)
 
             await MainActor.run {
                 var shouldClearSelection = true
@@ -765,11 +772,13 @@ struct ServerDetailView: View {
                     powerActionResult = "✓ \(message)"
                 case .failure(let error):
                     powerActionResult = "✗ \(error)"
-                    let shouldPrompt = allowPromptOnFailure && shouldPromptForSudo(error)
+                    let shouldPrompt =
+                        allowPromptOnFailure && shouldPromptForSudo(error)
+                        && confirmed.pending.isCurrent(shownServerID: settings.powerTargetID)
                     if shouldPrompt {
                         self.sudoPassword = ""
                         showPowerActionAlert = true
-                        selectedPowerAction = action
+                        selectedPowerAction = confirmed
                         shouldClearSelection = false
                     }
                 }

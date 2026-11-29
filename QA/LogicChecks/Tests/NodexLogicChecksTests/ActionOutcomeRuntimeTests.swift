@@ -251,10 +251,14 @@ struct ActionOutcomeRuntimeTests {
             var isDemoMode = false
             var transcript: [ActionTranscriptEntry] = []
             var disconnects = 0
+            /// Simulates an Open Server Shortcut landing while the action is between its two checks.
+            var switchServerOnAuthorize = false
             init(sshClient: SSHClient) { self.sshClient = sshClient }
             func triggerHaptic(_ event: HapticEvent) {}
             func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
-            func requireAuthorizedRemoteAction(_ action: RemoteAction) throws {}
+            func requireAuthorizedRemoteAction(_ action: RemoteAction) throws {
+                if switchServerOnAuthorize { hostConfig = HostConfig() }
+            }
             func disconnect() { disconnects += 1 }
         }
 
@@ -266,7 +270,8 @@ struct ActionOutcomeRuntimeTests {
         /// itself closes the shell (a disconnect or runner reset) while the command awaits its result.
         func power(
             _ label: String, _ action: ServerPowerAction, probe: Int, prime: Int = 0, command: Reply,
-            writeLost: Bool = false, resetWhenSent: Bool = false
+            writeLost: Bool = false, resetWhenSent: Bool = false, expectOther: Bool = false,
+            switchBeforeSend: Bool = false
         ) async -> String {
             let shell = FakeShell { line in
                 if line.contains("sudo -S -p") { return .exit(prime, prime == 0 ? "" : "Sorry, try again.") }
@@ -278,7 +283,9 @@ struct ActionOutcomeRuntimeTests {
             let client = SSHClient(shell: shell)
             let vm = await AppViewModel(sshClient: client)
             let host = await vm.hostConfig
-            let task = Task { await vm.serverPowerAction(action, sudoPassword: "pw") }
+            let expected = expectOther ? UUID() : host.id
+            if switchBeforeSend { await MainActor.run { vm.switchServerOnAuthorize = true } }
+            let task = Task { await vm.serverPowerAction(action, expectedServerID: expected, sudoPassword: "pw") }
             if resetWhenSent {
                 await waitUntilSent(shell, action.command)
                 await client.resetRunner(for: host, channel: .ops)
@@ -303,7 +310,9 @@ struct ActionOutcomeRuntimeTests {
         async let returned = power("reboot-returned", .reboot, probe: 0, command: .exit(0, ""))
         async let writePending = power("poweroff-write-pending", .poweroff, probe: 0, command: .exit(0, ""), writeLost: true)
         async let localReset = power("poweroff-local-reset", .poweroff, probe: 0, command: .silent, resetWhenSent: true)
-        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, writePending, localReset] { print(line) }
+        async let otherServer = power("reboot-other-server", .reboot, probe: 0, command: .exit(0, ""), expectOther: true)
+        async let switched = power("reboot-switched-before-send", .reboot, probe: 0, command: .exit(0, ""), switchBeforeSend: true)
+        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, writePending, localReset, otherServer, switched] { print(line) }
         """#
 
     /// D46 blocker 4, D48 blocker 1: a power action shows "initiated" when its command's write completed and the
@@ -325,6 +334,9 @@ struct ActionOutcomeRuntimeTests {
             "reboot-returned sent=1 shown=tick:Reboot initiated transcript=success disconnected=true",
             "poweroff-write-pending sent=0 shown=outcome-unknown transcript=failure disconnected=false",
             "poweroff-local-reset sent=1 shown=outcome-unknown transcript=failure disconnected=false",
+            // D55: the confirmation named another server, or the active one changed after the first check.
+            "reboot-other-server sent=0 shown=other:SSH command failed: The active server changed. Nothing was sent. transcript=none disconnected=false",
+            "reboot-switched-before-send sent=0 shown=other:SSH command failed: The active server changed. Nothing was sent. transcript=none disconnected=false",
         ])
     }
 
