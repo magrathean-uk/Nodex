@@ -1,0 +1,52 @@
+import Foundation
+import Testing
+
+/// Enforces the code-shape invariants listed in QA/ReleaseSmokeChecklist.md.
+struct CodeShapeTests {
+    @Test
+    func metricRecordDataKeepsItsCompoundIndex() throws {
+        let source = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Models/Data/MetricRecordData.swift"),
+            encoding: .utf8
+        )
+        let code = SourceScan.stripCommentsAndStrings(source)
+        #expect(code.contains("#Index<MetricRecordData>"), "MetricRecordData lost its #Index")
+    }
+
+    @Test
+    func nodexSourcesHaveNoForceTryCastOrDoubleBang() throws {
+        let files = try SourceScan.swiftFiles(roots: ["Nodex/"])
+        #expect(files.count > 50, "scan found only \(files.count) files; root moved?")
+        for url in files {
+            let source = try String(contentsOf: url, encoding: .utf8)
+            let hits = SourceScan.forbiddenShapes(in: source)
+            #expect(hits.isEmpty, "\(url.lastPathComponent) contains forbidden \(hits)")
+        }
+    }
+
+    @Test
+    func scannerCatchesForbiddenShapesInCode() {
+        #expect(SourceScan.forbiddenShapes(in: "let a = try! f()") == ["try!"])
+        #expect(SourceScan.forbiddenShapes(in: "let a = x as! Int") == ["as!"])
+        #expect(SourceScan.forbiddenShapes(in: "let a = x!!") == ["!!"])
+        #expect(SourceScan.forbiddenShapes(in: "let a = x /* ok */ as! Int // tail") == ["as!"])
+    }
+
+    @Test
+    func scannerIgnoresCommentsAndStrings() {
+        let source = """
+        // try! commented out
+        /* as! nested /* try! */ still comment */
+        let s = "try! in a string and as! too"
+        let raw = #"as! raw "quoted" try!"#
+        let multi = \"\"\"
+        try! in multiline
+        \"\"\"
+        let i = "\\(a ? "x" : "y") try!"
+        let ok = try? f()
+        let cast = x as? Int
+        """
+        #expect(SourceScan.forbiddenShapes(in: source).isEmpty)
+        #expect(SourceScan.stripCommentsAndStrings("#Index<Foo>([\\.a])").contains("#Index<Foo>"))
+    }
+}

@@ -28,25 +28,7 @@ struct AgentForwardingScopeChecksTests {
     ]
 
     private func enumerateProductionSwiftFiles() throws -> [URL] {
-        let fm = FileManager.default
-        var collected: [URL] = []
-        for root in Self.productionRoots {
-            let rootURL = SourceHarness.repoFile(root)
-            guard
-                let enumerator = fm.enumerator(
-                    at: rootURL,
-                    includingPropertiesForKeys: [.isRegularFileKey],
-                    options: [.skipsHiddenFiles]
-                )
-            else {
-                continue
-            }
-            for case let url as URL in enumerator
-            where url.pathExtension == "swift" {
-                collected.append(url)
-            }
-        }
-        return collected
+        try SourceScan.swiftFiles(roots: Self.productionRoots)
     }
 
     private func relativePath(of url: URL) -> String {

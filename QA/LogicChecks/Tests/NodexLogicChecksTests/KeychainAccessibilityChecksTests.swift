@@ -31,25 +31,7 @@ struct KeychainAccessibilityChecksTests {
     ]
 
     private func enumerateProductionSwiftFiles() throws -> [URL] {
-        let fm = FileManager.default
-        var collected: [URL] = []
-        for root in Self.productionRoots {
-            let rootURL = SourceHarness.repoFile(root)
-            guard
-                let enumerator = fm.enumerator(
-                    at: rootURL,
-                    includingPropertiesForKeys: [.isRegularFileKey],
-                    options: [.skipsHiddenFiles]
-                )
-            else {
-                continue
-            }
-            for case let url as URL in enumerator
-            where url.pathExtension == "swift" {
-                collected.append(url)
-            }
-        }
-        return collected
+        try SourceScan.swiftFiles(roots: Self.productionRoots)
     }
 
     /// Path relative to the repo root, suitable for error-message attribution.
@@ -131,7 +113,7 @@ struct KeychainAccessibilityChecksTests {
             of: "kSecAttrSynchronizable as String: kCFBooleanFalse",
             in: text
         )
-        #expect(synchronizableFalseCount >= 4, "expected synchronizable=false on every SecItem* query (add, update, read, delete, deleteAll)")
+        #expect(synchronizableFalseCount == 7, "expected synchronizable=false exactly 7 times (every SecItem* query); found \(synchronizableFalseCount)")
     }
 
     @Test

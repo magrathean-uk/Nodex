@@ -115,10 +115,13 @@ failure as a blocker.
   - `MetricRecordData` retains
     `#Index<MetricRecordData>([\.serverId, \.timestamp], [\.timestamp])`
     so chart and eviction queries remain index-driven.
-  - `MetricsStore.clearAllRecords` / `resetAll` / `saveRecords` use
-    `context.delete(model:where:)`, not fetch + loop-delete (O(1)
-    Swift-side memory on long histories).
-  - Production sources keep zero `try!`, `as!`, or `!!` occurrences.
+  - Enforced by `CodeShapeTests`: the `#Index` above is present, and
+    `Nodex/` has no `try!`, `as!` or `!!` outside comments and strings.
+  - Manual review, not enforced: `MetricsStore` bulk deletes use
+    `context.delete(model:)` (whole table, allowed in reset paths such as
+    `clearAllRecords` / `resetAll`) or `delete(model:where:)` for partial
+    eviction, never fetch + loop-delete (O(1) Swift-side memory on long
+    histories).
 
 ## Background alerts
 

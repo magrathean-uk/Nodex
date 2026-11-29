@@ -130,7 +130,7 @@ struct FeatureExpansionSourceTests {
             "PACKAGE_MANAGER="
         ] {
             #expect(commands.contains(marker), "Missing capability probe marker: \(marker)")
-            #expect(parser.contains(marker.replacingOccurrences(of: "=", with: "")) || parser.contains("PACKAGE_MANAGER"), "Missing parser handling for: \(marker)")
+            #expect(parser.contains(marker.replacingOccurrences(of: "=", with: "")), "Missing parser handling for: \(marker)")
         }
 
         for field in [
@@ -298,7 +298,7 @@ struct FeatureExpansionSourceTests {
         #expect(overview.contains("FleetSnapshotFilter"))
         #expect(overview.contains("Favorites Snapshot"))
         #expect(overview.contains("Ungrouped"))
-        #expect(overview.contains("#\\(") || overview.contains("#"))
+        #expect(overview.contains("\"#\\(tag)"))
         #expect(overview.contains("fleetFilterOptions"))
         #expect(root.contains("fleetFilterSelection"))
     }

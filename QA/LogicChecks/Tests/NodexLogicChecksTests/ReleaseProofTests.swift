@@ -39,21 +39,48 @@ struct ReleaseProofTests {
             ":(exclude)Nodex/App/Resources/Products.storekit",
         ])
         let tracked = output.split(separator: "\0").map(String.init)
-        let forbiddenSuffixes = [
-            ".log",
-            ".mobileprovision",
-            ".p12",
-            ".key",
-            ".pem",
-            ".xcuserstate",
-        ]
+        #expect(!tracked.isEmpty, "git ls-files returned nothing; the guard would be vacuous")
 
         for path in tracked {
-            #expect(!path.contains("/.build/"), "\(path) is generated SwiftPM state")
-            #expect(!path.contains("/DerivedData/"), "\(path) is generated Xcode state")
-            #expect(!path.contains("/xcuserdata/"), "\(path) is local Xcode state")
-            #expect(!forbiddenSuffixes.contains { path.hasSuffix($0) }, "\(path) is secret or runtime output")
+            if let reason = TrackedPathGuard.violation(for: path) {
+                Issue.record("\(reason)")
+            }
         }
+    }
+
+    @Test(arguments: [
+        "DerivedData/foo.o",
+        ".build/debug/x",
+        "Packages/NodexCore/.build/x",
+        "a/DerivedData/b/c.o",
+        "Nodex.xcodeproj/xcuserdata/x.xcuserdatad/a.plist",
+        "xcuserdata/u/a.plist",
+        "Signing/dev.mobileprovision",
+        "dev.mobileprovision",
+        "AuthKey.p8",
+        "cert.p12",
+        "key.pem",
+        "id.key",
+        ".env",
+        ".env.production",
+        "app/.env.local",
+        "run.log",
+        "UserInterfaceState.xcuserstate",
+    ])
+    func trackedPathMatcherRejectsGeneratedAndSecretPaths(path: String) {
+        #expect(TrackedPathGuard.violation(for: path) != nil, "\(path) should be rejected")
+    }
+
+    @Test(arguments: [
+        "Nodex/App/Resources/Products.storekit",
+        "Nodex/Models/Models.swift",
+        "QA/fast-checks.sh",
+        ".gitignore",
+        "docs/environment.md",
+        "Packages/swift-nio-ssh/Sources/Foo.swift",
+    ])
+    func trackedPathMatcherAcceptsOrdinaryPaths(path: String) {
+        #expect(TrackedPathGuard.violation(for: path) == nil, "\(path) should be accepted")
     }
 
     private func runGit(arguments: [String]) throws -> String {
