@@ -17,7 +17,12 @@ struct TmuxWorkspacePolicyTests {
 
     @Test func sendLiteralQuotesCommandText() {
         let command = TmuxWorkspacePolicyLogic.sendLiteralCommand(sessionName: "nodex_main", text: "echo 'hello'; reboot")
-        #expect(command == "tmux send-keys -t 'nodex_main' -l 'echo '\"'\"'hello'\"'\"'; reboot'")
+        #expect(command == "tmux send-keys -t 'nodex_main' -l -- 'echo '\"'\"'hello'\"'\"'; reboot'")
+    }
+
+    @Test func sendLiteralDashLeadingTextIsNotParsedAsOptions() {
+        #expect(TmuxWorkspacePolicyLogic.sendLiteralCommand(sessionName: "n", text: "-l foo") == "tmux send-keys -t 'n' -l -- '-l foo'")
+        #expect(TmuxWorkspacePolicyLogic.sendLiteralCommand(sessionName: "n", text: "-x").contains(" -- '-x'"))
     }
 
     @Test func captureClampsLineCount() {

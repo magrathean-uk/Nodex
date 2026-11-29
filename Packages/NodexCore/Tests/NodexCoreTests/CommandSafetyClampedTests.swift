@@ -182,4 +182,9 @@ final class CommandSafetyClampedTests: XCTestCase {
         XCTAssertTrue(command.contains("--until '2023-11-14T22:13:20Z'"))
         XCTAssertTrue(command.contains("--format '{{json .}}'"))
     }
+
+    func testTmuxSendLiteralEndsOptionsBeforeText() throws {
+        XCTAssertEqual(try HardenedCommandBuilder.tmuxSendLiteral(session: "main", text: "-l foo"), "tmux send-keys -t 'main' -l -- '-l foo'")
+        XCTAssertTrue(try HardenedCommandBuilder.tmuxSendLiteral(session: "main", text: "-x").contains(" -- '-x'"))
+    }
 }

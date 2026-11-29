@@ -21,7 +21,7 @@ public enum TmuxWorkspacePolicyLogic {
     }
 
     public static func sendLiteralCommand(sessionName: String, text: String) -> String {
-        "tmux send-keys -t \(shellQuoted(sessionName)) -l \(shellQuoted(text))"
+        "tmux send-keys -t \(shellQuoted(sessionName)) -l -- \(shellQuoted(text))"
     }
 
     public static func sendEnterCommand(sessionName: String) -> String {

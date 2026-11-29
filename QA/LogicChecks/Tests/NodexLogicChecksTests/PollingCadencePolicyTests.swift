@@ -17,6 +17,14 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.coreInterval(input) == 2)
     }
 
+    @Test func coreIntervalLatencyBackoffNeverDropsBelowUserBase() {
+        // Base 30s on a slow link: the 12s active cap must not shorten it.
+        let input = PollingPolicyInput(serverPollIntervalSeconds: 30, lastPingLatency: 1.5)
+        #expect(PollingCadencePolicy.coreInterval(input) >= 30)
+        let bg = PollingPolicyInput(serverPollIntervalSeconds: 90, lastPingLatency: 1.5, sceneActive: false)
+        #expect(PollingCadencePolicy.coreInterval(bg) >= 90)
+    }
+
     @Test func coreIntervalPassesThroughWhenAboveMinimum() {
         let input = PollingPolicyInput(serverPollIntervalSeconds: 5, minimumInterval: 2)
         #expect(PollingCadencePolicy.coreInterval(input) == 5)

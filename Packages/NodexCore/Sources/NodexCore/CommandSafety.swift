@@ -343,6 +343,6 @@ public enum HardenedCommandBuilder {
         guard text.utf8.count <= 4_096 else {
             throw CommandSafetyError.tooLong("tmux command text", max: 4_096)
         }
-        return "tmux send-keys -t \(try ShellArgument.quote(name.rawValue)) -l \(try ShellArgument.quote(text))"
+        return "tmux send-keys -t \(try ShellArgument.quote(name.rawValue)) -l -- \(try ShellArgument.quote(text))"
     }
 }

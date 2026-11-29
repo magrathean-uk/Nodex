@@ -70,7 +70,8 @@ public enum PollingCadencePolicy {
 
         if let latency = input.lastPingLatency, latency > 0.4 {
             let factor: TimeInterval = latency > 1.0 ? 2.0 : 1.5
-            base = min(max(base * factor, base), input.sceneActive ? 12 : 60)
+            // The backoff is capped, but never shortens the user's own interval.
+            base = max(base, min(base * factor, input.sceneActive ? 12 : 60))
         }
         return base
     }
