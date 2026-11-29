@@ -37,11 +37,13 @@ public enum DockerOutputParser {
         jsonObjects(raw).map { json in
             // Docker: "ID", "Names" and "Labels" are strings. Podman: "Id", "Names" is an
             // array, "Labels" a map, "Command" an array, and "Created" replaces "CreatedAt".
-            let labels = labelMap(json["Labels"])
-            func label(_ keys: [String]) -> String? {
-                keys.lazy.compactMap { labels[$0] }.first
+            let labels = labelPairs(json["Labels"])
+            // The original parser walked Docker's sorted label string and the last match won, so
+            // io.podman.* beat com.docker.*; a label with an empty value never counts for pods.
+            func label(_ keys: [String], allowEmpty: Bool = true) -> String? {
+                labels.last { keys.contains($0.key) && (allowEmpty || !$0.value.isEmpty) }?.value
             }
-            let podName = [label(["io.podman.pod.name", "podman.pod.name"]),
+            let podName = [label(["io.podman.pod.name", "podman.pod.name"], allowEmpty: false),
                            json["PodName"] as? String, json["Pod"] as? String]
                 .compactMap { $0?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
                 .first { !$0.isEmpty }
@@ -71,19 +73,19 @@ public enum DockerOutputParser {
         }
     }
 
-    /// Labels as a map (Podman) or as Docker's "k=v,k=v" string.
-    private static func labelMap(_ value: Any?) -> [String: String] {
+    /// Labels in reading order: Podman's map sorted by key (as Docker sorts its string), or
+    /// Docker's "k=v,k=v" string as printed.
+    private static func labelPairs(_ value: Any?) -> [(key: String, value: String)] {
         if let map = value as? [String: Any] {
-            return map.compactMapValues { $0 as? String }
+            return map.compactMapValues { $0 as? String }.sorted { $0.key < $1.key }
+                .map { (key: $0.key, value: $0.value) }
         }
-        var result: [String: String] = [:]
-        for pair in (value as? String ?? "").components(separatedBy: ",") {
+        return (value as? String ?? "").components(separatedBy: ",").compactMap { pair in
             let kv = pair.components(separatedBy: "=")
-            guard kv.count >= 2 else { continue }
-            result[kv[0].trimmingCharacters(in: .whitespaces)] =
-                kv[1...].joined(separator: "=").trimmingCharacters(in: .whitespaces)
+            guard kv.count >= 2 else { return nil }
+            return (key: kv[0].trimmingCharacters(in: .whitespaces),
+                    value: kv[1...].joined(separator: "=").trimmingCharacters(in: .whitespaces))
         }
-        return result
     }
 
     public static func stats(raw: String) -> [ParsedContainerStats] {
@@ -94,10 +96,13 @@ public enum DockerOutputParser {
                 ? splitIO(json["MemUsage"] as? String)
                 : (bytes(json["MemUsage"]), bytes(json["MemLimit"]))
             var (netRx, netTx) = splitIO(json["NetIO"] as? String)
+            // Podman 4.x: NetInput/NetOutput numbers; 5+: Network map per interface.
+            netRx = saturatingAdd(netRx, bytes(json["NetInput"]))
+            netTx = saturatingAdd(netTx, bytes(json["NetOutput"]))
             if let nets = json["Network"] as? [String: Any] {
                 for case let iface as [String: Any] in nets.values {
-                    netRx = netRx.addingReportingOverflow(bytes(iface["RxBytes"])).partialValue
-                    netTx = netTx.addingReportingOverflow(bytes(iface["TxBytes"])).partialValue
+                    netRx = saturatingAdd(netRx, bytes(iface["RxBytes"]))
+                    netTx = saturatingAdd(netTx, bytes(iface["TxBytes"]))
                 }
             }
             let (blockR, blockW): (Int64, Int64) = json["BlockIO"] is String
@@ -116,7 +121,7 @@ public enum DockerOutputParser {
                 netTxBytes: netTx,
                 blockReadBytes: blockR,
                 blockWriteBytes: blockW,
-                pids: Int(percent(json["PIDs"]))
+                pids: clampedInt(percent(json["PIDs"]))
             )
         }
     }
@@ -125,8 +130,17 @@ public enum DockerOutputParser {
     /// powers of 1000, KiB/MiB/GiB/TiB powers of 1024. Anything else ("--", "", junk) is 0.
     public static func bytes(fromSize text: String) -> Int64 {
         let s = text.trimmingCharacters(in: .whitespaces)
-        let number = s.prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
-        guard let value = Double(number) else { return 0 }
+        var number = s.prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
+        // Docker prints 999,500..999,999 bytes as "1e+03kB": keep a complete exponent.
+        let rest = s.dropFirst(number.count)
+        if rest.first == "e" || rest.first == "E" {
+            let digits = rest.dropFirst().drop { $0 == "+" || $0 == "-" }
+            if let first = digits.first, first.isASCII, first.isNumber {
+                let exponent = digits.prefix { $0.isASCII && $0.isNumber }
+                number = s.prefix(number.count + (rest.count - digits.count) + exponent.count)
+            }
+        }
+        guard let value = Double(number), !value.isNaN else { return 0 }
         let unit = s.dropFirst(number.count).trimmingCharacters(in: .whitespaces).lowercased()
         let factor: Double
         switch unit {
@@ -143,8 +157,23 @@ public enum DockerOutputParser {
         case "pib": factor = 1024 * 1024 * 1024 * 1024 * 1024
         default: return 0
         }
-        let result = (value * factor).rounded()
-        return result < 9.2e18 ? Int64(result) : Int64.max
+        return clampedInt64((value * factor).rounded())
+    }
+
+    /// Non-trapping Double to Int64: NaN, infinities of either sign, and negatives are 0 except
+    /// +infinity and anything at or beyond Int64.max, which saturate.
+    private static func clampedInt64(_ d: Double) -> Int64 {
+        if d.isNaN || d <= 0 { return 0 }
+        return d < 9.2e18 ? Int64(d) : Int64.max
+    }
+
+    private static func clampedInt(_ d: Double) -> Int {
+        d.isFinite ? Int(clampedInt64(d)) : 0
+    }
+
+    private static func saturatingAdd(_ a: Int64, _ b: Int64) -> Int64 {
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        return overflow ? Int64.max : sum
     }
 
     private static func splitIO(_ s: String?) -> (Int64, Int64) {
@@ -155,8 +184,8 @@ public enum DockerOutputParser {
 
     private static func bytes(_ value: Any?) -> Int64 {
         if let s = value as? String { return bytes(fromSize: s) }
-        guard let d = (value as? NSNumber)?.doubleValue, d > 0 else { return 0 }
-        return d < 9.2e18 ? Int64(d) : Int64.max
+        guard let d = (value as? NSNumber)?.doubleValue else { return 0 }
+        return clampedInt64(d)
     }
 
     private static func percent(_ value: Any?) -> Double {
@@ -166,7 +195,11 @@ public enum DockerOutputParser {
     }
 
     private static func jsonObjects(_ raw: String) -> [[String: Any]] {
-        raw.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+        // A pty adds ESC[2J ESC[1;1H (no newline) before the first row and CRLF line ends.
+        let cleaned = raw.replacingOccurrences(
+            of: "\u{1B}(\\[[0-?]*[ -/]*[@-~]|[@-Z\\\\-_])", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\r", with: "")
+        return cleaned.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
             let trimmed = String(line).trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8) else { return nil }
             return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

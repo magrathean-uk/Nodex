@@ -55,9 +55,73 @@ struct DockerStatsParserTests {
         ("1.5XB", 0),
         ("-5B", 0),
         ("99999999999999999999GiB", Int64.max),
+        // Docker's three-significant-digit formatter prints 999,500..999,999 bytes as "1e+03kB".
+        ("1e+03kB", 1_000_000),
+        ("1e+03MB", 1_000_000_000),
+        ("1E+03kB", 1_000_000),
+        // Synthetic boundary inputs, not captured output.
+        ("1eB", 0),
+        ("1e999B", Int64.max),
     ])
     func sizeUnits(input: String, expected: Int64) {
         #expect(DockerOutputParser.bytes(fromSize: input) == expected)
+    }
+
+    @Test func dockerExponentSizeInNetIO() {
+        // NetIO "1e+03kB / 777B" is what Docker prints for 999,500..999,999 bytes received.
+        let raw = #"{"ID":"x","Name":"n","NetIO":"1e+03kB / 777B","BlockIO":"1e+03kB / 1e+03kB"}"#
+        let row = DockerOutputParser.stats(raw: raw).first
+        #expect(row?.netRxBytes == 1_000_000)
+        #expect(row?.netTxBytes == 777)
+        #expect(row?.blockReadBytes == 1_000_000)
+        #expect(row?.blockWriteBytes == 1_000_000)
+    }
+
+    @Test func podmanTerminalPrefixDoesNotHideTheFirstRow() throws {
+        // Podman 6.2.0 on a pty prints ESC[2J ESC[1;1H before the rows, with no newline.
+        let fixture = try DockerFixture.load("podman-stats.jsonl")
+        let clear = "\u{1B}[2J\u{1B}[1;1H"
+        for raw in [clear + fixture,
+                    clear + fixture.replacingOccurrences(of: "\n", with: "\r\n"),
+                    clear + fixture + "\n" + clear + fixture] {
+            let rows = DockerOutputParser.stats(raw: raw)
+            #expect(rows.count == (raw.components(separatedBy: "ContainerID").count - 1))
+            #expect(rows.first?.name == "nx-a")
+            #expect(rows.first?.netRxBytes == 2_966)
+            #expect(rows.last?.pids == 1)
+        }
+    }
+
+    @Test func malformedPIDsNeverTrap() {
+        // Synthetic boundary inputs, not captured output.
+        func pids(_ value: String) -> Int? {
+            DockerOutputParser.stats(raw: #"{"ID":"s","PIDs":\#(value)}"#).first?.pids
+        }
+        #expect(pids(#""NaN""#) == 0)
+        #expect(pids(#""inf""#) == 0)
+        #expect(pids(#""-infinity""#) == 0)
+        #expect(pids(#""-5""#) == 0)
+        #expect(pids(#""9223372036854775807""#) == Int.max)
+        #expect(pids("1e30") == Int.max)
+        #expect(pids("-3") == 0)
+        #expect(pids("12") == 12)
+    }
+
+    @Test func podman4NumericNetFields() {
+        // Hand-written from Podman 4.9.5's raw stats field names (NetInput, NetOutput); not captured.
+        let raw = #"{"ContainerID":"c","Name":"n","MemUsage":10,"MemLimit":20,"NetInput":2966,"NetOutput":1279,"BlockInput":5,"BlockOutput":6,"PIDs":2}"#
+        let row = DockerOutputParser.stats(raw: raw).first
+        #expect(row?.netRxBytes == 2_966)
+        #expect(row?.netTxBytes == 1_279)
+        #expect(row?.blockReadBytes == 5)
+    }
+
+    @Test func interfaceCountersSaturate() {
+        // Synthetic boundary input, not captured output.
+        let raw = #"{"ContainerID":"c","Name":"n","Network":{"eth0":{"RxBytes":9223372036854775807,"TxBytes":9223372036854775807},"eth1":{"RxBytes":1,"TxBytes":5}},"NetInput":1}"#
+        let row = DockerOutputParser.stats(raw: raw).first
+        #expect(row?.netRxBytes == Int64.max)
+        #expect(row?.netTxBytes == Int64.max)
     }
 
     @Test func unparsableRowsAreZeroNotACrash() {
