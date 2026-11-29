@@ -132,6 +132,10 @@ public struct OpenSSHPrivateKeyParser {
         }
     }
 
+    /// ssh-keygen defaults to 16 rounds and users raise it to a few hundred; anything far above that is a
+    /// crafted file that would keep the KDF busy for minutes.
+    private static let maxBcryptRounds: UInt32 = 1024
+
     private struct BcryptOptions {
         let salt: Data
         let rounds: UInt32
@@ -168,12 +172,11 @@ public struct OpenSSHPrivateKeyParser {
             throw OpenSSHKeyParserError.invalidFormat
         }
 
-        guard let numberOfKeys = buffer.readInteger(as: UInt32.self), numberOfKeys > 0 else {
+        guard let numberOfKeys = buffer.readInteger(as: UInt32.self), numberOfKeys == 1 else {
             throw OpenSSHKeyParserError.invalidFormat
         }
 
         var publicKeys: [Data] = []
-        publicKeys.reserveCapacity(Int(numberOfKeys))
         for _ in 0..<numberOfKeys {
             guard let publicKey = buffer.readSSHString() else {
                 throw OpenSSHKeyParserError.invalidFormat
@@ -197,7 +200,8 @@ public struct OpenSSHPrivateKeyParser {
     private static func parseBcryptOptions(from data: Data) throws -> BcryptOptions {
         var buffer = ByteBuffer(data: data)
         guard let salt = buffer.readSSHString(),
-            let rounds = buffer.readInteger(as: UInt32.self)
+            let rounds = buffer.readInteger(as: UInt32.self),
+            (1...maxBcryptRounds).contains(rounds)
         else {
             throw OpenSSHKeyParserError.invalidFormat
         }
