@@ -8,10 +8,18 @@ public enum RedactionPolicy {
             pattern: #"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"#,
             with: "[REDACTED PRIVATE KEY]"
         )
+        // Env-style names run before the field pass: that pass has no word boundary and would
+        // stop at the first comma or space of a quoted value.
+        value = RedactionLogic.redactingEnvStyleSecrets(value, marker: "[REDACTED]")
         value = replaceRegex(
             value,
-            pattern: RedactionLogic.secretAssignmentPattern,
-            with: "$1$2=[REDACTED]"
+            pattern: #"(?i)(password|passphrase|sudoPassword|authSecret|privateKey)\s*[:=]\s*[^\s,;]+"#,
+            with: "$1=[REDACTED]"
+        )
+        value = replaceRegex(
+            value,
+            pattern: #"(?i)\b(authorization)\s*:\s*bearer\s+[^\s,;'"]+"#,
+            with: "Authorization: Bearer [REDACTED]"
         )
         value = replaceRegex(
             value,
