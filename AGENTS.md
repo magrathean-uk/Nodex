@@ -4,7 +4,7 @@
 Purpose: SwiftUI iOS SSH client (swift-nio-ssh transport, `Packages/NodexCore` pure policies, StoreKit entitlements). App Store app 6759264620; no server deployment.
 
 ## Commands
-- Fast checks (local only, no hosted CI): `QA/fast-checks.sh`, or `swift test --package-path Packages/NodexCore` and `swift test --package-path QA/LogicChecks` (one test: add `--filter <regex>`).
+- Fast checks (local only, no hosted CI): `QA/fast-checks.sh`, or `swift test --package-path` with `Packages/NodexCore`, `QA/LogicChecks` and `QA/SSHRuntimeChecks` (real key parser and auth handler against vendored swift-nio-ssh; one test: add `--filter <regex>`).
 - Xcode builds: `NODEX_BUILD_ENV` or sibling `../build-env.sh`; see `.github/CONTRIBUTING.md`. UI tests run on the `Nodex Dev` scheme.
 - No lint or formatter gate.
 
@@ -16,7 +16,7 @@ Purpose: SwiftUI iOS SSH client (swift-nio-ssh transport, `Packages/NodexCore` p
 - Approved targets follow `~/AGENTS.md`; production N/A (App Store submission is G's decision).
 
 ## Done when
-- Both fast-check commands pass; release work also follows `QA/ReleaseSmokeChecklist.md`. Simulator, source and live-device results are different evidence; say which you have.
+- The fast-check commands pass; release work also follows `QA/ReleaseSmokeChecklist.md`. Simulator, source and live-device results are different evidence; say which you have.
 
 ## Pointers
 - Passover `docs/PASSOVER.md`, decisions `docs/DECISIONS.md`.

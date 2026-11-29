@@ -21,3 +21,4 @@ fi
 
 swift test -j 4 --package-path Packages/NodexCore
 swift test -j 4 --package-path QA/LogicChecks
+swift test -j 4 --package-path QA/SSHRuntimeChecks

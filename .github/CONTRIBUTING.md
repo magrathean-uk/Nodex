@@ -15,6 +15,7 @@ There is no hosted CI. Run the checks locally from the repository root with `QA/
 ```sh
 swift test --package-path Packages/NodexCore
 swift test --package-path QA/LogicChecks
+swift test --package-path QA/SSHRuntimeChecks
 ```
 
 For example, focus the SSH runtime policy checks:
