@@ -139,6 +139,8 @@ final class AppViewModel {
     var connectAttemptInFlight: (token: UUID, serverID: UUID)?
     var seedTask: Task<Void, Never>?
     var seedTaskToken = UUID()
+    /// The latest tmux send; the next one awaits it so a send's text and Enter stay together (D61).
+    var tmuxSendTail: Task<Void, Never>?
     var servicesSeedTask: Task<Void, Never>?
     var servicesSeedTaskToken = UUID()
     var publicIPTask: Task<Void, Never>?

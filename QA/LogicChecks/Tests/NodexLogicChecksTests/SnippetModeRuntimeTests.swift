@@ -27,11 +27,22 @@ struct SnippetModeRuntimeTests {
         actor SSHClient {
             enum CommandChannel { case ops }
             private(set) var sent: [String] = []
+            private var holdNextLiteral = false
+            private(set) var literalHeld = false
+            private var release: CheckedContinuation<Void, Never>?
+            /// The next literal write reaches tmux, then its reply is withheld until `releaseHeld()`.
+            func holdNextLiteralWrite() { holdNextLiteral = true }
+            func releaseHeld() { release?.resume(); release = nil }
             func execute(on server: HostConfig, rawCommand: String, timeout: TimeInterval, channel: CommandChannel) async throws -> String {
                 if rawCommand.hasSuffix(" Enter") {
                     sent.append("ENTER")
                 } else if let literal = rawCommand.range(of: " -l -- ") {
                     sent.append("TEXT:" + rawCommand[literal.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: "'")))
+                    if holdNextLiteral {
+                        holdNextLiteral = false
+                        literalHeld = true
+                        await withCheckedContinuation { release = $0 }
+                    }
                 }
                 return ""
             }
@@ -43,6 +54,7 @@ struct SnippetModeRuntimeTests {
             let sshClient = SSHClient()
             var hostConfig = HostConfig()
             var isDemoMode = false
+            var tmuxSendTail: Task<Void, Never>?
             func triggerHaptic(_ event: HapticEvent) {}
             func requireAuthorizedRemoteAction(_ action: RemoteAction) throws {}
         }
@@ -57,12 +69,13 @@ struct SnippetModeRuntimeTests {
 
     static func run(scenarios: String) throws -> [String] {
         let send = try ConnectionLifecycleRuntimeTests.declaration("func sendToTmuxWorkspace(", in: helpers)
+        let sendNow = try ConnectionLifecycleRuntimeTests.declaration("func sendToTmuxWorkspaceNow(", in: helpers)
         let session = try ConnectionLifecycleRuntimeTests.declaration("func tmuxSessionName(", in: helpers)
         let snippet = try ConnectionLifecycleRuntimeTests.declaration("func runSnippet(", in: settingsState)
         let policy = try ConnectionLifecycleRuntimeTests.declaration(
             "enum TmuxWorkspacePolicy {", in: "Nodex/Services/SSH/Client/SSHRuntimePolicy.swift")
         let program =
-            prelude + policy + "\n\nextension AppViewModel {\n" + send + "\n\n" + session + "\n}\n\nextension SettingsState {\n"
+            prelude + policy + "\n\nextension AppViewModel {\n" + send + "\n\n" + sendNow + "\n\n" + session + "\n}\n\nextension SettingsState {\n"
             + snippet + "\n}\n" + scenarios
         let output = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
         return output.split(whereSeparator: \.isNewline).map(String.init)
@@ -110,5 +123,46 @@ struct SnippetModeRuntimeTests {
         let lines = try Self.run(scenarios: Self.confirmedScenarios)
         #expect(lines.contains(#"confirmed ["TEXT:df -hPT", "ENTER"]"#), "\(lines)")
         #expect(lines.contains("other-server []"), "\(lines)")
+    }
+
+    static let interleaveScenarios = #"""
+        let vm = await AppViewModel()
+        let state = await SettingsState(viewModel: vm)
+        let date = QuickCommandSnippet(title: "d", command: "date;", mode: .sendWithConfirmation)
+        let uptime = QuickCommandSnippet(title: "u", command: "uptime", mode: .insertOnly)
+        let server = await vm.hostConfig
+        await vm.sshClient.holdNextLiteralWrite()
+        let first = Task { @MainActor in await state.runSnippet(date, confirmedFor: server.id) }
+        while !(await vm.sshClient.literalHeld) { try? await Task.sleep(nanoseconds: 5_000_000) }
+        let second = Task { @MainActor in await state.runSnippet(uptime) }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        await vm.sshClient.releaseHeld()
+        _ = await first.value
+        _ = await second.value
+        print("order \(await vm.sshClient.sent)")
+        """#
+
+    /// High 1: a confirmed send whose literal write is still in flight, then an insert-only tap. The Enter must
+    /// follow the confirmed text directly; the later send runs after it and still presses no Enter.
+    @Test(.timeLimit(.minutes(5)))
+    func confirmedSendIsNotInterleavedWithALaterSend() throws {
+        let lines = try Self.run(scenarios: Self.interleaveScenarios)
+        #expect(lines.contains(#"order ["TEXT:date;", "ENTER", "TEXT:uptime"]"#), "\(lines)")
+    }
+
+    static let longScenarios = #"""
+        let vm = await AppViewModel()
+        let state = await SettingsState(viewModel: vm)
+        let command = "echo " + String(repeating: "x", count: 295)
+        _ = await state.runSnippet(QuickCommandSnippet(title: "l", command: command, mode: .insertOnly))
+        let sent = await vm.sshClient.sent
+        print("long \(command.count) \(sent == ["TEXT:" + command])")
+        """#
+
+    /// Low 3: a command past the 200-character preview cutoff reaches the send seam whole.
+    @Test(.timeLimit(.minutes(5)))
+    func longCommandReachesTheSendSeamWhole() throws {
+        let lines = try Self.run(scenarios: Self.longScenarios)
+        #expect(lines.contains("long 300 true"), "\(lines)")
     }
 }
