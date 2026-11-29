@@ -21,7 +21,7 @@ Checkpoint 29 Nov 2026 05:37 GMT (autopilot run 20261129T053540Z): lanes A (226e
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
 | main | dev-autopilot (D25) | yes | yes | 345bf2f; 6.1.0 (2) is live |
-| lane-g-guards, `/Volumes/4TB/dev/work/worktrees/Nodex-laneG` | laneG-w1 (claude-3 Opus xhigh) | no | no | from 4e925f1; #7 plus D42 transport fixes (D45) |
+| lane-g-guards, `/Volumes/4TB/dev/work/worktrees/Nodex-laneG` | laneG-w1 (claude-3 Opus xhigh) | no | no | at 998d786 from 4e925f1; #7 plus D42 transport fixes; round 2 running (D45, D46) |
 
 App Store Connect (asc, 25 Nov 16:15 GMT): 6.1.0 READY_FOR_DISTRIBUTION and downloadable; builds 6.1.0 (1) and (2) VALID, (2) uploaded 19 Nov 08:22 GMT, so tag v6.1.0 on 770affe stands (inference: no later 6.1.0 build exists). Main is ahead of 6.1.0 by PRs #27-31.
 Open PRs: none. Open issues: 6 (#7, #13, #22, #23, #24, #26), all approved targets, plus the widgets (section 5; #9, #10, #14, #15 closed 28 Nov; #8, #16, #17, #18, #19, #21 closed 29 Nov).
