@@ -297,10 +297,9 @@ private func rsaVerify<Algorithm: RSAAlgorithm>(
 }
 
 private func encodeMPInt(_ data: Data) -> Data {
-    var bytes = [UInt8](data)
-    while bytes.first == 0 && bytes.count > 1 {
-        bytes.removeFirst()
-    }
+    // One scan past the leading zero bytes (keeping the last byte of an all-zero value), never a removeFirst loop.
+    let significant = data.drop(while: { $0 == 0 })
+    var bytes = [UInt8](significant.isEmpty ? data.suffix(1) : significant)
     if let first = bytes.first, first & 0x80 != 0 {
         bytes.insert(0, at: 0)
     }

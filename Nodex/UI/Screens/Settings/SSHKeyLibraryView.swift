@@ -14,6 +14,10 @@ struct SSHKeyLibraryView: View {
     @State private var pendingKeyAppearsEncrypted = false
     @State private var deleteConfirmID: UUID?
 
+    /// Importer read cap: far above any real private key (an RSA 16384 key is under 13 KB), small enough
+    /// that a crafted file cannot exhaust memory (D64).
+    nonisolated private static let maxKeyFileBytes = 64 * 1024
+
     var body: some View {
         ScreenScaffold(
             title: "SSH Key Library",
@@ -180,6 +184,9 @@ struct SSHKeyLibraryView: View {
                     let data = try await Task.detached {
                         let granted = url.startAccessingSecurityScopedResource()
                         defer { if granted { url.stopAccessingSecurityScopedResource() } }
+                        // A real private key is a few KB; refuse a huge file before reading it whole (D64).
+                        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                        guard size <= Self.maxKeyFileBytes else { throw CocoaError(.fileReadTooLarge) }
                         return try Data(contentsOf: url)
                     }.value
                     await MainActor.run {

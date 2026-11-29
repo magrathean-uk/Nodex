@@ -450,13 +450,18 @@ public struct OpenSSHPrivateKeyParser {
         guard let curveName = buffer.readSSHStringAsString(), curveName == curve.curveName else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
-        guard buffer.readSSHString() != nil,
+        guard let point = buffer.readSSHString(),
             let privateKeyMPInt = buffer.readSSHString()
         else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
+        // Sizes first (D64): an uncompressed point is 1 + 2 field elements, a scalar one field element
+        // plus the usual leading zero, so a longer field is refused before it is scanned or copied.
+        guard point.count <= 1 + 2 * curve.keySize, privateKeyMPInt.count <= curve.keySize + 1 else {
+            throw OpenSSHKeyParserError.invalidFormat
+        }
 
-        let raw = normalizeBigInt(privateKeyMPInt, to: curve.keySize)
+        let raw = try normalizeBigInt(privateKeyMPInt, to: curve.keySize)
 
         switch curve {
         case .p256:
@@ -479,26 +484,35 @@ public struct OpenSSHPrivateKeyParser {
             throw OpenSSHKeyParserError.invalidKeyData
         }
 
-        return RSAKeyMaterial(
+        return try checkedRSAMaterial(RSAKeyMaterial(
             modulus: modulus,
             publicExponent: publicExponent,
             privateExponent: privateExponent,
             prime1: prime1,
             prime2: prime2,
             coefficient: coefficient
-        )
+        ))
     }
 
-    fileprivate static func normalizeBigInt(_ data: Data, to size: Int) -> Data {
-        var bytes = [UInt8](data)
-        while bytes.first == 0 && bytes.count > 1 {
-            bytes.removeFirst()
+    /// Largest RSA modulus accepted: 16384 bits plus the leading zero of a mpint (D64).
+    private static let maxRSAModulusBytes = 16384 / 8 + 1
+
+    /// Refuses an RSA integer longer than the key allows (the modulus beyond 16384 bits; the exponents,
+    /// primes and coefficient beyond the modulus' own length), before anything walks or copies it.
+    private static func checkedRSAMaterial(_ material: RSAKeyMaterial) throws -> RSAKeyMaterial {
+        let limit = material.modulus.count
+        let others = [material.publicExponent, material.privateExponent, material.prime1, material.prime2, material.coefficient]
+        guard limit <= maxRSAModulusBytes, others.allSatisfy({ ($0?.count ?? 0) <= limit }) else {
+            throw OpenSSHKeyParserError.invalidFormat
         }
-        if bytes.count < size {
-            let padding = Array(repeating: UInt8(0), count: size - bytes.count)
-            bytes = padding + bytes
-        }
-        return Data(bytes.prefix(size))
+        return material
+    }
+
+    /// The scalar without leading zero bytes, left-padded to `size`; a value that needs more is refused.
+    fileprivate static func normalizeBigInt(_ data: Data, to size: Int) throws -> Data {
+        let significant = data.drop(while: { $0 == 0 })
+        guard significant.count <= size else { throw OpenSSHKeyParserError.invalidFormat }
+        return Data(repeating: 0, count: size - significant.count) + significant
     }
 
     // MARK: - Traditional PEM blocks and EC keys (SEC1 and PKCS#8)
@@ -648,14 +662,14 @@ public struct OpenSSHPrivateKeyParser {
         _ = try derReadInteger(&idx, der)  // exponent2 (d mod q-1) — unused
         let coeff = try derReadInteger(&idx, der)
 
-        return RSAKeyMaterial(
+        return try checkedRSAMaterial(RSAKeyMaterial(
             modulus: n,
             publicExponent: e,
             privateExponent: d,
             prime1: p,
             prime2: q,
             coefficient: coeff
-        )
+        ))
     }
 
     /// Extracts the inner PKCS#1 DER blob from a PKCS#8 SEQUENCE, or nil when it is not RSA.
@@ -821,10 +835,9 @@ private func encodeECDSASignature(_ raw: Data, partSize: Int) -> Data {
 }
 
 private func encodeMPInt(_ data: Data) -> Data {
-    var bytes = [UInt8](data)
-    while bytes.first == 0 && bytes.count > 1 {
-        bytes.removeFirst()
-    }
+    // One scan past the leading zero bytes (keeping the last byte of an all-zero value), never a removeFirst loop.
+    let significant = data.drop(while: { $0 == 0 })
+    var bytes = [UInt8](significant.isEmpty ? data.suffix(1) : significant)
     if let first = bytes.first, first & 0x80 != 0 {
         bytes.insert(0, at: 0)
     }
