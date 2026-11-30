@@ -322,7 +322,7 @@ struct AuthTimeoutPauseTests {
         let early = try #require(body.range(of: "if published === channel { return connection }"))
         let publish = try #require(body.range(of: "connection.channel = channel"))
         #expect(ask.lowerBound < early.lowerBound && early.lowerBound < publish.lowerBound)
-        #expect(body.contains("let published = connections[serverID] === connection ? connection.channel : nil"))
+        #expect(body.contains("connections[serverID] === connection && connection.connectionAttemptID == nil ? connection.channel : nil"))
     }
 
     /// D93: a replacement attempt gets its own authentication state, so a credential rejection recorded by the

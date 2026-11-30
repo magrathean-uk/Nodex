@@ -535,7 +535,10 @@ actor SSHClient {
         do {
             let completed = try await waiters.value(of: task)  // every waiter gone: cancelled (D75)
             // Only the current attempt with a live waiter publishes; a superseded or cancelled one closes (D93).
-            let published = connections[serverID] === connection ? connection.channel : nil
+            // Shared only while no newer attempt is in flight: a stale (closed) channel of an earlier attempt that a
+            // replacement is now reconnecting must take the superseded close-and-cancel path (D97).
+            let published =
+                connections[serverID] === connection && connection.connectionAttemptID == nil ? connection.channel : nil
             let channel = try await waiters.channelToPublish(
                 completed,
                 isCurrent: connections[serverID] === connection && connection.connectionAttemptID == attemptID,
