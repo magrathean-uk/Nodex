@@ -9,17 +9,20 @@ final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
     private let trust: any HostKeyTrusting
     private let timing: SSHConnectTimingRecorder?
     private let userRejected: (@MainActor @Sendable (SSHError) -> Void)?
+    private let pause: SSHTimeoutPause?
 
     init(
         server: HostConfig,
         trust: any HostKeyTrusting = KnownHostsTrustAdapter(),
         timing: SSHConnectTimingRecorder? = nil,
-        userRejected: (@MainActor @Sendable (SSHError) -> Void)? = nil
+        userRejected: (@MainActor @Sendable (SSHError) -> Void)? = nil,
+        pause: SSHTimeoutPause? = nil
     ) {
         self.server = server
         self.trust = trust
         self.timing = timing
         self.userRejected = userRejected
+        self.pause = pause
     }
 
     func validateHostKey(
@@ -45,21 +48,27 @@ final class HostKeyVerifier: NIOSSHClientServerAuthenticationDelegate {
         let trust = self.trust
         let timing = self.timing
         let userRejected = self.userRejected
-        Task { @MainActor in
+        let pause = self.pause
+        // The auth timeout stops while the key is checked: the check can wait on the user's trust prompt (D74).
+        let check = pause?.begin()
+        let task = Task { @MainActor in
             do {
                 // The calling gate's hold crosses the event-loop hop to the trust prompt (D40).
                 try await HostKeyHoldCheck.$userRejected.withValue(userRejected) {
                     try await trust.validate(host: host, port: port, username: username, info: info)
                 }
                 timing?.markEnd(.hostKey)
+                check.map { pause?.end($0) }
                 Self.complete(promise: validationCompletePromise, result: .success(()))
             } catch {
                 SSHDiagnosticLog.shared.log("HostKeyVerification: error — \(error)")
                 timing?.markEnd(.hostKey)
+                check.map { pause?.end($0) }
                 let failure = (error as? SSHError) ?? SSHError.connectionFailed(error.localizedDescription)
                 Self.complete(promise: validationCompletePromise, result: .failure(failure))
             }
         }
+        if let check { pause?.track(check, task) }
     }
 
     private static func complete(promise: EventLoopPromise<Void>, result: Result<Void, SSHError>) {

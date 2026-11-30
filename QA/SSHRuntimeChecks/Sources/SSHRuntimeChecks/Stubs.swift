@@ -2,6 +2,7 @@ import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
 import NodexCore
+import os
 
 // Minimal stand-ins for the app types the symlinked sources reference. No parsing or
 // authentication logic lives here; that all comes from the app files.
@@ -28,8 +29,38 @@ enum AuthMethod: Sendable {
 
 struct HostConfig: Sendable {
     var id = UUID()
+    var hostname = "host.example"
+    var port = 22
     var username = "tester"
     var authMethod: AuthMethod
+}
+
+extension Logger {
+    static let ssh = Logger(subsystem: "NodexSSHRuntimeChecks", category: "ssh")
+}
+
+/// HostKeyVerifier.swift's collaborators: the trust adapter (HostKeyTrusting.swift needs the app's stores and
+/// prompt presenter, so only its protocol is stood in for) and the gate's task-local hold.
+struct HostKeyInfo: Equatable, Sendable {
+    var keyType: String
+    var fingerprint: String
+    var publicKey: String
+}
+
+protocol HostKeyTrusting: Sendable {
+    @MainActor
+    func validate(host: String, port: Int, username: String, info: HostKeyInfo) async throws
+}
+
+struct KnownHostsTrustAdapter: HostKeyTrusting {
+    @MainActor
+    func validate(host: String, port: Int, username: String, info: HostKeyInfo) async throws {
+        throw SSHError.notImplemented
+    }
+}
+
+enum HostKeyHoldCheck {
+    @TaskLocal static var userRejected: (@MainActor @Sendable (SSHError) -> Void)?
 }
 
 final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
@@ -54,13 +85,6 @@ final class SSHActiveConnection: @unchecked Sendable {
 
 enum AppCredentialStore {
     static let live = CredentialStore(secureStore: MemorySecureStore())
-}
-
-final class SSHDiagnosticLog: @unchecked Sendable {
-    static let shared = SSHDiagnosticLog()
-    func reset() {}
-    func log(_ msg: String) {}
-    func dump() -> String { "" }
 }
 
 enum BcryptKDF {

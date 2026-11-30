@@ -156,6 +156,8 @@ struct KnownHostsTrustAdapter: HostKeyTrusting {
                 publicKey: info.publicKey
             )
             let trusted = await prompts.requestTrust(prompt: prompt)
+            // The connect ended (timeout, cancel, close) and withdrew the prompt: not the user's rejection (D74).
+            if !trusted, Task.isCancelled { throw CancellationError() }
             if trusted {
                 try records.upsert(host: host, port: port, username: username, info: info)
                 SSHDiagnosticLog.shared.log("HostKeyVerification: user TRUSTED host key — succeeding")

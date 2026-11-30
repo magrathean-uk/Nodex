@@ -563,6 +563,9 @@ actor SSHClient {
         SSHDiagnosticLog.shared.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authAttempts = SSHAuthPromiseBox()
         let timing = SSHConnectTimingRecorder()
+        // Stops the auth timeout during host-key checks (the trust prompt); cancels a pending one on exit (D74).
+        let authPause = SSHTimeoutPause()
+        defer { authPause.finish() }
         let userRejected = HostKeyHoldCheck.userRejected  // the calling gate's, for a trust prompt (D40)
 
         let bootstrap = ClientBootstrap(group: group)
@@ -580,7 +583,7 @@ actor SSHClient {
                     return channel.eventLoop.makeFailedFuture(error)
                 }
 
-                let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected)
+                let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause)
                 let handler = NIOSSHHandler(
                     role: .client(
                         .init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),
@@ -618,6 +621,7 @@ actor SSHClient {
             try await withSSHTimeout(
                 seconds: 30,
                 future: authResult,
+                pause: authPause,
                 onCancel: { channel.close(promise: nil) }
             )
             timing.markEnd(.auth)

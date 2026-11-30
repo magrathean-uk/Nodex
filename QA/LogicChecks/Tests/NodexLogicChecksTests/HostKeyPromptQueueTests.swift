@@ -67,6 +67,7 @@ struct HostKeyPromptQueueTests {
     @MainActor final class FakeKnownHosts: HostKeyTrustRecordPersisting {
         static let shared = FakeKnownHosts()
         var fingerprints: [String: String] = [:]
+        var rejected: Set<String> = []
         func snapshots(host: String, port: Int, username: String) throws -> [KnownHostRecordSnapshot] {
             guard let fingerprint = fingerprints[host] else { return [] }
             return [KnownHostRecordSnapshot(
@@ -78,7 +79,9 @@ struct HostKeyPromptQueueTests {
         func upsert(host: String, port: Int, username: String, info: HostKeyInfo) throws {
             fingerprints[host] = info.fingerprint
         }
-        func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws {}
+        func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws {
+            rejected.insert(host)
+        }
         func recordMismatch(
             host: String, port: Int, username: String, keyType: String, oldFingerprint: String, newFingerprint: String
         ) throws {}
@@ -131,6 +134,7 @@ struct HostKeyPromptQueueTests {
             "prompt-after-answer=none",
             "prompt-outcomes=trusted,trusted",
             "other-key-prompt=none outcome=rejected",
+            "withdrawn-prompt=gone outcome=cancelled rejected=false",
         ] {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
@@ -156,6 +160,8 @@ struct HostKeyPromptQueueTests {
                 return "trusted"
             } catch SSHError.hostKeyMismatch {
                 return "changed"
+            } catch is CancellationError {
+                return "cancelled"
             } catch {
                 return "rejected"
             }
@@ -193,6 +199,15 @@ struct HostKeyPromptQueueTests {
         if let prompt = another { center.respondToPrompt(id: prompt.id, trust: true) }
         _ = await c.value
         print("other-key-prompt=\(another == nil ? "none" : "shown") outcome=\(await d.value)")
+
+        // D74: the connect that asked ends (auth timeout, cancel, close) while its prompt is up.
+        let e = handshake("w.example", "SHA256:k")
+        await waitFor(2) { center.activePrompt != nil }
+        e.cancel()
+        let withdrawn = await e.value
+        await pause()
+        let saved = FakeKnownHosts.shared.rejected.contains("w.example")
+        print("withdrawn-prompt=\(center.activePrompt == nil ? "gone" : "waiting") outcome=\(withdrawn) rejected=\(saved)")
     }
 
     DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
