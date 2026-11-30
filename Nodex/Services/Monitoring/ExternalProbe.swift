@@ -111,11 +111,16 @@ enum ExternalProbe {
     }
 
     private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        // Completion-handler form: the async form of this Objective-C
+        // requirement crashes swift-frontend 6.4.2 when emitting the module
+        // for the iOS app target (SILGen native-to-foreign thunk).
         func urlSession(
             _ session: URLSession, task: URLSessionTask,
-            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
-        ) async -> URLRequest? {
-            ExternalProbe.redirectAllowed(from: task.originalRequest?.url, to: request.url) ? request : nil
+            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+            completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(
+                ExternalProbe.redirectAllowed(from: task.originalRequest?.url, to: request.url) ? request : nil)
         }
     }
 
