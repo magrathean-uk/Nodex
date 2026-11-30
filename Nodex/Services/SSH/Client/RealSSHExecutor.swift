@@ -559,8 +559,9 @@ actor SSHClient {
         group: MultiThreadedEventLoopGroup,
         authTracker: AuthAttemptTracker?
     ) async throws -> Channel {
-        SSHDiagnosticLog.shared.reset()
-        SSHDiagnosticLog.shared.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
+        // This server's lines only: another server's connect keeps its own (D74).
+        let diagnostics = SSHDiagnosticLog.shared.begin(for: server)
+        diagnostics.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authAttempts = SSHAuthPromiseBox()
         let timing = SSHConnectTimingRecorder()
         // Stops the auth timeout during host-key checks (the trust prompt); cancels a pending one on exit (D74).
@@ -576,14 +577,15 @@ actor SSHClient {
             .channelInitializer { channel in
                 let authDelegate: NIOSSHClientUserAuthenticationDelegate
                 do {
-                    authDelegate = try SSHAuthenticationCoordinator.createDelegate(for: server, tracker: authTracker)
-                    SSHDiagnosticLog.shared.log("performConnect: authDelegate created OK — \(type(of: authDelegate))")
+                    authDelegate = try SSHAuthenticationCoordinator.createDelegate(
+                        for: server, tracker: authTracker, diagnostics: diagnostics)
+                    diagnostics.log("performConnect: authDelegate created OK — \(type(of: authDelegate))")
                 } catch {
-                    SSHDiagnosticLog.shared.log("performConnect: createAuthDelegate FAILED — \(error)")
+                    diagnostics.log("performConnect: createAuthDelegate FAILED — \(error)")
                     return channel.eventLoop.makeFailedFuture(error)
                 }
 
-                let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause)
+                let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
                 let handler = NIOSSHHandler(
                     role: .client(
                         .init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),
@@ -593,7 +595,7 @@ actor SSHClient {
 
                 do {
                     // Happy Eyeballs runs this once per connection attempt: each keeps its own auth promise (D42).
-                    try authAttempts.installHandlers(handler, on: channel, tracker: authTracker)
+                    try authAttempts.installHandlers(handler, on: channel, tracker: authTracker, diagnostics: diagnostics)
                     return channel.eventLoop.makeSucceededVoidFuture()
                 } catch {
                     return channel.eventLoop.makeFailedFuture(error)
@@ -602,13 +604,13 @@ actor SSHClient {
 
         let channel: Channel
         do {
-            SSHDiagnosticLog.shared.log("performConnect: TCP connecting...")
+            diagnostics.log("performConnect: TCP connecting...")
             timing.markStart(.tcp)
             channel = try await bootstrap.connect(host: server.hostname, port: server.port).get()
             timing.markEnd(.tcp, andStart: .auth)
-            SSHDiagnosticLog.shared.log("performConnect: TCP connected, waiting for SSH auth...")
+            diagnostics.log("performConnect: TCP connected, waiting for SSH auth...")
         } catch {
-            SSHDiagnosticLog.shared.log("performConnect: TCP connect FAILED — \(error)")
+            diagnostics.log("performConnect: TCP connect FAILED — \(error)")
             throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
         }
 
@@ -625,14 +627,14 @@ actor SSHClient {
                 onCancel: { channel.close(promise: nil) }
             )
             timing.markEnd(.auth)
-            SSHDiagnosticLog.shared.log("performConnect: SSH auth SUCCEEDED")
+            diagnostics.log("performConnect: SSH auth SUCCEEDED")
         } catch {
-            SSHDiagnosticLog.shared.log("performConnect: SSH auth FAILED — \(error)")
+            diagnostics.log("performConnect: SSH auth FAILED — \(error)")
             try? await channel.close()
             throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
         }
 
-        timing.emitIfEnabled()
+        timing.emitIfEnabled(to: diagnostics)
         return channel
     }
 

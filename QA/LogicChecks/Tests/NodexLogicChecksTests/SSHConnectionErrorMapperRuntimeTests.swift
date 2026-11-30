@@ -44,7 +44,7 @@ struct SSHConnectionErrorMapperRuntimeTests {
             }
             final class SSHDiagnosticLog {
                 static let shared = SSHDiagnosticLog()
-                func dump() -> String { "" }
+                func dump(for server: HostConfig) -> String { "" }
             }
             struct SSHDiagnostic {
                 let title: String

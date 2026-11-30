@@ -209,7 +209,7 @@ struct ConnectionLifecycleRuntimeTests {
         #expect(model.contains(Self.rejectionWiring))
         let connect = try Self.declaration("private func performConnect(", in: "Nodex/Services/SSH/Client/RealSSHExecutor.swift")
         #expect(connect.contains("let userRejected = HostKeyHoldCheck.userRejected"))
-        #expect(connect.contains("HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause)"))
+        #expect(connect.contains("HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)"))
         let verifier = try String(
             contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/HostKeyVerifier.swift"), encoding: .utf8)
         #expect(verifier.contains("HostKeyHoldCheck.$userRejected.withValue(userRejected)"))

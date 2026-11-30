@@ -201,7 +201,12 @@ struct ConnectionAuthStep: View {
                             authTestRunning = false
                             authTestStatus = "Cancelled."
                             preflightReport = nil
-                            let log = SSHDiagnosticLog.shared.dump()
+                            // The cancelled test's server, as ServerSetupCoordinator builds its config (D74).
+                            let log = SSHDiagnosticLog.shared.dump(
+                                host: draft.normalizedHost,
+                                port: ServerInputNormalizer.clampedPort(draft.port),
+                                username: draft.normalizedUsername
+                            )
                             sshDiagLog = log.isEmpty ? "(no log captured — connection may not have started)" : log
                         }
                         .foregroundStyle(DS.textSecondary)

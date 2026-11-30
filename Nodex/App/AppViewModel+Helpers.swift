@@ -630,6 +630,7 @@ extension AppViewModel {
 
     func localDiagnosticsReport() async -> String {
         let metrics = await sshClient.commandMetricsSnapshot()
+        let sshDiagnostics = SSHDiagnosticLog.shared.dump(for: hostConfig)
         let averageDuration =
             metrics.isEmpty ? 0 : metrics.map(\.duration).reduce(0, +) / Double(metrics.count)
         let fallbackCount = metrics.filter(\.fallbackUsed).count
@@ -659,7 +660,7 @@ extension AppViewModel {
         \(recentActions.isEmpty ? "None" : recentActions)
 
         SSH diagnostics:
-        \(SSHDiagnosticLog.shared.dump().isEmpty ? "None" : SSHDiagnosticLog.shared.dump())
+        \(sshDiagnostics.isEmpty ? "None" : sshDiagnostics)
         """
         return RedactionPolicy.redact(report)
     }

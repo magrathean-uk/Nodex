@@ -341,7 +341,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
             viewModel.triggerHaptic(.success)
         } catch {
             authTestStatus = "Failed: \(authErrorMessage(from: error))"
-            sshDiagLog = SSHDiagnosticLog.shared.dump()
+            sshDiagLog = SSHDiagnosticLog.shared.dump(for: config)
             authTestSucceeded = false
             preflightReport = nil
             viewModel.triggerHaptic(.error)

@@ -4,35 +4,76 @@ import os.log
 
 private let sshLog = Logger.ssh
 
-/// Thread-safe collector for SSH diagnostic messages during connection attempts.
+/// One connect attempt's diagnostic lines: they go to its server's log only (D74, issue #26 item 5).
+struct SSHDiagnosticAttempt: Sendable {
+    /// nil: the system log only, no server's lines.
+    let key: String?
+
+    static let unscoped = SSHDiagnosticAttempt(key: nil)
+
+    func log(_ msg: String) {
+        SSHDiagnosticLog.shared.log(msg, key: key)
+    }
+}
+
+/// Thread-safe collector for SSH diagnostic messages during connection attempts, kept per server
+/// (user@host:port) so one server's connect neither wipes nor mixes into another's (D74).
 /// Captured messages are included in error output so the user can see exactly where auth failed.
 final class SSHDiagnosticLog: @unchecked Sendable {
     static let shared = SSHDiagnosticLog()
     private static let maxMessages = 1000
 
-    private var messages: [String] = []
+    /// The attempt that code without one of its own (the host-key trust adapter) logs to.
+    @TaskLocal static var current: SSHDiagnosticAttempt?
+
+    private var messages: [String: [String]] = [:]
     private let lock = NSLock()
 
-    func reset() {
+    static func key(host: String, port: Int, username: String) -> String {
+        "\(username)@\(host.lowercased()):\(port)"
+    }
+
+    static func key(for server: HostConfig) -> String {
+        key(host: server.hostname, port: server.port, username: server.username)
+    }
+
+    /// A new connect to `server`: clears that server's lines only.
+    func begin(for server: HostConfig) -> SSHDiagnosticAttempt {
+        let key = Self.key(for: server)
         lock.lock()
-        messages.removeAll()
+        messages[key] = []
         lock.unlock()
+        return SSHDiagnosticAttempt(key: key)
     }
 
     func log(_ msg: String) {
+        log(msg, key: Self.current?.key)
+    }
+
+    func log(_ msg: String, key: String?) {
         let redacted = redactedSSHLogMessage(msg)
-        lock.lock()
-        messages.append(redacted)
-        if messages.count > Self.maxMessages {
-            messages.removeFirst(messages.count - Self.maxMessages)
+        if let key {
+            lock.lock()
+            messages[key, default: []].append(redacted)
+            if let count = messages[key]?.count, count > Self.maxMessages {
+                messages[key]?.removeFirst(count - Self.maxMessages)
+            }
+            lock.unlock()
         }
-        lock.unlock()
         sshLog.info("\(redacted, privacy: .public)")
     }
 
-    func dump() -> String {
+    func dump(for server: HostConfig) -> String {
+        dump(key: Self.key(for: server))
+    }
+
+    func dump(host: String, port: Int, username: String) -> String {
+        dump(key: Self.key(host: host, port: port, username: username))
+    }
+
+    private func dump(key: String) -> String {
         lock.lock()
-        let result = messages.joined(separator: "\n")
+        let result = (messages[key] ?? []).joined(separator: "\n")
         lock.unlock()
         return result
     }
@@ -115,8 +156,8 @@ final class SSHConnectTimingRecorder: @unchecked Sendable {
 
     /// Emit a single-line summary via `SSHDiagnosticLog` if the env flag is set.
     /// Always safe to call — silent no-op when the flag is absent.
-    func emitIfEnabled() {
+    func emitIfEnabled(to diagnostics: SSHDiagnosticAttempt) {
         guard Self.isEmissionEnabled else { return }
-        SSHDiagnosticLog.shared.log(snapshot().summaryLine())
+        diagnostics.log(snapshot().summaryLine())
     }
 }

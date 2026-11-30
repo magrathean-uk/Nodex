@@ -17,7 +17,7 @@ enum SSHConnectionErrorMapper {
             }
         }
 
-        let diagLog = SSHDiagnosticLog.shared.dump()
+        let diagLog = SSHDiagnosticLog.shared.dump(for: server)
         if let reason = authTracker?.failureReason {
             let msg = SSHAuthenticationCoordinator.failureMessage(for: authTracker, reason: reason)
             return .authenticationFailed("\(msg)\n\n--- SSH Log ---\n\(diagLog)")
