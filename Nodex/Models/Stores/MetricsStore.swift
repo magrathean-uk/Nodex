@@ -94,7 +94,10 @@ enum MetricsAggregation {
 
     /// Time-weighted mean of the finite values; nil when there are none.
     static func timeWeightedMean(_ points: [(date: Date, value: Double)]) -> Double? {
-        let finite = points.filter { $0.value.isFinite }.sorted { $0.date < $1.date }
+        // Ties on the timestamp are ordered by value so the mean does not depend on the input order.
+        let finite = points.filter { $0.value.isFinite }.sorted {
+            $0.date == $1.date ? $0.value < $1.value : $0.date < $1.date
+        }
         guard !finite.isEmpty else { return nil }
         var weightedSum = 0.0
         var totalWeight = 0.0

@@ -221,15 +221,21 @@ final class KnownHostsStore {
     /// would look like an unknown one, so no SSH connection may start.
     var isAvailable: Bool { context != nil }
 
-    func trustedHosts() throws -> [KnownHostTrustedRecordSnapshot] {
+    /// Reads see saved state only: a fresh context never carries anything another part of the app has staged
+    /// on the shared one, so the verifier and Settings agree with what a restart would load.
+    private func readContext() throws -> ModelContext {
         guard let context else { throw KnownHostsStoreError.notConfigured }
+        return ModelContext(context.container)
+    }
+
+    func trustedHosts() throws -> [KnownHostTrustedRecordSnapshot] {
+        let context = try readContext()
         var descriptor = FetchDescriptor<KnownHostKeyRecord>(
             sortBy: [
                 SortDescriptor(\KnownHostKeyRecord.host, order: .forward),
                 SortDescriptor(\KnownHostKeyRecord.port, order: .forward),
             ]
         )
-        descriptor.includePendingChanges = true
         return try context.fetch(descriptor).map {
             KnownHostTrustedRecordSnapshot(
                 host: $0.host,
@@ -244,12 +250,11 @@ final class KnownHostsStore {
     }
 
     func recentAuditEvents(limit: Int = 20) throws -> [HostKeyTrustAuditEvent] {
-        guard let context else { throw KnownHostsStoreError.notConfigured }
+        let context = try readContext()
         var descriptor = FetchDescriptor<KnownHostTrustEventRecord>(
             sortBy: [SortDescriptor(\KnownHostTrustEventRecord.timestamp, order: .reverse)]
         )
         descriptor.fetchLimit = max(0, limit)
-        descriptor.includePendingChanges = true
         return try context.fetch(descriptor).map {
             HostKeyTrustAuditEvent(
                 id: $0.id,
@@ -306,11 +311,12 @@ final class KnownHostsStore {
         detail: String? = nil
     ) throws {
         guard let context else { throw KnownHostsStoreError.notConfigured }
-        try stageAuditEvent(
-            in: context, host: host, port: port, username: username,
-            keyType: keyType, fingerprint: fingerprint, action: action, detail: detail
-        )
-        try context.save()
+        try StorePersistence.commitThrowing(context, changes: { scratch in
+            try stageAuditEvent(
+                in: scratch, host: host, port: port, username: username,
+                keyType: keyType, fingerprint: fingerprint, action: action, detail: detail
+            )
+        })
     }
 
     /// Inserts an audit event and prunes the oldest beyond the cap; the caller saves.
@@ -408,17 +414,21 @@ final class KnownHostsStore {
     }
 
     func candidateSnapshots(host: String, port: Int, username: String) throws -> [KnownHostRecordSnapshot] {
-        guard let context else { throw KnownHostsStoreError.notConfigured }
-        return try fetchCandidateRecords(
+        try fetchCandidateRecords(
             host: host,
             port: port,
             username: username,
-            context: context
+            context: try readContext()
         ).map(snapshot)
     }
 
-    private func fetchRecord(host: String, port: Int, username: String?) throws -> KnownHostKeyRecord? {
-        guard let context else { throw KnownHostsStoreError.notConfigured }
+    /// Finds the preferred record and stages its clean-up (key, duplicates) on `context`; the caller saves.
+    private func fetchRecord(
+        host: String,
+        port: Int,
+        username: String?,
+        in context: ModelContext
+    ) throws -> KnownHostKeyRecord? {
         let normalizedHost = host.lowercased()
         let normalizedUser = username?.lowercased()
         let records = try fetchCandidateRecords(
@@ -447,111 +457,116 @@ final class KnownHostsStore {
             records: snapshots
         )
 
-        var didChange = false
         let resolvedKey = resolved?.key ?? HostKeyTrustLogic.makeKey(host: normalizedHost, port: port)
         if primary.key != resolvedKey {
             primary.key = resolvedKey
-            didChange = true
         }
         if let resolved, primary.host != resolved.host {
             primary.host = resolved.host
-            didChange = true
         }
         if primary.port != port {
             primary.port = port
-            didChange = true
         }
         let resolvedUser = resolved?.username ?? normalizedUser
         if let resolvedUser, primary.username != resolvedUser {
             primary.username = resolvedUser
-            didChange = true
         }
         if let resolved, primary.fingerprint != resolved.fingerprint {
             primary.fingerprint = resolved.fingerprint
-            didChange = true
         }
 
         if records.count > 1 {
             for record in records where record !== primary {
                 context.delete(record)
             }
-            didChange = true
         }
 
-        if didChange {
-            try context.save()
-        }
         return primary
     }
 
     func fetch(host: String, port: Int, username: String) throws -> HostKeyInfo? {
-        guard let record = try fetchRecord(host: host, port: port, username: username) else {
-            return nil
-        }
-        let normalizedFingerprint = normalizeSSHFingerprint(record.fingerprint)
-        if record.fingerprint != normalizedFingerprint, let context {
-            // Rewriting the stored form is best effort: a failed save rolls back and is logged, and the
-            // normalised fingerprint is still returned for this comparison.
-            let recordID = record.persistentModelID
+        guard let context else { throw KnownHostsStoreError.notConfigured }
+        var found: (info: HostKeyInfo, rawFingerprint: String, id: PersistentIdentifier)?
+        try StorePersistence.commitThrowing(context, changes: { scratch in
+            guard let record = try fetchRecord(host: host, port: port, username: username, in: scratch) else { return }
+            found = (
+                HostKeyInfo(
+                    keyType: record.keyType,
+                    fingerprint: normalizeSSHFingerprint(record.fingerprint),
+                    publicKey: record.publicKey
+                ),
+                record.fingerprint,
+                record.persistentModelID
+            )
+        })
+        guard let found else { return nil }
+        if found.rawFingerprint != found.info.fingerprint {
+            // Rewriting the stored form is best effort: a failed save is logged, and the normalised
+            // fingerprint is still returned for this comparison.
             StorePersistence.commit(context, "Normalise saved host key fingerprint", changes: { scratch in
-                (scratch.model(for: recordID) as? KnownHostKeyRecord)?.fingerprint = normalizedFingerprint
+                (scratch.model(for: found.id) as? KnownHostKeyRecord)?.fingerprint = found.info.fingerprint
             })
         }
-        return HostKeyInfo(
-            keyType: record.keyType,
-            fingerprint: normalizedFingerprint,
-            publicKey: record.publicKey
-        )
+        return found.info
     }
 
-    func upsert(host: String, port: Int, username: String, info: HostKeyInfo) throws {
+    func upsert(
+        host: String,
+        port: Int,
+        username: String,
+        info: HostKeyInfo,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
         guard let context else { throw KnownHostsStoreError.notConfigured }
         let normalizedHost = host.lowercased()
         let normalizedUser = username.lowercased()
         let key = KnownHostKeyRecord.makeKey(host: normalizedHost, port: port)
-        if let existing = try fetchRecord(host: normalizedHost, port: port, username: normalizedUser) {
-            existing.key = key
-            existing.host = normalizedHost
-            existing.port = port
-            existing.username = normalizedUser
-            existing.keyType = info.keyType
-            existing.fingerprint = normalizeSSHFingerprint(info.fingerprint)
-            existing.publicKey = info.publicKey
-            existing.lastSeenAt = Date()
-        } else {
-            let record = KnownHostKeyRecord(
+        // The key and its audit entry are staged on one short-lived context and saved once; a failure
+        // leaves nothing staged on the shared context.
+        try StorePersistence.commitThrowing(context, changes: { scratch in
+            if let existing = try fetchRecord(host: normalizedHost, port: port, username: normalizedUser, in: scratch) {
+                existing.key = key
+                existing.host = normalizedHost
+                existing.port = port
+                existing.username = normalizedUser
+                existing.keyType = info.keyType
+                existing.fingerprint = normalizeSSHFingerprint(info.fingerprint)
+                existing.publicKey = info.publicKey
+                existing.lastSeenAt = Date()
+            } else {
+                scratch.insert(KnownHostKeyRecord(
+                    host: normalizedHost,
+                    port: port,
+                    username: normalizedUser,
+                    keyType: info.keyType,
+                    fingerprint: normalizeSSHFingerprint(info.fingerprint),
+                    publicKey: info.publicKey
+                ))
+            }
+            try stageAuditEvent(
+                in: scratch,
                 host: normalizedHost,
                 port: port,
                 username: normalizedUser,
                 keyType: info.keyType,
-                fingerprint: normalizeSSHFingerprint(info.fingerprint),
-                publicKey: info.publicKey
+                fingerprint: info.fingerprint,
+                action: .trusted,
+                detail: "Host key saved to the local trust store."
             )
-            context.insert(record)
-        }
-        try context.save()
-        try appendAuditEvent(
-            host: normalizedHost,
-            port: port,
-            username: normalizedUser,
-            keyType: info.keyType,
-            fingerprint: info.fingerprint,
-            action: .trusted,
-            detail: "Host key saved to the local trust store."
-        )
+        }, save: save)
     }
 
     func markSeen(host: String, port: Int, username: String) throws {
         guard let context else { throw KnownHostsStoreError.notConfigured }
         let normalizedHost = host.lowercased()
         let normalizedUser = username.lowercased()
-        if let existing = try fetchRecord(host: normalizedHost, port: port, username: normalizedUser) {
+        try StorePersistence.commitThrowing(context, changes: { scratch in
+            guard let existing = try fetchRecord(host: normalizedHost, port: port, username: normalizedUser, in: scratch) else { return }
             existing.host = normalizedHost
             existing.port = port
             existing.username = normalizedUser
             existing.lastSeenAt = Date()
-            try context.save()
-        }
+        })
     }
 
     func remove(
@@ -598,7 +613,7 @@ final class KnownHostsStore {
     }
 
     func count() throws -> Int {
-        guard let context else { throw KnownHostsStoreError.notConfigured }
+        let context = try readContext()
         let descriptor = FetchDescriptor<KnownHostKeyRecord>()
         return try context.fetch(descriptor).count
     }

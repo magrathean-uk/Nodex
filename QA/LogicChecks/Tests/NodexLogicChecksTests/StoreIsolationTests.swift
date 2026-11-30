@@ -272,6 +272,86 @@ struct StoreIsolationTests {
         ].joined(separator: "\n"))
     }
 
+    // MARK: - Round 3: every host-key write goes through a short-lived context
+
+    @Test(.timeLimit(.minutes(5)))
+    func failedHostKeyUpsertLeavesNothingStagedSoForgetAndTrustLookupAgree() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: Self.modelSources + ["Nodex/Models/Stores/HostKeyTrustStore.swift"],
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            struct Boom: Error {}
+
+            Task { @MainActor in
+                do {
+                    let container = try ModelContainer(
+                        for: Schema([KnownHostKeyRecord.self, KnownHostTrustEventRecord.self, ServerConfigRecord.self, MetricRecordData.self]),
+                        configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                    let shared = container.mainContext
+                    let store = KnownHostsStore.shared
+                    store.configure(context: shared)
+                    func info(_ fp: String) -> HostKeyInfo { HostKeyInfo(keyType: "ssh-ed25519", fingerprint: fp, publicKey: "ssh-ed25519 AAAA") }
+                    try store.upsert(host: "old.example", port: 22, username: "root", info: info("SHA256:old"))
+
+                    @MainActor func lookup(_ host: String) throws -> [String] {
+                        try store.candidateSnapshots(host: host, port: 22, username: "root").map(\\.fingerprint)
+                    }
+                    @MainActor func saved(_ host: String) throws -> Int {
+                        try ModelContext(container).fetch(FetchDescriptor<KnownHostKeyRecord>()).filter { $0.host == host }.count
+                    }
+                    @MainActor func upsertFails(_ host: String, _ fp: String) -> Bool {
+                        do { try store.upsert(host: host, port: 22, username: "root", info: info(fp), save: { _ in throw Boom() }); return false } catch { return true }
+                    }
+
+                    // A failed new insert and a failed edit of a saved key.
+                    let threwNew = upsertFails("new.example", "SHA256:new")
+                    let threwEdit = upsertFails("old.example", "SHA256:edited")
+                    print("failed new=\\(threwNew) edit=\\(threwEdit) staged=\\(shared.insertedModelsArray.count)/\\(shared.changedModelsArray.count) lookupNew=\\(try lookup("new.example").count) lookupOld=\\(try lookup("old.example")) listed=\\(try store.trustedHosts().count)")
+
+                    try store.remove(host: "new.example", port: 22, username: "root")
+                    shared.insert(ServerConfigRecord(from: HostConfig(id: UUID(), displayName: "later", hostname: "h", port: 22, username: "u", pollIntervalSeconds: 30, alertLookbackMinutes: 5)))
+                    try shared.save()
+                    print("forgot new=\\(try saved("new.example")) lookup=\\(try lookup("new.example").count) old=\\(try saved("old.example")) lookupOld=\\(try lookup("old.example"))")
+                    exit(0)
+                } catch {
+                    print(error)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+
+        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == [
+            "failed new=true edit=true staged=0/0 lookupNew=0 lookupOld=[\"SHA256:old\"] listed=1",
+            "forgot new=0 lookup=0 old=1 lookupOld=[\"SHA256:old\"]",
+        ].joined(separator: "\n"))
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func weightedMeanDoesNotDependOnTheOrderOfSamplesWithEqualTimestamps() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: Self.modelSources,
+            program: """
+            import Foundation
+
+            let t0 = Date()
+            let t1 = t0.addingTimeInterval(60)
+            let a = (date: t0, value: 0.0), b = (date: t0, value: 100.0), c = (date: t1, value: 0.0)
+            let one = MetricsAggregation.timeWeightedMean([a, b, c])!
+            let two = MetricsAggregation.timeWeightedMean([b, a, c])!
+            let three = MetricsAggregation.timeWeightedMean([c, b, a])!
+            print(String(format: "%.2f %.2f %.2f", one, two, three))
+            """,
+            linkNodexCore: true
+        )
+        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "50.00 50.00 50.00")
+    }
+
     // MARK: - No rollback on the shared context (comments and strings stripped)
 
     @Test
