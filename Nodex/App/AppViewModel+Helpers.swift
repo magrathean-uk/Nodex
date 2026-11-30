@@ -180,9 +180,12 @@ extension AppViewModel {
 
         // A Keychain slot move alone (the same password re-entered) is not a connection change.
         if ServerReconnectPolicy.requiresReconnect(from: previous, to: server) {
-            disconnect(markManual: false, preservePrefetch: true)
+            // Prefetched data (counters for the first CPU and network rates) belongs to the endpoint it was
+            // read from, so it is kept only when the host and port are unchanged (issue #26 item 26).
+            let sameEndpoint = previous.hostname == server.hostname && previous.port == server.port
+            disconnect(markManual: false, preservePrefetch: sameEndpoint)
             if canConnectSelectedServer {
-                Task { await self.connect(preservePrefetch: true) }
+                Task { await self.connect(preservePrefetch: sameEndpoint) }
             }
         }
     }
