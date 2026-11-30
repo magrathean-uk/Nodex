@@ -112,6 +112,8 @@
 		F2B000070000000000000001 /* HostKeyVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000070000000000000001 /* HostKeyVerifier.swift */; };
 		F2B000080000000000000001 /* SSHDirectCommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000080000000000000001 /* SSHDirectCommandRunner.swift */; };
 		F2B000090000000000000001 /* SSHStreamSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000090000000000000001 /* SSHStreamSession.swift */; };
+		F2B0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift */; };
+		F2B000200000000000000611 /* RealSSHExecutor+ShellSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000200000000000000611 /* RealSSHExecutor+ShellSession.swift */; };
 		F2B0000A0000000000000001 /* SSHTimeout.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000A0000000000000001 /* SSHTimeout.swift */; };
 		F2B0000B0000000000000001 /* RootTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000B0000000000000001 /* RootTab.swift */; };
 		F2B0000C0000000000000001 /* RootTabShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000C0000000000000001 /* RootTabShell.swift */; };
@@ -248,6 +250,8 @@
 		F2C000070000000000000001 /* HostKeyVerifier.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/HostKeyVerifier.swift; sourceTree = SOURCE_ROOT; };
 		F2C000080000000000000001 /* SSHDirectCommandRunner.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift; sourceTree = SOURCE_ROOT; };
 		F2C000090000000000000001 /* SSHStreamSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHStreamSession.swift; sourceTree = SOURCE_ROOT; };
+		F2C0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Nodex/Services/SSH/Client/RealSSHExecutor+PrivateConnection.swift"; sourceTree = SOURCE_ROOT; };
+		F2C000200000000000000611 /* RealSSHExecutor+ShellSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Nodex/Services/SSH/Client/RealSSHExecutor+ShellSession.swift"; sourceTree = SOURCE_ROOT; };
 		F2C0000A0000000000000001 /* SSHTimeout.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHTimeout.swift; sourceTree = SOURCE_ROOT; };
 		F2C0000B0000000000000001 /* RootTab.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/RootTab.swift; sourceTree = SOURCE_ROOT; };
 		F2C0000C0000000000000001 /* RootTabShell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/RootTabShell.swift; sourceTree = SOURCE_ROOT; };
@@ -635,6 +639,8 @@
 				4E5843070000000000000001 /* HostKeyTrusting.swift */,
 				F2C000080000000000000001 /* SSHDirectCommandRunner.swift */,
 				F2C000090000000000000001 /* SSHStreamSession.swift */,
+				F2C0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift */,
+				F2C000200000000000000611 /* RealSSHExecutor+ShellSession.swift */,
 				F2C0000A0000000000000001 /* SSHTimeout.swift */,
 				50A0000E2F00000000000001 /* RealSSHExecutor.swift */,
 				506618192F0E6F5B00DFEB4C /* SSHModels.swift */,
@@ -913,6 +919,8 @@
 				4E5843060000000000000001 /* HostKeyTrusting.swift in Sources */,
 				F2B000080000000000000001 /* SSHDirectCommandRunner.swift in Sources */,
 				F2B000090000000000000001 /* SSHStreamSession.swift in Sources */,
+				F2B0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift in Sources */,
+				F2B000200000000000000611 /* RealSSHExecutor+ShellSession.swift in Sources */,
 				F2B0000A0000000000000001 /* SSHTimeout.swift in Sources */,
 				F2B0000B0000000000000001 /* RootTab.swift in Sources */,
 				F2B0000C0000000000000001 /* RootTabShell.swift in Sources */,
