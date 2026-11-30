@@ -62,11 +62,11 @@ tests with `~/.agents/skills/plan/scripts/hostload.sh run --label nodex -- <comm
 
 For local build setup, the simulator build command, and UI tests, see
 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The current App Store release candidate
-is **Nodex 6.1.0 (2)**; its listing and "What's New" copy are in
-[`marketing/app-store/6.1.0/metadata`](marketing/app-store/6.1.0/metadata), and the
+is **Nodex 6.1.1 (1)**; its listing and "What's New" copy are in
+[`marketing/app-store/6.1.1/metadata`](marketing/app-store/6.1.1/metadata), and the
 [release workflow](docs/development/release.md) identifies the matching build and
-verification evidence. This update refreshes onboarding, Full Access, Overview and
-Settings for iOS 27 and fixes the distribution picker and tmux Kill button styling.
+verification evidence. This update fixes host-key, credential, data-loss and command-guard
+issues found since 6.1.0.
 
 ## Repository layout
 
