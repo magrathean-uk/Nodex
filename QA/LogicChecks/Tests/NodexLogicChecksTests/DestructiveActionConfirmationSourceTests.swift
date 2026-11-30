@@ -292,6 +292,26 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(code.contains(".destructive(Text("))
     }
 
+    /// Issue #26 items 25, 32, 35, read from the real view sources with comments and strings blanked.
+    @Test
+    func dockerDetailShowsFailuresAndLogsKeepNewestLoad() throws {
+        let code = try Self.code("Nodex/UI/Screens/Docker/DockerView.swift")
+        // 25: the result of performDockerAction decides the failure alert and the dismissal after a remove.
+        let run = Self.functionBody(code, "runAction")
+        #expect(Self.matches(run, #"let result = await viewModel\.performDockerAction\("#))
+        #expect(Self.matches(run, #"case \.failure\(let message\):\s*actionFailure = message"#))
+        #expect(Self.matches(run, #"case \.success:\s*if action == \.removeForce \{ dismiss\(\) \}"#))
+        #expect(Self.occurrences(run, "dismiss()") == 1)
+        #expect(Self.matches(code, #"\.alert\(\s*"[^"]*"\s*,\s*isPresented: Binding\(\s*get: \{ actionFailure != nil \}"#))
+        // 32: only the newest load assigns logs and clears loading; refresh is disabled while loading.
+        let load = Self.functionBody(code, "loadLogs")
+        #expect(Self.matches(load, #"loadGeneration \+= 1\s*let generation = loadGeneration"#))
+        #expect(Self.matches(load, #"guard generation == loadGeneration else \{ return \}\s*logs = loaded\s*isLoading = false"#))
+        #expect(Self.matches(code, #"Task \{ await loadLogs\(\) \}\s*\} label: \{\s*Image\(systemName: "[^"]*"\)\s*\}\s*\.disabled\(isLoading\)"#))
+        // 35: the Shortcut dialog's Remove button is destructive; the other actions are not.
+        #expect(Self.matches(code, #"Button\(shortcutActionDisplayName\(action\), role: action == \.removeForce \? \.destructive : nil\)"#))
+    }
+
     // MARK: History
 
     @Test

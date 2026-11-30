@@ -554,6 +554,7 @@ struct DockerContainerDetailView: View {
     @State private var isLoadingTimeline = true
     @State private var showPaywall = false
     @State private var shortcutActionConfirmation: DockerCommandAction?
+    @State private var actionFailure: String?
     @Environment(\.dismiss) private var dismiss
 
     private var dockerActionGate: PremiumFeatureGateResult {
@@ -623,6 +624,17 @@ struct DockerContainerDetailView: View {
                     secondaryButton: .cancel()
                 )
             }
+            .alert(
+                "Container action failed",
+                isPresented: Binding(
+                    get: { actionFailure != nil },
+                    set: { if !$0 { actionFailure = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) { actionFailure = nil }
+            } message: {
+                Text(actionFailure ?? "")
+            }
             .confirmationDialog(
                 shortcutActionConfirmationTitle,
                 isPresented: Binding(
@@ -632,7 +644,7 @@ struct DockerContainerDetailView: View {
                 titleVisibility: .visible
             ) {
                 if let action = shortcutActionConfirmation {
-                    Button(shortcutActionDisplayName(action)) {
+                    Button(shortcutActionDisplayName(action), role: action == .removeForce ? .destructive : nil) {
                         shortcutActionConfirmation = nil
                         Task { await runAction(action) }
                     }
@@ -946,11 +958,15 @@ struct DockerContainerDetailView: View {
 
     private func runAction(_ action: DockerCommandAction) async {
         actionInProgress = action
-        await viewModel.performDockerAction(action, containerID: container.id)
+        actionFailure = nil
+        let result = await viewModel.performDockerAction(action, containerID: container.id)
         await loadActivity()
         actionInProgress = nil
-        if action == .removeForce {
-            dismiss()
+        switch result {
+        case .success:
+            if action == .removeForce { dismiss() }
+        case .failure(let message):
+            actionFailure = message
         }
     }
 
@@ -1130,6 +1146,7 @@ struct DockerLogsView: View {
     @State private var windowMinutes = 180
     @State private var windowEnd: Date?
     @State private var isLoading = true
+    @State private var loadGeneration = 0
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1170,6 +1187,7 @@ struct DockerLogsView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
+                    .disabled(isLoading)
                     .accessibilityLabel("Refresh container logs")
                 }
             }
@@ -1181,14 +1199,19 @@ struct DockerLogsView: View {
     }
 
     private func loadLogs() async {
+        // Only the newest load may assign logs and end loading; a slower earlier one is dropped (issue #26 item 32).
+        loadGeneration += 1
+        let generation = loadGeneration
         isLoading = true
-        logs = await viewModel.fetchDockerLogExplorer(
+        let loaded = await viewModel.fetchDockerLogExplorer(
             containerID: container.id,
             lines: 1_000,
             sinceMinutes: windowMinutes,
             search: trimmedSearch,
             windowEnd: windowEnd
         )
+        guard generation == loadGeneration else { return }
+        logs = loaded
         isLoading = false
     }
 

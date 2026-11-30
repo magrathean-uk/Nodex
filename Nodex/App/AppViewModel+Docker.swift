@@ -94,8 +94,10 @@ extension AppViewModel {
         }
     }
 
-    func performDockerAction(_ action: DockerCommandAction, containerID: String) async {
-        guard connectionState == .connected else { return }
+    /// Runs a container action and says how it ended, so the screen can show a refusal or a failure instead of
+    /// treating every return as done (issue #26 item 25).
+    func performDockerAction(_ action: DockerCommandAction, containerID: String) async -> QuickActionResult {
+        guard connectionState == .connected else { return .failure("Not connected to the server.") }
         let privilege = hostConfig.capabilities?.dockerNeedsSudo == true ? "sudo" : "user"
         let command = "docker \(action.rawValue) \(containerID)"
         if isDemoMode {
@@ -115,13 +117,13 @@ extension AppViewModel {
                 )
             )
             await refreshDockerNow()
-            return
+            return .success("Simulated \(action.rawValue)")
         }
         do {
             try requireAuthorizedRemoteAction(.dockerMutate)
         } catch {
             triggerHaptic(.warning)
-            return
+            return .failure(error.localizedDescription)
         }
         let host = hostConfig
         let startedAt = Date()
@@ -145,6 +147,7 @@ extension AppViewModel {
             // Optimistic refresh after a short delay to let the daemon settle
             try? await Task.sleep(for: .milliseconds(800))
             await refreshDockerNow()
+            return .success(trimmed.isEmpty ? "Done" : trimmed)
         } catch {
             appendActionTranscript(
                 ActionTranscriptEntry(
@@ -160,7 +163,7 @@ extension AppViewModel {
                 )
             )
             triggerHaptic(.error)
-            // Error is non-fatal; container list will reflect truth on next poll
+            return .failure(error.localizedDescription)
         }
     }
 

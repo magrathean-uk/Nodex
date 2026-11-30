@@ -437,6 +437,88 @@ struct ActionOutcomeRuntimeTests {
         ])
     }
 
+    static let dockerViewModel = #"""
+        extension HostConfig { var capabilities: DockerCapabilities? { nil } }
+        struct DockerCapabilities { var dockerNeedsSudo = false }
+        struct ServerSaid: LocalizedError {
+            var errorDescription: String? { "Error response from daemon: No such container" }
+        }
+
+        actor DockerMonitoring {
+            private(set) var sent: [String] = []
+            let outcome: Result<String, Error>
+            init(outcome: Result<String, Error>) { self.outcome = outcome }
+            func performDockerAction(host: HostConfig, action: DockerCommandAction, containerID: String) async throws -> String {
+                sent.append("\(action.rawValue) \(containerID)")
+                return try outcome.get()
+            }
+        }
+
+        /// The members performDockerAction uses; what it decides and returns is its own code. Entitlement is the
+        /// real ActionAuthorizationGuard, reached through the real requireAuthorizedRemoteAction.
+        @MainActor
+        final class AppViewModel {
+            enum HapticEvent { case selection, light, medium, heavy, success, warning, error }
+            var hostConfig = HostConfig()
+            var isDemoMode = false
+            var connectionState: ConnectionState = .connected
+            var premiumUnlocked = true
+            let monitoringService: DockerMonitoring
+            var transcript: [ActionTranscriptEntry] = []
+            var haptics: [HapticEvent] = []
+            init(monitoring: DockerMonitoring) { monitoringService = monitoring }
+            var premiumActionEntitlement: EntitlementSnapshot { EntitlementSnapshot(premiumUnlocked: premiumUnlocked) }
+            func triggerHaptic(_ event: HapticEvent) { haptics.append(event) }
+            func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
+            @discardableResult func refreshDockerNow() async -> Int { 0 }
+        }
+
+        """#
+
+    static let dockerScenarios = #"""
+        func docker(_ label: String, outcome: Result<String, Error> = .success(""), premium: Bool = true) async -> String {
+            let monitoring = DockerMonitoring(outcome: outcome)
+            let vm = await AppViewModel(monitoring: monitoring)
+            await MainActor.run { vm.premiumUnlocked = premium }
+            let result = await vm.performDockerAction(.removeForce, containerID: "web1")
+            let shown: String
+            switch result {
+            case .success(let message): shown = "success:\(message)"
+            case .failure(let message): shown = "failure:\(message)"
+            }
+            let sent = await monitoring.sent.count
+            let transcript = await vm.transcript.last.map { "\($0.outcome)" } ?? "none"
+            let haptic = await vm.haptics.last.map { "\($0)" } ?? "none"
+            return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript) haptic=\(haptic)"
+        }
+
+        async let ok = docker("docker-ok")
+        async let refused = docker("docker-refused", premium: false)
+        async let failed = docker("docker-failed", outcome: .failure(ServerSaid()))
+        for line in await [ok, refused, failed] { print(line) }
+        """#
+
+    /// Issue #26 item 25: a Docker action that is refused (entitlement) or fails on the server is returned to the
+    /// screen as a failure, with its haptic and transcript kept, so it is never shown as done.
+    @Test(.timeLimit(.minutes(5)))
+    func dockerActionsReportRefusalAndFailure() throws {
+        let connection = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum ConnectionState: Equatable, Sendable {", in: "Nodex/Models/Models.swift")
+        let result = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum QuickActionResult: Sendable {", in: "Nodex/Models/Models.swift")
+        let handler = try ConnectionLifecycleRuntimeTests.declaration(
+            "func performDockerAction(", in: "Nodex/App/AppViewModel+Docker.swift")
+        let authorize = try ConnectionLifecycleRuntimeTests.declaration(
+            "func requireAuthorizedRemoteAction(", in: "Nodex/App/AppViewModel+Services.swift")
+        let extra = connection + "\n\n" + result + "\n\n" + Self.dockerViewModel
+            + "extension AppViewModel {\n" + handler + "\n\n" + authorize + "\n}\n"
+        Self.expect(try Self.run(extra: extra, scenarios: Self.dockerScenarios), [
+            "docker-ok sent=1 shown=success:Done transcript=success haptic=success",
+            "docker-refused sent=0 shown=failure:This action requires an active premium entitlement. transcript=none haptic=warning",
+            "docker-failed sent=1 shown=failure:Error response from daemon: No such container transcript=failure haptic=error",
+        ])
+    }
+
     static let resendScenarios = #"""
         /// SudoSession.prime's ticket probe, `sudo -n true`, which its caller marks read-only: its reply never
         /// comes (it times out after 5 s), or its status line comes back unreadable.
