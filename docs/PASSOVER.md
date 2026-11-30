@@ -17,7 +17,7 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 30 Nov 2026 00:50 GMT (autopilot run 20261129T215921Z): lanes A (226e00c), B (bfe008f), C (3abc8eb), D (2cd76f1), E (345bf2f), G part 1 (3f5b163), G part 2 (c9e78ee), H (5a33caa), lane I slices I2 (192997c), I1 (0074a8b), I3 (fb274c2), I3b (4658c85), I10 (73ac2fd), I7 (e5bbf6a, D72), I8 (b61cdb5, D73) and QA guards (028ac6c) merged; #7, #8, #9, #10, #13, #14, #15, #16, #17, #18, #19, #21, #22, #23, #24 closed. Running: I8 round 3 (laneI8-w3, claude-2, D71). Next: last check of I8 round 3, lead decision and merge I8, then I7, I6, I5, I9, I11, I12, I4, I13, I14, then F.
+Checkpoint 30 Nov 2026 00:50 GMT (autopilot run 20261129T215921Z): lanes A (226e00c), B (bfe008f), C (3abc8eb), D (2cd76f1), E (345bf2f), G part 1 (3f5b163), G part 2 (c9e78ee), H (5a33caa), lane I slices I2 (192997c), I1 (0074a8b), I3 (fb274c2), I3b (4658c85), I10 (73ac2fd), I7 (e5bbf6a, D72), I8 (b61cdb5, D73) and QA guards (028ac6c) merged; #7, #8, #9, #10, #13, #14, #15, #16, #17, #18, #19, #21, #22, #23, #24 closed. Running jobs: none. Next: I6, I5, I9, I11, I12, I4, then I13 and I14, then F (widgets), then the 6.1.1 release pass.
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
 | main | dev-autopilot (D25) | yes | yes | b61cdb5 plus passover; 6.1.0 (2) is live |
