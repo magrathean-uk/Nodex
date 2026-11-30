@@ -162,6 +162,7 @@ extension AppViewModel {
                 }.value
                 guard mayApplyResult(for: config.id) else { return }
                 applyStaticPollEnrichment(parsed: parsed, for: config.id)
+                await fetchSensorsTemperatureIfNeeded(for: config)
             } catch {
                 // A host-key decision must reach the poll loop, not vanish in a log line.
                 if let sshError = error as? SSHError {
@@ -567,23 +568,21 @@ extension AppViewModel {
         }
     }
 
-    func refreshTemperatures() async {
-
-        guard connectionState == .connected else { return }
-        let config = hostConfig
-
-        do {
-
-            let readings = try await monitoringService.fetchTemperatures(host: config)
-            guard mayApplyResult(for: config.id) else { return }
-            temperatures = readings
-
-        } catch {
-
-            // log error
-
-        }
-
+    /// A host whose CPU temperature is reported only by lm-sensors has no [THERMAL] reading in the static poll.
+    /// After a slow poll's static result is applied, the read-only sensors command runs once per connection
+    /// when there is still no CPU reading; a result with readings is applied (never over a CPU reading the
+    /// static poll produced), an empty or failed one is not asked again. Errors are not poll errors.
+    func fetchSensorsTemperatureIfNeeded(for config: HostConfig) async {
+        guard temperatures.cpu == nil, pollingService.sensorsFallbackSettledServerID != config.id else { return }
+        let readings = try? await monitoringService.fetchTemperatures(host: config)
+        guard mayApplyResult(for: config.id) else { return }
+        pollingService.sensorsFallbackSettledServerID = config.id
+        guard var merged = readings, merged.cpu != nil || merged.gpu != nil || !merged.all.isEmpty else { return }
+        if let cpu = temperatures.cpu { merged.cpu = cpu }
+        temperatures = merged
+        var updated = overview
+        updated.cpuTemperature = merged.cpu
+        overview = updated
     }
 
     func prefetchOnboardingData(for config: HostConfig) async -> OnboardingPrefetch? {
