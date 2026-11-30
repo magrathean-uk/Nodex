@@ -222,11 +222,17 @@ actor PTYCommandRunner {
 
     private func handleTimeout(expectedID: String) async {
         guard let active, active.id == expectedID else { return }
+        // A command fed input (sudo priming) that already printed sudo's rejection is a rejection, not a timeout.
+        let printed = activeOutputBuffer.result().text + (collecting ? buffer : "")
+        let rejected = active.input != nil
+            && (SSHRuntimePolicyLogic.classifySudoFailure(exitCode: -1, output: printed, timedOut: true) ?? .other) != .other
         if let timedOutSession = session {
             try? await timedOutSession.send("\u{03}")
             guard self.active?.id == expectedID, self.session === timedOutSession else { return }
         }
-        finishActive(result: .failure(SSHError.timeout), startNext: false)
+        finishActive(
+            result: rejected ? .success(PTYCommandResult(output: printed, exitCode: 1)) : .failure(SSHError.timeout),
+            startNext: false)
         await resetSession()
         await startNextIfIdle()
     }

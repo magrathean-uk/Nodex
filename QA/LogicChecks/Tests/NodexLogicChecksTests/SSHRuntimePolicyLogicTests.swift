@@ -255,4 +255,50 @@ struct SSHRuntimePolicyLogicTests {
         #expect(!SSHRuntimePolicyLogic.shouldResetRunner(for: .commandFailed("command not found")))
         #expect(!SSHRuntimePolicyLogic.shouldResetRunner(for: .commandFailed("Exit 2: rsync error")))
     }
+
+    // MARK: - sudo ticket priming failures (issue #26 item 4, D52, D54)
+
+    /// sudo's own words for a rejected password, an account outside sudoers and a missing sudo are told apart
+    /// by the real classifier; a success is nil.
+    @Test
+    func sudoFailureClassifierTellsTheCausesApart() {
+        let classify = SSHRuntimePolicyLogic.classifySudoFailure
+        #expect(classify(0, "", false) == nil)
+        #expect(classify(1, "Sorry, try again.", false) == .wrongPassword)
+        #expect(classify(1, "Sorry, try again.\nSorry, try again.\nsudo: 3 incorrect password attempts", false) == .wrongPassword)
+        #expect(classify(1, "sudo: no password was provided\nsudo: 1 incorrect password attempt", false) == .wrongPassword)
+        #expect(classify(1, "bob is not in the sudoers file.  This incident will be reported.", false) == .notInSudoers)
+        #expect(classify(1, "Sorry, user bob is not allowed to execute 'true' as root on h.", false) == .notInSudoers)
+        #expect(classify(127, "sh: sudo: command not found", false) == .unavailable)
+        #expect(classify(1, "sudo: not found", false) == .unavailable)
+        #expect(classify(1, "sudo: unable to resolve host x", false) == .other)
+    }
+
+    /// Not being in sudoers wins over the wrong-password words (sudo only says it after a correct password),
+    /// and matching ignores case.
+    @Test
+    func sudoFailureClassifierOrderAndCase() {
+        #expect(SSHRuntimePolicyLogic.classifySudoFailure(
+            exitCode: 1, output: "SORRY, TRY AGAIN.\nBob IS NOT IN THE SUDOERS FILE.", timedOut: false) == .notInSudoers)
+        #expect(SSHRuntimePolicyLogic.classifySudoFailure(exitCode: 1, output: "sorry, try again", timedOut: false) == .wrongPassword)
+    }
+
+    /// A timed-out prime is a wrong password only when its output already shows sudo's rejection; silence is
+    /// not, and neither is a success exit code the timeout would have hidden.
+    @Test
+    func sudoFailureClassifierTimeout() {
+        #expect(SSHRuntimePolicyLogic.classifySudoFailure(exitCode: -1, output: "Sorry, try again.", timedOut: true) == .wrongPassword)
+        #expect(SSHRuntimePolicyLogic.classifySudoFailure(exitCode: -1, output: "", timedOut: true) == .other)
+        #expect(SSHRuntimePolicyLogic.classifySudoFailure(exitCode: 0, output: "", timedOut: true) == .other)
+    }
+
+    /// The priming command feeds sudo exactly one line, so a rejected password ends at once; the password is
+    /// never in the command text, and sudo's messages are untranslated.
+    @Test
+    func sudoPrimeCommandFeedsOneLine() {
+        let command = SSHRuntimePolicyLogic.sudoPrimeCommand
+        #expect(command.contains("IFS= read -r"))
+        #expect(command.contains("| LC_ALL=C sudo -S -p '' -v"))
+        #expect(!command.contains("\n"))
+    }
 }

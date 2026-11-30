@@ -8,7 +8,48 @@ public enum SSHRuntimeErrorLogic: Equatable, Sendable {
     case parseError
 }
 
+/// Why `sudo -v` did not grant a ticket (issue #26 item 4).
+public enum SudoPrimeFailure: Equatable, Sendable {
+    case wrongPassword
+    case notInSudoers
+    case unavailable
+    case other
+}
+
 public enum SSHRuntimePolicyLogic {
+    public static let sudoWrongPasswordMessage = "Wrong sudo password."
+    public static let sudoNotInSudoersMessage = "This account is not allowed to use sudo on this host (not in the sudoers file)."
+    public static let sudoUnavailableMessage = "sudo is not available on this host."
+
+    /// Primes the sudo ticket from one line of PTY input. The line is read by the shell and piped to sudo, so
+    /// sudo sees one line then end of input: a wrong password makes its next read fail at once instead of
+    /// waiting on the open PTY for a retry. LC_ALL=C keeps sudo's messages matchable.
+    public static let sudoPrimeCommand =
+        "{ IFS= read -r _nodex_pw; printf '%s\\n' \"$_nodex_pw\"; } | LC_ALL=C sudo -S -p '' -v"
+
+    /// Maps a sudo run's status and output to why it failed; nil when it succeeded. A timed-out run is only
+    /// classified by what it already printed. Not being in sudoers is checked before the wrong-password words:
+    /// sudo only says it after a correct password.
+    public static func classifySudoFailure(exitCode: Int, output: String, timedOut: Bool) -> SudoPrimeFailure? {
+        if !timedOut && exitCode == 0 { return nil }
+        let text = output.lowercased()
+        if text.contains("is not in the sudoers file") || text.contains("is not allowed to execute")
+            || text.contains("may not run sudo") || text.contains("is not allowed to run sudo")
+        {
+            return .notInSudoers
+        }
+        if text.contains("sorry, try again") || text.contains("incorrect password")
+            || text.contains("no password was provided")
+        {
+            return .wrongPassword
+        }
+        if timedOut { return .other }
+        if exitCode == 127 || text.contains("command not found") || text.contains("sudo: not found") {
+            return .unavailable
+        }
+        return .other
+    }
+
     public static func sudoWrapped(_ command: String) -> String {
         let escaped = command.replacingOccurrences(of: "'", with: "'\"'\"'")
         return "sudo -n sh -c '\(escaped)'"

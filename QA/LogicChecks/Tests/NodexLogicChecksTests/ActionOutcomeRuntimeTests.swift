@@ -31,6 +31,8 @@ struct ActionOutcomeRuntimeTests {
             case exit(Int, String)
             case silent
             case drop
+            /// Output arrives, but the command never ends (sudo printing "Sorry, try again." and reading on).
+            case partial(String)
         }
 
         /// The remote end of the PTY shell. Records every line the runner writes and answers each wrapped
@@ -54,6 +56,8 @@ struct ActionOutcomeRuntimeTests {
                     session.emit("__NODEX_BEGIN__\(id)__\n\(output)\n__NODEX_END__\(id)__:\(code)\n")
                 case .silent:
                     break
+                case .partial(let output):
+                    session.emit("__NODEX_BEGIN__\(id)__\n\(output)\n")
                 case .drop:
                     // The host goes down a moment after the line arrived, when its write has long completed.
                     Task {
@@ -146,6 +150,9 @@ struct ActionOutcomeRuntimeTests {
             let text = error.localizedDescription
             if text.contains("Outcome unknown") { return "outcome-unknown" }
             if text.contains("Not sent") { return "not-sent" }
+            if text.contains("Wrong sudo password") { return "wrong-sudo-password" }
+            if text.contains("not allowed to use sudo") { return "not-in-sudoers" }
+            if text.contains("sudo is not available") { return "sudo-unavailable" }
             if text.contains("sudo -v failed") { return "sudo-rejected" }
             return "other:\(text)"
         }
@@ -329,7 +336,7 @@ struct ActionOutcomeRuntimeTests {
         Self.expect(try Self.run(extra: extra, scenarios: Self.powerScenarios), [
             "reboot-dropped sent=1 shown=tick:Reboot initiated (disconnected) transcript=success disconnected=true",
             "poweroff-dropped sent=1 shown=tick:Power Off initiated (disconnected) transcript=success disconnected=true",
-            "reboot-sudo-rejected sent=0 shown=sudo-rejected transcript=failure disconnected=false",
+            "reboot-sudo-rejected sent=0 shown=wrong-sudo-password transcript=failure disconnected=false",
             "shutdown-timeout sent=1 shown=outcome-unknown transcript=failure disconnected=false",
             "reboot-returned sent=1 shown=tick:Reboot initiated transcript=success disconnected=true",
             "poweroff-write-pending sent=0 shown=outcome-unknown transcript=failure disconnected=false",
@@ -389,6 +396,62 @@ struct ActionOutcomeRuntimeTests {
             "sudo-probe-timeout shell=1 direct=0 result=other:SSH command timed out.",
             "sudo-probe-unreadable shell=1 direct=0 result=ok",
             "ro-unreadable-direct-timeout shell=1 direct=1 result=other:SSH command timed out.",
+        ])
+    }
+
+    static let sudoPrimeScenarios = #"""
+        /// SudoSession.prime against a fake shell: the ticket probe and the `sudo -S -v` line are answered per
+        /// scenario. `fed` counts the priming command lines sent; `fast` is under 2 s end to end.
+        func prime(
+            _ label: String, probe: Reply = .exit(1, "sudo: a password is required"), reply: Reply,
+            timeout: TimeInterval = 10, password: String = "pw"
+        ) async {
+            let shell = FakeShell { line in
+                if line.contains("sudo -S -p") { return reply }
+                if line.contains("sudo -n true") { return probe }
+                return .exit(0, "")
+            }
+            let client = SSHClient(shell: shell)
+            let started = Date()
+            let outcome: String
+            do {
+                try await SudoSession(server: HostConfig(), client: client)
+                    .prime(password: password, channel: .ops, timeout: timeout)
+                outcome = "ok"
+            } catch {
+                outcome = describe(error)
+            }
+            let fast = Date().timeIntervalSince(started) < 2
+            print("\(label) fed=\(await shell.sent("IFS= read -r")) fast=\(fast) result=\(outcome)")
+        }
+
+        async let wrong: Void = prime("wrong", reply: .exit(1, "Sorry, try again."))
+        async let slowWrong: Void = prime("wrong-still-reading", reply: .partial("Sorry, try again."), timeout: 0.5)
+        async let silent: Void = prime("silent", reply: .silent, timeout: 0.5)
+        async let correct: Void = prime("correct", reply: .exit(0, ""))
+        async let empty: Void = prime("empty", reply: .silent, password: "")
+        async let sudoers: Void = prime("not-in-sudoers", reply: .exit(1, "bob is not in the sudoers file.  This incident will be reported."))
+        async let probeSudoers: Void = prime("probe-not-in-sudoers", probe: .exit(1, "bob is not in the sudoers file."), reply: .silent)
+        async let missing: Void = prime("missing", probe: .exit(127, "sh: sudo: command not found"), reply: .silent)
+        async let other: Void = prime("other", reply: .exit(1, "sudo: unable to resolve host x"))
+        _ = await (wrong, slowWrong, silent, correct, empty, sudoers, probeSudoers, missing, other)
+        """#
+
+    /// Issue #26 item 4 (D52, D54): a wrong sudo password is reported as such, fast; not being in sudoers and a
+    /// missing sudo stay distinct; a timeout with no rejection on screen stays a timeout; a correct password
+    /// primes as before. The one-line feed is what makes sudo stop after a single try.
+    @Test(.timeLimit(.minutes(5)))
+    func sudoPrimeReportsAWrongPasswordFast() throws {
+        Self.expect(try Self.run(scenarios: Self.sudoPrimeScenarios), [
+            "wrong fed=1 fast=true result=wrong-sudo-password",
+            "wrong-still-reading fed=1 fast=true result=wrong-sudo-password",
+            "silent fed=1 fast=true result=other:SSH command timed out.",
+            "correct fed=1 fast=true result=ok",
+            "empty fed=0 fast=true result=wrong-sudo-password",
+            "not-in-sudoers fed=1 fast=true result=not-in-sudoers",
+            "probe-not-in-sudoers fed=0 fast=true result=not-in-sudoers",
+            "missing fed=0 fast=true result=sudo-unavailable",
+            "other fed=1 fast=true result=sudo-rejected",
         ])
     }
 }

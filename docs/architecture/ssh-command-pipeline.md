@@ -18,7 +18,7 @@ Nodex keeps the direct-SSH trust model: new SSH connections pass a host-key veri
 
 ## Sudo constraints
 
-For non-root users, `executeWithSudo` wraps commands as `sudo -n sh -c '<escaped command>'`. `primeSudoTicket` sends the sudo password as PTY input to `sudo -S -p '' -v`; passwords are not placed in command text, SwiftData, or logs.
+For non-root users, `executeWithSudo` wraps commands as `sudo -n sh -c '<escaped command>'`. `primeSudoTicket` sends the sudo password as one line of PTY input, piped to `sudo -S -p '' -v` so sudo stops after one try, and reports a wrong password, a missing sudo or an account outside sudoers distinctly (`SSHRuntimePolicyLogic.classifySudoFailure`); passwords are not placed in command text, SwiftData, or logs.
 
 The services command sets SYSTEMD_COLORS=0 because some systemd versions emit ANSI-coloured JSON in an interactive PTY. Network commands use `ip -color=never` for the same reason. The PTY runner also strips Bash bracketed-paste framing from completed command output. Parsers must receive plain text. Sudo ticket priming and single-line privileged actions use a single shell input line so sudo cannot consume the following status-marker lines; for ticket priming, the next line carries the password.
 

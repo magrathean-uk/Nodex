@@ -143,7 +143,7 @@ struct SudoSession {
         )
     }
 
-    func prime(password: String, channel: SSHClient.CommandChannel) async throws {
+    func prime(password: String, channel: SSHClient.CommandChannel, timeout: TimeInterval = 10) async throws {
         if server.username.lowercased() == "root" { return }
         let check = try await client.executeWithStatus(
             on: server,
@@ -153,19 +153,28 @@ struct SudoSession {
             readOnly: true
         )
         if check.exitCode == 0 { return }
-        let lower = check.output.lowercased()
-        if lower.contains("command not found") || lower.contains("sudo: not found") {
-            throw SSHError.commandFailed("sudo is not available on this host.")
+        // Neither a missing sudo nor an account outside sudoers is helped by trying a password.
+        switch SSHRuntimePolicyLogic.classifySudoFailure(exitCode: check.exitCode, output: check.output, timedOut: false) {
+        case .unavailable?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoUnavailableMessage)
+        case .notInSudoers?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoNotInSudoersMessage)
+        default: break
         }
+        // An empty password is never sent, so it can only be wrong.
+        guard !password.isEmpty else { throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoWrongPasswordMessage) }
         let result = try await client.executeWithStatus(
             on: server,
-            rawCommand: "sudo -S -p '' -v",
-            timeout: 10,
+            rawCommand: SSHRuntimePolicyLogic.sudoPrimeCommand,
+            timeout: timeout,
             channel: channel,
             input: password
         )
-        guard result.exitCode == 0 else {
-            throw SSHError.commandFailed("sudo -v failed: \(result.output)")
+        // The caller caches the password only when this returns, so a rejected one is never kept.
+        switch SSHRuntimePolicyLogic.classifySudoFailure(exitCode: result.exitCode, output: result.output, timedOut: false) {
+        case nil: return
+        case .wrongPassword?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoWrongPasswordMessage)
+        case .notInSudoers?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoNotInSudoersMessage)
+        case .unavailable?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoUnavailableMessage)
+        case .other?: throw SSHError.commandFailed("sudo -v failed: \(result.output)")
         }
     }
 
