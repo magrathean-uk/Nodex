@@ -573,12 +573,24 @@ extension AppViewModel {
     /// when there is still no CPU reading; a result with readings is applied (never over a CPU reading the
     /// static poll produced), an empty or failed one is not asked again. Errors are not poll errors.
     func fetchSensorsTemperatureIfNeeded(for config: HostConfig) async {
-        guard temperatures.cpu == nil, pollingService.sensorsFallbackSettledServerID != config.id else { return }
+        guard pollingService.sensorsFallbackSettledServerID != config.id else { return }
+        // Once sensors supplied the CPU reading it is the source: every slow poll refreshes it (D98).
+        let sensorsIsSource = pollingService.sensorsSourceServerID == config.id
+        guard temperatures.cpu == nil || sensorsIsSource else { return }
         let readings = try? await monitoringService.fetchTemperatures(host: config)
         guard mayApplyResult(for: config.id) else { return }
-        pollingService.sensorsFallbackSettledServerID = config.id
-        guard var merged = readings, merged.cpu != nil || merged.gpu != nil || !merged.all.isEmpty else { return }
-        if let cpu = temperatures.cpu { merged.cpu = cpu }
+        guard var merged = readings, merged.cpu != nil || merged.gpu != nil || !merged.all.isEmpty else {
+            // Never had a sensors reading: not asked again on this connection. A source that returns nothing once
+            // keeps its last reading and is asked again next time.
+            if !sensorsIsSource { pollingService.sensorsFallbackSettledServerID = config.id }
+            return
+        }
+        if !sensorsIsSource, let cpu = temperatures.cpu {
+            merged.cpu = cpu  // the static poll's reading arrived meanwhile: it stays the source
+            pollingService.sensorsFallbackSettledServerID = config.id
+        } else {
+            pollingService.sensorsSourceServerID = config.id
+        }
         temperatures = merged
         var updated = overview
         updated.cpuTemperature = merged.cpu

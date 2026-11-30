@@ -22,6 +22,8 @@ final class PollingService {
 
     /// The server whose lm-sensors temperature fallback already ran on this connection (cleared by reset()).
     var sensorsFallbackSettledServerID: UUID?
+    /// The server whose CPU temperature comes from lm-sensors on this connection, refreshed each slow poll.
+    var sensorsSourceServerID: UUID?
     
     func shouldRunSlowPoll(now: Date = .now) -> Bool {
         guard let last = lastSlowPollDate else { return true }
@@ -35,6 +37,7 @@ final class PollingService {
         lastSlowPollDate = nil
         lastPublicIPUpdated = nil
         sensorsFallbackSettledServerID = nil
+        sensorsSourceServerID = nil
     }
     
     // Rate-aware network helper moved from AppViewModel+Helpers

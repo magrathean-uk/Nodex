@@ -45,6 +45,7 @@ struct SensorsPollRuntimeTests {
             var lastSlowPollDate: Date?
             var lastPublicIPUpdated: Date?
             var sensorsFallbackSettledServerID: UUID?
+            var sensorsSourceServerID: UUID?
             \#(reset)
         }
 
@@ -109,9 +110,16 @@ struct SensorsPollRuntimeTests {
             print("only-cpu=\(model.temperatures.cpu?.currentCelsius ?? -1)")
             print("only-overview=\(model.overview.cpuTemperature?.currentCelsius ?? -1)")
             print("only-all=\(model.temperatures.all.count)")
-            // A later slow poll still has the reading, so nothing is fetched again.
+            // Sensors is now the source: a later slow poll refreshes the reading (D98).
+            model.monitoringService.outcome = { sensors(cpu: 63) }
             await model.fetchSensorsTemperatureIfNeeded(for: host)
-            print("only-calls=\(model.monitoringService.calls)")
+            print("only-calls=\(model.monitoringService.calls) refreshed=\(model.temperatures.cpu?.currentCelsius ?? -1)")
+            // One empty answer keeps the last reading and is asked again next time.
+            model.monitoringService.outcome = { SystemTemperatures() }
+            await model.fetchSensorsTemperatureIfNeeded(for: host)
+            model.monitoringService.outcome = { sensors(cpu: 64) }
+            await model.fetchSensorsTemperatureIfNeeded(for: host)
+            print("only-after-empty calls=\(model.monitoringService.calls) cpu=\(model.temperatures.cpu?.currentCelsius ?? -1)")
         }
         // 2. an empty result (no sensors, NO_SENSORS) or an error is asked once per connection.
         do {
@@ -150,6 +158,9 @@ struct SensorsPollRuntimeTests {
             model.monitoringService.duringFetch = { model.temperatures.cpu = reading("cpu-thermal", 44) }
             await model.fetchSensorsTemperatureIfNeeded(for: host)
             print("raced-cpu=\(model.temperatures.cpu?.currentCelsius ?? -1) all=\(model.temperatures.all.count)")
+            // The static poll stays the source: no further sensors fetch.
+            await model.fetchSensorsTemperatureIfNeeded(for: host)
+            print("raced-calls=\(model.monitoringService.calls)")
         }
         // 4. a result for a server that is no longer selected is dropped and does not settle the next one.
         do {
@@ -166,7 +177,7 @@ struct SensorsPollRuntimeTests {
     @Test(.timeLimit(.minutes(5)))
     func sensorsOnlyHostShowsItsCPUTemperature() throws {
         let lines = try Self.output.get()
-        for expected in ["only-cpu=61.0", "only-overview=61.0", "only-all=2", "only-calls=1"] {
+        for expected in ["only-cpu=61.0", "only-overview=61.0", "only-all=2", "only-calls=2 refreshed=63.0", "only-after-empty calls=4 cpu=64.0"] {
             #expect(lines.contains(expected), "missing \(expected) in \(lines)")
         }
     }
@@ -185,7 +196,7 @@ struct SensorsPollRuntimeTests {
     func staticCPUReadingIsNeverOverwrittenAndStaleResultsAreDropped() throws {
         let lines = try Self.output.get()
         for expected in [
-            "static-calls=0 cpu=44.0", "raced-cpu=44.0 all=2", "stale-cpu=none settled=true",
+            "static-calls=0 cpu=44.0", "raced-cpu=44.0 all=2", "raced-calls=1", "stale-cpu=none settled=true",
         ] {
             #expect(lines.contains(expected), "missing \(expected) in \(lines)")
         }
