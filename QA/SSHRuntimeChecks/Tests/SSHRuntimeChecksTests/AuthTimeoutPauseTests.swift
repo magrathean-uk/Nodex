@@ -159,6 +159,8 @@ struct AuthTimeoutPauseTests {
             try await Task.sleep(for: .seconds(10))
             return 1
         }
+        #expect(waiters.join())
+        #expect(waiters.join())
         let first = Task { try await waiters.value(of: connect) }
         let second = Task { try await waiters.value(of: connect) }
         try await Task.sleep(for: .milliseconds(100))
@@ -177,7 +179,54 @@ struct AuthTimeoutPauseTests {
         let source = raw.split(separator: "\n").map { line -> Substring in
             line.range(of: "//").map { line[..<$0.lowerBound] } ?? line
         }.joined(separator: "\n")
-        #expect(source.contains("let channel = try await connection.connectionWaiters.value(of: task)"))
-        #expect(!source.contains("try await task.value"))
+        // The private onboarding connection (before resolveConnection) awaits its own task directly; the pooled
+        // path from resolveConnection on never does.
+        let resolve = try #require(source.range(of: "func resolveConnection(for server: HostConfig)"))
+        let body = String(source[resolve.lowerBound...])
+        #expect(body.contains("let channel = try await waiters.value(of: task)"))
+        #expect(!body.contains("try await task.value"))
+        // D90: resolveConnection joins the registry the moment it finds the attempt, and a refused join drops the
+        // attempt (only while it is still the one found) and falls through to starting a new one.
+        let joinAt = try #require(body.range(of: "if waiters.join() {"))
+        let dropAt = try #require(body.range(
+            of: "if connection.connectionAttemptID == attemptID {\n                connection.connectionTask = nil"))
+        let startAt = try #require(body.range(of: "let task = Task<Channel, Error> {"))
+        #expect(joinAt.lowerBound < dropAt.lowerBound && dropAt.lowerBound < startAt.lowerBound)
+    }
+
+    /// D90: once the last waiter has cancelled an attempt, nobody can join it: a caller in that gap gets a refusal
+    /// (and starts a fresh attempt) rather than the cancelled attempt's failure. A live waiter keeps it joinable.
+    @Test
+    func cancelledAttemptRefusesLaterJoins() async throws {
+        let waiters = SSHConnectWaiters()
+        let connect = Task<Int, Error> {
+            try await Task.sleep(for: .seconds(10))
+            return 1
+        }
+        #expect(waiters.join())
+        let only = Task { try await waiters.value(of: connect) }
+        try await Task.sleep(for: .milliseconds(100))
+        only.cancel()
+        await #expect(throws: CancellationError.self) { try await only.value }
+        #expect(connect.isCancelled)
+        #expect(!waiters.join())
+
+        // One of two waiters cancelling leaves the attempt open to joins.
+        let shared = SSHConnectWaiters()
+        let other = Task<Int, Error> {
+            try await Task.sleep(for: .seconds(10))
+            return 1
+        }
+        #expect(shared.join())
+        #expect(shared.join())
+        let leaving = Task { try await shared.value(of: other) }
+        let staying = Task { try await shared.value(of: other) }
+        try await Task.sleep(for: .milliseconds(100))
+        leaving.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!other.isCancelled)
+        #expect(shared.join())
+        staying.cancel()
+        other.cancel()
     }
 }

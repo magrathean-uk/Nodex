@@ -478,12 +478,21 @@ actor SSHClient {
         if let task = connection.connectionTask,
             let attemptID = connection.connectionAttemptID
         {
-            return try await finishConnectionAttempt(
-                task,
-                attemptID: attemptID,
-                connection: connection,
-                serverID: id
-            )
+            let waiters = connection.connectionWaiters
+            if waiters.join() {
+                return try await finishConnectionAttempt(
+                    task,
+                    attemptID: attemptID,
+                    waiters: waiters,
+                    connection: connection,
+                    serverID: id
+                )
+            }
+            // Its last waiter cancelled it: the attempt is gone, so this caller starts its own (D90).
+            if connection.connectionAttemptID == attemptID {
+                connection.connectionTask = nil
+                connection.connectionAttemptID = nil
+            }
         }
 
         // Start new connection task
@@ -499,9 +508,12 @@ actor SSHClient {
 
         connection.connectionTask = task
         connection.connectionAttemptID = attemptID
+        let waiters = connection.connectionWaiters
+        _ = waiters.join()
         return try await finishConnectionAttempt(
             task,
             attemptID: attemptID,
+            waiters: waiters,
             connection: connection,
             serverID: id
         )
@@ -510,11 +522,12 @@ actor SSHClient {
     private func finishConnectionAttempt(
         _ task: Task<Channel, Error>,
         attemptID: UUID,
+        waiters: SSHConnectWaiters,
         connection: SSHActiveConnection,
         serverID: SSHServerID
     ) async throws -> SSHActiveConnection {
         do {
-            let channel = try await connection.connectionWaiters.value(of: task)  // every waiter gone: cancelled (D75)
+            let channel = try await waiters.value(of: task)  // every waiter gone: cancelled (D75)
             guard connections[serverID] === connection else {
                 try? await channel.close()
                 throw CancellationError()

@@ -157,15 +157,33 @@ func withSSHTimeout<T: Sendable>(
 
 /// The callers waiting on one connect attempt. The attempt is cancelled once every waiter has been, so a
 /// cancelled onboarding test withdraws its trust prompt at once and never sends its command (D75).
+/// The last waiter marks the registry cancelled in the same critical section that takes the count to zero, and a
+/// cancelled registry refuses every later join, so a caller can never inherit the cancelled attempt's failure.
 final class SSHConnectWaiters: Sendable {
-    private let waiting = NIOLockedValueBox(0)
+    private struct State { var waiting = 0; var cancelled = false }
+    private let state = NIOLockedValueBox(State())
 
+    /// Joins the attempt; false once every earlier waiter has cancelled it (the attempt is gone, start a new one).
+    /// Call it synchronously with the lookup of the attempt, then pass the same registry to `value(of:)`.
+    func join() -> Bool {
+        state.withLockedValue { state in
+            guard !state.cancelled else { return false }
+            state.waiting += 1
+            return true
+        }
+    }
+
+    /// Waits as a waiter that already joined; cancelling the caller leaves the attempt.
     func value<T: Sendable>(of task: Task<T, Error>) async throws -> T {
-        waiting.withLockedValue { $0 += 1 }
-        return try await withTaskCancellationHandler {
+        try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {
-            if waiting.withLockedValue({ $0 -= 1; return $0 == 0 }) { task.cancel() }
+            let last = state.withLockedValue { state -> Bool in
+                state.waiting -= 1
+                if state.waiting == 0 { state.cancelled = true }
+                return state.cancelled
+            }
+            if last { task.cancel() }
         }
     }
 }
