@@ -27,6 +27,24 @@ struct OnboardingTestedCapabilitiesTests {
         try saved("otherPort", draft(port: 2222))
         try saved("otherUser", draft(user: "admin"))
         try saved("otherPassword", draft(password: "pw-b"))
+
+        // Item 2: a test that started on A completes after the password was edited to a wrong one.
+        let startedA = ServerSetupTestIdentity(draft: draft())
+        print("i11:currentSame:\\(env.coordinator.testStillCurrent(startedA, for: draft()))")
+        print("i11:currentAfterWrongPassword:\\(env.coordinator.testStillCurrent(startedA, for: draft(password: "wrong")))")
+        print("i11:currentAfterHostEdit:\\(env.coordinator.testStillCurrent(startedA, for: draft(host: "b.example")))")
+        // Item 3: a canonically equivalent Unicode spelling is a different SSH username (different bytes).
+        let composed = draft(user: "caf\\u{E9}")
+        let decomposed = draft(user: "cafe\\u{301}")
+        print("i11:unicodeUserSameIdentity:\\(ServerSetupTestIdentity(draft: composed) == ServerSetupTestIdentity(draft: decomposed))")
+        print("i11:unicodeUserCurrent:\\(env.coordinator.testStillCurrent(ServerSetupTestIdentity(draft: composed), for: decomposed))")
+        // Item 4: a byte moved from the end of the key to the start of the passphrase is a different credential.
+        func keyDraft(_ key: String, _ pass: String) -> ServerDraft {
+            var d = draft()
+            d.authChoice = .sshKey; d.keyData = Data(key.utf8); d.sshKeyPassphrase = pass
+            return d
+        }
+        print("i11:movedByteSameIdentity:\\(ServerSetupTestIdentity(draft: keyDraft("KEY ", "x")) == ServerSetupTestIdentity(draft: keyDraft("KEY", " x")))")
     }
 """)
 
@@ -36,7 +54,41 @@ struct OnboardingTestedCapabilitiesTests {
         "i11:otherPort:caps=false,sudo=false,tmux=true",
         "i11:otherUser:caps=false,sudo=false,tmux=true",
         "i11:otherPassword:caps=false,sudo=false,tmux=true",
+        "i11:currentSame:true",
+        "i11:currentAfterWrongPassword:false",
+        "i11:currentAfterHostEdit:false",
+        "i11:unicodeUserSameIdentity:false",
+        "i11:unicodeUserCurrent:false",
+        "i11:movedByteSameIdentity:false",
     ]
+
+    /// Items 1 and 2 (the SwiftUI view and the real transport cannot be built here, so these are
+    /// comment- and string-stripped source checks): the onboarding test closes the pooled connection for
+    /// the draft's host, port and user before it connects, and applies a result only while the draft still
+    /// matches the identity the test started with.
+    @Test
+    func onboardingTestClosesThePoolAndDropsStaleResults() throws {
+        let view = SourceScan.stripCommentsAndStrings(
+            try String(contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Onboarding/OnboardingView.swift"), encoding: .utf8))
+        let test = try #require(view.range(of: "private func testAuthentication() async {"))
+        let end = try #require(view.range(of: "private func preflightCapabilities("))
+        let body = String(view[test.upperBound..<end.lowerBound])
+        func index(_ needle: String) throws -> String.Index { try #require(body.range(of: needle)?.lowerBound, "missing \(needle)") }
+        let close = try index("await SSHClient.shared.disconnect(server: config)")
+        #expect(close < (try index("SSHClient.shared.executeDirectWithRetry(")))
+        let caps = try index("testedCapabilities = caps")
+        let check = "setup.testStillCurrent(testIdentity, for: draft)"
+        // After the echo, after the distro probe, after the capability probe, and in the failure path.
+        #expect(body.components(separatedBy: check).count - 1 == 4, "each result path must check the identity")
+        #expect(try index(check) > close)
+        // The success path checks after the capability probe and before it records anything.
+        let probe = try index("fetchCapabilities(host: config)")
+        let firstCheckAfterProbe = try #require(body[probe...].range(of: check)?.lowerBound)
+        #expect(firstCheckAfterProbe < caps)
+        // The failure path checks before it writes the failure state.
+        let catchRange = try #require(body.range(of: "} catch {", options: .backwards))
+        #expect(body[catchRange.upperBound...].prefix(80).contains(check))
+    }
 
     @Test(.timeLimit(.minutes(5)))
     func testedCapabilitiesSaveOnlyForTheConnectionTested() throws {

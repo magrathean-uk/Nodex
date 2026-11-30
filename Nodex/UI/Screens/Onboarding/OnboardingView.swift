@@ -288,6 +288,11 @@ Verify the server before trusting the new key. Remove saved host key only after 
         // for it is held (D37).
         viewModel.allowHostKeyPromptForUserTest(of: config)
 
+        // The transport pools one authenticated connection per host, port and user. Close it first, so this
+        // test authenticates with the draft's current credential and not a connection an earlier test or a
+        // saved server opened with another one.
+        await SSHClient.shared.disconnect(server: config)
+
         do {
             // Test connection
             _ = try await SSHClient.shared.executeDirectWithRetry(
@@ -296,11 +301,14 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 maxRetries: 1,
                 timeout: 12
             )
+            // Every result below is applied only while the draft is still the connection this test started on.
+            guard setup.testStillCurrent(testIdentity, for: draft) else { return }
 
             // Detect distro (best-effort)
             if let osRelease = try? await SSHClient.shared.executeDirect(
                 on: config, command: .detectDistro, timeout: 10)
             {
+                guard setup.testStillCurrent(testIdentity, for: draft) else { return }
                 switch detectDistro(from: osRelease) {
                 case .supported(let detected):
                     draft.distro = detected
@@ -321,6 +329,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
 
             authTestStatus = draft.tmuxEnabled ? "Checking server tools…" : "Checking server tools…"
             let caps = try await viewModel.monitoringService.fetchCapabilities(host: config)
+            guard setup.testStillCurrent(testIdentity, for: draft) else { return }
             testedCapabilities = caps
             testedIdentity = testIdentity
             let report = OnboardingPreflightPolicy.report(
@@ -347,6 +356,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
             startPrefetch(for: config)
             viewModel.triggerHaptic(.success)
         } catch {
+            guard setup.testStillCurrent(testIdentity, for: draft) else { return }
             authTestStatus = "Failed: \(authErrorMessage(from: error))"
             sshDiagLog = SSHDiagnosticLog.shared.dump(for: config)
             authTestSucceeded = false

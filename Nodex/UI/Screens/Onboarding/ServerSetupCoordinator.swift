@@ -52,21 +52,36 @@ enum ServerReconnectPolicy {
 struct ServerSetupTestIdentity: Equatable {
     let host: String
     let port: Int
-    let username: String
+    /// The username as SSH sends it: UTF-8 bytes, so a canonically equivalent spelling is a different user.
+    let username: Data
     let authChoice: ServerDraft.AuthChoice
     let credentialDigest: Data
 
     init(draft: ServerDraft) {
         host = draft.normalizedHost
         port = ServerInputNormalizer.clampedPort(draft.port)
-        username = draft.normalizedUsername
+        username = Data(draft.normalizedUsername.utf8)
         authChoice = draft.authChoice
         switch draft.authChoice {
         case .password: credentialDigest = Data(SHA256.hash(data: Data(draft.password.utf8)))
         case .sshKey:
-            credentialDigest = Data(SHA256.hash(data: (draft.keyData ?? Data()) + Data(draft.sshKeyPassphrase.utf8)))
+            // Length-prefixed, so a byte moved between the key and the passphrase changes the digest.
+            let key = draft.keyData ?? Data()
+            var hasher = SHA256()
+            hasher.update(data: withUnsafeBytes(of: UInt64(key.count).bigEndian) { Data($0) })
+            hasher.update(data: key)
+            hasher.update(data: Data(draft.sshKeyPassphrase.utf8))
+            credentialDigest = Data(hasher.finalize())
         case .none: credentialDigest = Data()
         }
+    }
+}
+
+extension ServerSetupCoordinator {
+    /// Whether a test that started on `started` may still apply its result: the draft must be the same
+    /// connection now. Otherwise the result is dropped, as if the test had not run (issue #26 item 27).
+    func testStillCurrent(_ started: ServerSetupTestIdentity, for draft: ServerDraft) -> Bool {
+        started == ServerSetupTestIdentity(draft: draft)
     }
 }
 
