@@ -134,7 +134,7 @@ enum BackgroundAlertStore {
     /// Nothing is written for a server whose alerts are off at write time, so a
     /// check that was mid-probe when the user switched them off cannot bring its
     /// firing state back; nor for an evaluation older than the one that last wrote
-    /// the server. With `postsPending`, entries for notifications not yet
+    /// the server's firing state. With `postsPending`, entries for notifications not yet
     /// submitted (new or escalated findings, recoveries) and the overrides of the
     /// rules about to notify stay as persisted; `markPosted` and
     /// `markRecovered` settle them one by one after each submission.
@@ -150,7 +150,7 @@ enum BackgroundAlertStore {
             guard loadConfig().serverIDs.contains(serverID) else { return }
             let mine = stamp ?? bumpStamp()
             guard !isStale(mine, serverID: serverID) else { return }
-            evaluationStamps[serverID] = mine
+            let firingBefore = state.firing[serverID]
             var firing = decision.newFiring
             var heldRules: Set<UUID> = []
             if postsPending {
@@ -160,6 +160,11 @@ enum BackgroundAlertStore {
                 heldRules = Set(decision.notify.map(\.ruleID))
             }
             state.firing[serverID] = firing.isEmpty ? nil : firing
+            // Only an evaluation that changed this server's firing state outdates a
+            // pending post or recovery; a no-op evaluation (a foreground check that
+            // still sees the same fault while the background one saw it recover)
+            // must not block their completion writes (D85).
+            if state.firing[serverID] != firingBefore { evaluationStamps[serverID] = mine }
             var overrides = state.overrides[serverID] ?? [:]
             for (ruleID, seen) in seenOverrides where overrides[ruleID] == seen && !heldRules.contains(ruleID) {
                 overrides[ruleID] = decision.newOverrides[ruleID]
