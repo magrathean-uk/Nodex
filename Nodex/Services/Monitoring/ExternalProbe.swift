@@ -94,15 +94,47 @@ enum ExternalProbe {
         }
     }
 
+    /// Follows a redirect only within the probed origin: same host and port,
+    /// and https or the original scheme. Anything else (a public URL that
+    /// 302s to a LAN address, or an https URL downgraded to http) is refused,
+    /// so the 3xx response itself is what gets classified.
+    static func redirectAllowed(from original: URL?, to target: URL?) -> Bool {
+        guard let original, let target,
+            let originalHost = original.host?.lowercased(), let targetHost = target.host?.lowercased(),
+            let originalScheme = original.scheme?.lowercased(), let targetScheme = target.scheme?.lowercased()
+        else { return false }
+        func port(_ url: URL, _ scheme: String) -> Int? { url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil) }
+        guard originalHost == targetHost, let originalPort = port(original, originalScheme),
+            originalPort == port(target, targetScheme)
+        else { return false }
+        return targetScheme == "https" || targetScheme == originalScheme
+    }
+
+    private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+        ) async -> URLRequest? {
+            ExternalProbe.redirectAllowed(from: task.originalRequest?.url, to: request.url) ? request : nil
+        }
+    }
+
     /// GET against a public health URL; healthy mirrors the on-host
-    /// `curl -fsS` semantics (any non-error status below 400).
-    static func httpHealthy(urlString: String, timeout: TimeInterval) async -> Bool {
+    /// `curl -fsS` semantics (any non-error status below 400). Redirects are
+    /// followed only within the same origin (see `redirectAllowed`).
+    /// `protocolClasses` is a test seam for URLProtocol stubs.
+    static func httpHealthy(
+        urlString: String, timeout: TimeInterval, protocolClasses: [AnyClass]? = nil
+    ) async -> Bool {
         guard let url = URL(string: urlString) else { return false }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
         configuration.waitsForConnectivity = false
-        let session = URLSession(configuration: configuration)
+        if let protocolClasses { configuration.protocolClasses = protocolClasses }
+        // A delegate session retains its delegate until invalidated.
+        let session = URLSession(
+            configuration: configuration, delegate: SameOriginRedirectDelegate(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         do {

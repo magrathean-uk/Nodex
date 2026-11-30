@@ -103,16 +103,17 @@ extension AppViewModel {
         }
 
         let started = Date()
-        var state = BackgroundAlertStore.loadState()
         var staleServerIDs: Set<UUID> = []
 
         for serverID in config.serverIDs {
             guard !Task.isCancelled, Date().timeIntervalSince(started) < Self.backgroundRunTimeBudget else { break }
             guard let host = servers.first(where: { $0.id == serverID }) else {
                 staleServerIDs.insert(serverID)
-                state.firing[serverID] = nil
-                state.overrides[serverID] = nil
-                state.lastCheckedAt[serverID] = nil
+                BackgroundAlertStore.update { state in
+                    state.firing[serverID] = nil
+                    state.overrides[serverID] = nil
+                    state.lastCheckedAt[serverID] = nil
+                }
                 continue
             }
 
@@ -159,14 +160,24 @@ extension AppViewModel {
                 onHostFacts: onHostFacts,
                 onHostCoverage: onHostCoverage
             )
+            // Read the persisted state now, after the awaits, so a Snooze tapped
+            // during the probes is seen by this decision.
+            let seenState = BackgroundAlertStore.loadState()
+            let seenOverrides = seenState.overrides[serverID] ?? [:]
             let decision = AlertDeliveryPolicy.decide(
                 findings: evaluation.findings,
-                previouslyFiring: state.firing[serverID] ?? [:],
-                overrides: state.overrides[serverID] ?? [:],
+                previouslyFiring: seenState.firing[serverID] ?? [:],
+                overrides: seenOverrides,
                 skippedRuleIDs: evaluation.skippedRuleIDs,
                 now: now
             )
             guard !Task.isCancelled else { return }
+
+            // Persist firing state BEFORE posting: a cancellation after a post
+            // must not lose it, or the next cycle would post the alert again.
+            BackgroundAlertStore.applyEvaluation(
+                serverID: serverID, decision: decision,
+                seenOverrides: seenOverrides, checkedAt: Date())
 
             for finding in decision.notify {
                 await NotificationService.shared.postAlert(
@@ -184,10 +195,6 @@ extension AppViewModel {
                     }
                 }
             }
-
-            state.firing[serverID] = decision.newFiring.isEmpty ? nil : decision.newFiring
-            state.overrides[serverID] = decision.newOverrides.isEmpty ? nil : decision.newOverrides
-            state.lastCheckedAt[serverID] = Date()
         }
 
         guard !Task.isCancelled else { return }
@@ -197,8 +204,7 @@ extension AppViewModel {
             BackgroundAlertStore.saveConfig(updated)
         }
 
-        state.lastRunAt = Date()
-        BackgroundAlertStore.saveState(state)
+        BackgroundAlertStore.update { $0.lastRunAt = Date() }
         logger.info("Background health check completed")
     }
 
@@ -250,19 +256,19 @@ extension AppViewModel {
 
         let findings = await evaluateHealthRules(rules)
         guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
-        var state = BackgroundAlertStore.loadState()
+        let seenState = BackgroundAlertStore.loadState()
+        let seenOverrides = seenState.overrides[serverID] ?? [:]
         let decision = AlertDeliveryPolicy.decide(
             findings: findings,
-            previouslyFiring: state.firing[serverID] ?? [:],
-            overrides: state.overrides[serverID] ?? [:],
+            previouslyFiring: seenState.firing[serverID] ?? [:],
+            overrides: seenOverrides,
             now: .now
         )
         if !decision.recovered.isEmpty {
             NotificationService.shared.clearDelivered(
                 serverID: serverID, findingIDs: Array(decision.recovered.keys))
         }
-        state.firing[serverID] = decision.newFiring.isEmpty ? nil : decision.newFiring
-        state.overrides[serverID] = decision.newOverrides.isEmpty ? nil : decision.newOverrides
-        BackgroundAlertStore.saveState(state)
+        BackgroundAlertStore.applyEvaluation(
+            serverID: serverID, decision: decision, seenOverrides: seenOverrides, checkedAt: nil)
     }
 }
