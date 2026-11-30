@@ -31,6 +31,7 @@ struct OnboardingFlow: View {
     @State private var onboardingPrefetchKey: String?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
     @State private var testedCapabilities: ServerCapabilities?
+    @State private var testedIdentity: ServerSetupTestIdentity?
     @State private var preflightReport: OnboardingPreflightReport?
 
     private enum Step: Int, CaseIterable {
@@ -271,6 +272,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
         guard let testMaterial else { return }
         let config = testMaterial.config
         authTestConfig = config
+        let testIdentity = ServerSetupTestIdentity(draft: draft)
 
         authTestRunning = true
         authTestStatus = "Connecting…"
@@ -320,6 +322,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
             authTestStatus = draft.tmuxEnabled ? "Checking server tools…" : "Checking server tools…"
             let caps = try await viewModel.monitoringService.fetchCapabilities(host: config)
             testedCapabilities = caps
+            testedIdentity = testIdentity
             let report = OnboardingPreflightPolicy.report(
                 capabilities: preflightCapabilities(from: caps),
                 tmuxEnabled: draft.tmuxEnabled,
@@ -593,6 +596,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
             let result = try setup.submit(
                 draft: draft,
                 testedCapabilities: testedCapabilities,
+                testedFor: testedIdentity,
                 testPassed: testPassed
             )
             if result.shouldConnect {

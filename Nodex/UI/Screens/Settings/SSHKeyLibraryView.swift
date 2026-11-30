@@ -115,7 +115,7 @@ struct SSHKeyLibraryView: View {
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("This cannot be undone. Servers using this key will lose access.")
+                        Text("This removes the key from the library and cannot be undone. Servers that already use it keep their own copy.")
                     }
                 }
             }

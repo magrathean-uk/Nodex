@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NodexCore
 import Security
@@ -41,6 +42,30 @@ enum ServerReconnectPolicy {
         case .keyData: return "key"
         case .keyFile(let path): return "keyFile:\(path)"
         case .none: return "none"
+        }
+    }
+}
+
+/// The connection a test of the onboarding draft ran against: host, port, user and the credential
+/// (a digest, so no second copy of the secret is held). Capabilities tested for one identity are saved
+/// only with a server of that same identity (issue #26 item 27).
+struct ServerSetupTestIdentity: Equatable {
+    let host: String
+    let port: Int
+    let username: String
+    let authChoice: ServerDraft.AuthChoice
+    let credentialDigest: Data
+
+    init(draft: ServerDraft) {
+        host = draft.normalizedHost
+        port = ServerInputNormalizer.clampedPort(draft.port)
+        username = draft.normalizedUsername
+        authChoice = draft.authChoice
+        switch draft.authChoice {
+        case .password: credentialDigest = Data(SHA256.hash(data: Data(draft.password.utf8)))
+        case .sshKey:
+            credentialDigest = Data(SHA256.hash(data: (draft.keyData ?? Data()) + Data(draft.sshKeyPassphrase.utf8)))
+        case .none: credentialDigest = Data()
         }
     }
 }
@@ -385,10 +410,13 @@ struct ServerSetupCoordinator {
 
     func submit(
         draft rawDraft: ServerDraft,
-        testedCapabilities: ServerCapabilities?,
+        testedCapabilities rawCapabilities: ServerCapabilities?,
+        testedFor testedIdentity: ServerSetupTestIdentity? = nil,
         testPassed: Bool
     ) throws -> ServerSetupResult {
         let draft = normalizedDraft(from: rawDraft)
+        // A result tested against another host, port, user or credential says nothing about this server.
+        let testedCapabilities = testedIdentity == ServerSetupTestIdentity(draft: draft) ? rawCapabilities : nil
 
         if let issue = validationIssue(for: draft, requireCredentials: false) {
             throw ServerSetupError.validation(issue)
