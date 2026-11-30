@@ -609,61 +609,27 @@ internal enum Parsers {
     // MARK: - Capabilities
 
     static func parseCapabilities(from raw: String) -> ServerCapabilities {
-        var caps = ServerCapabilities()
-        raw.split(separator: "\n").forEach { line in
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            switch trimmed {
-            case _ where trimmed.hasPrefix("HAS_LSBLK"):
-                caps.hasLsblk = true
-            case _ where trimmed.hasPrefix("HAS_LSBLK_JSON"):
-                caps.hasLsblkJSON = true
-            case _ where trimmed.hasPrefix("HAS_IP_JSON"):
-                caps.hasIPJSON = true
-            case _ where trimmed.hasPrefix("HAS_SYSTEMCTL"):
-                caps.hasSystemctl = true
-            case _ where trimmed.hasPrefix("HAS_JOURNALCTL"):
-                caps.hasJournalctl = true
-            case _ where trimmed.hasPrefix("HAS_SUDO"):
-                caps.hasSudo = true
-            case _ where trimmed.hasPrefix("PASSWORDLESS_SUDO"):
-                caps.hasSudo = true
-                caps.passwordlessSudo = true
-            case _ where trimmed.hasPrefix("PACKAGE_MANAGER="):
-                caps.packageManager = PackageManager(rawValue: String(trimmed.dropFirst("PACKAGE_MANAGER=".count)))
-            case _ where trimmed.hasPrefix("HAS_SYSSTAT"):
-                caps.hasSysstat = true
-            case _ where trimmed.hasPrefix("HAS_SENSORS"):
-                caps.hasSensors = true
-
-            case _ where trimmed.hasPrefix("HAS_NVME"):
-                caps.hasNvme = true
-            case _ where trimmed.hasPrefix("HAS_ETHTOOL"):
-                caps.hasEthtool = true
-            case _ where trimmed.hasPrefix("HAS_TMUX"):
-                caps.hasTmux = true
-            case _ where trimmed.hasPrefix("TMUX_WORKS"):
-                caps.hasTmux = true
-                caps.tmuxWorks = true
-            case _ where trimmed.hasPrefix("HAS_DOCKER"):
-                caps.hasDocker = true
-            case _ where trimmed.hasPrefix("DOCKER_NEEDS_SUDO"):
-                caps.dockerNeedsSudo = true
-            case _ where trimmed.hasPrefix("IS_PODMAN"):
-                caps.isPodman = true
-            default:
-                if caps.kernel == nil
-                    && !trimmed.isEmpty
-                    && !trimmed.hasPrefix("HAS_")
-                    && !trimmed.hasPrefix("PACKAGE_MANAGER=")
-                    && trimmed != "PASSWORDLESS_SUDO"
-                    && trimmed != "DOCKER_NEEDS_SUDO"
-                    && trimmed != "IS_PODMAN"
-                    && trimmed != "TMUX_WORKS"
-                {
-                    caps.kernel = trimmed
-                }
-            }
-        }
+        let facts = CapabilityProbeParser.parse(raw)
+        let caps = ServerCapabilities(
+            kernel: facts.kernel,
+            hasLsblk: facts.hasLsblk,
+            hasLsblkJSON: facts.hasLsblkJSON,
+            hasIPJSON: facts.hasIPJSON,
+            hasSystemctl: facts.hasSystemctl,
+            hasJournalctl: facts.hasJournalctl,
+            hasSudo: facts.hasSudo,
+            passwordlessSudo: facts.passwordlessSudo,
+            packageManager: facts.packageManager.flatMap { PackageManager(rawValue: $0) },
+            hasSysstat: facts.hasSysstat,
+            hasSensors: facts.hasSensors,
+            hasNvme: facts.hasNvme,
+            hasEthtool: facts.hasEthtool,
+            hasDocker: facts.hasDocker,
+            dockerNeedsSudo: facts.dockerNeedsSudo,
+            isPodman: facts.isPodman,
+            hasTmux: facts.hasTmux,
+            tmuxWorks: facts.tmuxWorks
+        )
         #if DEBUG
             Logger.ssh.debug("Parsed capabilities: \(String(describing: caps))")
         #endif

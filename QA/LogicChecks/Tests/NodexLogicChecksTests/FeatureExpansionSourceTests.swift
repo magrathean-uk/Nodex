@@ -113,14 +113,26 @@ struct FeatureExpansionSourceTests {
             contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
             encoding: .utf8
         )
-        let parser = try String(
+        // Marker handling lives in NodexCore; Parsers.swift only calls through to it.
+        func codeOnly(_ text: String) -> String {
+            text.split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+        }
+        let parser = codeOnly(try String(
+            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/CapabilityProbeParser.swift"),
+            encoding: .utf8
+        ))
+        let parsers = codeOnly(try String(
             contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/Parsers.swift"),
             encoding: .utf8
-        )
+        ))
         let models = try String(
             contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
             encoding: .utf8
         )
+
+        #expect(parsers.contains("CapabilityProbeParser.parse(raw)"))
 
         for marker in [
             "HAS_SYSTEMCTL",
@@ -130,7 +142,7 @@ struct FeatureExpansionSourceTests {
             "PACKAGE_MANAGER="
         ] {
             #expect(commands.contains(marker), "Missing capability probe marker: \(marker)")
-            #expect(parser.contains(marker.replacingOccurrences(of: "=", with: "")), "Missing parser handling for: \(marker)")
+            #expect(parser.contains("\"\(marker.replacingOccurrences(of: "=", with: ""))\""), "Missing parser handling for: \(marker)")
         }
 
         for field in [
