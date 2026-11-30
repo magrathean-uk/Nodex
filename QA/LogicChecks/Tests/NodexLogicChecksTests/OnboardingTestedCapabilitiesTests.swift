@@ -101,10 +101,9 @@ struct OnboardingTestedCapabilitiesTests {
     @Test
     func privateConnectionNeverEntersThePool() throws {
         let source = SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor.swift"), encoding: .utf8))
+            try String(contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor+PrivateConnection.swift"), encoding: .utf8))
         let start = try #require(source.range(of: "func executeOnPrivateConnection("))
-        let end = try #require(source.range(of: "func executeWithStatus("))
-        let body = String(source[start.lowerBound..<end.lowerBound])
+        let body = String(source[start.lowerBound...])
         for pooled in ["connections", "authTrackers", "shellRunners", "resolveConnection(", "disconnect("] {
             #expect(!body.contains(pooled), "private connection must not touch \(pooled)")
         }

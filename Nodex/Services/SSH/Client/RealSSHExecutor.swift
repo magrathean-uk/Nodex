@@ -20,7 +20,7 @@ actor SSHClient {
         _ = Self.didRegisterRSAAlgorithms
     }
     // iOS requires single-threaded NIO — multi-threading causes scheduler issues.
-    private let sharedEventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+    let sharedEventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
 
 
     private var connections: [SSHServerID: SSHActiveConnection] = [:]
@@ -294,69 +294,6 @@ actor SSHClient {
             }
         }
         throw lastError ?? SSHError.commandFailed("Max retries exceeded")
-    }
-
-    /// One command on a private connection that is never pooled: the onboarding authentication test must
-    /// prove its own draft credential, so no saved-server poll can join or reuse it and its rejection
-    /// reaches only this caller. It makes the checks and host-key contacts of resolveConnection, keeps
-    /// no entry in `connections` or `authTrackers`, and closes the connection on every path. Only a
-    /// transport error is tried again (never a rejected credential or a host-key error).
-    func executeOnPrivateConnection(
-        on server: HostConfig,
-        rawCommand: String,
-        timeout: TimeInterval = 10,
-        maxRetries: Int = 1
-    ) async throws -> String {
-        var attempt = 0
-        while true {
-            try Task.checkCancellation()
-            do {
-                return try await runOnPrivateConnection(on: server, rawCommand: rawCommand, timeout: timeout)
-            } catch let error as SSHError {
-                switch error {
-                case .authenticationFailed, .parseError, .hostKeyMismatch, .hostKeyNotTrusted:
-                    throw error
-                default:
-                    if attempt >= maxRetries { throw error }
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                if attempt >= maxRetries { throw error }
-            }
-            attempt += 1
-        }
-    }
-
-    private func runOnPrivateConnection(
-        on server: HostConfig,
-        rawCommand: String,
-        timeout: TimeInterval
-    ) async throws -> String {
-        guard await MainActor.run(body: { KnownHostsStore.shared.isAvailable }) else {
-            throw SSHError.connectionFailed(KnownHostsStoreError.notConfigured.localizedDescription)
-        }
-        try HostKeyHoldCheck.verify()
-        let connection = SSHActiveConnection(
-            hostConfig: server,
-            authTracker: SSHAuthenticationCoordinator.makeTracker(for: server),
-            group: sharedEventLoopGroup
-        )
-        defer { Task { await connection.close() } }
-        let task = Task<Channel, Error> {
-            try HostKeyHoldCheck.verify()
-            return try await performConnect(
-                to: server, group: connection.group, authTracker: connection.authTracker)
-        }
-        connection.connectionTask = task
-        connection.channel = try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            task.cancel()
-        }
-        connection.connectionTask = nil
-        try HostKeyHoldCheck.verify()
-        return try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
     }
 
     func executeWithStatus(
@@ -642,7 +579,7 @@ actor SSHClient {
     }
 
 
-    private func performConnect(
+    func performConnect(
         to server: HostConfig,
         group: MultiThreadedEventLoopGroup,
         authTracker: AuthAttemptTracker?
@@ -724,60 +661,6 @@ actor SSHClient {
 
         timing.emitIfEnabled(to: diagnostics)
         return channel
-    }
-
-    private func openShellSession(for host: HostConfig) async throws -> PTYShellSession {
-        let connection = try await resolveConnection(for: host)
-        return try await openShellSession(using: connection, host: host)
-    }
-
-    private func openShellSession(using connection: SSHActiveConnection, host: HostConfig) async throws
-        -> PTYShellSession
-    {
-        guard let rootChannel = connection.channel, rootChannel.isActive else {
-            throw SSHError.connectionFailed("No active connection")
-        }
-
-        return try await withCheckedThrowingContinuation { continuation in
-            let outputBox = StreamContinuationBox<[UInt8]>()
-            let outputStream = AsyncStream<[UInt8]> { streamContinuation in
-                outputBox.continuation = streamContinuation
-            }
-
-            rootChannel.pipeline.handler(type: NIOSSHHandler.self).whenComplete { handlerResult in
-                switch handlerResult {
-                case .failure(let error):
-                    outputBox.finish()
-                    continuation.resume(throwing: error)
-                case .success(let sshHandler):
-                    let childPromise = rootChannel.eventLoop.makePromise(of: Channel.self)
-                    sshHandler.createChannel(childPromise, channelType: .session) {
-                        childChannel, channelType in
-                        guard case .session = channelType else {
-                            return childChannel.eventLoop.makeFailedFuture(
-                                SSHError.commandFailed("Invalid channel type"))
-                        }
-                        return childChannel.pipeline.addHandler(
-                            PTYInboundHandler(outputBox: outputBox))
-                    }
-
-                    childPromise.futureResult.whenComplete { result in
-                        switch result {
-                        case .success(let child):
-                            let session = PTYShellSession(
-                                channel: child,
-                                output: outputStream,
-                                outputBox: outputBox
-                            )
-                            continuation.resume(returning: session)
-                        case .failure(let error):
-                            outputBox.finish()
-                            continuation.resume(throwing: error)
-                        }
-                    }
-                }
-            }
-        }
     }
 
 }
