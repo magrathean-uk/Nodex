@@ -181,7 +181,15 @@ enum SSHCommand {
           fi
         done
         printf '\\n[CPU_TEMP]\\n';
-        cat /sys/class/hwmon/hwmon*/temp*_input 2>/dev/null | head -1 || true;
+        for hw in /sys/class/hwmon/hwmon*; do
+          hwname=$(cat "$hw/name" 2>/dev/null) || continue
+          for f in "$hw"/temp*_input; do
+            [ -r "$f" ] || continue
+            echo "$hwname:$(cat "$f" 2>/dev/null)"
+            break
+          done
+        done
+        true
         """
     case .keepAlive:
       return "echo ok"

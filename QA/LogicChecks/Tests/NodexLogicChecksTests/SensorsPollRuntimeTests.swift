@@ -162,6 +162,32 @@ struct SensorsPollRuntimeTests {
             await model.fetchSensorsTemperatureIfNeeded(for: host)
             print("raced-calls=\(model.monitoringService.calls)")
         }
+        // 5. a result with no CPU reading (GPU or other sensors only) is merged once, never becomes the CPU
+        // source and never clears a CPU reading; it settles the fallback.
+        do {
+            let (model, host) = makeModel()
+            var gpuOnly = SystemTemperatures()
+            gpuOnly.gpu = reading("amdgpu-edge", 66)
+            gpuOnly.all = [reading("amdgpu-edge", 66)]
+            model.monitoringService.outcome = { gpuOnly }
+            await model.fetchSensorsTemperatureIfNeeded(for: host)
+            await model.fetchSensorsTemperatureIfNeeded(for: host)
+            print("gpuonly-calls=\(model.monitoringService.calls) cpu=\(model.temperatures.cpu == nil ? "none" : "set") gpu=\(model.temperatures.gpu?.currentCelsius ?? -1) source=\(model.pollingService.sensorsSourceServerID == nil ? "none" : "set") settled=\(model.pollingService.sensorsFallbackSettledServerID != nil)")
+        }
+        do {
+            let (model, host) = makeModel()
+            model.monitoringService.outcome = { sensors(cpu: 61) }
+            await model.fetchSensorsTemperatureIfNeeded(for: host)
+            var gpuOnly = SystemTemperatures()
+            gpuOnly.gpu = reading("amdgpu-edge", 66)
+            model.monitoringService.outcome = { gpuOnly }
+            await model.fetchSensorsTemperatureIfNeeded(for: host)
+            print("gpuonly-after-cpu cpu=\(model.temperatures.cpu?.currentCelsius ?? -1) overview=\(model.overview.cpuTemperature?.currentCelsius ?? -1) gpu=\(model.temperatures.gpu?.currentCelsius ?? -1) source=\(model.pollingService.sensorsSourceServerID != nil)")
+            // It stays the source: the next slow poll still asks.
+            model.monitoringService.outcome = { sensors(cpu: 62) }
+            await model.fetchSensorsTemperatureIfNeeded(for: host)
+            print("gpuonly-recovered cpu=\(model.temperatures.cpu?.currentCelsius ?? -1) calls=\(model.monitoringService.calls)")
+        }
         // 4. a result for a server that is no longer selected is dropped and does not settle the next one.
         do {
             let (model, host) = makeModel()
@@ -187,6 +213,18 @@ struct SensorsPollRuntimeTests {
         let lines = try Self.output.get()
         for expected in [
             "empty-calls=1 cpu=none", "empty-after-preserved-reset=1", "empty-after-reset=2", "error-calls=1 cpu=none",
+        ] {
+            #expect(lines.contains(expected), "missing \(expected) in \(lines)")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aResultWithoutACPUReadingNeverBecomesTheCPUSource() throws {
+        let lines = try Self.output.get()
+        for expected in [
+            "gpuonly-calls=1 cpu=none gpu=66.0 source=none settled=true",
+            "gpuonly-after-cpu cpu=61.0 overview=61.0 gpu=66.0 source=true",
+            "gpuonly-recovered cpu=62.0 calls=3",
         ] {
             #expect(lines.contains(expected), "missing \(expected) in \(lines)")
         }
@@ -222,5 +260,15 @@ struct SensorsPollRuntimeTests {
         #expect(apply.upperBound <= call.lowerBound)
         #expect(polling[apply.upperBound..<call.lowerBound].allSatisfy { $0.isWhitespace })
         #expect(!polling.contains("refreshTemperatures"))
+        // The sensors await can outlive the poll (endpoint edit, server switch, cancel): nothing starts or
+        // replaces the public-IP task until the poll is rechecked.
+        let publicIP = try #require(polling.range(of: "publicIPTask?.cancel()"))
+        let between = polling[call.upperBound..<publicIP.lowerBound]
+        #expect(between.contains("mayApplyResult(for: config.id)"))
+        #expect(between.contains("Task.isCancelled"))
+        // A static poll that produced a CPU reading takes the source back to thermal.
+        let thermal = try #require(polling.range(of: "if let temp = parsed.thermalTemp {"))
+        let thermalBody = polling[thermal.upperBound...].prefix(900)
+        #expect(thermalBody.contains("sensorsSourceServerID = nil"))
     }
 }

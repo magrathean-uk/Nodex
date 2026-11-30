@@ -1,0 +1,95 @@
+import Foundation
+import Testing
+
+/// Issue #26 item 7 review fix (D99): the CPU temperature is never an unidentified device's reading. The
+/// app's own Parsers.parseTemperatures (with splitSections, parseThermalZones, parseRawThermalTemp and the
+/// hwmon helpers) is cut from Parsers.swift by name and run on command output; only the models and the
+/// section type are copied in as stand-ins.
+struct CPUTemperatureParserTests {
+    static let output: Result<[String], any Error> = Result {
+        func decl(_ start: String, in path: String) throws -> String {
+            try ConnectionLifecycleRuntimeTests.declaration(start, in: path)
+        }
+        let parsers = "Nodex/Services/SSH/Parsers/Parsers.swift"
+        var members = try [
+            "static func splitSections(", "static func parseThermalZones(", "static func parseRawThermalTemp(",
+            "static func parseSensorsOutput(", "static func parseTemperatures(",
+        ].map { try decl($0, in: parsers) }
+        // Helpers that identify a CPU hwmon device; absent before the fix.
+        members += ["static func isCPUSensorName(", "static func parseHwmonCPUTemperature("].compactMap {
+            try? decl($0, in: parsers)
+        }
+        let models = try [
+            "enum TemperatureStatus", "struct TemperatureReading", "struct SystemTemperatures",
+        ].map { try decl($0, in: "Nodex/Models/Models.swift") }.joined(separator: "\n\n")
+        let program = """
+            import Foundation
+            import NodexCore
+            \(models)
+            struct SectionedSSHOutput: Sendable {
+                let sections: [String: String]
+                subscript(_ key: String) -> String? { sections[key] }
+            }
+            enum Parsers {
+            \(members.joined(separator: "\n\n"))
+            }
+            \(scenarios)
+            """
+        let result = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
+        return result.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    static let scenarios = #"""
+    let coretempJSON = #"{"coretemp-isa-0000":{"Adapter":"ISA adapter","Package id 0":{"temp1_input":61.0,"temp1_max":100.0}},"nvme-pci-0100":{"Adapter":"PCI adapter","Composite":{"temp1_input":38.0}}}"#
+    let nvmeOnlyJSON = #"{"nvme-pci-0100":{"Adapter":"PCI adapter","Composite":{"temp1_input":38.0}}}"#
+    func show(_ name: String, _ raw: String) {
+        let cpu = Parsers.parseTemperatures(from: raw).cpu
+        print("\(name)=\(cpu.map { String($0.currentCelsius) } ?? "none")")
+    }
+    // An unidentified value (no device name) is nobody's CPU reading.
+    show("unidentified-alone", "[CPU_TEMP]\n38000\n")
+    // NVMe first in hwmon order, CPU-labelled lm-sensors reading present: the sensors reading wins.
+    show("nvme-first-with-sensors", "[SENSORS]\n\(coretempJSON)\n\n[CPU_TEMP]\n38000\n")
+    show("nvme-named-with-sensors", "[SENSORS]\n\(coretempJSON)\n\n[CPU_TEMP]\nnvme:38000\ncoretemp:55000\n")
+    // Hwmon names identify the CPU, case-insensitively; a non-CPU device is skipped.
+    show("hwmon-nvme-then-coretemp", "[CPU_TEMP]\nnvme:38000\nCoreTemp:61000\n")
+    show("hwmon-nvme-alone", "[CPU_TEMP]\nnvme:38000\n")
+    show("hwmon-gpu-alone", "[CPU_TEMP]\namdgpu:70000\n")
+    show("hwmon-k10temp", "[CPU_TEMP]\nk10temp:45500\n")
+    show("sensors-nvme-only", "[SENSORS]\n\(nvmeOnlyJSON)\n\n[CPU_TEMP]\nnvme:38000\n")
+    // The first thermal zone is not a CPU reading unless it is named like one.
+    show("zone-first-unnamed", "[THERMAL_ZONES]\nacpitz:30000\niwlwifi_1:40000\n")
+    show("zone-cpu-named", "[THERMAL_ZONES]\niwlwifi_1:40000\nx86_pkg_temp:52000\n")
+    """#
+
+    @Test(.timeLimit(.minutes(5)))
+    func cpuTemperatureComesOnlyFromACPUIdentifiedReading() throws {
+        let lines = try Self.output.get()
+        for expected in [
+            "unidentified-alone=none", "nvme-first-with-sensors=61.0", "nvme-named-with-sensors=61.0",
+            "hwmon-nvme-then-coretemp=61.0", "hwmon-nvme-alone=none", "hwmon-gpu-alone=none",
+            "hwmon-k10temp=45.5", "sensors-nvme-only=none", "zone-first-unnamed=none", "zone-cpu-named=52.0",
+        ] {
+            #expect(lines.contains(expected), "missing \(expected) in \(lines)")
+        }
+    }
+
+    /// The command must name each hwmon device next to its value, or the parser cannot identify a CPU.
+    @Test
+    func temperatureCommandEmitsTheHwmonDeviceName() throws {
+        let source = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"), encoding: .utf8)
+        let start = try #require(source.range(of: "case .temperature:"))
+        let tail = source[start.upperBound...]
+        let end = tail.range(of: "case .keepAlive")?.lowerBound ?? tail.endIndex
+        let body = tail[..<end].split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                var s = String(line)
+                if let r = s.range(of: " //") { s = String(s[..<r.lowerBound]) }
+                return s
+            }.joined(separator: "\n")
+        #expect(body.contains("[CPU_TEMP]"))
+        #expect(body.contains("/name"), "hwmon name must be read")
+        #expect(!body.contains("hwmon*/temp*_input"), "the unnamed first-value glob must be gone")
+    }
+}

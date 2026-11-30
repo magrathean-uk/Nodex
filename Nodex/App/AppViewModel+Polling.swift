@@ -177,6 +177,10 @@ extension AppViewModel {
                 logger.warning("Static poll fetch failed: \(error.localizedDescription)")
             }
 
+            // The sensors await can outlive this poll (endpoint edit, server switch, cancel): recheck before
+            // starting or replacing the public-IP task for a stale endpoint.
+            guard !Task.isCancelled, mayApplyResult(for: config.id) else { return }
+
             // Public IP uses a slow external HTTP call — fire-and-forget so it never
             // blocks the fast-metrics loop. It lands whenever curl finishes.
             let lowPowerMode = Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -259,6 +263,7 @@ extension AppViewModel {
         }
 
         if let temp = parsed.thermalTemp {
+            pollingService.sensorsSourceServerID = nil  // thermal is the source again; the fallback stays quiet
             temperatures.cpu = TemperatureReading(
                 id: "cpu-thermal",
                 sensorName: "CPU",
@@ -588,8 +593,13 @@ extension AppViewModel {
         if !sensorsIsSource, let cpu = temperatures.cpu {
             merged.cpu = cpu  // the static poll's reading arrived meanwhile: it stays the source
             pollingService.sensorsFallbackSettledServerID = config.id
-        } else {
+        } else if merged.cpu != nil {
             pollingService.sensorsSourceServerID = config.id
+        } else {
+            // No CPU reading in this result (GPU or other sensors only): merged once, it never clears a CPU
+            // reading or becomes the source; a first such result settles the fallback.
+            merged.cpu = temperatures.cpu
+            if !sensorsIsSource { pollingService.sensorsFallbackSettledServerID = config.id }
         }
         temperatures = merged
         var updated = overview

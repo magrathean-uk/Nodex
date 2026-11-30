@@ -698,26 +698,11 @@ internal enum Parsers {
                 $0.sensorName.lowercased().contains("cpu")
                     || $0.sensorName.lowercased().contains("core")
                     || $0.sensorName.lowercased().contains("package")
+                    || isCPUSensorName($0.sensorName)
             }) {
                 temps.cpu = cpuReading
-            } else if let firstReading = readings.first {
-                // Use first available reading as CPU temp if no specific CPU sensor found
-                temps.cpu = firstReading
             }
-        }
-
-        // Try raw CPU temp
-        if temps.cpu == nil, let cpuTempRaw = sections["CPU_TEMP"] {
-            if let celsius = parseRawThermalTemp(raw: cpuTempRaw) {
-                temps.cpu = TemperatureReading(
-                    id: "cpu",
-                    sensorName: "CPU",
-                    label: "CPU",
-                    currentCelsius: celsius,
-                    highCelsius: 85.0,
-                    criticalCelsius: 100.0
-                )
-            }
+            // No first-reading fallback: an unnamed zone is not known to be the CPU.
         }
 
         // Try sensors command output
@@ -739,7 +724,7 @@ internal enum Parsers {
                 })
             }
 
-            // Find GPU temp
+            // Find GPU temp (below, after the hwmon CPU reading)
             temps.gpu = sensorsReadings.first(where: {
                 $0.sensorName.lowercased().contains("gpu")
                     || $0.sensorName.lowercased().contains("nvidia")
@@ -748,7 +733,32 @@ internal enum Parsers {
             })
         }
 
+        // The hwmon reading counts only from a device named like a CPU, after CPU-labelled lm-sensors readings.
+        if temps.cpu == nil, let hwmonRaw = sections["CPU_TEMP"] {
+            temps.cpu = parseHwmonCPUTemperature(raw: hwmonRaw)
+        }
+
         return temps
+    }
+
+    /// hwmon and thermal-zone names that identify a CPU (case-insensitive); anything else is not a CPU reading.
+    static func isCPUSensorName(_ name: String) -> Bool {
+        ["coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal", "x86_pkg_temp"]
+            .contains(name.trimmingCharacters(in: .whitespaces).lowercased())
+    }
+
+    /// `name:millidegrees` lines from the temperature command; the first CPU-named device with a value.
+    static func parseHwmonCPUTemperature(raw: String) -> TemperatureReading? {
+        for line in raw.split(separator: "\n") {
+            guard let colon = line.firstIndex(of: ":"),
+                isCPUSensorName(String(line[..<colon])),
+                let milli = Int(line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces))
+            else { continue }
+            return TemperatureReading(
+                id: "cpu", sensorName: "CPU", label: "CPU",
+                currentCelsius: Double(milli) / 1000.0, highCelsius: 85.0, criticalCelsius: 100.0)
+        }
+        return nil
     }
 
     /// Parse lm-sensors output (`sensors -j` JSON or plain text); logic lives in NodexCore.
