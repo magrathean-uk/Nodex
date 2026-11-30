@@ -222,17 +222,11 @@ actor PTYCommandRunner {
 
     private func handleTimeout(expectedID: String) async {
         guard let active, active.id == expectedID else { return }
-        // A command fed input (sudo priming) that already printed sudo's rejection is a rejection, not a timeout.
-        let printed = activeOutputBuffer.result().text + (collecting ? buffer : "")
-        let rejected = active.input != nil
-            && (SSHRuntimePolicyLogic.classifySudoFailure(exitCode: -1, output: printed, timedOut: true) ?? .other) != .other
         if let timedOutSession = session {
             try? await timedOutSession.send("\u{03}")
             guard self.active?.id == expectedID, self.session === timedOutSession else { return }
         }
-        finishActive(
-            result: rejected ? .success(PTYCommandResult(output: printed, exitCode: 1)) : .failure(SSHError.timeout),
-            startNext: false)
+        finishActive(result: .failure(SSHError.timeout), startNext: false)
         await resetSession()
         await startNextIfIdle()
     }
@@ -328,7 +322,11 @@ actor PTYCommandRunner {
                     let statusRaw = String(afterToken[..<newlineRange.lowerBound])
                     let status = parseExitStatus(statusRaw)
                     buffer = String(afterToken[newlineRange.upperBound...])
-                    let output = stripBracketedPasteControls(activeOutputBuffer.result().text)
+                    var output = stripBracketedPasteControls(activeOutputBuffer.result().text)
+                    // The terminal may have echoed the typed-ahead input (a password) into the output: it never leaves here.
+                    if let input = active.input, !input.isEmpty {
+                        output = output.replacingOccurrences(of: input, with: "")
+                    }
                     finishActive(result: .success(PTYCommandResult(output: output, exitCode: status)))
                 } else {
                     buffer = String(buffer[range.lowerBound...])

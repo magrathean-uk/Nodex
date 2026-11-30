@@ -21,11 +21,15 @@ public enum SSHRuntimePolicyLogic {
     public static let sudoNotInSudoersMessage = "This account is not allowed to use sudo on this host (not in the sudoers file)."
     public static let sudoUnavailableMessage = "sudo is not available on this host."
 
-    /// Primes the sudo ticket from one line of PTY input. The line is read by the shell and piped to sudo, so
-    /// sudo sees one line then end of input: a wrong password makes its next read fail at once instead of
-    /// waiting on the open PTY for a retry. LC_ALL=C keeps sudo's messages matchable.
+    /// Primes the sudo ticket from one line of PTY input. `head -n 1` reads that line and exits, so sudo sees one
+    /// line then end of input: a wrong password makes its next read fail at once instead of waiting on the open
+    /// PTY for a retry. The password is never an argument of any process and no shell variable holds it. Terminal
+    /// echo is off while the line is read (the tty settings are saved, then restored on every path; both best
+    /// effort), and PTYCommandRunner strips the input from the output whatever the tty did. LC_ALL=C keeps sudo's
+    /// messages matchable.
     public static let sudoPrimeCommand =
-        "{ IFS= read -r _nodex_pw; printf '%s\\n' \"$_nodex_pw\"; } | LC_ALL=C sudo -S -p '' -v"
+        "_nodex_st=$(stty -g 2>/dev/null); stty -echo 2>/dev/null; head -n 1 | LC_ALL=C sudo -S -p '' -v; "
+        + "_nodex_rc=$?; stty \"$_nodex_st\" 2>/dev/null; (exit $_nodex_rc)"
 
     /// Maps a sudo run's status and output to why it failed; nil when it succeeded. A timed-out run is only
     /// classified by what it already printed. Not being in sudoers is checked before the wrong-password words:

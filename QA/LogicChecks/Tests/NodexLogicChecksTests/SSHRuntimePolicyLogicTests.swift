@@ -292,13 +292,19 @@ struct SSHRuntimePolicyLogicTests {
         #expect(SSHRuntimePolicyLogic.classifySudoFailure(exitCode: 0, output: "", timedOut: true) == .other)
     }
 
-    /// The priming command feeds sudo exactly one line, so a rejected password ends at once; the password is
-    /// never in the command text, and sudo's messages are untranslated.
+    /// The priming command feeds sudo exactly one line (head reads it from the PTY and exits), so a rejected
+    /// password ends at once; the password is never in the command text or an argument, and sudo's messages are
+    /// untranslated.
     @Test
     func sudoPrimeCommandFeedsOneLine() {
         let command = SSHRuntimePolicyLogic.sudoPrimeCommand
-        #expect(command.contains("IFS= read -r"))
-        #expect(command.contains("| LC_ALL=C sudo -S -p '' -v"))
+        #expect(command.contains("head -n 1 | LC_ALL=C sudo -S -p '' -v"))
+        // No shell variable or argument carries the password; echo is turned off and the tty restored.
+        #expect(!command.contains("read "))
+        #expect(!command.contains("printf"))
+        #expect(command.contains("stty -echo"))
+        #expect(command.contains("stty \"$_nodex_st\""))
+        #expect(command.contains("(exit $_nodex_rc)"))
         #expect(!command.contains("\n"))
     }
 }

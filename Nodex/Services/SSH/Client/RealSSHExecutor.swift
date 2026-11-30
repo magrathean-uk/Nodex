@@ -352,7 +352,8 @@ actor SSHClient {
         password: String,
         channel: CommandChannel = .ops
     ) async throws {
-        try await sudoSession(for: server).prime(password: password, channel: channel)
+        try await sudoSessions.prime(
+            sudoSession(for: server), password: password, for: SSHServerID(server), channel: channel)
     }
 
     func disconnect(server: HostConfig) async {

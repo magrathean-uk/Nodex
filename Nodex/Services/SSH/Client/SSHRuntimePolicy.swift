@@ -120,6 +120,23 @@ actor SudoSessionCache {
     func clear(for serverID: SSHServerID) {
         passwords.removeValue(forKey: serverID)
     }
+
+    /// Primes the ticket with `password`. A session-cached password that sudo rejects as wrong is dropped before
+    /// the error leaves, so the user is asked again rather than the stale one being retried.
+    func prime(
+        _ session: SudoSession, password: String, for serverID: SSHServerID, channel: SSHClient.CommandChannel
+    ) async throws {
+        do {
+            try await session.prime(password: password, channel: channel)
+        } catch let error as SSHError {
+            if case .commandFailed(SSHRuntimePolicyLogic.sudoWrongPasswordMessage) = error,
+                passwords[serverID] == password
+            {
+                passwords.removeValue(forKey: serverID)
+            }
+            throw error
+        }
+    }
 }
 
 struct SudoSession {
@@ -153,14 +170,13 @@ struct SudoSession {
             readOnly: true
         )
         if check.exitCode == 0 { return }
-        // Neither a missing sudo nor an account outside sudoers is helped by trying a password.
-        switch SSHRuntimePolicyLogic.classifySudoFailure(exitCode: check.exitCode, output: check.output, timedOut: false) {
-        case .unavailable?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoUnavailableMessage)
-        case .notInSudoers?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoNotInSudoersMessage)
-        default: break
+        // A missing sudo is not helped by a password. Any other probe failure (a command allowlist can refuse
+        // `true` yet permit `sudo -v`) goes on to the password step: only its result is classified.
+        if SSHRuntimePolicyLogic.classifySudoFailure(exitCode: check.exitCode, output: check.output, timedOut: false)
+            == .unavailable
+        {
+            throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoUnavailableMessage)
         }
-        // An empty password is never sent, so it can only be wrong.
-        guard !password.isEmpty else { throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoWrongPasswordMessage) }
         let result = try await client.executeWithStatus(
             on: server,
             rawCommand: SSHRuntimePolicyLogic.sudoPrimeCommand,

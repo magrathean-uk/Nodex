@@ -104,6 +104,7 @@ struct ActionOutcomeRuntimeTests {
         actor SSHClient {
             enum CommandChannel { case fast, ops, logs }
             let shell: FakeShell
+            let sudoSessions = SudoSessionCache()
             private var runners: [CommandChannel: PTYCommandRunner] = [:]
             private(set) var directSends: [String] = []
             private var directFailures: [Error] = []
@@ -179,6 +180,9 @@ struct ActionOutcomeRuntimeTests {
             + CommandFallbackRuntimeTests.declarations(
                 "func execute(\n        on server: HostConfig,\n        plan: RemoteCommandPlan,", in: executor)
             + [ConnectionLifecycleRuntimeTests.declaration("func executeWithStatus(", in: executor)]
+            + [ConnectionLifecycleRuntimeTests.declaration("func cacheSudoPassword(", in: executor)]
+            + [ConnectionLifecycleRuntimeTests.declaration("func getCachedSudoPassword(", in: executor)]
+            + [ConnectionLifecycleRuntimeTests.declaration("func primeSudoTicket(", in: executor)]
         return prelude + error + "\n" + channel + "\n\nextension SSHClient {\n" + members.joined(separator: "\n\n")
             + "\n}\n" + extra + scenarios
     }
@@ -400,11 +404,15 @@ struct ActionOutcomeRuntimeTests {
     }
 
     static let sudoPrimeScenarios = #"""
-        /// SudoSession.prime against a fake shell: the ticket probe and the `sudo -S -v` line are answered per
-        /// scenario. `fed` counts the priming command lines sent; `fast` is under 2 s end to end.
+        let secret = "hunter2 'x' \\ secret"
+
+        /// SudoSession.prime against a fake shell: the ticket probe and the sudo -v line are answered per
+        /// scenario. `fed` counts the priming command lines sent; `leak` says whether the password is in the
+        /// text the user would see, in any line the shell received other than its own password line, or in the
+        /// command line; `fast` is under 2 s end to end.
         func prime(
             _ label: String, probe: Reply = .exit(1, "sudo: a password is required"), reply: Reply,
-            timeout: TimeInterval = 10, password: String = "pw"
+            timeout: TimeInterval = 10, password: String = secret
         ) async {
             let shell = FakeShell { line in
                 if line.contains("sudo -S -p") { return reply }
@@ -414,44 +422,91 @@ struct ActionOutcomeRuntimeTests {
             let client = SSHClient(shell: shell)
             let started = Date()
             let outcome: String
+            var shown = ""
             do {
                 try await SudoSession(server: HostConfig(), client: client)
                     .prime(password: password, channel: .ops, timeout: timeout)
                 outcome = "ok"
             } catch {
                 outcome = describe(error)
+                shown = error.localizedDescription
             }
             let fast = Date().timeIntervalSince(started) < 2
-            print("\(label) fed=\(await shell.sent("IFS= read -r")) fast=\(fast) result=\(outcome)")
+            let lines = await shell.received
+            let onWire = lines.filter { $0.contains(password) && $0 != password + "\n" }.count
+            let leak = shown.contains(password) || onWire > 0
+            print("\(label) fed=\(await shell.sent("head -n 1 | LC_ALL=C sudo -S -p '' -v")) leak=\(leak) fast=\(fast) result=\(outcome)")
+        }
+
+        /// The sudo ticket cache around SSHClient.primeSudoTicket: a password sudo rejects as wrong leaves the
+        /// session cache; a different password that fails leaves the cached one alone; a correct one never clears.
+        func cacheAfterPrime(_ label: String, cached: String, typed: String, reply: Reply) async {
+            let shell = FakeShell { line in
+                if line.contains("sudo -S -p") { return reply }
+                if line.contains("sudo -n true") { return .exit(1, "sudo: a password is required") }
+                return .exit(0, "")
+            }
+            let client = SSHClient(shell: shell)
+            let host = HostConfig()
+            await client.cacheSudoPassword(for: host, password: cached)
+            let outcome: String
+            do {
+                try await client.primeSudoTicket(on: host, password: typed, channel: .ops)
+                outcome = "ok"
+            } catch {
+                outcome = describe(error)
+            }
+            let after = await client.getCachedSudoPassword(for: host) ?? "none"
+            print("\(label) result=\(outcome) cache=\(after)")
         }
 
         async let wrong: Void = prime("wrong", reply: .exit(1, "Sorry, try again."))
         async let slowWrong: Void = prime("wrong-still-reading", reply: .partial("Sorry, try again."), timeout: 0.5)
         async let silent: Void = prime("silent", reply: .silent, timeout: 0.5)
         async let correct: Void = prime("correct", reply: .exit(0, ""))
-        async let empty: Void = prime("empty", reply: .silent, password: "")
+        async let empty: Void = prime("empty", reply: .exit(1, "sudo: no password was provided"), password: "")
         async let sudoers: Void = prime("not-in-sudoers", reply: .exit(1, "bob is not in the sudoers file.  This incident will be reported."))
-        async let probeSudoers: Void = prime("probe-not-in-sudoers", probe: .exit(1, "bob is not in the sudoers file."), reply: .silent)
         async let missing: Void = prime("missing", probe: .exit(127, "sh: sudo: command not found"), reply: .silent)
         async let other: Void = prime("other", reply: .exit(1, "sudo: unable to resolve host x"))
-        _ = await (wrong, slowWrong, silent, correct, empty, sudoers, probeSudoers, missing, other)
+        // The probe is denied by a command allowlist, yet sudo -v takes the password: the password step still runs.
+        async let allowlist: Void = prime("probe-denied-then-ok", probe: .exit(1, "Sorry, user bob is not allowed to execute '/usr/bin/true' as root on h."), reply: .exit(0, ""))
+        async let deniedWrong: Void = prime("probe-denied-then-wrong", probe: .exit(1, "bob is not in the sudoers file."), reply: .exit(1, "Sorry, try again."))
+        // The terminal echoed the typed-ahead password into the output of an unclassified failure and a rejection.
+        async let echoedOther: Void = prime("echoed-other", reply: .exit(1, "sudo: account expired\n\(secret)\nsudo: abort"))
+        async let echoedWrong: Void = prime("echoed-wrong", reply: .exit(1, "\(secret)\nSorry, try again."))
+        _ = await (wrong, slowWrong, silent, correct, empty, sudoers, missing, other, allowlist, deniedWrong, echoedOther, echoedWrong)
+
+        async let evictsWrong: Void = cacheAfterPrime("cache-wrong", cached: "old", typed: "old", reply: .exit(1, "Sorry, try again."))
+        async let keepsOther: Void = cacheAfterPrime("cache-other-typed", cached: "good", typed: "bad", reply: .exit(1, "Sorry, try again."))
+        async let keepsSudoers: Void = cacheAfterPrime("cache-sudoers", cached: "old", typed: "old", reply: .exit(1, "bob is not in the sudoers file."))
+        async let keepsOk: Void = cacheAfterPrime("cache-correct", cached: "good", typed: "good", reply: .exit(0, ""))
+        _ = await (evictsWrong, keepsOther, keepsSudoers, keepsOk)
         """#
 
-    /// Issue #26 item 4 (D52, D54): a wrong sudo password is reported as such, fast; not being in sudoers and a
-    /// missing sudo stay distinct; a timeout with no rejection on screen stays a timeout; a correct password
-    /// primes as before. The one-line feed is what makes sudo stop after a single try.
+    /// Issue #26 item 4 (D52, D54) and its review round 2. A wrong sudo password is reported as such, fast; not
+    /// being in sudoers and a missing sudo stay distinct; a timeout stays a timeout (the runner no longer reads
+    /// sudo's words from a timed-out command); a correct password primes as before. The command is the one-line
+    /// head feed and the password is never in it or in any text shown. A denied probe goes on to the password
+    /// step unless sudo is missing. A rejected password leaves the session cache.
     @Test(.timeLimit(.minutes(5)))
     func sudoPrimeReportsAWrongPasswordFast() throws {
-        Self.expect(try Self.run(scenarios: Self.sudoPrimeScenarios), [
-            "wrong fed=1 fast=true result=wrong-sudo-password",
-            "wrong-still-reading fed=1 fast=true result=wrong-sudo-password",
-            "silent fed=1 fast=true result=other:SSH command timed out.",
-            "correct fed=1 fast=true result=ok",
-            "empty fed=0 fast=true result=wrong-sudo-password",
-            "not-in-sudoers fed=1 fast=true result=not-in-sudoers",
-            "probe-not-in-sudoers fed=0 fast=true result=not-in-sudoers",
-            "missing fed=0 fast=true result=sudo-unavailable",
-            "other fed=1 fast=true result=sudo-rejected",
+        Self.expect(try Self.run(extra: "", scenarios: Self.sudoPrimeScenarios), [
+            "wrong fed=1 leak=false fast=true result=wrong-sudo-password",
+            "wrong-still-reading fed=1 leak=false fast=true result=other:SSH command timed out.",
+            "silent fed=1 leak=false fast=true result=other:SSH command timed out.",
+            "correct fed=1 leak=false fast=true result=ok",
+            "empty fed=1 leak=false fast=true result=wrong-sudo-password",
+            "not-in-sudoers fed=1 leak=false fast=true result=not-in-sudoers",
+            "missing fed=0 leak=false fast=true result=sudo-unavailable",
+            "other fed=1 leak=false fast=true result=sudo-rejected",
+            "probe-denied-then-ok fed=1 leak=false fast=true result=ok",
+            "probe-denied-then-wrong fed=1 leak=false fast=true result=wrong-sudo-password",
+            "echoed-other fed=1 leak=false fast=true result=sudo-rejected",
+            "echoed-wrong fed=1 leak=false fast=true result=wrong-sudo-password",
+            "cache-wrong result=wrong-sudo-password cache=none",
+            "cache-other-typed result=wrong-sudo-password cache=good",
+            "cache-sudoers result=not-in-sudoers cache=old",
+            "cache-correct result=ok cache=good",
         ])
     }
 }
