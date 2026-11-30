@@ -74,8 +74,14 @@ struct OnboardingTestedCapabilitiesTests {
         let end = try #require(view.range(of: "private func preflightCapabilities("))
         let body = String(view[test.upperBound..<end.lowerBound])
         func index(_ needle: String) throws -> String.Index { try #require(body.range(of: needle)?.lowerBound, "missing \(needle)") }
-        let close = try index("await SSHClient.shared.disconnect(server: config)")
-        #expect(close < (try index("SSHClient.shared.executeDirectWithRetry(")))
+        // The test never touches the shared pool: no disconnect of the saved server's session, no pooled
+        // request before the private one proves the draft credential.
+        #expect(!body.contains("disconnect(server:"), "the test must not tear down a saved server's session")
+        let close = try index("SSHClient.shared.executeOnPrivateConnection(")
+        #expect(!body.contains("executeDirectWithRetry("))
+        for pooled in ["executeDirect(", "fetchCapabilities(", "detectDistro"] {
+            #expect(close < (try index(pooled)), "\(pooled) must come after the private echo")
+        }
         let caps = try index("testedCapabilities = caps")
         let check = "setup.testStillCurrent(testIdentity, for: draft)"
         // After the echo, after the distro probe, after the capability probe, and in the failure path.
@@ -88,6 +94,28 @@ struct OnboardingTestedCapabilitiesTests {
         // The failure path checks before it writes the failure state.
         let catchRange = try #require(body.range(of: "} catch {", options: .backwards))
         #expect(body[catchRange.upperBound...].prefix(80).contains(check))
+    }
+
+    /// The private connection method keeps out of the pool: it never reads or writes `connections`,
+    /// `authTrackers` or the runners, builds its own connection and tracker, and closes in a defer.
+    @Test
+    func privateConnectionNeverEntersThePool() throws {
+        let source = SourceScan.stripCommentsAndStrings(
+            try String(contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor.swift"), encoding: .utf8))
+        let start = try #require(source.range(of: "func executeOnPrivateConnection("))
+        let end = try #require(source.range(of: "func executeWithStatus("))
+        let body = String(source[start.lowerBound..<end.lowerBound])
+        for pooled in ["connections", "authTrackers", "shellRunners", "resolveConnection(", "disconnect("] {
+            #expect(!body.contains(pooled), "private connection must not touch \(pooled)")
+        }
+        #expect(body.contains("SSHActiveConnection("))
+        #expect(body.contains("SSHAuthenticationCoordinator.makeTracker(for: server)"))
+        #expect(body.contains("performConnect("))
+        #expect(body.contains("runDirectCommand("))
+        #expect(body.contains("KnownHostsStore.shared.isAvailable"))
+        #expect(body.components(separatedBy: "HostKeyHoldCheck.verify()").count - 1 >= 3)
+        let deferRange = try #require(body.range(of: "defer { Task { await connection.close() } }"))
+        #expect(deferRange.lowerBound < (try #require(body.range(of: "performConnect("))).lowerBound)
     }
 
     @Test(.timeLimit(.minutes(5)))

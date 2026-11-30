@@ -418,7 +418,7 @@ struct ConnectionLifecycleRuntimeTests {
         let test = try Self.declaration(
             "private func testAuthentication() async {", in: "Nodex/UI/Screens/Onboarding/OnboardingView.swift")
         let release = try #require(test.range(of: "viewModel.allowHostKeyPromptForUserTest(of: config)"))
-        let firstRequest = try #require(test.range(of: "SSHClient.shared.executeDirectWithRetry("))
+        let firstRequest = try #require(test.range(of: "SSHClient.shared.executeOnPrivateConnection("))
         #expect(release.lowerBound < firstRequest.lowerBound)
     }
 

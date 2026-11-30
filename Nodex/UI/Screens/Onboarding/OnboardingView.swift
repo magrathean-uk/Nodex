@@ -288,18 +288,14 @@ Verify the server before trusting the new key. Remove saved host key only after 
         // for it is held (D37).
         viewModel.allowHostKeyPromptForUserTest(of: config)
 
-        // The transport pools one authenticated connection per host, port and user. Close it first, so this
-        // test authenticates with the draft's current credential and not a connection an earlier test or a
-        // saved server opened with another one.
-        await SSHClient.shared.disconnect(server: config)
-
         do {
-            // Test connection
-            _ = try await SSHClient.shared.executeDirectWithRetry(
+            // Test connection on a private connection, never the shared pool: it must prove the draft's own
+            // credential, and a saved server's live session or poll can neither serve nor receive this result.
+            _ = try await SSHClient.shared.executeOnPrivateConnection(
                 on: config,
                 rawCommand: "echo ok",
-                maxRetries: 1,
-                timeout: 12
+                timeout: 12,
+                maxRetries: 1
             )
             // Every result below is applied only while the draft is still the connection this test started on.
             guard setup.testStillCurrent(testIdentity, for: draft) else { return }
