@@ -469,6 +469,8 @@ private struct ServiceRow: View {
 private struct PendingServiceConfirmation {
     let action: ServiceAction
     let confirmation: ActionConfirmation
+    /// The server that was active when the confirmation was created; the command runs only there.
+    let serverID: UUID
 }
 
 private struct ServiceDetailView: View {
@@ -484,6 +486,9 @@ private struct ServiceDetailView: View {
     @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
     @State private var shortcutActionConfirmation: ServiceAction?
+    /// The server active when the Shortcut confirmation was created, and when the sudo prompt was opened.
+    @State private var shortcutConfirmationServerID: UUID?
+    @State private var passwordPromptServerID: UUID?
     @State private var pendingActionConfirmation: PendingServiceConfirmation?
     @State private var isPerformingAction = false
     @State private var actionHistory: [ServiceActionLogEntry] = []
@@ -532,8 +537,8 @@ private struct ServiceDetailView: View {
                 password: $sudoPassword,
                 onConfirm: { password in
                     sudoPassword = password
-                    if let action = selectedAction {
-                        performAction(action, sudoPassword: password)
+                    if let action = selectedAction, let serverID = passwordPromptServerID {
+                        performAction(action, expectedServerID: serverID, sudoPassword: password)
                     }
                 },
                 onCancel: {
@@ -554,10 +559,10 @@ private struct ServiceDetailView: View {
             ),
             titleVisibility: .visible
         ) {
-            if let action = shortcutActionConfirmation {
+            if let action = shortcutActionConfirmation, let serverID = shortcutConfirmationServerID {
                 Button(action.displayName) {
                     shortcutActionConfirmation = nil
-                    beginAction(action)
+                    beginAction(action, serverID: serverID)
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -576,7 +581,7 @@ private struct ServiceDetailView: View {
             presenting: pendingActionConfirmation
         ) { pending in
             Button(pending.confirmation.confirmLabel, role: .destructive) {
-                beginAction(pending.action)
+                beginAction(pending.action, serverID: pending.serverID)
             }
             Button("Cancel", role: .cancel) {}
         } message: { pending in
@@ -951,13 +956,14 @@ private struct ServiceDetailView: View {
     
     /// Stop and disable only ask here; every other action starts at once. The Shortcut route uses the same gate.
     private func handleActionTap(_ action: ServiceAction) {
+        let serverID = viewModel.hostConfig.id  // captured now, not when the user confirms
         switch serviceRoute(for: action) {
         case .paywall:
             presentPaywall(serviceActionGate.paywallAction)
         case .confirm(let confirmation):
-            pendingActionConfirmation = PendingServiceConfirmation(action: action, confirmation: confirmation)
+            pendingActionConfirmation = PendingServiceConfirmation(action: action, confirmation: confirmation, serverID: serverID)
         case .run:
-            beginAction(action)
+            beginAction(action, serverID: serverID)
         }
     }
 
@@ -968,14 +974,15 @@ private struct ServiceDetailView: View {
     }
 
     /// Runs the action; reached only from a one-tap action or after a confirmation.
-    private func beginAction(_ action: ServiceAction) {
+    private func beginAction(_ action: ServiceAction, serverID: UUID) {
         viewModel.triggerHaptic(.selection)
         selectedAction = action
+        passwordPromptServerID = serverID
 
         if action.requiresSudo {
             Task {
                 if let saved = await viewModel.getSudoPassword() {
-                    performAction(action, sudoPassword: saved, allowPromptOnFailure: true)
+                    performAction(action, expectedServerID: serverID, sudoPassword: saved, allowPromptOnFailure: true)
                 } else {
                     await MainActor.run {
                         showPasswordPrompt = true
@@ -983,12 +990,13 @@ private struct ServiceDetailView: View {
                 }
             }
         } else {
-            performAction(action, sudoPassword: nil)
+            performAction(action, expectedServerID: serverID, sudoPassword: nil)
         }
     }
 
     private func performAction(
         _ action: ServiceAction,
+        expectedServerID: UUID,
         sudoPassword: String?,
         allowPromptOnFailure: Bool = false
     ) {
@@ -1003,6 +1011,7 @@ private struct ServiceDetailView: View {
             let result = await viewModel.manageService(
                 service.name,
                 action: action,
+                expectedServerID: expectedServerID,
                 sudoPassword: sudoPassword
             )
             
@@ -1173,6 +1182,7 @@ private struct ServiceDetailView: View {
             handleActionTap(action)  // the same confirmation gate as a tap
         case .run:
             shortcutActionConfirmation = action
+            shortcutConfirmationServerID = viewModel.hostConfig.id
         }
     }
 

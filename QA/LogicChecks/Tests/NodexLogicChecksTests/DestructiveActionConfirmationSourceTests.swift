@@ -171,6 +171,40 @@ struct DestructiveActionConfirmationSourceTests {
         }
     }
 
+    /// Issue #26 item 33 (D87): a confirmed service action runs only on the server captured when the confirmation was
+    /// created (on a tap, a Shortcut or the sudo sheet), and the execution layer checks it before it sends.
+    @Test
+    func serviceAndKillExecutionIsBoundToTheCapturedServer() throws {
+        let view = try Self.code("Nodex/UI/Screens/Services/ServicesView.swift")
+        let tap = Self.functionBody(view, "handleActionTap")
+        #expect(tap.contains("let serverID = viewModel.hostConfig.id"))
+        #expect(Self.arm(tap, "case .confirm(").contains("serverID: serverID"))
+        #expect(Self.arm(tap, "case .run:").contains("beginAction(action, serverID: serverID)"))
+        #expect(Self.matches(view, #"case \.run:\s*shortcutActionConfirmation = action\s*shortcutConfirmationServerID = viewModel\.hostConfig\.id"#))
+        #expect(view.contains("beginAction(action, serverID: serverID)"))
+        #expect(view.contains("beginAction(pending.action, serverID: pending.serverID)"))
+        #expect(Self.matches(view, #"let action = selectedAction, let serverID = passwordPromptServerID\s*\{\s*performAction\(action, expectedServerID: serverID,"#))
+        #expect(Self.occurrences(view, ".manageService(") == 1)
+        #expect(Self.functionBody(view, "performAction").contains("expectedServerID: expectedServerID,"))
+
+        let services = try Self.code("Nodex/App/AppViewModel+Services.swift")
+        let guardCall = "PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id)"
+        for name in ["manageService", "killProcess"] {
+            let body = Self.functionBody(services, name)
+            #expect(Self.occurrences(body, guardCall) == 2, "\(name)")
+            let first = body.range(of: guardCall)
+            let send = body.range(of: "sshClient.execute(")
+            let second = first.flatMap { body.range(of: guardCall, range: $0.upperBound..<body.endIndex) }
+            let demo = body.range(of: "if isDemoMode")
+            if let first, let second, let send, let demo {
+                #expect(first.lowerBound < demo.lowerBound, "\(name)")
+                #expect(second.lowerBound < send.lowerBound, "\(name)")
+            } else {
+                Issue.record("\(name) must guard before its demo path and again before sshClient.execute")
+            }
+        }
+    }
+
     /// Issue #26 item 33 (D80): a Shortcut route for a container or service is armed only after the switch to its
     /// server, tagged with the selected server, and a route for another server is never acted on.
     @Test

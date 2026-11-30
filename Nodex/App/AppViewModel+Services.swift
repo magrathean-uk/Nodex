@@ -405,9 +405,15 @@ extension AppViewModel {
 
     // MARK: - Actions (Service, Process, Power)
 
-    func manageService(_ serviceName: String, action: ServiceAction, sudoPassword: String?) async
+    /// Runs only on the server the confirmation named: `expectedServerID` is checked on entry and again right before
+    /// the command is sent, so a server switch during the sudo lookup or any await sends nothing (issue #26 item 33).
+    func manageService(_ serviceName: String, action: ServiceAction, expectedServerID: UUID, sudoPassword: String?) async
         -> QuickActionResult
     {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            triggerHaptic(.warning)
+            return .failure(PowerExecutionGuard.refusal)
+        }
         if isDemoMode {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
@@ -433,6 +439,10 @@ extension AppViewModel {
                 triggerHaptic(.warning)
                 return .failure(error.localizedDescription)
             }
+        }
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            triggerHaptic(.warning)
+            return .failure(PowerExecutionGuard.refusal)
         }
         let command = action.command(for: serviceName)
         let startedAt = Date()
@@ -486,9 +496,14 @@ extension AppViewModel {
         }
     }
 
-    func killProcess(pid: Int, signal: ProcessSignal = .term, sudoPassword: String?) async
+    /// Same binding as `manageService`: nothing is sent unless `expectedServerID` is still the active server.
+    func killProcess(pid: Int, signal: ProcessSignal = .term, expectedServerID: UUID, sudoPassword: String?) async
         -> QuickActionResult
     {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            triggerHaptic(.warning)
+            return .failure(PowerExecutionGuard.refusal)
+        }
         if isDemoMode {
              try? await Task.sleep(nanoseconds: 500_000_000)
              triggerHaptic(.success)
@@ -514,6 +529,10 @@ extension AppViewModel {
         } catch {
             triggerHaptic(.warning)
             return .failure(error.localizedDescription)
+        }
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            triggerHaptic(.warning)
+            return .failure(PowerExecutionGuard.refusal)
         }
         do {
             let base = "kill \(signal.flag) \(pid)"

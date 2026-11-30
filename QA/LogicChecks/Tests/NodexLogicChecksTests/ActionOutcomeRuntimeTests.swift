@@ -18,6 +18,7 @@ struct ActionOutcomeRuntimeTests {
             var id = UUID()
             var username = "admin"
             var displayName = "test-host"
+            var passwordlessSudo = false
         }
         struct SSHServerID: Hashable, Sendable {
             let id: UUID
@@ -269,6 +270,9 @@ struct ActionOutcomeRuntimeTests {
             var isDemoMode = false
             var transcript: [ActionTranscriptEntry] = []
             var disconnects = 0
+            var processes: [ProcessInfo] = []
+            func refreshServices() async {}
+            func refreshTopProcesses() async {}
             /// Simulates an Open Server Shortcut landing while the action is between its two checks.
             var switchServerOnAuthorize = false
             init(sshClient: SSHClient) { self.sshClient = sshClient }
@@ -365,6 +369,71 @@ struct ActionOutcomeRuntimeTests {
             // Issue #26 item 23 (D80): the command was sent on A and the user switched to B while it ran, so B stays connected.
             "reboot-returned-after-switch sent=1 shown=tick:Reboot initiated transcript=success disconnected=false",
             "reboot-dropped-after-switch sent=1 shown=tick:Reboot initiated (disconnected) transcript=success disconnected=false",
+        ])
+    }
+
+    static let serviceScenarios = #"""
+        /// manageService and killProcess, each on the confirmed server, on another one, and with the active server
+        /// switched after the first check (an Open Server Shortcut landing while the sudo lookup was suspended).
+        func guarded(
+            _ label: String, kill: Bool, expectOther: Bool = false, switchBeforeSend: Bool = false
+        ) async -> String {
+            let command = kill ? "kill -15 4242" : "systemctl stop"
+            let shell = FakeShell { line in
+                if line.contains("sudo -S -p") || line.contains("sudo -n true") { return .exit(0, "") }
+                if line.contains(command) { return .exit(0, "") }
+                return .exit(0, "")
+            }
+            let vm = await AppViewModel(sshClient: SSHClient(shell: shell))
+            let expected = expectOther ? UUID() : await vm.hostConfig.id
+            if switchBeforeSend { await MainActor.run { vm.switchServerOnAuthorize = true } }
+            let result: QuickActionResult
+            if kill {
+                result = await vm.killProcess(pid: 4242, expectedServerID: expected, sudoPassword: "pw")
+            } else {
+                result = await vm.manageService("nginx.service", action: .stop, expectedServerID: expected, sudoPassword: "pw")
+            }
+            let shown: String
+            switch result {
+            case .success(let message): shown = "tick:\(message)"
+            case .failure(let message): shown = "fail:\(message)"
+            }
+            let sent = await shell.sent(command)
+            let transcript = await vm.transcript.last.map { "\($0.outcome)" } ?? "none"
+            return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript)"
+        }
+
+        async let a = guarded("service-confirmed-server", kill: false)
+        async let b = guarded("service-other-server", kill: false, expectOther: true)
+        async let c = guarded("service-switched-before-send", kill: false, switchBeforeSend: true)
+        async let d = guarded("kill-confirmed-server", kill: true)
+        async let e = guarded("kill-other-server", kill: true, expectOther: true)
+        async let f = guarded("kill-switched-before-send", kill: true, switchBeforeSend: true)
+        for line in await [a, b, c, d, e, f] { print(line) }
+        """#
+
+    /// Issue #26 item 33 (D87): a confirmed service action or process kill runs only on the server the user
+    /// confirmed it for; a changed server, at entry or after the authorisation check, sends nothing.
+    @Test(.timeLimit(.minutes(5)))
+    func serviceAndKillActionsRunOnlyOnTheConfirmedServer() throws {
+        let models = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum ServiceAction: String, CaseIterable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
+        let signal = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum ProcessSignal: String, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
+        let manage = try ConnectionLifecycleRuntimeTests.declaration(
+            "func manageService(", in: "Nodex/App/AppViewModel+Services.swift")
+        let kill = try ConnectionLifecycleRuntimeTests.declaration(
+            "func killProcess(", in: "Nodex/App/AppViewModel+Services.swift")
+        let extra = "struct ProcessInfo: Sendable { var pid: Int }\n" + Self.viewModel + models + "\n" + signal
+            + "\n\nextension AppViewModel {\n" + manage + "\n\n" + kill + "\n}\n"
+        let refusal = "fail:The active server changed. Nothing was sent."
+        Self.expect(try Self.run(extra: extra, scenarios: Self.serviceScenarios), [
+            "service-confirmed-server sent=1 shown=tick:Done transcript=success",
+            "service-other-server sent=0 shown=\(refusal) transcript=none",
+            "service-switched-before-send sent=0 shown=\(refusal) transcript=none",
+            "kill-confirmed-server sent=1 shown=tick:Killed 4242 transcript=success",
+            "kill-other-server sent=0 shown=\(refusal) transcript=none",
+            "kill-switched-before-send sent=0 shown=\(refusal) transcript=none",
         ])
     }
 
