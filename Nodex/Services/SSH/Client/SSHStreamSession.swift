@@ -14,14 +14,10 @@ extension SSHClient {
         }
 
         return AsyncThrowingStream { continuation in
-            let childBox = NIOLockedValueBox<Channel?>(nil)
+            let streamChild = StreamChildCloser()
 
             continuation.onTermination = { @Sendable _ in
-                if let child = childBox.withLockedValue({ $0 }) {
-                    child.eventLoop.execute {
-                        child.close(promise: nil)
-                    }
-                }
+                streamChild.terminate()
             }
 
             channel.pipeline.handler(type: NIOSSHHandler.self).flatMap { sshHandler in
@@ -35,7 +31,7 @@ extension SSHClient {
                     }
                     do {
                         try childChannel.pipeline.syncOperations.addHandler(
-                            SSHSessionStreamHandler(command: command, continuation: continuation)
+                            SSHSessionStreamHandler(command: command, continuation: continuation, streamChild: streamChild)
                         )
                         return childChannel.eventLoop.makeSucceededVoidFuture()
                     } catch {
@@ -43,7 +39,7 @@ extension SSHClient {
                     }
                 }
                 return childPromise.futureResult.map { child in
-                    childBox.withLockedValue { $0 = child }
+                    streamChild.attach(child)
                     return child
                 }
             }.whenFailure { error in
@@ -53,19 +49,61 @@ extension SSHClient {
     }
 }
 
+/// The stream's child channel and whether its consumer has stopped, under one lock (D74, issue #26 item 2).
+/// A consumer that stops while the child is still opening leaves no command running: the child is closed as
+/// soon as it exists, and its exec request is never sent.
+final class StreamChildCloser: Sendable {
+    private let state = NIOLockedValueBox<(child: Channel?, terminated: Bool)>((nil, false))
+
+    var isTerminated: Bool { state.withLockedValue { $0.terminated } }
+
+    /// The consumer stopped: close the child if it exists, or as soon as it does.
+    func terminate() {
+        let child = state.withLockedValue { state -> Channel? in
+            state.terminated = true
+            return state.child
+        }
+        if let child { Self.close(child) }
+    }
+
+    /// The child opened: keep it, or close it at once if the consumer already stopped.
+    func attach(_ child: Channel) {
+        let stopped = state.withLockedValue { state -> Bool in
+            state.child = child
+            return state.terminated
+        }
+        if stopped { Self.close(child) }
+    }
+
+    private static func close(_ child: Channel) {
+        child.eventLoop.execute { child.close(promise: nil) }
+    }
+}
+
 private final class SSHSessionStreamHandler: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
 
     private let command: String
     private let continuation: AsyncThrowingStream<String, Error>.Continuation
+    private let streamChild: StreamChildCloser
     private var completed = false
 
-    init(command: String, continuation: AsyncThrowingStream<String, Error>.Continuation) {
+    init(
+        command: String,
+        continuation: AsyncThrowingStream<String, Error>.Continuation,
+        streamChild: StreamChildCloser
+    ) {
         self.command = command
         self.continuation = continuation
+        self.streamChild = streamChild
     }
 
     func channelActive(context: ChannelHandlerContext) {
+        // The consumer stopped while the channel was opening: run nothing on the server.
+        guard !streamChild.isTerminated else {
+            context.close(promise: nil)
+            return
+        }
         let exec = SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
         context.triggerUserOutboundEvent(exec, promise: nil)
     }

@@ -1,5 +1,6 @@
 import Foundation
 import NIOConcurrencyHelpers
+import NIOCore
 import NodexCore
 
 // Minimal stand-ins for the app types the symlinked sources reference. No parsing or
@@ -38,6 +39,17 @@ final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
     func presence(id: String) -> SecureItemPresence { read(id: id) == nil ? .absent : .present }
     func delete(id: String) { _ = items.withLockedValue { $0.removeValue(forKey: id) } }
     func deleteAll() { items.withLockedValue { $0.removeAll() } }
+}
+
+/// SSHStreamSession.swift extends the transport actor; only its connection lookup is stood in for.
+actor SSHClient {
+    func resolveConnection(for server: HostConfig) async throws -> SSHActiveConnection {
+        throw SSHError.notImplemented
+    }
+}
+
+final class SSHActiveConnection: @unchecked Sendable {
+    let channel: Channel? = nil
 }
 
 enum AppCredentialStore {
