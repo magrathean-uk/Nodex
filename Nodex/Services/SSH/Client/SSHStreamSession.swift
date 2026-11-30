@@ -38,10 +38,7 @@ extension SSHClient {
                         return childChannel.eventLoop.makeFailedFuture(error)
                     }
                 }
-                return childPromise.futureResult.map { child in
-                    streamChild.attach(child)
-                    return child
-                }
+                return childPromise.futureResult
             }.whenFailure { error in
                 continuation.finish(throwing: error)
             }
@@ -50,12 +47,10 @@ extension SSHClient {
 }
 
 /// The stream's child channel and whether its consumer has stopped, under one lock (D74, issue #26 item 2).
-/// A consumer that stops while the child is still opening leaves no command running: the child is closed as
-/// soon as it exists, and its exec request is never sent.
+/// A consumer that stops while the child is still opening leaves no command running: the child attaches
+/// itself before its exec request, so a stop before that sends nothing and a stop after it closes the child (D75).
 final class StreamChildCloser: Sendable {
     private let state = NIOLockedValueBox<(child: Channel?, terminated: Bool)>((nil, false))
-
-    var isTerminated: Bool { state.withLockedValue { $0.terminated } }
 
     /// The consumer stopped: close the child if it exists, or as soon as it does.
     func terminate() {
@@ -66,13 +61,16 @@ final class StreamChildCloser: Sendable {
         if let child { Self.close(child) }
     }
 
-    /// The child opened: keep it, or close it at once if the consumer already stopped.
-    func attach(_ child: Channel) {
+    /// The child is active: keep it and return true, or close it at once and return false if the consumer
+    /// already stopped.
+    @discardableResult
+    func attach(_ child: Channel) -> Bool {
         let stopped = state.withLockedValue { state -> Bool in
             state.child = child
             return state.terminated
         }
         if stopped { Self.close(child) }
+        return !stopped
     }
 
     private static func close(_ child: Channel) {
@@ -80,7 +78,7 @@ final class StreamChildCloser: Sendable {
     }
 }
 
-private final class SSHSessionStreamHandler: ChannelInboundHandler {
+final class SSHSessionStreamHandler: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
 
     private let command: String
@@ -99,11 +97,9 @@ private final class SSHSessionStreamHandler: ChannelInboundHandler {
     }
 
     func channelActive(context: ChannelHandlerContext) {
-        // The consumer stopped while the channel was opening: run nothing on the server.
-        guard !streamChild.isTerminated else {
-            context.close(promise: nil)
-            return
-        }
+        // Attached before the exec request in one locked step: a consumer that already stopped runs nothing on
+        // the server (attach closes the child), and one that stops later closes this child (D75).
+        guard streamChild.attach(context.channel) else { return }
         let exec = SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
         context.triggerUserOutboundEvent(exec, promise: nil)
     }

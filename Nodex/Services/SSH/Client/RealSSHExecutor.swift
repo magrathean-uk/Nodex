@@ -450,7 +450,7 @@ actor SSHClient {
         serverID: SSHServerID
     ) async throws -> SSHActiveConnection {
         do {
-            let channel = try await task.value
+            let channel = try await connection.connectionWaiters.value(of: task)  // every waiter gone: cancelled (D75)
             guard connections[serverID] === connection else {
                 try? await channel.close()
                 throw CancellationError()

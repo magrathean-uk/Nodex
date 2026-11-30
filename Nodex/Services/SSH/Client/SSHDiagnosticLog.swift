@@ -67,10 +67,6 @@ final class SSHDiagnosticLog: @unchecked Sendable {
         dump(key: Self.key(for: server))
     }
 
-    func dump(host: String, port: Int, username: String) -> String {
-        dump(key: Self.key(host: host, port: port, username: username))
-    }
-
     private func dump(key: String) -> String {
         lock.lock()
         let result = (messages[key] ?? []).joined(separator: "\n")

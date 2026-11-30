@@ -422,6 +422,27 @@ struct ConnectionLifecycleRuntimeTests {
         #expect(release.lowerBound < firstRequest.lowerBound)
     }
 
+    /// D75: onboarding's Cancel & Show Log shows the log of the server the running test captured, not that of
+    /// the draft as edited since (Back, a new address, back to Authentication). Comment-stripped source checks:
+    /// the SwiftUI views cannot be built here.
+    @Test
+    func cancelShowLogShowsTheTestedServersLog() throws {
+        func code(_ path: String) throws -> String {
+            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8).split(separator: "\n")
+                .map { line in line.range(of: "//").map { line[..<$0.lowerBound] } ?? line }
+                .joined(separator: "\n")
+        }
+        let step = try code("Nodex/UI/Screens/Onboarding/OnboardingConnectionAuthStep.swift")
+        let start = try #require(step.range(of: "Button(\"Cancel & Show Log\") {"))
+        let end = try #require(step.range(of: ".accessibilityIdentifier(\"onboarding.cancelShowLog\")"))
+        let action = step[start.upperBound..<end.lowerBound]
+        #expect(action.contains("let log = cancelledTestLog()"))
+        #expect(!action.contains("draft"))
+        let view = try code("Nodex/UI/Screens/Onboarding/OnboardingView.swift")
+        #expect(view.contains("cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dump(for: $0) } ?? \"\" }"))
+        #expect(view.range(of: #"let config = testMaterial\.config\s+authTestConfig = config"#, options: .regularExpression) != nil)
+    }
+
     /// D37 (c), round-4 medium 2: Retry on the initial-sync overlay follows the selected server's current
     /// state, not a change of it. A's Retry is in flight (Retry hidden) when a queued Shortcut selects held
     /// B with an identical message: Retry shows for B, and stays once A's discarded attempt ends. The

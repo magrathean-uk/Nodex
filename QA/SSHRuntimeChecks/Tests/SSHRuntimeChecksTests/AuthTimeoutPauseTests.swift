@@ -81,10 +81,10 @@ struct AuthTimeoutPauseTests {
 
     /// After the user's answer the server gets a fresh window, not an unbounded one.
     @Test
-    func stalledServerAfterThePromptTimesOut() async {
+    func stalledServerAfterThePromptTimesOut() async throws {
         let pause = SSHTimeoutPause()
         let never = Self.group.next().makePromise(of: Void.self)
-        let check = pause.begin()
+        let check = try #require(pause.begin())
         async let outcome = Self.wait(never.futureResult, pause: pause)
         try? await Task.sleep(for: .milliseconds(600))
         pause.end(check)
@@ -103,5 +103,81 @@ struct AuthTimeoutPauseTests {
         pause.finish()
         await #expect(throws: (any Error).self) { try await auth.get() }
         #expect(trust.withdrawn.withLockedValue { $0 })
+    }
+
+    /// D75: the prompt wait is bounded (120 s in the app, scaled down here). Past the ceiling the attempt times
+    /// out, and the end of the connect (performConnect's finish()) withdraws the prompt.
+    @Test
+    func promptOutlastingTheCeilingTimesOut() async throws {
+        let pause = SSHTimeoutPause(ceiling: 0.5)
+        let trust = PromptingTrust(answerAfter: .seconds(10))
+        let auth = Self.handshake(trust: trust, pause: pause)
+        let started = ContinuousClock.now
+        #expect(await Self.wait(auth, pause: pause) == .timedOut)
+        #expect(ContinuousClock.now - started < .seconds(3))
+        pause.finish()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(trust.withdrawn.withLockedValue { $0 })
+    }
+
+    /// D75: a window timer that is already due when a host-key check starts. The loop is busy until both the
+    /// pause update and the due timer are dequeued in one batch, where cancelling the timer no longer stops it;
+    /// the stale callback must not end the wait.
+    @Test
+    func dueTimerDequeuedWithThePauseDoesNotTimeOut() async throws {
+        let pause = SSHTimeoutPause()
+        let promise = Self.group.next().makePromise(of: Void.self)
+        async let outcome = Self.wait(promise.futureResult, pause: pause)
+        try await Task.sleep(for: .milliseconds(50))  // the window timer is armed
+        promise.futureResult.eventLoop.execute { Thread.sleep(forTimeInterval: 0.5) }
+        try await Task.sleep(for: .milliseconds(100))
+        let check = try #require(pause.begin())  // queued behind the busy loop; the timer falls due meanwhile
+        try await Task.sleep(for: .milliseconds(700))
+        promise.succeed(())
+        #expect(await outcome == .succeeded)
+        pause.end(check)
+        pause.finish()
+    }
+
+    /// D75: after the connect, a host-key check (a rekey) is neither cancelled nor paused: it runs as before D74.
+    @Test
+    func checkAfterTheConnectRunsAsBefore() async throws {
+        let pause = SSHTimeoutPause()
+        pause.finish()
+        let trust = PromptingTrust(answerAfter: .milliseconds(200))
+        try await Self.handshake(trust: trust, pause: pause).get()
+        #expect(!trust.withdrawn.withLockedValue { $0 })
+        #expect(!pause.isPaused)
+    }
+
+    /// D75: onboarding's Cancel & Show Log cancels its waiter; the connect it waits on is cancelled once every
+    /// waiter is (so its trust prompt is withdrawn), and not while another caller still waits.
+    @Test
+    func connectIsCancelledOnceEveryWaiterIs() async throws {
+        let waiters = SSHConnectWaiters()
+        let connect = Task<Int, Error> {
+            try await Task.sleep(for: .seconds(10))
+            return 1
+        }
+        let first = Task { try await waiters.value(of: connect) }
+        let second = Task { try await waiters.value(of: connect) }
+        try await Task.sleep(for: .milliseconds(100))
+        first.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!connect.isCancelled)
+        second.cancel()
+        await #expect(throws: CancellationError.self) { try await second.value }
+        #expect(connect.isCancelled)
+
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let raw = try String(
+            contentsOf: root.appendingPathComponent("Nodex/Services/SSH/Client/RealSSHExecutor.swift"), encoding: .utf8)
+        let source = raw.split(separator: "\n").map { line -> Substring in
+            line.range(of: "//").map { line[..<$0.lowerBound] } ?? line
+        }.joined(separator: "\n")
+        #expect(source.contains("let channel = try await connection.connectionWaiters.value(of: task)"))
+        #expect(!source.contains("try await task.value"))
     }
 }

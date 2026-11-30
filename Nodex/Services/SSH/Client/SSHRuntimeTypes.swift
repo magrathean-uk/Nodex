@@ -18,7 +18,9 @@ final class SSHActiveConnection: @unchecked Sendable {
     let hostConfig: HostConfig
     let group: MultiThreadedEventLoopGroup
     var channel: Channel?
-    var connectionTask: Task<Channel, Error>?
+    /// Each new attempt gets its own waiters: once all of them are cancelled, so is the attempt (D75).
+    var connectionTask: Task<Channel, Error>? { didSet { connectionWaiters = SSHConnectWaiters() } }
+    private(set) var connectionWaiters = SSHConnectWaiters()
     var connectionAttemptID: UUID?
     let authTracker: AuthAttemptTracker?
 

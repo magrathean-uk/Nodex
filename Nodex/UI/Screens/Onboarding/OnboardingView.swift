@@ -22,6 +22,8 @@ struct OnboardingFlow: View {
     @State private var authTestSucceeded = false
     @State private var sshDiagLog: String?
     @State private var authTask: Task<Void, Never>?
+    /// The server the running or last test connects to, whatever the draft says since (D75).
+    @State private var authTestConfig: HostConfig?
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
     @State private var didCompleteOnboarding = false
@@ -187,6 +189,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 keyImportError: $keyImportError,
                 sshDiagLog: $sshDiagLog,
                 authTask: $authTask,
+                cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dump(for: $0) } ?? "" },
                 onTest: {
                     authTask?.cancel()
                     authTask = Task { await testAuthentication() }
@@ -267,6 +270,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
         }
         guard let testMaterial else { return }
         let config = testMaterial.config
+        authTestConfig = config
 
         authTestRunning = true
         authTestStatus = "Connecting…"

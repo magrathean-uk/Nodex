@@ -95,6 +95,7 @@ struct HostKeyPromptQueueTests {
             "struct HostKeyInfo: Equatable {",
             "struct HostKeyTrustPrompt: Identifiable, Equatable {",
             "struct HostKeyMismatchAlert: Identifiable, Equatable {",
+            "enum HostKeyTrustAnswer: Sendable {",
         ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: store) }
         let center = try ConnectionLifecycleRuntimeTests.declaration("final class HostKeyPromptCenter {", in: store)
         return values.joined(separator: "\n\n") + "\n\n@MainActor\n@Observable\n" + center
@@ -135,6 +136,8 @@ struct HostKeyPromptQueueTests {
             "prompt-outcomes=trusted,trusted",
             "other-key-prompt=none outcome=rejected",
             "withdrawn-prompt=gone outcome=cancelled rejected=false",
+            "withdrawn-owner follower-prompt=shown outcome=trusted rejected=false",
+            "reject-then-cancel outcome=rejected rejected=true",
         ] {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
@@ -208,6 +211,30 @@ struct HostKeyPromptQueueTests {
         await pause()
         let saved = FakeKnownHosts.shared.rejected.contains("w.example")
         print("withdrawn-prompt=\(center.activePrompt == nil ? "gone" : "waiting") outcome=\(withdrawn) rejected=\(saved)")
+
+        // D75: the prompt's own connect ends while a second connect to that host and key follows it. The
+        // follower, still live, asks again (no rejection recorded) and takes the user's answer.
+        let f = handshake("x.example", "SHA256:k")
+        await waitFor(2) { center.activePrompt != nil }
+        let g = handshake("x.example", "SHA256:k")
+        await pause()
+        f.cancel()
+        _ = await f.value
+        await waitFor(2) { center.activePrompt != nil }
+        let reshown = center.activePrompt != nil
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: true) }
+        let followed = await g.value
+        let xRejected = FakeKnownHosts.shared.rejected.contains("x.example")
+        print("withdrawn-owner follower-prompt=\(reshown ? "shown" : "none") outcome=\(followed) rejected=\(xRejected)")
+
+        // D75: the user rejects, and the connect ends before the adapter resumes: the rejection stands.
+        let h = handshake("y.example", "SHA256:k")
+        await waitFor(2) { center.activePrompt != nil }
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }
+        h.cancel()
+        let rejectedOutcome = await h.value
+        let yRejected = FakeKnownHosts.shared.rejected.contains("y.example")
+        print("reject-then-cancel outcome=\(rejectedOutcome) rejected=\(yRejected)")
     }
 
     DispatchQueue.global().asyncAfter(deadline: .now() + 30) {

@@ -34,6 +34,8 @@ private final class SSHTimeoutCompletion<Value: Sendable>: @unchecked Sendable {
 /// Stops the auth wait's clock while host keys are checked: a check can wait on the user's trust prompt,
 /// which is neither network nor server time. When the last check ends the wait gets a fresh window, and
 /// `finish()` (the connect is over) cancels checks still pending, so no prompt waits on a dead connection (D74).
+/// A paused wait still ends at `ceiling` (OpenSSH's LoginGraceTime), and after `finish()` the pause is inert,
+/// so a later check (rekey) runs as it did before D74 (D75).
 final class SSHTimeoutPause: @unchecked Sendable {
     private struct State {
         var checks: Set<UUID> = []
@@ -42,15 +44,23 @@ final class SSHTimeoutPause: @unchecked Sendable {
         var observer: (@Sendable (Bool) -> Void)?
     }
     private let state = NIOLockedValueBox(State())
+    let ceiling: TimeInterval
 
-    /// A host-key check started: the clock stops until every check has ended.
-    func begin() -> UUID {
-        let id = UUID()
+    init(ceiling: TimeInterval = 120) {
+        self.ceiling = ceiling
+    }
+
+    var isPaused: Bool { state.withLockedValue { !$0.checks.isEmpty } }
+
+    /// A host-key check started: the clock stops until every check has ended. Nil once the connect is over.
+    func begin() -> UUID? {
         state.withLockedValue { state in
+            guard !state.finished else { return nil }
+            let id = UUID()
             state.checks.insert(id)
             if state.checks.count == 1 { state.observer?(true) }
+            return id
         }
-        return id
     }
 
     /// The check's task, cancelled by `finish()`; at once if the connect is already over.
@@ -99,17 +109,24 @@ func withSSHTimeout<T: Sendable>(
     let resultPromise = eventLoop.makePromise(of: T.self)
     let completion = SSHTimeoutCompletion(promise: resultPromise)
     let window = TimeAmount.nanoseconds(Int64(max(seconds, 0) * 1_000_000_000))
-    let timer = NIOLockedValueBox<Scheduled<Void>?>(nil)
+    let ceiling = pause.map { TimeAmount.nanoseconds(Int64(max($0.ceiling, 0) * 1_000_000_000)) } ?? window
+    let timer = NIOLockedValueBox<(scheduled: Scheduled<Void>?, generation: Int)>((nil, 0))
 
     future.whenComplete { completion.complete($0) }
-    // Each arm is a fresh window; a pause cancels the pending one (D74).
+    // Each arm is a fresh window, or the ceiling while paused; a pause change replaces the pending timer (D74, D75).
     let setPaused: @Sendable (Bool) -> Void = { paused in
         eventLoop.execute {
-            timer.withLockedValue { scheduled in
-                scheduled?.cancel()
-                scheduled = nil
-                guard !paused, !completion.isCompleted else { return }
-                scheduled = eventLoop.scheduleTask(in: window) {
+            timer.withLockedValue { armed in
+                armed.scheduled?.cancel()
+                armed.scheduled = nil
+                armed.generation += 1
+                let generation = armed.generation
+                guard !completion.isCompleted else { return }
+                armed.scheduled = eventLoop.scheduleTask(in: paused ? ceiling : window) {
+                    // A timer replaced after the loop had already dequeued it does nothing (D75).
+                    guard timer.withLockedValue({ $0.generation }) == generation,
+                        (pause?.isPaused ?? false) == paused
+                    else { return }
                     if completion.complete(.failure(SSHError.timeout)) {
                         onCancel()
                     }
@@ -126,7 +143,7 @@ func withSSHTimeout<T: Sendable>(
     return try await withTaskCancellationHandler {
         defer {
             pause?.observe(nil)
-            timer.withLockedValue { $0?.cancel() }
+            timer.withLockedValue { $0.scheduled?.cancel() }
         }
         return try await resultPromise.futureResult.get()
     } onCancel: {
@@ -134,6 +151,21 @@ func withSSHTimeout<T: Sendable>(
             if completion.complete(.failure(CancellationError())) {
                 onCancel()
             }
+        }
+    }
+}
+
+/// The callers waiting on one connect attempt. The attempt is cancelled once every waiter has been, so a
+/// cancelled onboarding test withdraws its trust prompt at once and never sends its command (D75).
+final class SSHConnectWaiters: Sendable {
+    private let waiting = NIOLockedValueBox(0)
+
+    func value<T: Sendable>(of task: Task<T, Error>) async throws -> T {
+        waiting.withLockedValue { $0 += 1 }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            if waiting.withLockedValue({ $0 -= 1; return $0 == 0 }) { task.cancel() }
         }
     }
 }

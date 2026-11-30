@@ -77,6 +77,11 @@ struct HostKeyTrustAuditEvent: Identifiable, Equatable {
     let timestamp: Date
 }
 
+/// The user's answer to a trust prompt, or its withdrawal: the connect that asked ended before any answer (D75).
+enum HostKeyTrustAnswer: Sendable {
+    case trusted, rejected, withdrawn
+}
+
 @MainActor
 @Observable
 final class HostKeyPromptCenter {
@@ -85,11 +90,11 @@ final class HostKeyPromptCenter {
     var activePrompt: HostKeyTrustPrompt?
     var activeMismatch: HostKeyMismatchAlert?
 
-    private var continuations: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    private var continuations: [UUID: CheckedContinuation<HostKeyTrustAnswer, Never>] = [:]
     private var promptQueueState = HostKeyPromptQueueState()
     private var promptValues: [UUID: HostKeyTrustPrompt] = [:]
     /// Handshakes to the host and key of a pending prompt, waiting for its answer (D36).
-    private var promptFollowers: [UUID: [CheckedContinuation<Bool, Never>]] = [:]
+    private var promptFollowers: [UUID: [CheckedContinuation<HostKeyTrustAnswer, Never>]] = [:]
     /// The host ("host:port") of each server the app holds after a rejected or changed key (D36).
     private var heldEndpoints: [UUID: String] = [:]
 
@@ -108,15 +113,19 @@ final class HostKeyPromptCenter {
         heldEndpoints = heldEndpoints.filter { $0.key != serverID && $0.value != endpoint }
     }
 
-    func requestTrust(prompt: HostKeyTrustPrompt) async -> Bool {
+    func requestTrust(prompt: HostKeyTrustPrompt) async -> HostKeyTrustAnswer {
         // One prompt per host (D36): none for a held host (fails closed). A handshake to a host whose
         // prompt is pending shows nothing more and takes that prompt's answer for the same key; another
         // key fails closed.
         let endpoint = Self.endpoint(prompt.host, prompt.port)
-        if heldEndpoints.values.contains(endpoint) { return false }
+        if heldEndpoints.values.contains(endpoint) { return .rejected }
         if let pending = promptValues.values.first(where: { Self.endpoint($0.host, $0.port) == endpoint }) {
-            guard pending.fingerprint == prompt.fingerprint else { return false }
-            return await withCheckedContinuation { promptFollowers[pending.id, default: []].append($0) }
+            guard pending.fingerprint == prompt.fingerprint else { return .rejected }
+            let answer = await withCheckedContinuation { promptFollowers[pending.id, default: []].append($0) }
+            // The prompt's own connect ended before any answer: a follower whose connect is still live asks
+            // again and owns the prompt now; one whose connect has ended takes the withdrawal (D75).
+            guard answer == .withdrawn, !Task.isCancelled else { return answer }
+            return await requestTrust(prompt: prompt)
         }
         let promptID = prompt.id
         return await withTaskCancellationHandler(operation: {
@@ -124,7 +133,7 @@ final class HostKeyPromptCenter {
                 continuations[promptID] = continuation
                 promptValues[promptID] = prompt
                 if Task.isCancelled {
-                    cancelPrompt(id: promptID, trust: false)
+                    cancelPrompt(id: promptID)
                     return
                 }
                 promptQueueState.enqueue(PromptEnvelope(id: promptID, host: prompt.host))
@@ -132,13 +141,13 @@ final class HostKeyPromptCenter {
             }
         }, onCancel: {
             Task { @MainActor [promptID] in
-                self.cancelPrompt(id: promptID, trust: false)
+                self.cancelPrompt(id: promptID)
             }
         })
     }
 
     func respondToPrompt(id: UUID, trust: Bool) {
-        finishPrompt(id: id, trust: trust)
+        finishPrompt(id: id, answer: trust ? .trusted : .rejected)
     }
 
     /// One alert per host (D36): none while the host is held or its alert is on screen.
@@ -163,10 +172,10 @@ final class HostKeyPromptCenter {
         activePrompt = nil
         promptValues.removeAll()
         for promptID in promptIDs {
-            continuations.removeValue(forKey: promptID)?.resume(returning: false)
+            continuations.removeValue(forKey: promptID)?.resume(returning: .rejected)
         }
         continuations.removeAll()
-        promptFollowers.values.joined().forEach { $0.resume(returning: false) }
+        promptFollowers.values.joined().forEach { $0.resume(returning: .rejected) }
         promptFollowers.removeAll()
         heldEndpoints.removeAll()
         activeMismatch = nil
@@ -180,18 +189,19 @@ final class HostKeyPromptCenter {
         activePrompt = promptValues[activeID]
     }
 
-    private func finishPrompt(id: UUID, trust: Bool) {
+    private func finishPrompt(id: UUID, answer: HostKeyTrustAnswer) {
         promptQueueState.respond(to: id)
         promptValues.removeValue(forKey: id)
         if let continuation = continuations.removeValue(forKey: id) {
-            continuation.resume(returning: trust)
+            continuation.resume(returning: answer)
         }
-        promptFollowers.removeValue(forKey: id)?.forEach { $0.resume(returning: trust) }
+        promptFollowers.removeValue(forKey: id)?.forEach { $0.resume(returning: answer) }
         syncActivePromptFromQueue()
     }
 
-    private func cancelPrompt(id: UUID, trust: Bool) {
-        finishPrompt(id: id, trust: trust)
+    /// The asking connect ended before the user answered; an answer already given stays as given (D75).
+    private func cancelPrompt(id: UUID) {
+        finishPrompt(id: id, answer: .withdrawn)
     }
 }
 

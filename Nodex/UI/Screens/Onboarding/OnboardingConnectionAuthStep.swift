@@ -15,6 +15,8 @@ struct ConnectionAuthStep: View {
     @Binding var keyImportError: String?
     @Binding var sshDiagLog: String?
     @Binding var authTask: Task<Void, Never>?
+    /// The diagnostic log of the server the running test captured, not the edited draft's (D75).
+    let cancelledTestLog: () -> String
 
     let onTest: () -> Void
     let onImportKey: () -> Void
@@ -201,12 +203,7 @@ struct ConnectionAuthStep: View {
                             authTestRunning = false
                             authTestStatus = "Cancelled."
                             preflightReport = nil
-                            // The cancelled test's server, as ServerSetupCoordinator builds its config (D74).
-                            let log = SSHDiagnosticLog.shared.dump(
-                                host: draft.normalizedHost,
-                                port: ServerInputNormalizer.clampedPort(draft.port),
-                                username: draft.normalizedUsername
-                            )
+                            let log = cancelledTestLog()
                             sshDiagLog = log.isEmpty ? "(no log captured — connection may not have started)" : log
                         }
                         .foregroundStyle(DS.textSecondary)

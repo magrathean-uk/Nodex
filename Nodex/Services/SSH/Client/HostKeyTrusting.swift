@@ -32,7 +32,7 @@ protocol HostKeyTrustRecordPersisting: Sendable {
 
 protocol HostKeyPrompting: Sendable {
     @MainActor
-    func requestTrust(prompt: HostKeyTrustPrompt) async -> Bool
+    func requestTrust(prompt: HostKeyTrustPrompt) async -> HostKeyTrustAnswer
 
     @MainActor
     func reportMismatch(_ alert: HostKeyMismatchAlert)
@@ -81,7 +81,7 @@ struct SwiftDataHostKeyTrustRecordAdapter: HostKeyTrustRecordPersisting {
 
 struct HostKeyPromptCenterAdapter: HostKeyPrompting {
     @MainActor
-    func requestTrust(prompt: HostKeyTrustPrompt) async -> Bool {
+    func requestTrust(prompt: HostKeyTrustPrompt) async -> HostKeyTrustAnswer {
         await HostKeyPromptCenter.shared.requestTrust(prompt: prompt)
     }
 
@@ -155,13 +155,15 @@ struct KnownHostsTrustAdapter: HostKeyTrusting {
                 fingerprint: info.fingerprint,
                 publicKey: info.publicKey
             )
-            let trusted = await prompts.requestTrust(prompt: prompt)
-            // The connect ended (timeout, cancel, close) and withdrew the prompt: not the user's rejection (D74).
-            if !trusted, Task.isCancelled { throw CancellationError() }
-            if trusted {
+            // An answer stands as the user gave it, even if the connect has ended since; a prompt withdrawn
+            // before any answer (timeout, cancel, close) is no rejection (D74, D75).
+            switch await prompts.requestTrust(prompt: prompt) {
+            case .withdrawn:
+                throw CancellationError()
+            case .trusted:
                 try records.upsert(host: host, port: port, username: username, info: info)
                 SSHDiagnosticLog.shared.log("HostKeyVerification: user TRUSTED host key — succeeding")
-            } else {
+            case .rejected:
                 // The user's decision holds the server now, even if the connection that asked has closed (D40).
                 HostKeyHoldCheck.userRejected?(.hostKeyNotTrusted(host: host))
                 try? records.recordRejected(host: host, port: port, username: username, info: info)

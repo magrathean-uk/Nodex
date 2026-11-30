@@ -1,6 +1,7 @@
 import Foundation
 import NIOCore
 import NIOEmbedded
+@preconcurrency import NIOSSH
 import Testing
 @testable import SSHRuntimeChecks
 
@@ -39,7 +40,7 @@ struct StreamCancelTests {
     }
 
     /// The wiring in executeStream (an actor this package cannot open a real SSH channel for): onTermination
-    /// stops the closer, the child promise hands it the child, and the handler checks it before exec.
+    /// stops the closer, and the child's stream handler shares it (it attaches the child before exec, D75).
     @Test
     func executeStreamRoutesTheChildThroughTheCloser() throws {
         let root = URL(fileURLWithPath: #filePath)
@@ -54,9 +55,38 @@ struct StreamCancelTests {
         let termination = try #require(source.range(of: "continuation.onTermination = { @Sendable _ in"))
         let afterTermination = source[termination.upperBound...]
         #expect(afterTermination.prefix(80).contains("streamChild.terminate()"))
-        #expect(source.range(of: #"childPromise\.futureResult\.map \{ child in\s+streamChild\.attach\(child\)"#,
-                             options: .regularExpression) != nil)
-        #expect(source.range(of: #"func channelActive\(context: ChannelHandlerContext\) \{\s+guard !streamChild\.isTerminated"#,
-                             options: .regularExpression) != nil)
+        #expect(source.contains("SSHSessionStreamHandler(command: command, continuation: continuation, streamChild: streamChild)"))
+    }
+
+    /// Records the exec requests the stream handler sends toward the server.
+    final class ExecRecorder: ChannelOutboundHandler {
+        typealias OutboundIn = Any
+        var execs = 0
+        func triggerUserOutboundEvent(context: ChannelHandlerContext, event: Any, promise: EventLoopPromise<Void>?) {
+            if event is SSHChannelRequestEvent.ExecRequest { execs += 1 }
+            promise?.succeed(())
+        }
+    }
+
+    /// The real stream handler on a child that becomes active: (stopped) the consumer stopped while the child
+    /// was opening, so no exec is sent and the child closes; (live) the command starts, and a stop afterwards
+    /// closes the child, before the open promise has handed the child to anyone (D75).
+    @Test(arguments: [true, false])
+    func streamHandlerAttachesBeforeItsExecRequest(stoppedFirst: Bool) throws {
+        let closer = StreamChildCloser()
+        let (_, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+        let recorder = ExecRecorder()
+        let child = EmbeddedChannel()
+        try child.pipeline.syncOperations.addHandler(recorder)
+        try child.pipeline.syncOperations.addHandler(
+            SSHSessionStreamHandler(command: "journalctl -f", continuation: continuation, streamChild: closer))
+        if stoppedFirst { closer.terminate() }
+        try child.connect(to: SocketAddress(ipAddress: "192.0.2.1", port: 22)).wait()
+        #expect(recorder.execs == (stoppedFirst ? 0 : 1))
+        if !stoppedFirst {
+            #expect(Self.isOpen(child))
+            closer.terminate()
+        }
+        #expect(!Self.isOpen(child))
     }
 }
