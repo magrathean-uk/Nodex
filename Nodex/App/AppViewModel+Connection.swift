@@ -227,6 +227,8 @@ extension AppViewModel {
             capabilities = nil
             capabilitiesReady = false
             capabilityDetectionError = nil
+            // Temperatures survive a poll that reports none, so a new endpoint must not inherit the old one's.
+            temperatures = SystemTemperatures()
         }
     }
 

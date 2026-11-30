@@ -813,6 +813,9 @@ struct ConnectionLifecycleRuntimeTests {
     enum NodexShortcutContainerCatalogStore { static func removeContainers(for id: UUID) {} }
 
     /// The stored state AppViewModel.swift declares, and the collaborators outside the lifecycle.
+    /// Only reset by the code under test; nothing here reads it.
+    struct SystemTemperatures {}
+
     @MainActor final class AppViewModel {
         let sshClient: HostKeyGatedSSHClient
         let monitoringService: FakeMonitoring
@@ -845,6 +848,7 @@ struct ConnectionLifecycleRuntimeTests {
         var capabilities: ServerCapabilities?
         var capabilitiesReady = false
         var capabilityDetectionError: String?
+        var temperatures = SystemTemperatures()
         var connectionQuality: ConnectionQuality = .unknown
         var isReconnecting = false
         var reconnectAttempt = 0
