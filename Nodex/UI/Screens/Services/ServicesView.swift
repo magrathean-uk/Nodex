@@ -386,6 +386,7 @@ struct ServicesView: View {
 
     private func consumePendingServiceRoute() {
         guard let pending = viewModel.pendingServiceRoute else { return }
+        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
         guard let service = viewModel.services.first(where: {
             $0.id == pending.serviceID || $0.name == pending.serviceID
         }) else { return }
@@ -1157,6 +1158,7 @@ private struct ServiceDetailView: View {
     @MainActor
     private func armPendingShortcutActionIfNeeded() {
         guard let pending = viewModel.pendingServiceRoute else { return }
+        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
         guard pending.serviceID == service.id || pending.serviceID == service.name else { return }
         guard let actionIdentifier = pending.actionIdentifier,
               let action = ServiceAction(rawValue: actionIdentifier)

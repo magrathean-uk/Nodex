@@ -33,6 +33,8 @@ struct ActionOutcomeRuntimeTests {
             case drop
             /// Output arrives, but the command never ends (sudo printing "Sorry, try again." and reading on).
             case partial(String)
+            /// The command succeeds, but its answer arrives a moment later (a window for the user to switch server).
+            case exitLater(Int, String)
         }
 
         /// The remote end of the PTY shell. Records every line the runner writes and answers each wrapped
@@ -58,6 +60,11 @@ struct ActionOutcomeRuntimeTests {
                     break
                 case .partial(let output):
                     session.emit("__NODEX_BEGIN__\(id)__\n\(output)\n")
+                case .exitLater(let code, let output):
+                    Task {
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        session.emit("__NODEX_BEGIN__\(id)__\n\(output)\n__NODEX_END__\(id)__:\(code)\n")
+                    }
                 case .drop:
                     // The host goes down a moment after the line arrived, when its write has long completed.
                     Task {
@@ -282,7 +289,7 @@ struct ActionOutcomeRuntimeTests {
         func power(
             _ label: String, _ action: ServerPowerAction, probe: Int, prime: Int = 0, command: Reply,
             writeLost: Bool = false, resetWhenSent: Bool = false, expectOther: Bool = false,
-            switchBeforeSend: Bool = false
+            switchBeforeSend: Bool = false, switchWhileRunning: Bool = false
         ) async -> String {
             let shell = FakeShell { line in
                 if line.contains("sudo -S -p") { return .exit(prime, prime == 0 ? "" : "Sorry, try again.") }
@@ -300,6 +307,11 @@ struct ActionOutcomeRuntimeTests {
             if resetWhenSent {
                 await waitUntilSent(shell, action.command)
                 await client.resetRunner(for: host, channel: .ops)
+            }
+            if switchWhileRunning {
+                // Issue #26 item 23: the user opens another server while the command is still running.
+                await waitUntilSent(shell, action.command)
+                await MainActor.run { vm.hostConfig = HostConfig() }
             }
             let result = await task.value
             let shown: String
@@ -323,7 +335,9 @@ struct ActionOutcomeRuntimeTests {
         async let localReset = power("poweroff-local-reset", .poweroff, probe: 0, command: .silent, resetWhenSent: true)
         async let otherServer = power("reboot-other-server", .reboot, probe: 0, command: .exit(0, ""), expectOther: true)
         async let switched = power("reboot-switched-before-send", .reboot, probe: 0, command: .exit(0, ""), switchBeforeSend: true)
-        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, writePending, localReset, otherServer, switched] { print(line) }
+        async let switchedReturn = power("reboot-returned-after-switch", .reboot, probe: 0, command: .exitLater(0, ""), switchWhileRunning: true)
+        async let switchedDrop = power("reboot-dropped-after-switch", .reboot, probe: 0, command: .drop, switchWhileRunning: true)
+        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, writePending, localReset, otherServer, switched, switchedReturn, switchedDrop] { print(line) }
         """#
 
     /// D46 blocker 4, D48 blocker 1: a power action shows "initiated" when its command's write completed and the
@@ -348,6 +362,9 @@ struct ActionOutcomeRuntimeTests {
             // D55: the confirmation named another server, or the active one changed after the first check.
             "reboot-other-server sent=0 shown=other:SSH command failed: The active server changed. Nothing was sent. transcript=none disconnected=false",
             "reboot-switched-before-send sent=0 shown=other:SSH command failed: The active server changed. Nothing was sent. transcript=none disconnected=false",
+            // Issue #26 item 23 (D80): the command was sent on A and the user switched to B while it ran, so B stays connected.
+            "reboot-returned-after-switch sent=1 shown=tick:Reboot initiated transcript=success disconnected=false",
+            "reboot-dropped-after-switch sent=1 shown=tick:Reboot initiated (disconnected) transcript=success disconnected=false",
         ])
     }
 

@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 
 struct RootTabView: View {
@@ -141,14 +142,11 @@ struct RootTabView: View {
                 includeDocker: route.includeDockerInSupportBundle
             )
         }
-        if let serviceID = route.serviceID {
-            viewModel.pendingServiceRoute = .init(serviceID: serviceID, actionIdentifier: route.serviceActionIdentifier)
+        // A service or container route is armed only once the switch to its server has happened (issue #26 item 33).
+        guard !isToolbarRefreshing, viewModel.hasAnyServers else {
+            armContainerAndServiceRoutes(route)
+            return
         }
-        if let containerID = route.containerID {
-            viewModel.pendingContainerRoute = .init(containerID: containerID, actionIdentifier: route.containerActionIdentifier)
-        }
-        guard !isToolbarRefreshing else { return }
-        guard viewModel.hasAnyServers else { return }
         isToolbarRefreshing = true
         Task {
             defer { isToolbarRefreshing = false }
@@ -158,6 +156,22 @@ struct RootTabView: View {
                 shouldRefresh: route.shouldRefresh,
                 scope: targetTab.refreshScope
             )
+            armContainerAndServiceRoutes(route)
+        }
+    }
+
+    /// Tags the route with the server selected now, or arms nothing when the route names another one.
+    private func armContainerAndServiceRoutes(_ route: NodexIntentRoute) {
+        guard let serverID = IntentRouteArming.armedServerID(
+            requested: route.serverID, selected: viewModel.selectedServerID)
+        else { return }
+        if let serviceID = route.serviceID {
+            viewModel.pendingServiceRoute = .init(
+                serverID: serverID, serviceID: serviceID, actionIdentifier: route.serviceActionIdentifier)
+        }
+        if let containerID = route.containerID {
+            viewModel.pendingContainerRoute = .init(
+                serverID: serverID, containerID: containerID, actionIdentifier: route.containerActionIdentifier)
         }
     }
 }

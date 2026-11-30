@@ -114,6 +114,7 @@ struct DockerView: View {
 
     private func consumePendingContainerRoute() {
         guard let pending = viewModel.pendingContainerRoute else { return }
+        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
         guard let container = viewModel.dockerContainers.first(where: {
             $0.id == pending.containerID || $0.shortID == pending.containerID || $0.name == pending.containerID
         }) else { return }
@@ -1042,6 +1043,7 @@ struct DockerContainerDetailView: View {
     @MainActor
     private func armPendingShortcutActionIfNeeded() {
         guard let pending = viewModel.pendingContainerRoute else { return }
+        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
         guard pending.containerID == container.id
             || pending.containerID == container.shortID
             || pending.containerID == container.name

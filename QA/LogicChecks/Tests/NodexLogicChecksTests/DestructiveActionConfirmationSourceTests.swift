@@ -171,6 +171,27 @@ struct DestructiveActionConfirmationSourceTests {
         }
     }
 
+    /// Issue #26 item 33 (D80): a Shortcut route for a container or service is armed only after the switch to its
+    /// server, tagged with the selected server, and a route for another server is never acted on.
+    @Test
+    func shortcutRoutesAreArmedAfterTheServerSwitchAndIgnoredForAnotherServer() throws {
+        let root = try Self.code("Nodex/UI/Navigation/RootTabView.swift")
+        let consume = Self.functionBody(root, "consumePendingIntentRoute")
+        #expect(!consume.contains("pendingServiceRoute") && !consume.contains("pendingContainerRoute"))
+        let performAt = consume.range(of: "performIntentRoute(")
+        let armAfter = performAt.flatMap { consume.range(of: "armContainerAndServiceRoutes(", range: $0.upperBound..<consume.endIndex) }
+        #expect(performAt != nil && armAfter != nil, "the routes must be armed after performIntentRoute switches server")
+        let arm = Self.functionBody(root, "armContainerAndServiceRoutes")
+        #expect(arm.contains("IntentRouteArming.armedServerID("))
+        #expect(arm.contains("pendingServiceRoute = .init(") && arm.contains("pendingContainerRoute = .init("))
+        #expect(Self.occurrences(root, "pendingServiceRoute =") == 1 && Self.occurrences(root, "pendingContainerRoute =") == 1)
+        let guardCall = "IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID)"
+        for path in ["Nodex/UI/Screens/Services/ServicesView.swift", "Nodex/UI/Screens/Docker/DockerView.swift"] {
+            // Both readers of the pending route (the list that opens the detail and the detail that arms the action).
+            #expect(Self.occurrences(try Self.code(path), guardCall) == 2, "\(path)")
+        }
+    }
+
     // MARK: Services (ServiceDetailView)
 
     @Test

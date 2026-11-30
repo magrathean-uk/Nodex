@@ -103,6 +103,8 @@ final class AppViewModel {
     }
 
     struct ServiceRoute: Equatable, Hashable, Identifiable, Sendable {
+        /// The server the route was armed for; it is acted on only while that server is selected.
+        var serverID: UUID
         var serviceID: String
         var actionIdentifier: String?
 
@@ -115,6 +117,8 @@ final class AppViewModel {
     }
 
     struct ContainerRoute: Equatable, Hashable, Identifiable, Sendable {
+        /// The server the route was armed for; it is acted on only while that server is selected.
+        var serverID: UUID
         var containerID: String
         var actionIdentifier: String?
 

@@ -622,7 +622,8 @@ extension AppViewModel {
                     duration: Date().timeIntervalSince(startedAt)
                 )
             )
-            if action == .reboot || action == .shutdown { disconnect() }
+            // The user may have opened another server while the command ran: that session is not ours to close.
+            if action == .reboot || action == .shutdown, hostConfig.id == expectedServerID { disconnect() }
             return .success("\(action.displayName) initiated")
         } catch let lost as RemoteCommandOutcomeUnknown where lost.connectionDropped {
             // Sent, then the connection dropped: how a power action that took effect ends (D46). A rejected sudo
@@ -640,7 +641,7 @@ extension AppViewModel {
                     duration: 0
                 )
             )
-            disconnect()
+            if hostConfig.id == expectedServerID { disconnect() }
             return .success("\(action.displayName) initiated (disconnected)")
         } catch {
             triggerHaptic(.error)
