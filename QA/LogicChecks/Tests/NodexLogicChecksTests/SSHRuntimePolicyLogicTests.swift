@@ -298,7 +298,7 @@ struct SSHRuntimePolicyLogicTests {
     @Test
     func sudoPrimeCommandFeedsOneLine() {
         let command = SSHRuntimePolicyLogic.sudoPrimeCommand
-        #expect(command.contains("head -n 1 | LC_ALL=C sudo -S -p '' -v"))
+        #expect(command.contains("{ head -n 1 || :; } | LC_ALL=C sudo -S -p '' -v"))
         // No shell variable or argument carries the password; echo is turned off and the tty restored.
         #expect(!command.contains("read "))
         #expect(!command.contains("printf"))
@@ -306,5 +306,47 @@ struct SSHRuntimePolicyLogicTests {
         #expect(command.contains("stty \"$_nodex_st\""))
         #expect(command.contains("(exit $_nodex_rc)"))
         #expect(!command.contains("\n"))
+    }
+
+    /// Runs the real priming command in a real shell against a fake `sudo` that exits at once (a passwordless
+    /// sudo after a denied probe): head then writes into a closed pipe and dies of SIGPIPE, which pipefail
+    /// would report as 141 instead of sudo's own status.
+    private static func runPrime(shell: String, pipefail: Bool, sudoStatus: Int) throws -> String {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-prime-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sudo = dir.appendingPathComponent("sudo")
+        try "#!/bin/sh\nexit \(sudoStatus)\n".write(to: sudo, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sudo.path)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: shell)
+        let prefix = pipefail ? "set -o pipefail; " : ""
+        process.arguments = ["-c", prefix + SSHRuntimePolicyLogic.sudoPrimeCommand + "; echo status=$?"]
+        process.environment = ["PATH": dir.path + ":/usr/bin:/bin"]
+        let stdin = Pipe()
+        let stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        Thread.sleep(forTimeInterval: 0.4)  // sudo has long exited when the line arrives
+        stdin.fileHandleForWriting.write(Data("dummy\n".utf8))
+        try? stdin.fileHandleForWriting.close()
+        process.waitUntilExit()
+        return String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @Test(arguments: ["/bin/bash", "/bin/zsh"])
+    func sudoPrimeKeepsSudoStatusUnderPipefail(shell: String) throws {
+        #expect(try Self.runPrime(shell: shell, pipefail: true, sudoStatus: 0) == "status=0")
+        #expect(try Self.runPrime(shell: shell, pipefail: true, sudoStatus: 1) == "status=1")
+        #expect(try Self.runPrime(shell: shell, pipefail: false, sudoStatus: 0) == "status=0")
+    }
+
+    @Test
+    func sudoPrimeKeepsSudoStatusInDash() throws {
+        #expect(try Self.runPrime(shell: "/bin/dash", pipefail: false, sudoStatus: 0) == "status=0")
+        #expect(try Self.runPrime(shell: "/bin/dash", pipefail: false, sudoStatus: 1) == "status=1")
     }
 }

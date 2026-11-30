@@ -435,7 +435,7 @@ struct ActionOutcomeRuntimeTests {
             let lines = await shell.received
             let onWire = lines.filter { $0.contains(password) && $0 != password + "\n" }.count
             let leak = shown.contains(password) || onWire > 0
-            print("\(label) fed=\(await shell.sent("head -n 1 | LC_ALL=C sudo -S -p '' -v")) leak=\(leak) fast=\(fast) result=\(outcome)")
+            print("\(label) fed=\(await shell.sent("{ head -n 1 || :; } | LC_ALL=C sudo -S -p '' -v")) leak=\(leak) fast=\(fast) result=\(outcome)")
         }
 
         /// The sudo ticket cache around SSHClient.primeSudoTicket: a password sudo rejects as wrong leaves the
@@ -480,7 +480,33 @@ struct ActionOutcomeRuntimeTests {
         async let keepsOther: Void = cacheAfterPrime("cache-other-typed", cached: "good", typed: "bad", reply: .exit(1, "Sorry, try again."))
         async let keepsSudoers: Void = cacheAfterPrime("cache-sudoers", cached: "old", typed: "old", reply: .exit(1, "bob is not in the sudoers file."))
         async let keepsOk: Void = cacheAfterPrime("cache-correct", cached: "good", typed: "good", reply: .exit(0, ""))
-        _ = await (evictsWrong, keepsOther, keepsSudoers, keepsOk)
+        // A password that is a substring of sudo's own words ("," is in "Sorry, try again."): the classifier sees
+        // the unstripped text, so it is still a wrong password and leaves the cache, and the message shows no password.
+        async let oneLetter: Void = prime("one-letter-wrong", reply: .exit(1, "Sorry, try again."), password: ",")
+        async let oneLetterCache: Void = cacheAfterPrime("cache-one-letter", cached: ",", typed: ",", reply: .exit(1, "Sorry, try again."))
+        // Same bytes, different Unicode spelling: not the cached password, so the cache stays.
+        async let composed: Void = cacheAfterPrime("cache-unicode", cached: "caf\u{e9}", typed: "cafe\u{301}", reply: .exit(1, "Sorry, try again."))
+        _ = await (evictsWrong, keepsOther, keepsSudoers, keepsOk, oneLetter, oneLetterCache, composed)
+
+        /// An empty password is still one input line (the newline), so the line-reading command returns.
+        func emptyPassword() async {
+            let shell = FakeShell { line in
+                if line.contains("sudo -S -p") { return .exit(1, "sudo: no password was provided") }
+                if line.contains("sudo -n true") { return .exit(1, "sudo: a password is required") }
+                return .exit(0, "")
+            }
+            let client = SSHClient(shell: shell)
+            let outcome: String
+            do {
+                try await SudoSession(server: HostConfig(), client: client).prime(password: "", channel: .ops)
+                outcome = "ok"
+            } catch {
+                outcome = describe(error)
+            }
+            let blanks = await shell.received.filter { $0 == "\n" }.count
+            print("empty-line blanks=\(blanks) result=\(outcome)")
+        }
+        await emptyPassword()
         """#
 
     /// Issue #26 item 4 (D52, D54) and its review round 2. A wrong sudo password is reported as such, fast; not
@@ -507,6 +533,10 @@ struct ActionOutcomeRuntimeTests {
             "cache-other-typed result=wrong-sudo-password cache=good",
             "cache-sudoers result=not-in-sudoers cache=old",
             "cache-correct result=ok cache=good",
+            "one-letter-wrong fed=1 leak=false fast=true result=wrong-sudo-password",
+            "cache-one-letter result=wrong-sudo-password cache=none",
+            "cache-unicode result=wrong-sudo-password cache=caf\u{e9}",
+            "empty-line blanks=1 result=wrong-sudo-password",
         ])
     }
 }

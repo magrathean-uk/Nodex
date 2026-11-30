@@ -130,7 +130,7 @@ actor SudoSessionCache {
             try await session.prime(password: password, channel: channel)
         } catch let error as SSHError {
             if case .commandFailed(SSHRuntimePolicyLogic.sudoWrongPasswordMessage) = error,
-                passwords[serverID] == password
+                let cached = passwords[serverID], cached.utf8.elementsEqual(password.utf8)
             {
                 passwords.removeValue(forKey: serverID)
             }
@@ -185,7 +185,11 @@ struct SudoSession {
             input: password
         )
         // The caller caches the password only when this returns, so a rejected one is never kept.
-        switch SSHRuntimePolicyLogic.classifySudoFailure(exitCode: result.exitCode, output: result.output, timedOut: false) {
+        // Classified on the unstripped text: stripping a short password would cut sudo's own words. Only the
+        // stripped text is ever shown.
+        let failure = SSHRuntimePolicyLogic.classifySudoFailure(
+            exitCode: result.exitCode, output: result.unstrippedOutput ?? result.output, timedOut: false)
+        switch failure {
         case nil: return
         case .wrongPassword?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoWrongPasswordMessage)
         case .notInSudoers?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoNotInSudoersMessage)

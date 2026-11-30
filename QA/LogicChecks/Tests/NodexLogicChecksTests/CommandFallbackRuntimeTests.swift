@@ -175,6 +175,7 @@ struct CommandFallbackRuntimeTests {
         struct PTYCommandResult {
             let output: String
             let exitCode: Int
+            var unstrippedOutput: String? = nil
         }
         enum HostKeyHoldCheck { static func verify() throws {} }
 

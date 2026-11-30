@@ -6,6 +6,9 @@ private let maxOutputSize = 10 * 1024 * 1024  // 10 MB
 struct PTYCommandResult {
     let output: String
     let exitCode: Int
+    /// Set only for a command that was sent input: the output before that input was stripped from it. Only
+    /// SudoSession.prime reads it, to classify sudo's own words; nothing shown or stored uses it.
+    var unstrippedOutput: String? = nil
 }
 
 actor PTYCommandRunner {
@@ -200,7 +203,8 @@ actor PTYCommandRunner {
         do {
             try await session.send(wrapped + "\n")
             guard active?.id == next.id, self.session === session else { return }
-            if let input = next.input, !input.isEmpty {
+            // An empty input is still one line (the newline), so a command reading a line returns.
+            if let input = next.input {
                 try await session.send(input + "\n")
             }
         } catch {
@@ -323,11 +327,15 @@ actor PTYCommandRunner {
                     let status = parseExitStatus(statusRaw)
                     buffer = String(afterToken[newlineRange.upperBound...])
                     var output = stripBracketedPasteControls(activeOutputBuffer.result().text)
-                    // The terminal may have echoed the typed-ahead input (a password) into the output: it never leaves here.
+                    var unstripped: String?
+                    // The terminal may have echoed the typed-ahead input (a password) into the output: only the
+                    // sudo prime's classifier ever sees it unstripped (unstrippedOutput).
                     if let input = active.input, !input.isEmpty {
+                        unstripped = output
                         output = output.replacingOccurrences(of: input, with: "")
                     }
-                    finishActive(result: .success(PTYCommandResult(output: output, exitCode: status)))
+                    finishActive(result: .success(
+                        PTYCommandResult(output: output, exitCode: status, unstrippedOutput: unstripped)))
                 } else {
                     buffer = String(buffer[range.lowerBound...])
                 }
