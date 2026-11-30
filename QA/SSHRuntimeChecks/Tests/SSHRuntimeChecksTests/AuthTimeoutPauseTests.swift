@@ -281,6 +281,50 @@ struct AuthTimeoutPauseTests {
         #expect(published.isActive)
     }
 
+    /// D94: two live waiters join one attempt that succeeds. The first publishes it and clears the attempt, so the
+    /// second sees a finished attempt (isCurrent false) but the channel is the published one: it must get the
+    /// connection back with the channel still open, not close the channel the first caller holds. Runs the real
+    /// helper finishConnectionAttempt calls (SSHClient is not compiled into this harness).
+    @Test
+    func secondLiveWaiterOfASuccessfulAttemptKeepsTheSharedChannel() async throws {
+        let shared = try await Self.openChannel()
+        defer { _ = shared.server.close(); _ = shared.client.close() }
+        let waiters = SSHConnectWaiters()
+        #expect(waiters.join())
+        #expect(waiters.join())
+        let first = try await waiters.channelToPublish(shared.client, isCurrent: true)
+        // The first waiter published: connection.channel is now `first` and the attempt id is cleared.
+        let second = try await waiters.channelToPublish(shared.client, isCurrent: false, published: first)
+        #expect(first === second)
+        #expect(shared.client.isActive)
+
+        // A superseded attempt's channel is not the published one: still closed and refused.
+        let other = try await Self.openChannel()
+        defer { _ = other.server.close() }
+        await #expect(throws: CancellationError.self) {
+            _ = try await waiters.channelToPublish(other.client, isCurrent: false, published: first)
+        }
+        #expect(!other.client.isActive)
+
+        // Caller wiring (comment-stripped source): a waiter whose channel is already published returns the
+        // connection before it publishes or clears the attempt again.
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let raw = try String(
+            contentsOf: root.appendingPathComponent("Nodex/Services/SSH/Client/RealSSHExecutor.swift"), encoding: .utf8)
+        let source = raw.split(separator: "\n").map { line -> Substring in
+            line.range(of: "//").map { line[..<$0.lowerBound] } ?? line
+        }.joined(separator: "\n")
+        let finish = try #require(source.range(of: "func finishConnectionAttempt("))
+        let body = String(source[finish.lowerBound...])
+        let ask = try #require(body.range(of: "published: published)"))
+        let early = try #require(body.range(of: "if published === channel { return connection }"))
+        let publish = try #require(body.range(of: "connection.channel = channel"))
+        #expect(ask.lowerBound < early.lowerBound && early.lowerBound < publish.lowerBound)
+        #expect(body.contains("let published = connections[serverID] === connection ? connection.channel : nil"))
+    }
+
     /// D93: a replacement attempt gets its own authentication state, so a credential rejection recorded by the
     /// cancelled attempt cannot be reported for it. The mapping is the real one; resolveConnection lives in
     /// SSHClient, which this harness does not compile, so the wiring is a comment-stripped source check.

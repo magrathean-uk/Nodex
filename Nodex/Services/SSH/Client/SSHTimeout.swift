@@ -175,8 +175,10 @@ final class SSHConnectWaiters: Sendable {
 
     /// What a completed attempt may do with its channel: only the current attempt, with a live waiter, keeps it.
     /// One that was superseded or whose waiters all cancelled closes the channel and refuses, so a late success
-    /// neither leaks its socket nor is published for reuse.
-    func channelToPublish(_ channel: Channel, isCurrent: Bool) async throws -> Channel {
+    /// neither leaks its socket nor is published for reuse. A second live waiter of the attempt that did publish
+    /// arrives with the channel already published (identity): it shares it and must not close it (D94).
+    func channelToPublish(_ channel: Channel, isCurrent: Bool, published: Channel? = nil) async throws -> Channel {
+        if let published, published === channel { return channel }
         guard isCurrent, !state.withLockedValue({ $0.cancelled }) else {
             try? await channel.close()
             throw CancellationError()
