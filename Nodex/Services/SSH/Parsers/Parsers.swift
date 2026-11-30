@@ -719,18 +719,14 @@ internal enum Parsers {
             // Update CPU temp if we found a better reading
             if temps.cpu == nil {
                 temps.cpu = sensorsReadings.first(where: {
-                    $0.label.lowercased().contains("core") || $0.label.lowercased().contains("cpu")
-                        || $0.label.lowercased().contains("package")
+                    !isGPUReading($0)
+                        && ($0.label.lowercased().contains("core") || $0.label.lowercased().contains("cpu")
+                            || $0.label.lowercased().contains("package"))
                 })
             }
 
             // Find GPU temp (below, after the hwmon CPU reading)
-            temps.gpu = sensorsReadings.first(where: {
-                $0.sensorName.lowercased().contains("gpu")
-                    || $0.sensorName.lowercased().contains("nvidia")
-                    || $0.sensorName.lowercased().contains("amdgpu")
-                    || $0.sensorName.lowercased().contains("radeon")
-            })
+            temps.gpu = sensorsReadings.first(where: isGPUReading)
         }
 
         // The hwmon reading counts only from a device named like a CPU, after CPU-labelled lm-sensors readings.
@@ -739,6 +735,13 @@ internal enum Parsers {
         }
 
         return temps
+    }
+
+    /// A GPU chip, or a reading labelled as the GPU's, is never the CPU reading.
+    static func isGPUReading(_ reading: TemperatureReading) -> Bool {
+        let chip = reading.sensorName.lowercased()
+        return ["gpu", "nvidia", "amdgpu", "radeon", "nouveau"].contains(where: chip.contains)
+            || reading.label.lowercased().contains("gpu")
     }
 
     /// hwmon and thermal-zone names that identify a CPU (case-insensitive); anything else is not a CPU reading.

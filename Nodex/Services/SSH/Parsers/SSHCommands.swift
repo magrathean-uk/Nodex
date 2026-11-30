@@ -183,11 +183,9 @@ enum SSHCommand {
         printf '\\n[CPU_TEMP]\\n';
         for hw in /sys/class/hwmon/hwmon*; do
           hwname=$(cat "$hw/name" 2>/dev/null) || continue
-          for f in "$hw"/temp*_input; do
-            [ -r "$f" ] || continue
-            echo "$hwname:$(cat "$f" 2>/dev/null)"
-            break
-          done
+          f="$hw/temp1_input";
+          [ -r "$f" ] || f=$(find "$hw/" -maxdepth 1 -name 'temp*_input' 2>/dev/null | sort | head -n 1);
+          [ -n "$f" ] && [ -r "$f" ] && echo "$hwname:$(cat "$f" 2>/dev/null)"
         done
         true
         """

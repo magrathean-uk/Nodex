@@ -16,7 +16,7 @@ struct CPUTemperatureParserTests {
             "static func parseSensorsOutput(", "static func parseTemperatures(",
         ].map { try decl($0, in: parsers) }
         // Helpers that identify a CPU hwmon device; absent before the fix.
-        members += ["static func isCPUSensorName(", "static func parseHwmonCPUTemperature("].compactMap {
+        members += ["static func isCPUSensorName(", "static func parseHwmonCPUTemperature(", "static func isGPUReading("].compactMap {
             try? decl($0, in: parsers)
         }
         let models = try [
@@ -42,6 +42,8 @@ struct CPUTemperatureParserTests {
     static let scenarios = #"""
     let coretempJSON = #"{"coretemp-isa-0000":{"Adapter":"ISA adapter","Package id 0":{"temp1_input":61.0,"temp1_max":100.0}},"nvme-pci-0100":{"Adapter":"PCI adapter","Composite":{"temp1_input":38.0}}}"#
     let nvmeOnlyJSON = #"{"nvme-pci-0100":{"Adapter":"PCI adapter","Composite":{"temp1_input":38.0}}}"#
+    let gpuCoreJSON = #"{"amdgpu-pci-0300":{"Adapter":"PCI adapter","GPU Core":{"temp1_input":70.0}}}"#
+    let gpuLabelJSON = #"{"nct6775-isa-0290":{"Adapter":"ISA adapter","GPU Core":{"temp1_input":71.0}}}"#
     func show(_ name: String, _ raw: String) {
         let cpu = Parsers.parseTemperatures(from: raw).cpu
         print("\(name)=\(cpu.map { String($0.currentCelsius) } ?? "none")")
@@ -57,6 +59,9 @@ struct CPUTemperatureParserTests {
     show("hwmon-gpu-alone", "[CPU_TEMP]\namdgpu:70000\n")
     show("hwmon-k10temp", "[CPU_TEMP]\nk10temp:45500\n")
     show("sensors-nvme-only", "[SENSORS]\n\(nvmeOnlyJSON)\n\n[CPU_TEMP]\nnvme:38000\n")
+    // A GPU reading whose label says "Core" is not the CPU reading (laneI4c2-check high).
+    show("sensors-gpu-chip-core", "[SENSORS]\n\(gpuCoreJSON)\n\n[CPU_TEMP]\ncoretemp:55000\n")
+    show("sensors-gpu-label-core", "[SENSORS]\n\(gpuLabelJSON)\n\n[CPU_TEMP]\ncoretemp:56000\n")
     // The first thermal zone is not a CPU reading unless it is named like one.
     show("zone-first-unnamed", "[THERMAL_ZONES]\nacpitz:30000\niwlwifi_1:40000\n")
     show("zone-cpu-named", "[THERMAL_ZONES]\niwlwifi_1:40000\nx86_pkg_temp:52000\n")
@@ -68,7 +73,8 @@ struct CPUTemperatureParserTests {
         for expected in [
             "unidentified-alone=none", "nvme-first-with-sensors=61.0", "nvme-named-with-sensors=61.0",
             "hwmon-nvme-then-coretemp=61.0", "hwmon-nvme-alone=none", "hwmon-gpu-alone=none",
-            "hwmon-k10temp=45.5", "sensors-nvme-only=none", "zone-first-unnamed=none", "zone-cpu-named=52.0",
+            "hwmon-k10temp=45.5", "sensors-nvme-only=none",
+            "sensors-gpu-chip-core=55.0", "sensors-gpu-label-core=56.0", "zone-first-unnamed=none", "zone-cpu-named=52.0",
         ] {
             #expect(lines.contains(expected), "missing \(expected) in \(lines)")
         }
@@ -91,5 +97,7 @@ struct CPUTemperatureParserTests {
         #expect(body.contains("[CPU_TEMP]"))
         #expect(body.contains("/name"), "hwmon name must be read")
         #expect(!body.contains("hwmon*/temp*_input"), "the unnamed first-value glob must be gone")
+        // A shell glob that matches nothing aborts the command under zsh's NOMATCH: list inputs with find.
+        #expect(!body.contains("/temp*_input;"), "per-device temp inputs must not be a shell glob")
     }
 }
