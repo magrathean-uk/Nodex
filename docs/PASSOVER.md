@@ -17,11 +17,11 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 29 Nov 2026 23:38 GMT (autopilot run 20261129T215921Z): lanes A (226e00c), B (bfe008f), C (3abc8eb), D (2cd76f1), E (345bf2f), G part 1 (3f5b163), G part 2 (c9e78ee), H (5a33caa), lane I slices I2 (192997c), I1 (0074a8b), I3 (fb274c2), I3b (4658c85), I10 (73ac2fd) and QA guards (028ac6c) merged; #7, #8, #9, #10, #13, #14, #15, #16, #17, #18, #19, #21, #22, #23, #24 closed. Running: I8 round 2 (laneI8-w2, claude-2, D68) and I7 round 2 (laneI7-w2, claude-4, D70). Next: targeted check of I8 round 2 on codex2, merge I7 and I8, then I7, I6, I5, I9, I11, I12, I4, I13, I14, then F.
+Checkpoint 30 Nov 2026 00:04 GMT (autopilot run 20261129T215921Z): lanes A (226e00c), B (bfe008f), C (3abc8eb), D (2cd76f1), E (345bf2f), G part 1 (3f5b163), G part 2 (c9e78ee), H (5a33caa), lane I slices I2 (192997c), I1 (0074a8b), I3 (fb274c2), I3b (4658c85), I10 (73ac2fd) and QA guards (028ac6c) merged; #7, #8, #9, #10, #13, #14, #15, #16, #17, #18, #19, #21, #22, #23, #24 closed. Running: I8 round 3 (laneI8-w3, claude-2, D71) and I7 round 2 (laneI7-w2, claude-4, D70). Next: last check of I8 round 3, check of I7 round 2, merge I7 and I8, then I7, I6, I5, I9, I11, I12, I4, I13, I14, then F.
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
 | main | dev-autopilot (D25) | yes | yes | 6788f75; 6.1.0 (2) is live |
-| lane-i8-stores | laneI8-w2 (claude-2 Sonnet high, round 2) | no | no | c09c917 on 27bdf37, worktree /Volumes/4TB/dev/work/worktrees/Nodex-laneI8; outdirs laneI8-w1, laneI8-review (3 highs, D68), laneI8-w2 |
+| lane-i8-stores | laneI8-w3 (claude-2 Sonnet high, round 3) | no | no | 1ec8c5c rebased on 14c55e9 (rounds 1-2), laneI8-check2 one new high (D71); worktree /Volumes/4TB/dev/work/worktrees/Nodex-laneI8; outdirs laneI8-w1, laneI8-review (3 highs, D68), laneI8-w2 |
 | lane-i7-persistence | laneI7-w2 (claude-4 Sonnet high, round 2) | no | no | 81e1076 on 5bca54c (rebasing onto main), worktree /Volumes/4TB/dev/work/worktrees/Nodex-laneI7; outdirs laneI7-w1, laneI7-review (2 blocking highs, D70), laneI7-w2 |
 
 App Store Connect (asc, 25 Nov 16:15 GMT): 6.1.0 READY_FOR_DISTRIBUTION and downloadable; builds 6.1.0 (1) and (2) VALID, (2) uploaded 19 Nov 08:22 GMT, so tag v6.1.0 on 770affe stands (inference: no later 6.1.0 build exists). Main is ahead of 6.1.0 by PRs #27-31.
