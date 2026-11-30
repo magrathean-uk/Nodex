@@ -155,6 +155,8 @@ struct KnownHostsTrustAdapter: HostKeyTrusting {
                 fingerprint: info.fingerprint,
                 publicKey: info.publicKey
             )
+            // A verifier whose connect has ended asks nothing and records nothing (D90).
+            try Task.checkCancellation()
             // An answer stands as the user gave it, even if the connect has ended since; a prompt withdrawn
             // before any answer (timeout, cancel, close) is no rejection (D74, D75).
             switch await prompts.requestTrust(prompt: prompt) {

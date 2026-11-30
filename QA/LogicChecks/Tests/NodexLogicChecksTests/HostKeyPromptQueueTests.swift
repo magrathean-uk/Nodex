@@ -68,6 +68,7 @@ struct HostKeyPromptQueueTests {
         static let shared = FakeKnownHosts()
         var fingerprints: [String: String] = [:]
         var rejected: Set<String> = []
+        var rejections: [String: Int] = [:]
         func snapshots(host: String, port: Int, username: String) throws -> [KnownHostRecordSnapshot] {
             guard let fingerprint = fingerprints[host] else { return [] }
             return [KnownHostRecordSnapshot(
@@ -81,6 +82,7 @@ struct HostKeyPromptQueueTests {
         }
         func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws {
             rejected.insert(host)
+            rejections[host, default: 0] += 1
         }
         func recordMismatch(
             host: String, port: Int, username: String, keyType: String, oldFingerprint: String, newFingerprint: String
@@ -138,6 +140,8 @@ struct HostKeyPromptQueueTests {
             "withdrawn-prompt=gone outcome=cancelled rejected=false",
             "withdrawn-owner follower-prompt=shown outcome=trusted rejected=false",
             "reject-then-cancel outcome=rejected rejected=true",
+            "cancelled-check-other-key outcome=cancelled rejected=false held=false prompt=owner",
+            "cancelled-follower outcome=cancelled before-answer=true rejections=1 owner=rejected",
         ] {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
@@ -154,12 +158,15 @@ struct HostKeyPromptQueueTests {
     func key(_ fingerprint: String) -> HostKeyInfo {
         HostKeyInfo(keyType: "ssh-ed25519", fingerprint: fingerprint, publicKey: "pub")
     }
+    @MainActor var heldHosts: [String] = []
     /// One handshake's host-key step, as HostKeyVerifier runs it (its own main-actor task).
     func handshake(_ host: String, _ fingerprint: String) -> Task<String, Never> {
         Task { @MainActor in
             do {
-                try await KnownHostsTrustAdapter(records: FakeKnownHosts.shared)
-                    .validate(host: host, port: 22, username: "root", info: key(fingerprint))
+                try await HostKeyHoldCheck.$userRejected.withValue({ _ in heldHosts.append(host) }) {
+                    try await KnownHostsTrustAdapter(records: FakeKnownHosts.shared)
+                        .validate(host: host, port: 22, username: "root", info: key(fingerprint))
+                }
                 return "trusted"
             } catch SSHError.hostKeyMismatch {
                 return "changed"
@@ -235,6 +242,37 @@ struct HostKeyPromptQueueTests {
         let rejectedOutcome = await h.value
         let yRejected = FakeKnownHosts.shared.rejected.contains("y.example")
         print("reject-then-cancel outcome=\(rejectedOutcome) rejected=\(yRejected)")
+
+        // D90: a check cancelled before it runs, for another key while a prompt is pending, records no
+        // rejection and holds nothing; the pending prompt stays for its owner.
+        let o = handshake("p.example", "SHA256:k1")
+        await waitFor(2) { center.activePrompt != nil }
+        let q = handshake("p.example", "SHA256:k2")
+        q.cancel()
+        let qOutcome = await q.value
+        let qRejected = FakeKnownHosts.shared.rejected.contains("p.example")
+        let qHeld = heldHosts.contains("p.example")
+        let ownerPrompt = center.activePrompt?.fingerprint == "SHA256:k1" ? "owner" : "lost"
+        print("cancelled-check-other-key outcome=\(qOutcome) rejected=\(qRejected) held=\(qHeld) prompt=\(ownerPrompt)")
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: true) }
+        _ = await o.value
+
+        // D90: a follower whose connect ends leaves the prompt at once; the Reject typed afterwards is the
+        // owner's alone.
+        let r = handshake("z.example", "SHA256:k")
+        await waitFor(2) { center.activePrompt != nil }
+        let s = handshake("z.example", "SHA256:k")
+        await pause()
+        s.cancel()
+        var sDone = false
+        Task { @MainActor in _ = await s.value; sDone = true }
+        await waitFor(2) { sDone }
+        let beforeAnswer = sDone
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }
+        let sOutcome = await s.value
+        let rOutcome = await r.value
+        let rejections = FakeKnownHosts.shared.rejections["z.example", default: 0]
+        print("cancelled-follower outcome=\(sOutcome) before-answer=\(beforeAnswer) rejections=\(rejections) owner=\(rOutcome)")
     }
 
     DispatchQueue.global().asyncAfter(deadline: .now() + 30) {

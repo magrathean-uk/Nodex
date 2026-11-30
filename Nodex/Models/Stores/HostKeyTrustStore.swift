@@ -94,7 +94,7 @@ final class HostKeyPromptCenter {
     private var promptQueueState = HostKeyPromptQueueState()
     private var promptValues: [UUID: HostKeyTrustPrompt] = [:]
     /// Handshakes to the host and key of a pending prompt, waiting for its answer (D36).
-    private var promptFollowers: [UUID: [CheckedContinuation<HostKeyTrustAnswer, Never>]] = [:]
+    private var promptFollowers: [UUID: [(id: UUID, continuation: CheckedContinuation<HostKeyTrustAnswer, Never>)]] = [:]
     /// The host ("host:port") of each server the app holds after a rejected or changed key (D36).
     private var heldEndpoints: [UUID: String] = [:]
 
@@ -117,11 +117,24 @@ final class HostKeyPromptCenter {
         // One prompt per host (D36): none for a held host (fails closed). A handshake to a host whose
         // prompt is pending shows nothing more and takes that prompt's answer for the same key; another
         // key fails closed.
+        // A check whose connect has already ended is no decision: it neither fails closed here (that would
+        // record a rejection and hold the server) nor waits on a prompt it could consume the answer of (D90).
+        if Task.isCancelled { return .withdrawn }
         let endpoint = Self.endpoint(prompt.host, prompt.port)
         if heldEndpoints.values.contains(endpoint) { return .rejected }
         if let pending = promptValues.values.first(where: { Self.endpoint($0.host, $0.port) == endpoint }) {
             guard pending.fingerprint == prompt.fingerprint else { return .rejected }
-            let answer = await withCheckedContinuation { promptFollowers[pending.id, default: []].append($0) }
+            let followerID = UUID()
+            let answer = await withTaskCancellationHandler(operation: {
+                await withCheckedContinuation { continuation in
+                    promptFollowers[pending.id, default: []].append((followerID, continuation))
+                    if Task.isCancelled { dropFollower(followerID, of: pending.id) }
+                }
+            }, onCancel: {
+                Task { @MainActor [followerID, pendingID = pending.id] in
+                    self.dropFollower(followerID, of: pendingID)
+                }
+            })
             // The prompt's own connect ended before any answer: a follower whose connect is still live asks
             // again and owns the prompt now; one whose connect has ended takes the withdrawal (D75).
             guard answer == .withdrawn, !Task.isCancelled else { return answer }
@@ -175,7 +188,7 @@ final class HostKeyPromptCenter {
             continuations.removeValue(forKey: promptID)?.resume(returning: .rejected)
         }
         continuations.removeAll()
-        promptFollowers.values.joined().forEach { $0.resume(returning: .rejected) }
+        promptFollowers.values.joined().forEach { $0.continuation.resume(returning: .rejected) }
         promptFollowers.removeAll()
         heldEndpoints.removeAll()
         activeMismatch = nil
@@ -195,8 +208,16 @@ final class HostKeyPromptCenter {
         if let continuation = continuations.removeValue(forKey: id) {
             continuation.resume(returning: answer)
         }
-        promptFollowers.removeValue(forKey: id)?.forEach { $0.resume(returning: answer) }
+        promptFollowers.removeValue(forKey: id)?.forEach { $0.continuation.resume(returning: answer) }
         syncActivePromptFromQueue()
+    }
+
+    /// A follower's connect ended before any answer: it leaves the prompt, so a later answer is not its own.
+    private func dropFollower(_ followerID: UUID, of promptID: UUID) {
+        guard let index = promptFollowers[promptID]?.firstIndex(where: { $0.id == followerID }),
+            let follower = promptFollowers[promptID]?.remove(at: index)
+        else { return }
+        follower.continuation.resume(returning: .withdrawn)
     }
 
     /// The asking connect ended before the user answered; an answer already given stays as given (D75).
