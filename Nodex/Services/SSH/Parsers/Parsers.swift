@@ -751,74 +751,18 @@ internal enum Parsers {
         return temps
     }
 
-    /// Parse lm-sensors plain text output
+    /// Parse lm-sensors output (`sensors -j` JSON or plain text); logic lives in NodexCore.
     private static func parseSensorsOutput(raw: String) -> [TemperatureReading] {
-        var readings: [TemperatureReading] = []
-        var currentSensor = ""
-
-        let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
-
-        for line in lines {
-            let lineStr = String(line)
-
-            // New sensor block (line without leading whitespace that's not empty)
-            if !lineStr.isEmpty && !lineStr.hasPrefix(" ") && !lineStr.hasPrefix("\t")
-                && !lineStr.contains(":")
-            {
-                currentSensor = lineStr.trimmingCharacters(in: .whitespaces)
-                continue
-            }
-
-            // Temperature reading line (contains °C or +XX.X)
-            guard lineStr.contains("°C") || lineStr.contains("+") && lineStr.contains(".") else {
-                continue
-            }
-
-            let parts = lineStr.split(separator: ":")
-            guard parts.count >= 2 else { continue }
-
-            let label = String(parts[0]).trimmingCharacters(in: .whitespaces)
-            let valuePart = String(parts[1])
-
-            // Extract temperature value
-            var current: Double?
-            var high: Double?
-            var critical: Double?
-
-            // Parse patterns like "+45.0°C" or "45.0°C" or "(high = +85.0°C, crit = +100.0°C)"
-            let tempPattern = #"([+-]?\d+\.?\d*)\s*°?C"#
-            if let regex = try? NSRegularExpression(pattern: tempPattern) {
-                let nsRange = NSRange(valuePart.startIndex..., in: valuePart)
-                let matches = regex.matches(in: valuePart, range: nsRange)
-
-                for (index, match) in matches.enumerated() {
-                    if let range = Range(match.range(at: 1), in: valuePart) {
-                        let tempValue = Double(valuePart[range])
-                        if index == 0 {
-                            current = tempValue
-                        } else if valuePart.lowercased().contains("high") && index == 1 {
-                            high = tempValue
-                        } else if valuePart.lowercased().contains("crit") {
-                            critical = tempValue
-                        }
-                    }
-                }
-            }
-
-            guard let currentTemp = current else { continue }
-
-            let reading = TemperatureReading(
-                id: "\(currentSensor)-\(label)",
-                sensorName: currentSensor,
-                label: label,
-                currentCelsius: currentTemp,
-                highCelsius: high,
-                criticalCelsius: critical
+        SensorsOutputParser.parse(raw).map { r in
+            TemperatureReading(
+                id: "\(r.sensorName)-\(r.label)",
+                sensorName: r.sensorName,
+                label: r.label,
+                currentCelsius: r.currentCelsius,
+                highCelsius: r.highCelsius,
+                criticalCelsius: r.criticalCelsius
             )
-            readings.append(reading)
         }
-
-        return readings
     }
 
     static func severity(from priority: String?) -> AlertSeverity {
