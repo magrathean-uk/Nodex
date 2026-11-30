@@ -163,7 +163,7 @@ extension AppViewModel {
             )
             // Read the persisted state now, after the awaits, so a Snooze tapped
             // during the probes is seen by this decision.
-            let seenState = BackgroundAlertStore.loadState()
+            let (stamp, seenState) = BackgroundAlertStore.beginEvaluation()
             let seenOverrides = seenState.overrides[serverID] ?? [:]
             let decision = AlertDeliveryPolicy.decide(
                 findings: evaluation.findings,
@@ -179,7 +179,7 @@ extension AppViewModel {
             await BackgroundAlertStore.deliver(
                 serverID: serverID, decision: decision, seenOverrides: seenOverrides,
                 notifyRecoveries: config.notifyRecoveries,
-                isCancelled: { Task.isCancelled },
+                isCancelled: { Task.isCancelled }, stamp: stamp,
                 post: {
                     await NotificationService.shared.postAlert(
                         serverID: serverID, serverName: host.displayName, finding: $0)
@@ -251,7 +251,7 @@ extension AppViewModel {
 
         let findings = await evaluateHealthRules(rules)
         guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
-        let seenState = BackgroundAlertStore.loadState()
+        let (stamp, seenState) = BackgroundAlertStore.beginEvaluation()
         let seenOverrides = seenState.overrides[serverID] ?? [:]
         let decision = AlertDeliveryPolicy.decide(
             findings: findings,
@@ -264,6 +264,6 @@ extension AppViewModel {
                 serverID: serverID, findingIDs: Array(decision.recovered.keys))
         }
         BackgroundAlertStore.applyEvaluation(
-            serverID: serverID, decision: decision, seenOverrides: seenOverrides, checkedAt: nil)
+            serverID: serverID, decision: decision, seenOverrides: seenOverrides, checkedAt: nil, stamp: stamp)
     }
 }

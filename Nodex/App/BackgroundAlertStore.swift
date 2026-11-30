@@ -86,16 +86,44 @@ enum BackgroundAlertStore {
 
     private static let stateLock = NSLock()
 
+    /// Evaluation order, in this process (the background task and the foreground
+    /// reconciliation both run here). Each evaluation takes a stamp when it reads
+    /// the state; `evaluationStamps` holds, per server, the stamp of the evaluation
+    /// that last wrote it. A write carrying an older stamp is skipped, so a check
+    /// that was suspended in a post cannot undo what a newer evaluation recorded.
+    private nonisolated(unsafe) static var evaluationCounter: UInt64 = 0
+    private nonisolated(unsafe) static var evaluationStamps: [UUID: UInt64] = [:]
+
+    /// Call with the state lock held.
+    private static func bumpStamp() -> UInt64 {
+        evaluationCounter += 1
+        return evaluationCounter
+    }
+
+    private static func isStale(_ stamp: UInt64?, serverID: UUID) -> Bool {
+        guard let stamp else { return false }
+        return (evaluationStamps[serverID] ?? 0) > stamp
+    }
+
+    /// Starts an evaluation: its stamp and the state it decides from, atomically.
+    static func beginEvaluation() -> (stamp: UInt64, state: BackgroundAlertState) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (bumpStamp(), loadState())
+    }
+
     /// The only way to change state: reads the persisted state at the time of
     /// the write, applies `body`, saves, all under one lock. A caller never
     /// saves a whole state it loaded earlier, so a snooze tapped while a
     /// background check was running is not overwritten by that check's save.
+    /// Nothing is saved when `body` changed nothing.
     static func update(_ body: (inout BackgroundAlertState) -> Void) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        var state = loadState()
+        let before = loadState()
+        var state = before
         body(&state)
-        saveState(state)
+        if state != before { saveState(state) }
     }
 
     /// Applies one server's evaluation: the fields the check owns (firing,
@@ -105,7 +133,8 @@ enum BackgroundAlertStore {
     ///
     /// Nothing is written for a server whose alerts are off at write time, so a
     /// check that was mid-probe when the user switched them off cannot bring its
-    /// firing state back. With `postsPending`, entries for notifications not yet
+    /// firing state back; nor for an evaluation older than the one that last wrote
+    /// the server. With `postsPending`, entries for notifications not yet
     /// submitted (new or escalated findings, recoveries) and the overrides of the
     /// rules about to notify stay as persisted; `markPosted` and
     /// `markRecovered` settle them one by one after each submission.
@@ -114,10 +143,14 @@ enum BackgroundAlertStore {
         decision: BackgroundAlertDecision,
         seenOverrides: [UUID: AlertLocalOverrideState],
         checkedAt: Date?,
-        postsPending: Bool = false
+        postsPending: Bool = false,
+        stamp: UInt64? = nil
     ) {
         update { state in
             guard loadConfig().serverIDs.contains(serverID) else { return }
+            let mine = stamp ?? bumpStamp()
+            guard !isStale(mine, serverID: serverID) else { return }
+            evaluationStamps[serverID] = mine
             var firing = decision.newFiring
             var heldRules: Set<UUID> = []
             if postsPending {
@@ -152,13 +185,14 @@ enum BackgroundAlertStore {
 
     /// After `finding` was submitted: records it as firing and consumes the
     /// override the decision expired for its rule (unless the user changed it
-    /// since). Does nothing if alerts for the server are now off.
+    /// since). Does nothing if alerts for the server are now off, or a newer
+    /// evaluation (than `stamp`) has written the server since.
     static func markPosted(
         serverID: UUID, finding: HealthFinding, decision: BackgroundAlertDecision,
-        seenOverrides: [UUID: AlertLocalOverrideState]
+        seenOverrides: [UUID: AlertLocalOverrideState], stamp: UInt64? = nil
     ) {
         update { state in
-            guard loadConfig().serverIDs.contains(serverID) else { return }
+            guard loadConfig().serverIDs.contains(serverID), !isStale(stamp, serverID: serverID) else { return }
             state.firing[serverID, default: [:]][finding.id] = decision.newFiring[finding.id]
             var overrides = state.overrides[serverID] ?? [:]
             if overrides[finding.ruleID] == seenOverrides[finding.ruleID] {
@@ -169,9 +203,11 @@ enum BackgroundAlertStore {
     }
 
     /// After a recovered finding's delivered notification was cleared (and its
-    /// recovery notice submitted): removes its firing entry.
-    static func markRecovered(serverID: UUID, findingID: String) {
+    /// recovery notice submitted): removes its firing entry, unless a newer
+    /// evaluation (than `stamp`) has written the server since.
+    static func markRecovered(serverID: UUID, findingID: String, stamp: UInt64? = nil) {
         update { state in
+            guard !isStale(stamp, serverID: serverID) else { return }
             state.firing[serverID]?[findingID] = nil
             if state.firing[serverID]?.isEmpty == true { state.firing[serverID] = nil }
         }
@@ -186,18 +222,19 @@ enum BackgroundAlertStore {
     static func deliver(
         serverID: UUID, decision: BackgroundAlertDecision,
         seenOverrides: [UUID: AlertLocalOverrideState], notifyRecoveries: Bool,
-        isCancelled: () -> Bool,
+        isCancelled: () -> Bool, stamp: UInt64? = nil,
         post: @MainActor (HealthFinding) async -> Void,
         clearDelivered: @MainActor ([String]) -> Void,
         postRecovery: @MainActor (FiringAlert) async -> Void
     ) async {
+        let stamp = stamp ?? beginEvaluation().stamp
         applyEvaluation(
             serverID: serverID, decision: decision, seenOverrides: seenOverrides,
-            checkedAt: Date(), postsPending: true)
+            checkedAt: Date(), postsPending: true, stamp: stamp)
         for finding in decision.notify {
             guard shouldPost(serverID: serverID, finding: finding) else { continue }
             await post(finding)
-            markPosted(serverID: serverID, finding: finding, decision: decision, seenOverrides: seenOverrides)
+            markPosted(serverID: serverID, finding: finding, decision: decision, seenOverrides: seenOverrides, stamp: stamp)
             if isCancelled() { return }
         }
         for (findingID, alert) in decision.recovered {
@@ -205,7 +242,7 @@ enum BackgroundAlertStore {
             if notifyRecoveries, alert.severity != .info, isEnabled(serverID: serverID) {
                 await postRecovery(alert)
             }
-            markRecovered(serverID: serverID, findingID: findingID)
+            markRecovered(serverID: serverID, findingID: findingID, stamp: stamp)
             if isCancelled() { return }
         }
     }

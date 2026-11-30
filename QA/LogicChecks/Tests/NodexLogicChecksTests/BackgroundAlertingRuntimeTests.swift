@@ -30,7 +30,7 @@ struct BackgroundAlertingRuntimeTests {
                 _ server: UUID, _ findings: [HealthFinding], cancelAfterFirst: Bool = false,
                 afterDecision: () -> Void = {}, duringPost: (HealthFinding) -> Void = { _ in }
             ) async -> Outcome {
-                let state = BackgroundAlertStore.loadState()
+                let (stamp, state) = BackgroundAlertStore.beginEvaluation()
                 let seen = state.overrides[server] ?? [:]
                 let decision = AlertDeliveryPolicy.decide(
                     findings: findings, previouslyFiring: state.firing[server] ?? [:], overrides: seen, now: Date())
@@ -39,7 +39,7 @@ struct BackgroundAlertingRuntimeTests {
                 var cancelled = false
                 await BackgroundAlertStore.deliver(
                     serverID: server, decision: decision, seenOverrides: seen, notifyRecoveries: true,
-                    isCancelled: { cancelled },
+                    isCancelled: { cancelled }, stamp: stamp,
                     post: { f in
                         outcome.posted.append(f.title)
                         duringPost(f)
@@ -51,6 +51,15 @@ struct BackgroundAlertingRuntimeTests {
                         if cancelAfterFirst { cancelled = true }
                     })
                 return outcome
+            }
+            /// What AppViewModel.reconcileBackgroundAlerts does with the store (no posting).
+            func foreground(_ server: UUID, _ findings: [HealthFinding]) {
+                let (stamp, state) = BackgroundAlertStore.beginEvaluation()
+                let seen = state.overrides[server] ?? [:]
+                let decision = AlertDeliveryPolicy.decide(
+                    findings: findings, previouslyFiring: state.firing[server] ?? [:], overrides: seen, now: Date())
+                BackgroundAlertStore.applyEvaluation(
+                    serverID: server, decision: decision, seenOverrides: seen, checkedAt: nil, stamp: stamp)
             }
             func firingTitles(_ server: UUID) -> [String] {
                 (BackgroundAlertStore.loadState().firing[server] ?? [:]).values.map { $0.title }.sorted()
@@ -226,6 +235,43 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("eNotFiring true"), "\(output)")
     }
 
+    /// D84: the background check is suspended in the post of an escalation (a warning
+    /// was delivered earlier); foreground reconciliation records the rule healthy in
+    /// the meantime. The post completing must not write the stale critical entry back,
+    /// so the firing entry stays cleared and a recurrence alerts.
+    @Test func foregroundRecoveryDuringABackgroundPostIsNotUndone() throws {
+        let output = try runStore("""
+            let server = UUID(), rule = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            _ = await cycle(server, [finding(rule, "Disk", .warning)])
+            let run = await cycle(server, [finding(rule, "Disk", .critical)], duringPost: { _ in
+                foreground(server, [])
+            })
+            print("posted", run.posted, "firing", firingTitles(server))
+            let recurrence = await cycle(server, [finding(rule, "Disk", .critical)])
+            print("recurrence", recurrence.posted)
+            """)
+        #expect(output.contains("posted [\"Disk\"] firing []"), "\(output)")
+        #expect(output.contains("recurrence [\"Disk\"]"), "\(output)")
+    }
+
+    /// Low (D84): `update` saves nothing when the body changed nothing (a disabled
+    /// server's evaluation, a stale evaluation).
+    @Test func updateThatChangesNothingSavesNothing() throws {
+        let output = try runStore("""
+            let server = UUID(), rule = UUID()
+            BackgroundAlertStore.update { _ in }
+            print("noState", BackgroundAlertStore.defaults.data(forKey: BackgroundAlertStore.stateKey) == nil)
+            let decision = AlertDeliveryPolicy.decide(
+                findings: [finding(rule, "A")], previouslyFiring: [:], overrides: [:], now: Date())
+            BackgroundAlertStore.applyEvaluation(
+                serverID: server, decision: decision, seenOverrides: [:], checkedAt: Date())
+            print("disabledNoState", BackgroundAlertStore.defaults.data(forKey: BackgroundAlertStore.stateKey) == nil)
+            """)
+        #expect(output.contains("noState true"), "\(output)")
+        #expect(output.contains("disabledNoState true"), "\(output)")
+    }
+
     /// The check goes through the store's delivery and config writers; nothing
     /// saves a whole state or configuration loaded earlier. The behaviour is
     /// tested above; this source check (comment-stripped) only guards the wiring.
@@ -235,6 +281,9 @@ struct BackgroundAlertingRuntimeTests {
         let source = SourceScan.stripCommentsAndStrings(raw)
         #expect(source.contains("BackgroundAlertStore.deliver("))
         #expect(source.contains("BackgroundAlertStore.removeServers("))
+        #expect(source.components(separatedBy: "BackgroundAlertStore.beginEvaluation()").count == 3,
+                "both the check and the foreground reconciliation must stamp their evaluation")
+        #expect(source.contains("stamp: stamp,") && source.contains("checkedAt: nil, stamp: stamp"))
         #expect(!source.contains("saveState("), "callers must go through BackgroundAlertStore.update")
         #expect(!source.contains("saveConfig("), "callers must not write a configuration copy")
 
