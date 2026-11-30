@@ -116,6 +116,7 @@ extension AppViewModel {
                 }
                 continue
             }
+            guard BackgroundAlertStore.isEnabled(serverID: serverID) else { continue }
 
             let now = Date()
             let rules = HealthRuleStorage.load(for: serverID).filter(\.enabled)
@@ -173,36 +174,30 @@ extension AppViewModel {
             )
             guard !Task.isCancelled else { return }
 
-            // Persist firing state BEFORE posting: a cancellation after a post
-            // must not lose it, or the next cycle would post the alert again.
-            BackgroundAlertStore.applyEvaluation(
-                serverID: serverID, decision: decision,
-                seenOverrides: seenOverrides, checkedAt: Date())
-
-            for finding in decision.notify {
-                await NotificationService.shared.postAlert(
-                    serverID: serverID, serverName: host.displayName, finding: finding)
-                guard !Task.isCancelled else { return }
-            }
-            if !decision.recovered.isEmpty {
-                NotificationService.shared.clearDelivered(
-                    serverID: serverID, findingIDs: Array(decision.recovered.keys))
-                if config.notifyRecoveries {
-                    for alert in decision.recovered.values where alert.severity != .info {
-                        await NotificationService.shared.postRecovery(
-                            serverID: serverID, serverName: host.displayName, alert: alert)
-                        guard !Task.isCancelled else { return }
-                    }
-                }
-            }
+            // Per finding: post (or clear), then persist that finding's firing
+            // change; the state is re-read before each post (see deliver).
+            await BackgroundAlertStore.deliver(
+                serverID: serverID, decision: decision, seenOverrides: seenOverrides,
+                notifyRecoveries: config.notifyRecoveries,
+                isCancelled: { Task.isCancelled },
+                post: {
+                    await NotificationService.shared.postAlert(
+                        serverID: serverID, serverName: host.displayName, finding: $0)
+                },
+                clearDelivered: {
+                    NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: $0)
+                },
+                postRecovery: {
+                    await NotificationService.shared.postRecovery(
+                        serverID: serverID, serverName: host.displayName, alert: $0)
+                })
+            guard !Task.isCancelled else { return }
         }
 
         guard !Task.isCancelled else { return }
-        if !staleServerIDs.isEmpty {
-            var updated = config
-            updated.serverIDs.removeAll(where: staleServerIDs.contains)
-            BackgroundAlertStore.saveConfig(updated)
-        }
+        // Remove only the stale IDs from the configuration as it is now: the user
+        // may have toggled a server while this run was probing.
+        if !staleServerIDs.isEmpty { BackgroundAlertStore.removeServers(staleServerIDs) }
 
         BackgroundAlertStore.update { $0.lastRunAt = Date() }
         logger.info("Background health check completed")

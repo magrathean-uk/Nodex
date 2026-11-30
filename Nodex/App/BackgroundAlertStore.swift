@@ -22,9 +22,9 @@ enum BackgroundAlertStore {
         var notifyRecoveries: Bool = true
     }
 
-    private static var defaults: UserDefaults {
-        NodexSystemSurfaceStorage.defaults
-    }
+    /// Standard defaults in production; tests inject their own suite so
+    /// parallel harness programs cannot share one defaults domain.
+    nonisolated(unsafe) static var defaults: UserDefaults = NodexSystemSurfaceStorage.defaults
 
     // MARK: - Config
 
@@ -32,8 +32,23 @@ enum BackgroundAlertStore {
         decode(Config.self, forKey: configKey) ?? Config()
     }
 
-    static func saveConfig(_ config: Config) {
+    private static func saveConfig(_ config: Config) {
         encode(config, forKey: configKey)
+    }
+
+    /// Read-modify-write of the configuration under the state lock, so a caller
+    /// changes only what it means to (never saves a copy loaded earlier).
+    static func updateConfig(_ body: (inout Config) -> Void) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        var config = loadConfig()
+        body(&config)
+        saveConfig(config)
+    }
+
+    /// Drops servers that no longer exist; every other setting is left as saved now.
+    static func removeServers(_ ids: Set<UUID>) {
+        updateConfig { $0.serverIDs.removeAll(where: ids.contains) }
     }
 
     static func isEnabled(serverID: UUID) -> Bool {
@@ -41,15 +56,15 @@ enum BackgroundAlertStore {
     }
 
     static func setEnabled(_ enabled: Bool, serverID: UUID) {
-        var config = loadConfig()
-        var ids = Set(config.serverIDs)
-        if enabled {
-            ids.insert(serverID)
-        } else {
-            ids.remove(serverID)
+        updateConfig { config in
+            var ids = Set(config.serverIDs)
+            if enabled {
+                ids.insert(serverID)
+            } else {
+                ids.remove(serverID)
+            }
+            config.serverIDs = ids.sorted { $0.uuidString < $1.uuidString }
         }
-        config.serverIDs = ids.sorted { $0.uuidString < $1.uuidString }
-        saveConfig(config)
 
         if !enabled {
             update { state in
@@ -87,20 +102,111 @@ enum BackgroundAlertStore {
     /// last evaluation) plus the expiry the decision made of the overrides it
     /// saw. An override the user changed since (`seenOverrides`) is left as
     /// persisted, so a Snooze or Acknowledge tapped mid-check survives.
+    ///
+    /// Nothing is written for a server whose alerts are off at write time, so a
+    /// check that was mid-probe when the user switched them off cannot bring its
+    /// firing state back. With `postsPending`, entries for notifications not yet
+    /// submitted (new or escalated findings, recoveries) and the overrides of the
+    /// rules about to notify stay as persisted; `markPosted` and
+    /// `markRecovered` settle them one by one after each submission.
     static func applyEvaluation(
         serverID: UUID,
         decision: BackgroundAlertDecision,
         seenOverrides: [UUID: AlertLocalOverrideState],
-        checkedAt: Date?
+        checkedAt: Date?,
+        postsPending: Bool = false
     ) {
         update { state in
-            state.firing[serverID] = decision.newFiring.isEmpty ? nil : decision.newFiring
+            guard loadConfig().serverIDs.contains(serverID) else { return }
+            var firing = decision.newFiring
+            var heldRules: Set<UUID> = []
+            if postsPending {
+                for id in decision.notify.map(\.id) + Array(decision.recovered.keys) {
+                    firing[id] = state.firing[serverID]?[id]
+                }
+                heldRules = Set(decision.notify.map(\.ruleID))
+            }
+            state.firing[serverID] = firing.isEmpty ? nil : firing
             var overrides = state.overrides[serverID] ?? [:]
-            for (ruleID, seen) in seenOverrides where overrides[ruleID] == seen {
+            for (ruleID, seen) in seenOverrides where overrides[ruleID] == seen && !heldRules.contains(ruleID) {
                 overrides[ruleID] = decision.newOverrides[ruleID]
             }
             state.overrides[serverID] = overrides.isEmpty ? nil : overrides
             if let checkedAt { state.lastCheckedAt[serverID] = checkedAt }
+        }
+    }
+
+    // MARK: - Delivery (one notification at a time)
+
+    /// Re-reads the current configuration and overrides right before a post: false
+    /// when alerts for the server are now off, or the rule was snoozed or
+    /// acknowledged after the decision was made.
+    static func shouldPost(serverID: UUID, finding: HealthFinding, now: Date = .now) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard loadConfig().serverIDs.contains(serverID) else { return false }
+        let override = loadState().overrides[serverID]?[finding.ruleID]
+        return !AlertLocalOverridePolicy.isSnoozed(override, now: now)
+            && !AlertLocalOverridePolicy.isAcknowledged(override)
+    }
+
+    /// After `finding` was submitted: records it as firing and consumes the
+    /// override the decision expired for its rule (unless the user changed it
+    /// since). Does nothing if alerts for the server are now off.
+    static func markPosted(
+        serverID: UUID, finding: HealthFinding, decision: BackgroundAlertDecision,
+        seenOverrides: [UUID: AlertLocalOverrideState]
+    ) {
+        update { state in
+            guard loadConfig().serverIDs.contains(serverID) else { return }
+            state.firing[serverID, default: [:]][finding.id] = decision.newFiring[finding.id]
+            var overrides = state.overrides[serverID] ?? [:]
+            if overrides[finding.ruleID] == seenOverrides[finding.ruleID] {
+                overrides[finding.ruleID] = decision.newOverrides[finding.ruleID]
+            }
+            state.overrides[serverID] = overrides.isEmpty ? nil : overrides
+        }
+    }
+
+    /// After a recovered finding's delivered notification was cleared (and its
+    /// recovery notice submitted): removes its firing entry.
+    static func markRecovered(serverID: UUID, findingID: String) {
+        update { state in
+            state.firing[serverID]?[findingID] = nil
+            if state.firing[serverID]?.isEmpty == true { state.firing[serverID] = nil }
+        }
+    }
+
+    /// Delivers one server's decision. Firing state is persisted per finding,
+    /// only after that finding's post (or clear), so a cancelled run leaves
+    /// every unsubmitted finding not firing and the next cycle submits it. The
+    /// current state is re-read before each post, so a Snooze, an Acknowledge or
+    /// switching alerts off while an earlier post was suspended is honoured.
+    @MainActor
+    static func deliver(
+        serverID: UUID, decision: BackgroundAlertDecision,
+        seenOverrides: [UUID: AlertLocalOverrideState], notifyRecoveries: Bool,
+        isCancelled: () -> Bool,
+        post: @MainActor (HealthFinding) async -> Void,
+        clearDelivered: @MainActor ([String]) -> Void,
+        postRecovery: @MainActor (FiringAlert) async -> Void
+    ) async {
+        applyEvaluation(
+            serverID: serverID, decision: decision, seenOverrides: seenOverrides,
+            checkedAt: Date(), postsPending: true)
+        for finding in decision.notify {
+            guard shouldPost(serverID: serverID, finding: finding) else { continue }
+            await post(finding)
+            markPosted(serverID: serverID, finding: finding, decision: decision, seenOverrides: seenOverrides)
+            if isCancelled() { return }
+        }
+        for (findingID, alert) in decision.recovered {
+            clearDelivered([findingID])
+            if notifyRecoveries, alert.severity != .info, isEnabled(serverID: serverID) {
+                await postRecovery(alert)
+            }
+            markRecovered(serverID: serverID, findingID: findingID)
+            if isCancelled() { return }
         }
     }
 

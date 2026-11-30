@@ -94,20 +94,22 @@ enum ExternalProbe {
         }
     }
 
-    /// Follows a redirect only within the probed origin: same host and port,
-    /// and https or the original scheme. Anything else (a public URL that
-    /// 302s to a LAN address, or an https URL downgraded to http) is refused,
-    /// so the 3xx response itself is what gets classified.
-    static func redirectAllowed(from original: URL?, to target: URL?) -> Bool {
-        guard let original, let target,
-            let originalHost = original.host?.lowercased(), let targetHost = target.host?.lowercased(),
-            let originalScheme = original.scheme?.lowercased(), let targetScheme = target.scheme?.lowercased()
+    /// Follows a redirect only within the probed host, judged against the hop
+    /// being redirected (not the first request): the target must be https on the
+    /// same port, an http to https step on the default ports (80 to 443), or the
+    /// same scheme and port. Any https to http step is refused, as is another
+    /// host (a public URL that 302s to a LAN address), so the 3xx response
+    /// itself is what gets classified.
+    static func redirectAllowed(from hop: URL?, to target: URL?) -> Bool {
+        guard let hop, let target,
+            let hopHost = hop.host?.lowercased(), let targetHost = target.host?.lowercased(),
+            let hopScheme = hop.scheme?.lowercased(), let targetScheme = target.scheme?.lowercased()
         else { return false }
         func port(_ url: URL, _ scheme: String) -> Int? { url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil) }
-        guard originalHost == targetHost, let originalPort = port(original, originalScheme),
-            originalPort == port(target, targetScheme)
+        guard hopHost == targetHost, let hopPort = port(hop, hopScheme), let targetPort = port(target, targetScheme)
         else { return false }
-        return targetScheme == "https" || targetScheme == originalScheme
+        if targetScheme == hopScheme { return hopPort == targetPort }
+        return hopScheme == "http" && targetScheme == "https" && (hopPort == targetPort || (hopPort == 80 && targetPort == 443))
     }
 
     private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
@@ -120,7 +122,8 @@ enum ExternalProbe {
             completionHandler: @escaping @Sendable (URLRequest?) -> Void
         ) {
             completionHandler(
-                ExternalProbe.redirectAllowed(from: task.originalRequest?.url, to: request.url) ? request : nil)
+                ExternalProbe.redirectAllowed(
+                    from: task.currentRequest?.url ?? task.originalRequest?.url, to: request.url) ? request : nil)
         }
     }
 

@@ -1,28 +1,60 @@
 import Foundation
 import Testing
 
-/// Real-code checks for the background-alerting state and probe fixes (issue #26
-/// items 17 to 20). The store and probe sources are compiled and run by
-/// `SourceHarness`; only the AppViewModel call order is a comment-stripped
-/// source check, because that extension cannot compile outside the app.
+/// Real-code checks for the background-alerting state, delivery and probe fixes
+/// (issue #26 items 17 to 20, D79, D81). The store and probe sources are compiled
+/// and run by `SourceHarness`; the delivery loop is `BackgroundAlertStore.deliver`,
+/// driven here with recording stand-ins for the notification centre only.
 struct BackgroundAlertingRuntimeTests {
     private static let storeFiles = [
         "Nodex/App/BackgroundAlertStore.swift",
         "Nodex/App/NodexSystemSurfaceStore.swift",
     ]
 
-    /// Runs `body` against the real store with the harness binary's own (clean)
-    /// standard defaults and prints one line per check.
+    /// Runs `body` against the real store with its own UserDefaults suite (removed
+    /// when the program ends), so parallel harness programs never share a domain.
+    /// `cycle` is one wake cycle for one server: the real policy decides from the
+    /// persisted state, the real `deliver` posts and persists.
     private func runStore(_ body: String) throws -> String {
         let program = """
             import Foundation
             import NodexCore
-            func reset() {
-                UserDefaults.standard.removeObject(forKey: BackgroundAlertStore.stateKey)
-                UserDefaults.standard.removeObject(forKey: BackgroundAlertStore.configKey)
+            let suiteName = "nodex.harness.\(UUID().uuidString)"
+            BackgroundAlertStore.defaults = UserDefaults(suiteName: suiteName)!
+            defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+            func finding(_ rule: UUID, _ title: String, _ severity: HealthRuleSeverity = .critical) -> HealthFinding {
+                HealthFinding(ruleID: rule, title: title, message: "m", severity: severity)
             }
-            reset()
-            defer { reset() }
+            struct Outcome { var posted: [String] = [], cleared: [String] = [], recovered: [String] = [] }
+            @MainActor func cycle(
+                _ server: UUID, _ findings: [HealthFinding], cancelAfterFirst: Bool = false,
+                afterDecision: () -> Void = {}, duringPost: (HealthFinding) -> Void = { _ in }
+            ) async -> Outcome {
+                let state = BackgroundAlertStore.loadState()
+                let seen = state.overrides[server] ?? [:]
+                let decision = AlertDeliveryPolicy.decide(
+                    findings: findings, previouslyFiring: state.firing[server] ?? [:], overrides: seen, now: Date())
+                afterDecision()
+                var outcome = Outcome()
+                var cancelled = false
+                await BackgroundAlertStore.deliver(
+                    serverID: server, decision: decision, seenOverrides: seen, notifyRecoveries: true,
+                    isCancelled: { cancelled },
+                    post: { f in
+                        outcome.posted.append(f.title)
+                        duringPost(f)
+                        if cancelAfterFirst { cancelled = true }
+                    },
+                    clearDelivered: { outcome.cleared += $0 },
+                    postRecovery: { a in
+                        outcome.recovered.append(a.title)
+                        if cancelAfterFirst { cancelled = true }
+                    })
+                return outcome
+            }
+            func firingTitles(_ server: UUID) -> [String] {
+                (BackgroundAlertStore.loadState().firing[server] ?? [:]).values.map { $0.title }.sorted()
+            }
             \(body)
             """
         return try SourceHarness.run(sourceFiles: Self.storeFiles, program: program, linkNodexCore: true)
@@ -34,7 +66,7 @@ struct BackgroundAlertingRuntimeTests {
     @Test func snoozeWrittenBetweenLoadAndSaveSurvivesTheChecksSave() throws {
         let output = try runStore("""
             let server = UUID(), ruleA = UUID(), ruleB = UUID(), ruleC = UUID()
-            let long = Date(timeIntervalSinceNow: 3600)
+            BackgroundAlertStore.setEnabled(true, serverID: server)
             let expired = AlertLocalOverrideState(snoozedUntil: Date(timeIntervalSinceNow: -60))
             BackgroundAlertStore.update { $0.overrides[server] = [ruleA: expired, ruleC: expired] }
 
@@ -77,6 +109,7 @@ struct BackgroundAlertingRuntimeTests {
     @Test func applyEvaluationPersistsFiringWithoutALaterSave() throws {
         let output = try runStore("""
             let server = UUID(), rule = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
             let alert = FiringAlert(ruleID: rule, title: "CPU", severity: .critical)
             let decision = BackgroundAlertDecision(
                 notify: [], recovered: [:], newFiring: ["f": alert], newOverrides: [:])
@@ -87,54 +120,175 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("firing true"), "\(output)")
     }
 
-    /// 17, order half: the check persists before it posts, and nothing saves a
-    /// whole state loaded earlier. Comment-stripped so a commented-out call fails.
-    @Test func healthCheckPersistsFiringBeforePostingAndNeverSavesAWholeState() throws {
+    /// 1: two findings are ready and the task is cancelled after the first post.
+    /// Only the posted one is firing, so the next cycle posts the second.
+    @Test func cancelAfterTheFirstOfTwoPostsLeavesTheSecondForTheNextCycle() throws {
+        let output = try runStore("""
+            let server = UUID(), a = UUID(), b = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let findings = [finding(a, "A"), finding(b, "B")]
+            let first = await cycle(server, findings, cancelAfterFirst: true)
+            print("first", first.posted, firingTitles(server))
+            let second = await cycle(server, findings)
+            print("second", second.posted, firingTitles(server))
+            """)
+        #expect(output.contains("first [\"A\"] [\"A\"]"), "\(output)")
+        #expect(output.contains("second [\"B\"] [\"A\", \"B\"]"), "\(output)")
+    }
+
+    /// 1, recovery half: a cancel between two recoveries leaves the second one
+    /// firing, so its delivered notification is cleared on the next cycle.
+    @Test func cancelBetweenRecoveriesKeepsTheUnclearedOneFiring() throws {
+        let output = try runStore("""
+            let server = UUID(), a = UUID(), b = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            _ = await cycle(server, [finding(a, "A"), finding(b, "B")])
+            let first = await cycle(server, [], cancelAfterFirst: true)
+            print("first", first.cleared.count, first.recovered.count, firingTitles(server).count)
+            let second = await cycle(server, [])
+            print("second", second.cleared.count, second.recovered.count, firingTitles(server).count)
+            """)
+        #expect(output.contains("first 1 1 1"), "\(output)")
+        #expect(output.contains("second 1 1 0"), "\(output)")
+    }
+
+    /// 2: alerts are switched off while the probe is suspended (after the decision,
+    /// before delivery). Nothing is posted, nothing becomes firing, and the first
+    /// alert after re-enabling is not suppressed. The foreground path (apply only)
+    /// must not restore firing either.
+    @Test func disablingDuringAProbeStopsThePostAndTheFiringState() throws {
+        let output = try runStore("""
+            let server = UUID(), a = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let findings = [finding(a, "A")]
+            let run = await cycle(server, findings, afterDecision: {
+                BackgroundAlertStore.setEnabled(false, serverID: server)
+            })
+            print("disabled", run.posted, firingTitles(server))
+
+            let decision = AlertDeliveryPolicy.decide(
+                findings: findings, previouslyFiring: [:], overrides: [:], now: Date())
+            BackgroundAlertStore.applyEvaluation(
+                serverID: server, decision: decision, seenOverrides: [:], checkedAt: nil)
+            print("foreground", firingTitles(server))
+
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let again = await cycle(server, findings)
+            print("reenabled", again.posted)
+            """)
+        #expect(output.contains("disabled [] []"), "\(output)")
+        #expect(output.contains("foreground []"), "\(output)")
+        #expect(output.contains("reenabled [\"A\"]"), "\(output)")
+    }
+
+    /// 3: a stale server is pruned while the user toggled servers during the run.
+    /// Only the stale ID leaves the configuration as it is now.
+    @Test func stalePruningKeepsTogglesMadeDuringTheRun() throws {
+        let output = try runStore("""
+            let a = UUID(), b = UUID(), c = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: a)
+            BackgroundAlertStore.setEnabled(true, serverID: b)
+            let startOfRun = BackgroundAlertStore.loadConfig()
+            BackgroundAlertStore.setEnabled(false, serverID: a)
+            BackgroundAlertStore.setEnabled(true, serverID: c)
+            BackgroundAlertStore.removeServers([b])
+            let now = BackgroundAlertStore.loadConfig().serverIDs
+            print("startHadAB", Set(startOfRun.serverIDs) == [a, b])
+            print("now", now == [c])
+            """)
+        #expect(output.contains("startHadAB true"), "\(output)")
+        #expect(output.contains("now true"), "\(output)")
+    }
+
+    /// 4: while the first post is suspended the user snoozes one pending finding
+    /// (an escalation of a delivered alert) and acknowledges another. Neither is
+    /// posted or marked firing; the escalated one keeps its delivered severity.
+    @Test func snoozeOrAcknowledgeDuringSubmissionSkipsThePendingPost() throws {
+        let output = try runStore("""
+            let server = UUID(), a = UUID(), disk = UUID(), e = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            _ = await cycle(server, [finding(disk, "Disk", .warning)])
+            let run = await cycle(
+                server, [finding(a, "A"), finding(disk, "Disk", .critical), finding(e, "E", .warning)],
+                duringPost: { f in
+                    if f.title == "A" {
+                        BackgroundAlertStore.snoozeRule(serverID: server, ruleID: disk, duration: 3600)
+                        BackgroundAlertStore.acknowledgeRule(serverID: server, ruleID: e)
+                    }
+                })
+            print("posted", run.posted)
+            let firing = BackgroundAlertStore.loadState().firing[server] ?? [:]
+            print("diskKept", firing.values.first { $0.title == "Disk" }?.severity == .warning)
+            print("eNotFiring", firing.values.allSatisfy { $0.title != "E" })
+            """)
+        #expect(output.contains("posted [\"A\"]"), "\(output)")
+        #expect(output.contains("diskKept true"), "\(output)")
+        #expect(output.contains("eNotFiring true"), "\(output)")
+    }
+
+    /// The check goes through the store's delivery and config writers; nothing
+    /// saves a whole state or configuration loaded earlier. The behaviour is
+    /// tested above; this source check (comment-stripped) only guards the wiring.
+    @Test func healthCheckUsesTheStoreDeliveryAndPrunesOnlyStaleServers() throws {
         let raw = try String(
             contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+BackgroundAlerts.swift"), encoding: .utf8)
         let source = SourceScan.stripCommentsAndStrings(raw)
-        let apply = try #require(source.range(of: "BackgroundAlertStore.applyEvaluation("))
-        let post = try #require(source.range(of: "NotificationService.shared.postAlert("))
-        #expect(apply.lowerBound < post.lowerBound, "firing state must be persisted before the first post")
+        #expect(source.contains("BackgroundAlertStore.deliver("))
+        #expect(source.contains("BackgroundAlertStore.removeServers("))
         #expect(!source.contains("saveState("), "callers must go through BackgroundAlertStore.update")
+        #expect(!source.contains("saveConfig("), "callers must not write a configuration copy")
 
         let store = SourceScan.stripCommentsAndStrings(
             try String(contentsOf: SourceHarness.repoFile("Nodex/App/BackgroundAlertStore.swift"), encoding: .utf8))
         #expect(store.contains("private static func saveState("))
+        #expect(store.contains("private static func saveConfig("))
     }
 
     // MARK: - 19 redirects
 
+    /// Every URL is keyed by its absolute string: a 302 to the listed location, a
+    /// listed status, or 200. `probe` returns the health result and the URLs requested.
     private func runProbe(_ body: String) throws -> String {
         let program = """
             import Foundation
             final class Stub: URLProtocol {
                 static let lock = NSLock()
                 nonisolated(unsafe) static var requested: [String] = []
+                static let redirects = [
+                    "https://a.test/cross": "https://b.test/", "https://a.test/lan": "http://192.168.1.10/",
+                    "https://a.test/same": "https://a.test/ok", "https://a.test/downgrade": "http://a.test/ok",
+                    "https://a.test/port": "https://a.test:8443/ok",
+                    "http://a.test/up503": "https://a.test/up503", "http://a.test/up200": "https://a.test/up200",
+                    "http://a.test:8080/chain": "https://a.test:8080/chain",
+                    "https://a.test:8080/chain": "http://a.test:8080/chain",
+                ]
+                static let statuses = ["https://a.test/up503": 503]
                 override class func canInit(with request: URLRequest) -> Bool { true }
                 override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
                 override func stopLoading() {}
                 override func startLoading() {
                     let url = request.url!
                     Stub.lock.lock(); Stub.requested.append(url.absoluteString); Stub.lock.unlock()
-                    let targets = ["/cross": "https://b.test/", "/lan": "http://192.168.1.10/",
-                        "/same": "https://a.test/ok", "/downgrade": "http://a.test/ok",
-                        "/port": "https://a.test:8443/ok"]
-                    if let location = targets[url.path] {
+                    if let location = Stub.redirects[url.absoluteString] {
                         let redirect = HTTPURLResponse(
                             url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": location])!
                         client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: URL(string: location)!), redirectResponse: redirect)
+                        // A refused redirect leaves this 3xx as the response, as on a real connection.
+                        client?.urlProtocol(self, didReceive: redirect, cacheStoragePolicy: .notAllowed)
+                        client?.urlProtocolDidFinishLoading(self)
                         return
                     }
-                    let ok = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
+                    let ok = HTTPURLResponse(
+                        url: url, statusCode: Stub.statuses[url.absoluteString] ?? 200, httpVersion: "HTTP/1.1",
+                        headerFields: [:])!
                     client?.urlProtocol(self, didReceive: ok, cacheStoragePolicy: .notAllowed)
                     client?.urlProtocolDidFinishLoading(self)
                 }
             }
-            func probe(_ url: String) async -> [String] {
+            func probe(_ url: String) async -> String {
                 Stub.requested = []
-                _ = await ExternalProbe.httpHealthy(urlString: url, timeout: 5, protocolClasses: [Stub.self])
-                return Stub.requested
+                let healthy = await ExternalProbe.httpHealthy(urlString: url, timeout: 5, protocolClasses: [Stub.self])
+                return "\\(healthy) \\(Stub.requested)"
             }
             \(body)
             """
@@ -142,22 +296,44 @@ struct BackgroundAlertingRuntimeTests {
             sourceFiles: ["Nodex/Services/Monitoring/ExternalProbe.swift"], program: program)
     }
 
+    /// A refused redirect leaves the 3xx as the response, which the existing
+    /// 200..<400 rule classifies healthy; the point is that the target is never requested.
     @Test func probeRefusesRedirectsToAnotherHostPortOrDowngradedScheme() throws {
         let output = try runProbe("""
             for path in ["cross", "lan", "downgrade", "port"] {
                 print(path, await probe("https://a.test/\\(path)"))
             }
             """)
-        #expect(output.contains("cross [\"https://a.test/cross\"]"), "\(output)")
-        #expect(output.contains("lan [\"https://a.test/lan\"]"), "\(output)")
-        #expect(output.contains("downgrade [\"https://a.test/downgrade\"]"), "\(output)")
-        #expect(output.contains("port [\"https://a.test/port\"]"), "\(output)")
+        #expect(output.contains("cross true [\"https://a.test/cross\"]"), "\(output)")
+        #expect(output.contains("lan true [\"https://a.test/lan\"]"), "\(output)")
+        #expect(output.contains("downgrade true [\"https://a.test/downgrade\"]"), "\(output)")
+        #expect(output.contains("port true [\"https://a.test/port\"]"), "\(output)")
     }
 
     @Test func probeStillFollowsSameHostHTTPSRedirects() throws {
         let output = try runProbe("""
             print("same", await probe("https://a.test/same"))
             """)
-        #expect(output.contains("same [\"https://a.test/same\", \"https://a.test/ok\"]"), "\(output)")
+        #expect(output.contains("same true [\"https://a.test/same\", \"https://a.test/ok\"]"), "\(output)")
+    }
+
+    /// 7: a same-host http:80 to https:443 upgrade is followed and the health result
+    /// is the HTTPS answer: 503 unhealthy, 200 healthy.
+    @Test func probeFollowsTheDefaultPortUpgradeAndReportsTheHTTPSAnswer() throws {
+        let output = try runProbe("""
+            print("up503", await probe("http://a.test/up503"))
+            print("up200", await probe("http://a.test/up200"))
+            """)
+        #expect(output.contains("up503 false [\"http://a.test/up503\", \"https://a.test/up503\"]"), "\(output)")
+        #expect(output.contains("up200 true [\"http://a.test/up200\", \"https://a.test/up200\"]"), "\(output)")
+    }
+
+    /// 5 and 7: http to https on a fixed port is followed, the https to http step
+    /// back is refused (judged against the hop, not the first request).
+    @Test func probeRefusesTheDowngradeAfterAnUpgrade() throws {
+        let output = try runProbe("""
+            print("chain", await probe("http://a.test:8080/chain"))
+            """)
+        #expect(output.contains("chain true [\"http://a.test:8080/chain\", \"https://a.test:8080/chain\"]"), "\(output)")
     }
 }

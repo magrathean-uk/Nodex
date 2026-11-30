@@ -403,8 +403,8 @@ public enum BackgroundAlertSeverityMapping {
 
 // MARK: - Persisted state
 
-/// Cross-cycle background alerting state, persisted as JSON in app-group
-/// UserDefaults. Contains no credentials and no command output — only rule
+/// Cross-cycle background alerting state, persisted as JSON in standard
+/// UserDefaults (BackgroundAlertStore); there is no app group. Contains no credentials and no command output — only rule
 /// identities, titles, and severities.
 public struct BackgroundAlertState: Codable, Equatable, Sendable {
     /// Active findings per server at the end of the last cycle.
