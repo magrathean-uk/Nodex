@@ -22,7 +22,8 @@ final class SSHActiveConnection: @unchecked Sendable {
     var connectionTask: Task<Channel, Error>? { didSet { connectionWaiters = SSHConnectWaiters() } }
     private(set) var connectionWaiters = SSHConnectWaiters()
     var connectionAttemptID: UUID?
-    let authTracker: AuthAttemptTracker?
+    /// The tracker of the current connect attempt; a replacement attempt gets its own (D93).
+    var authTracker: AuthAttemptTracker?
 
     init(
         hostConfig: HostConfig,

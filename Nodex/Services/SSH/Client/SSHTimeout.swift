@@ -173,6 +173,17 @@ final class SSHConnectWaiters: Sendable {
         }
     }
 
+    /// What a completed attempt may do with its channel: only the current attempt, with a live waiter, keeps it.
+    /// One that was superseded or whose waiters all cancelled closes the channel and refuses, so a late success
+    /// neither leaks its socket nor is published for reuse.
+    func channelToPublish(_ channel: Channel, isCurrent: Bool) async throws -> Channel {
+        guard isCurrent, !state.withLockedValue({ $0.cancelled }) else {
+            try? await channel.close()
+            throw CancellationError()
+        }
+        return channel
+    }
+
     /// Waits as a waiter that already joined; cancelling the caller leaves the attempt.
     func value<T: Sendable>(of task: Task<T, Error>) async throws -> T {
         try await withTaskCancellationHandler {

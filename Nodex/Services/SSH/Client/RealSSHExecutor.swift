@@ -492,17 +492,23 @@ actor SSHClient {
             if connection.connectionAttemptID == attemptID {
                 connection.connectionTask = nil
                 connection.connectionAttemptID = nil
+                // The replacement gets its own authentication state: a rejection the cancelled attempt recorded is
+                // not the new attempt's (D93).
+                let fresh = SSHAuthenticationCoordinator.makeTracker(for: server)
+                connection.authTracker = fresh
+                authTrackers[id] = fresh
             }
         }
 
         // Start new connection task
+        let attemptTracker = connection.authTracker
         let attemptID = UUID()
         let task = Task<Channel, Error> {
             try HostKeyHoldCheck.verify()
             return try await performConnect(
                 to: server,
                 group: connection.group,
-                authTracker: connection.authTracker
+                authTracker: attemptTracker
             )
         }
 
@@ -527,16 +533,14 @@ actor SSHClient {
         serverID: SSHServerID
     ) async throws -> SSHActiveConnection {
         do {
-            let channel = try await waiters.value(of: task)  // every waiter gone: cancelled (D75)
-            guard connections[serverID] === connection else {
-                try? await channel.close()
-                throw CancellationError()
-            }
-            if connection.connectionAttemptID == attemptID {
-                connection.channel = channel
-                connection.connectionTask = nil
-                connection.connectionAttemptID = nil
-            }
+            let completed = try await waiters.value(of: task)  // every waiter gone: cancelled (D75)
+            // Only the current attempt with a live waiter publishes; a superseded or cancelled one closes (D93).
+            let channel = try await waiters.channelToPublish(
+                completed,
+                isCurrent: connections[serverID] === connection && connection.connectionAttemptID == attemptID)
+            connection.channel = channel
+            connection.connectionTask = nil
+            connection.connectionAttemptID = nil
             return connection
         } catch {
             if connections[serverID] === connection,

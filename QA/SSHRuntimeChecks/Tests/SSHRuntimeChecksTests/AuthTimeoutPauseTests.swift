@@ -183,7 +183,7 @@ struct AuthTimeoutPauseTests {
         // path from resolveConnection on never does.
         let resolve = try #require(source.range(of: "func resolveConnection(for server: HostConfig)"))
         let body = String(source[resolve.lowerBound...])
-        #expect(body.contains("let channel = try await waiters.value(of: task)"))
+        #expect(body.contains("let completed = try await waiters.value(of: task)"))
         #expect(!body.contains("try await task.value"))
         // D90: resolveConnection joins the registry the moment it finds the attempt, and a refused join drops the
         // attempt (only while it is still the one found) and falls through to starting a new one.
@@ -228,5 +228,97 @@ struct AuthTimeoutPauseTests {
         #expect(shared.join())
         staying.cancel()
         other.cancel()
+    }
+
+    /// A connected loopback channel standing in for the channel a completed attempt returns.
+    static func openChannel() async throws -> (client: Channel, server: Channel) {
+        let accepted = NIOLockedValueBox<Channel?>(nil)
+        let server = try await ServerBootstrap(group: group)
+            .childChannelInitializer { channel in
+                accepted.withLockedValue { $0 = channel }
+                return channel.eventLoop.makeSucceededVoidFuture()
+            }
+            .bind(host: "127.0.0.1", port: 0).get()
+        let client = try await ClientBootstrap(group: group)
+            .connect(to: try #require(server.localAddress)).get()
+        return (client, server)
+    }
+
+    /// D93: an attempt that completes after it was superseded, or after every waiter cancelled it, closes its
+    /// channel and refuses; only the current attempt with a live waiter publishes it. Runs the real helper
+    /// finishConnectionAttempt calls (SSHClient itself is not compiled into this harness).
+    @Test
+    func lateCompletionClosesItsChannelAndIsNotPublished() async throws {
+        // Superseded: another attempt is current, so this one's channel must not leak or be reused.
+        let superseded = try await Self.openChannel()
+        defer { _ = superseded.server.close() }
+        let live = SSHConnectWaiters()
+        #expect(live.join())
+        await #expect(throws: CancellationError.self) {
+            _ = try await live.channelToPublish(superseded.client, isCurrent: false)
+        }
+        #expect(!superseded.client.isActive)
+
+        // Every waiter cancelled it before the channel arrived.
+        let cancelled = try await Self.openChannel()
+        defer { _ = cancelled.server.close() }
+        let gone = SSHConnectWaiters()
+        let connect = Task<Int, Error> { try await Task.sleep(for: .seconds(10)); return 1 }
+        #expect(gone.join())
+        let only = Task { try await gone.value(of: connect) }
+        try await Task.sleep(for: .milliseconds(100))
+        only.cancel()
+        _ = await only.result
+        await #expect(throws: CancellationError.self) {
+            _ = try await gone.channelToPublish(cancelled.client, isCurrent: true)
+        }
+        #expect(!cancelled.client.isActive)
+
+        // The current attempt with a live waiter keeps its channel.
+        let current = try await Self.openChannel()
+        defer { _ = current.server.close(); _ = current.client.close() }
+        let published = try await live.channelToPublish(current.client, isCurrent: true)
+        #expect(published.isActive)
+    }
+
+    /// D93: a replacement attempt gets its own authentication state, so a credential rejection recorded by the
+    /// cancelled attempt cannot be reported for it. The mapping is the real one; resolveConnection lives in
+    /// SSHClient, which this harness does not compile, so the wiring is a comment-stripped source check.
+    @Test
+    func replacementAttemptDoesNotInheritACancelledAttemptsRejection() throws {
+        let host = HostConfig(hostname: "example.invalid", authMethod: .password(keychainID: "s"))
+        let cancelledAttempt = try #require(SSHAuthenticationCoordinator.makeTracker(for: host))
+        cancelledAttempt.markFailure(.badCredentials)
+        let transport = SSHError.connectionFailed("connection refused")
+        let stale = SSHConnectionErrorMapper.map(transport, server: host, authTracker: cancelledAttempt)
+        guard case .authenticationFailed = stale else {
+            Issue.record("a recorded rejection should map to authenticationFailed, got \(stale)")
+            return
+        }
+        let replacement = try #require(SSHAuthenticationCoordinator.makeTracker(for: host))
+        #expect(replacement !== cancelledAttempt)
+        let fresh = SSHConnectionErrorMapper.map(transport, server: host, authTracker: replacement)
+        if case .authenticationFailed = fresh { Issue.record("replacement inherited a rejection: \(fresh)") }
+
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let raw = try String(
+            contentsOf: root.appendingPathComponent("Nodex/Services/SSH/Client/RealSSHExecutor.swift"), encoding: .utf8)
+        let source = raw.split(separator: "\n").map { line -> Substring in
+            line.range(of: "//").map { line[..<$0.lowerBound] } ?? line
+        }.joined(separator: "\n")
+        let resolve = try #require(source.range(of: "func resolveConnection(for server: HostConfig)"))
+        let body = String(source[resolve.lowerBound...])
+        let dropAt = try #require(body.range(of: "connection.connectionAttemptID = nil"))
+        let freshAt = try #require(body.range(of: "let fresh = SSHAuthenticationCoordinator.makeTracker(for: server)"))
+        let publishAt = try #require(body.range(of: "connection.authTracker = fresh"))
+        let capture = try #require(body.range(of: "let attemptTracker = connection.authTracker"))
+        let startAt = try #require(body.range(of: "let task = Task<Channel, Error> {"))
+        #expect(dropAt.lowerBound < freshAt.lowerBound && freshAt.lowerBound < publishAt.lowerBound)
+        #expect(publishAt.lowerBound < capture.lowerBound && capture.lowerBound < startAt.lowerBound)
+        #expect(body.contains("authTrackers[id] = fresh"))
+        #expect(body.contains("authTracker: attemptTracker"))
+        #expect(!body.contains("authTracker: connection.authTracker"))
     }
 }
