@@ -151,10 +151,10 @@ public struct BackgroundProbeOutcome: Equatable, Sendable {
 /// Which on-host facts were gathered from a working tool this cycle. Needed
 /// only for rules that fire on the ABSENCE of evidence: `portClosed` fires
 /// when a port is missing from the open set, so a host lacking both `ss` and
-/// `netstat` would otherwise false-alarm. The other on-host rules are already
-/// fail-safe — `threshold`/`gpuThreshold` require a present value, and
-/// `serviceFailed` requires the unit to appear in the failed set — so absent
-/// data yields no finding without any coverage gate.
+/// `netstat` would otherwise false-alarm. Rules that need a numeric or HTTP
+/// reading (`threshold`, `gpuThreshold`, on-host `httpCheck`) are fail-safe
+/// too, and additionally reported as skipped by `BackgroundCheckEvaluator`
+/// when that reading is nil, so they are never counted as evaluated.
 public struct BackgroundFactCoverage: Equatable, Sendable {
     /// True when a working `ss`/`netstat` produced the open-port list.
     public var portsEnumerated: Bool
@@ -226,13 +226,33 @@ public enum BackgroundCheckEvaluator {
                 if case .portClosed = rule, !onHostCoverage.portsEnumerated {
                     return false
                 }
-                return true
+                // A rule whose reading is absent was not evaluated: it must be
+                // reported as skipped (never "evaluated, no finding", #11 class).
+                return hasReading(for: rule, in: onHostFacts)
             }
             evaluated.formUnion(safeRules.map(\.id))
             findings += HealthRuleEngine.evaluate(rules: safeRules, facts: onHostFacts)
         }
 
         return (findings, Set(rules.map(\.id)).subtracting(evaluated))
+    }
+
+    /// False when the fact the rule reads was not gathered (no nvidia-smi, no
+    /// parsable cpu/mem/disk sample, no HTTP client). `serviceFailed` and
+    /// `portClosed` read sets whose emptiness is a valid reading (ports are
+    /// gated by coverage), so they always have a reading.
+    private static func hasReading(for rule: HealthRule, in facts: HealthFacts) -> Bool {
+        switch rule {
+        case .threshold(_, let metric, _, _, _):
+            switch metric {
+            case .cpu: return facts.cpuUsage != nil
+            case .memory: return facts.memoryUsage != nil
+            case .disk: return facts.diskUsage != nil
+            }
+        case .gpuThreshold: return facts.gpuUsage != nil
+        case .httpCheck(_, let name, _, _, _): return facts.httpResults[name] != nil
+        case .serviceFailed, .portClosed: return true
+        }
     }
 }
 
