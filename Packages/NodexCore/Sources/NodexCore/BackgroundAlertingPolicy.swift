@@ -519,10 +519,12 @@ public enum BackgroundHostFactsPolicy {
         if needsFailedServices {
             // [FAILED_END] is printed only when systemctl exits 0, so an empty
             // listing from a failed or missing systemctl is never read as
-            // "no failed services".
+            // "no failed services". --full stops systemd ellipsizing a long unit
+            // name to the 80-column PTY (the exact rule name would then never
+            // match); --no-pager keeps it from waiting on a terminal pager.
             command += """
             printf '[FAILED]\\n'
-            if systemctl --failed --plain --no-legend --type=service 2>/dev/null; then
+            if systemctl --failed --full --no-pager --plain --no-legend --type=service 2>/dev/null; then
               printf '[FAILED_END]\\n'
             fi
             """

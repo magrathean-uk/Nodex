@@ -145,6 +145,30 @@ struct BackgroundAlertingCoverageTests {
         #expect(result.skippedRuleIDs.isEmpty)
     }
 
+    /// F1d (D112): a PTY would shorten a long unit name unless --full is passed; the stub does so.
+    private static let longUnit = "very-long-application-worker-backend-sync-daemon@instance-1.service"
+    private static let ellipsizingSystemctl = """
+        case "$*" in
+          *--full*) echo '\(longUnit) loaded failed failed Worker'; exit 0 ;;
+          *) echo 'very-long-application-worker-backend-s…ance-1.service loaded failed failed Worker'; exit 0 ;;
+        esac
+        """
+
+    @Test func failedUnitProbeAsksForFullNamesWithoutAPager() throws {
+        let command = try #require(try BackgroundHostFactsPolicy.command(for: [serviceRule]))
+        let line = try #require(command.split(separator: "\n").first { $0.contains("systemctl --failed") })
+        #expect(line.contains("--full") && line.contains("--no-pager"), "\(line)")
+    }
+
+    @Test func longFailedUnitNameIsMatchedByItsExactRule() throws {
+        let rule = HealthRule.serviceFailed(
+            id: UUID(), serviceName: Self.longUnit, severity: .critical, enabled: true)
+        let raw = try runProbe(for: [rule], systemctlStub: Self.ellipsizingSystemctl)
+        let result = evaluateParsed(raw, rules: [rule])
+        #expect(result.findings.map(\.ruleID) == [rule.id], "\(raw)")
+        #expect(result.skippedRuleIDs.isEmpty)
+    }
+
     @Test func serviceRuleIsSkippedWhenSystemctlFailsInTheRealProbe() throws {
         for stub in ["exit 1", "echo 'Failed to connect to bus' >&2; exit 1"] {
             let raw = try runProbe(for: [serviceRule], systemctlStub: stub)

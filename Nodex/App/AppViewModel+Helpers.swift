@@ -1011,6 +1011,7 @@ extension AppViewModel {
         overview = AppViewModel.makeEmptyOverview()
         network = []
         services = []
+        hasServiceListing = false
         alerts = []
         processes = []
         publicIP = nil

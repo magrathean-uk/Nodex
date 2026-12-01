@@ -45,6 +45,9 @@ final class AppViewModel {
     var lastUpdated: Date?
     var publicIP: String?
     var lastServicesUpdated: Date?
+    /// True only while `services` holds a successful listing for the connected server (cleared on a
+    /// failed fetch and on reset); a foreground alert catch-up recovers service rules only then.
+    var hasServiceListing = false
     var cpuHistory: [Double] = []
     var servicesError: String?
     var autoConnect: Bool = true {
