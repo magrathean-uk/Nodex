@@ -143,7 +143,7 @@ final class SubscriptionManager: ObservableObject {
         scheduleExpirationRefresh()
         // Last statement, after the superseded-refresh guard, so only the newest verified
         // resolution is published. The Debug unlock returns above and never publishes.
-        await HealthWidgetCacheWriter.shared.setAccess(Self.widgetAccess(for: snapshot.entitlement))
+        await HealthWidgetCacheWriter.shared.setAccess(Self.widgetAccess(for: snapshot.entitlement), sequence: generation)
     }
 
     /// What the widget cache (D104) learns from a resolved entitlement. A lifetime purchase

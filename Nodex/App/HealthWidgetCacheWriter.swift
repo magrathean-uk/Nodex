@@ -15,6 +15,7 @@ actor HealthWidgetCacheWriter {
 
     private let cache: HealthWidgetCache
     private let reload: @Sendable () -> Void
+    private var lastAccessSequence = Int.min
 
     init(
         cache: HealthWidgetCache = HealthWidgetCache(),
@@ -44,8 +45,15 @@ actor HealthWidgetCacheWriter {
         update { $0.rows.removeAll { !serverIDs.contains($0.serverID) } }
     }
 
-    func setAccess(_ access: HealthWidgetAccess) {
-        update { $0.access = access }
+    /// `sequence` is the refresh generation that resolved `access`. Actor calls from two
+    /// refreshes can run out of order, so a value older than the last one applied is dropped
+    /// here rather than trusted to the caller. If the write fails, the cache file is removed
+    /// unless the new access is `.lifetime`: the widget then reads unavailable instead of
+    /// keeping a stale grant.
+    func setAccess(_ access: HealthWidgetAccess, sequence: Int) {
+        guard sequence >= lastAccessSequence else { return }
+        lastAccessSequence = sequence
+        update(removeFileOnFailure: access != .lifetime) { $0.access = access }
     }
 
     @Sendable static func reloadTimelines() {
@@ -56,7 +64,7 @@ actor HealthWidgetCacheWriter {
 
     /// An unreadable or unsupported file starts from an empty v1 snapshot. Nothing is
     /// written, and nothing reloaded, when the change leaves the content as it was.
-    private func update(_ change: (inout HealthWidgetSnapshot) -> Void) {
+    private func update(removeFileOnFailure: Bool = false, _ change: (inout HealthWidgetSnapshot) -> Void) {
         guard let url = cache.fileURL else { return }
         let current = cache.load()
         let empty = HealthWidgetSnapshot(access: .unknown, rows: [])
@@ -71,6 +79,7 @@ actor HealthWidgetCacheWriter {
             let nsError = error as NSError
             Logger.store.error(
                 "Widget health cache write failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+            if removeFileOnFailure, (try? FileManager.default.removeItem(at: url)) != nil { reload() }
             return
         }
         reload()

@@ -65,7 +65,7 @@ struct HealthWidgetAccessChecksTests {
 
         // One publisher, fed only by the pure mapping: no literal .lifetime, .inactive or .unknown.
         #expect(source.components(separatedBy: "HealthWidgetCacheWriter.shared.setAccess(").count == 2)
-        #expect(refresh.contains("await HealthWidgetCacheWriter.shared.setAccess(Self.widgetAccess(for: snapshot.entitlement))"))
+        #expect(refresh.contains("await HealthWidgetCacheWriter.shared.setAccess(Self.widgetAccess(for: snapshot.entitlement), sequence: generation)"))
 
         // After the resolution and after the superseded-refresh guard; after the Debug unlock
         // branch (which must not publish .lifetime); and nothing is published for an earlier attempt.
