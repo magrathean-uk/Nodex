@@ -1,0 +1,205 @@
+import Foundation
+import Testing
+
+/// Real-code checks for the widget cache reader and writer (lane F slice F2, D104).
+/// Both sources are compiled and run by `SourceHarness` against a temporary file with a
+/// recording reload closure; nothing here copies the production logic.
+struct HealthWidgetCacheRuntimeTests {
+    private static let readerFile = "Nodex/Shared/HealthWidgetCache.swift"
+    private static let writerFiles = [
+        "Nodex/Shared/HealthWidgetCache.swift",
+        "Nodex/App/HealthWidgetCacheWriter.swift",
+        "Nodex/Core/Utils/Logging.swift",
+    ]
+
+    /// Runs `body` with `url` (the cache file in a fresh temporary directory), `cache`, `writer`,
+    /// `reloads` (count of reload closure calls) and `row(...)` / `check(...)` helpers.
+    /// Prints "FAIL ..." for a broken expectation and "done" at the end.
+    private func runWriter(_ body: String) throws -> String {
+        let program = """
+            import Foundation
+            import NodexCore
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nodex-widget-cache-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("health-widget.json")
+            final class Reloads: @unchecked Sendable {
+                private let lock = NSLock()
+                private var n = 0
+                func bump() { lock.lock(); n += 1; lock.unlock() }
+                var count: Int { lock.lock(); defer { lock.unlock() }; return n }
+            }
+            let reloads = Reloads()
+            let cache = HealthWidgetCache(fileURL: url)
+            let writer = HealthWidgetCacheWriter(cache: cache, reload: { reloads.bump() })
+            func row(_ id: UUID, _ status: HealthWidgetStatus = .clear, at: TimeInterval = 1_000, partial: Bool = false)
+                -> HealthWidgetRow
+            {
+                HealthWidgetRow(serverID: id, checkedAt: Date(timeIntervalSinceReferenceDate: at), status: status, partial: partial)
+            }
+            func check(_ ok: Bool, _ message: String) { if !ok { print("FAIL \\(message)") } }
+            func ids(_ s: HealthWidgetSnapshot?) -> Set<UUID> { Set((s?.rows ?? []).map(\\.serverID)) }
+            \(body)
+            try? FileManager.default.removeItem(at: dir)
+            print("done")
+            """
+        let output = try SourceHarness.run(sourceFiles: Self.writerFiles, program: program, linkNodexCore: true)
+        #expect(!output.contains("FAIL"), "\(output)")
+        #expect(output.contains("done"), "\(output)")
+        return output
+    }
+
+    @Test func upsertThenLoadReplacesTheSameServerAndKeepsOthers() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID()
+            check(cache.load() == nil, "missing file reads as nil")
+            await writer.upsert(row: row(a, .warning))
+            check(reloads.count == 1, "first write reloads once")
+            check(cache.load()?.rows == [row(a, .warning)], "upsert then load")
+            check(cache.load()?.access == .unknown, "new file starts with unknown access")
+            await writer.upsert(row: row(b, .critical, partial: true))
+            await writer.upsert(row: row(a, .clear, at: 2_000))
+            let snap = cache.load()
+            check(snap?.rows.count == 2, "same server replaced, not duplicated")
+            check(snap?.rows.first(where: { $0.serverID == a }) == row(a, .clear, at: 2_000), "replacement wins")
+            check(snap?.rows.first(where: { $0.serverID == b }) == row(b, .critical, partial: true), "other row kept")
+            check(reloads.count == 3, "each changing write reloads")
+            """)
+    }
+
+    @Test func removeAndRetainOnlyDropRowsAndKeepAccess() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID(), c = UUID()
+            await writer.setAccess(.lifetime)
+            for id in [a, b, c] { await writer.upsert(row: row(id)) }
+            await writer.removeRows(serverIDs: [b, UUID()])
+            check(ids(cache.load()) == [a, c], "removeRows removes only the named rows")
+            await writer.retainOnly(serverIDs: [c, UUID()])
+            check(ids(cache.load()) == [c], "retainOnly drops everything else")
+            check(cache.load()?.access == .lifetime, "row changes keep access")
+            await writer.retainOnly(serverIDs: [])
+            check(cache.load()?.rows.isEmpty == true, "retainOnly empty clears rows")
+            check(cache.load()?.access == .lifetime, "access survives an emptied cache")
+            """)
+    }
+
+    @Test func accessChangeKeepsRowsAndRowChangeKeepsAccess() throws {
+        _ = try runWriter("""
+            let a = UUID()
+            let until = Date(timeIntervalSinceReferenceDate: 5_000)
+            await writer.upsert(row: row(a, .info))
+            await writer.setAccess(.until(until))
+            check(cache.load()?.access == .until(until), "access written")
+            check(cache.load()?.rows == [row(a, .info)], "access change keeps rows")
+            await writer.upsert(row: row(a, .critical))
+            check(cache.load()?.access == .until(until), "row change keeps access")
+            await writer.setAccess(.inactive)
+            check(cache.load()?.rows == [row(a, .critical)], "second access change keeps rows")
+            """)
+    }
+
+    @Test func corruptOrNewerFileReadsAsNilAndTheNextWriteReplacesIt() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID()
+            try Data("not json".utf8).write(to: url)
+            check(cache.load() == nil, "corrupt reads as nil")
+            await writer.upsert(row: row(a))
+            check(cache.load()?.schemaVersion == 1 && ids(cache.load()) == [a], "corrupt replaced by valid v1")
+            let v2 = #"{"schemaVersion":2,"access":{"kind":"lifetime"},"rows":[]}"#
+            try Data(v2.utf8).write(to: url)
+            check(cache.load() == nil, "v2 reads as nil")
+            await writer.setAccess(.lifetime)
+            let snap = cache.load()
+            check(snap?.schemaVersion == 1 && snap?.access == .lifetime && snap?.rows.isEmpty == true, "v2 replaced by empty v1 plus access")
+            let dupeRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":1,"status":"clear","partial":false}"#
+            let dupes = #"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":["# + dupeRow + "," + dupeRow + "]}"
+            try Data(dupes.utf8).write(to: url)
+            check(cache.load() == nil, "duplicate rows read as nil")
+            _ = b
+            """)
+    }
+
+    @Test func noOpChangesNeitherWriteNorReload() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID()
+            await writer.upsert(row: row(a, .warning))
+            await writer.setAccess(.lifetime)
+            // Re-lay the same content with different bytes; a real write would normalise them.
+            let marker = try Data(contentsOf: url) + Data("\\n".utf8)
+            try marker.write(to: url)
+            let before = reloads.count
+            await writer.upsert(row: row(a, .warning))
+            await writer.setAccess(.lifetime)
+            await writer.removeRows(serverIDs: [b])
+            await writer.retainOnly(serverIDs: [a, b])
+            check(reloads.count == before, "no-op changes do not reload")
+            check(try Data(contentsOf: url) == marker, "no-op changes do not rewrite the file")
+            await writer.upsert(row: row(a, .critical))
+            check(reloads.count == before + 1, "a real change still reloads")
+            check(try Data(contentsOf: url) != marker, "a real change rewrites the file")
+            """)
+    }
+
+    @Test func missingFileNoOpCreatesNothingAndAFailedWriteIsSwallowed() throws {
+        _ = try runWriter("""
+            await writer.removeRows(serverIDs: [UUID()])
+            await writer.retainOnly(serverIDs: [])
+            await writer.setAccess(.unknown)
+            check(!FileManager.default.fileExists(atPath: url.path), "no-op on a missing file creates no file")
+            check(reloads.count == 0, "no-op on a missing file does not reload")
+            // The cache path sits below a regular file, so the write cannot succeed.
+            let blocker = dir.appendingPathComponent("blocker")
+            try Data("x".utf8).write(to: blocker)
+            let badCache = HealthWidgetCache(fileURL: blocker.appendingPathComponent("health-widget.json"))
+            let badReloads = Reloads()
+            let badWriter = HealthWidgetCacheWriter(cache: badCache, reload: { badReloads.bump() })
+            await badWriter.upsert(row: row(UUID()))
+            check(badCache.load() == nil, "failed write leaves nothing readable")
+            check(badReloads.count == 0, "failed write does not reload")
+            """)
+    }
+
+    @Test func concurrentUpdatesAreSerialised() throws {
+        _ = try runWriter("""
+            let all = (0..<40).map { _ in UUID() }
+            await withTaskGroup(of: Void.self) { group in
+                for id in all { group.addTask { await writer.upsert(row: row(id)) } }
+            }
+            check(ids(cache.load()) == Set(all), "all concurrent upserts survive")
+            check(reloads.count == 40, "one reload per changing write")
+            """)
+    }
+
+    @Test func containerlessReaderReadsNil() throws {
+        let program = """
+            import Foundation
+            print(HealthWidgetCache(fileURL: nil).load() == nil ? "nil" : "FAIL")
+            print(HealthWidgetCache.fileName)
+            print(HealthWidgetCache.appGroupIdentifier)
+            """
+        let output = try SourceHarness.run(sourceFiles: [Self.readerFile], program: program, linkNodexCore: true)
+        #expect(output.contains("nil"), "\(output)")
+        #expect(!output.contains("FAIL"), "\(output)")
+        #expect(output.contains("health-widget.json"))
+        #expect(output.contains("group.com.magrathean.nodexApp.health"))
+    }
+
+    @Test func readerCompilesAloneAndImportsOnlyFoundationAndNodexCore() throws {
+        // Compiled with no writer, logger or app type in the build: it must stand on its own.
+        let output = try SourceHarness.run(
+            sourceFiles: [Self.readerFile], program: "import Foundation\nprint(HealthWidgetCache.fileName)\n",
+            linkNodexCore: true)
+        #expect(output.contains("health-widget.json"))
+
+        let source = try String(contentsOf: SourceHarness.repoFile(Self.readerFile), encoding: .utf8)
+        let code = source.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                guard let range = line.range(of: "//") else { return String(line) }
+                return String(line[..<range.lowerBound])
+            }
+            .joined(separator: "\n")
+        let imports = code.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix("import ") }
+        #expect(Set(imports) == ["import Foundation", "import NodexCore"], "\(imports)")
+    }
+}
