@@ -21,7 +21,7 @@ Checkpoint 1 Dec 2026 05:30 GMT (autopilot run 20261201T032141Z, D113-D115): 6.1
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
 | main | dev-autopilot (D25) | yes | yes | 8c9a16e plus the checkpoint commit |
-| lane-f1d-probe (/Volumes/4TB/dev/work/worktrees/Nodex-laneF1d) | lead | no | no | 8adeb44, needs one review on codex2 then merge |
+| lane-f1d-probe (/Volumes/4TB/dev/work/worktrees/Nodex-laneF1d) | lead | no | no | 8adeb44; review job laneF1d-review (codex2, launched 05:33, verdict in /Volumes/4TB/dev/work/jobs/nodex/laneF1d-review/detail.md) running at checkpoint; merge on MERGE |
 | detached d54c9c3 (/Volumes/4TB/dev/work/worktrees/Nodex-release611) | job release611-live7 (claude-4) | n/a | n/a | remove after the last 6.1.1 live pass |
 
 App Store Connect: 6.1.0 live; 6.1.1 (1) uploaded VALID (build 403a5a1b-631d-4772-b555-9d9eac767c2e), attached to version 6.1.1, not submitted. IPA and archive: /Volumes/4TB/dev/work/jobs/nodex/release611-archive (manual export plist, D103).
