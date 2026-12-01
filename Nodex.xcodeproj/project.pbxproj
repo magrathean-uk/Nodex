@@ -126,6 +126,15 @@
 		BA10000220260611000000A1 /* BackgroundAlertStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001220260611000000A1 /* BackgroundAlertStore.swift */; };
 		BA10000320260611000000A1 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001320260611000000A1 /* NotificationService.swift */; };
 		BA10000420260611000000A1 /* AppViewModel+BackgroundAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001420260611000000A1 /* AppViewModel+BackgroundAlerts.swift */; };
+		F6A000012F9C0000000000F6 /* HealthWidgetCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A000102F9C0000000000F6 /* HealthWidgetCache.swift */; };
+		F6A000022F9C0000000000F6 /* HealthWidgetCacheWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A000112F9C0000000000F6 /* HealthWidgetCacheWriter.swift */; };
+		F6A000032F9C0000000000F6 /* HealthWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A000122F9C0000000000F6 /* HealthWidget.swift */; };
+		F6A000042F9C0000000000F6 /* HealthWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A000132F9C0000000000F6 /* HealthWidgetViews.swift */; };
+		F6A000052F9C0000000000F6 /* HealthWidgetCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A000102F9C0000000000F6 /* HealthWidgetCache.swift */; };
+		F6A000062F9C0000000000F6 /* NodexCore in Frameworks */ = {isa = PBXBuildFile; productRef = F6A000272F9C0000000000F6 /* NodexCore */; };
+		F6A000072F9C0000000000F6 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F6A000172F9C0000000000F6 /* WidgetKit.framework */; };
+		F6A000082F9C0000000000F6 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F6A000182F9C0000000000F6 /* SwiftUI.framework */; };
+		F6A000092F9C0000000000F6 /* NodexWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F6A000162F9C0000000000F6 /* NodexWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -136,7 +145,28 @@
 			remoteGlobalIDString = 506964FC2ED891C9008B2E9A;
 			remoteInfo = Nodex;
 		};
+		F6A000282F9C0000000000F6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 506964F52ED891C9008B2E9A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F6A000262F9C0000000000F6;
+			remoteInfo = NodexWidgets;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F6A000222F9C0000000000F6 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F6A000092F9C0000000000F6 /* NodexWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Demo.swift"; sourceTree = SOURCE_ROOT; };
@@ -263,6 +293,15 @@
 		BA10001220260611000000A1 /* BackgroundAlertStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/BackgroundAlertStore.swift; sourceTree = SOURCE_ROOT; };
 		BA10001320260611000000A1 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/NotificationService.swift; sourceTree = SOURCE_ROOT; };
 		BA10001420260611000000A1 /* AppViewModel+BackgroundAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+BackgroundAlerts.swift"; sourceTree = SOURCE_ROOT; };
+		F6A000102F9C0000000000F6 /* HealthWidgetCache.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Shared/HealthWidgetCache.swift; sourceTree = SOURCE_ROOT; };
+		F6A000112F9C0000000000F6 /* HealthWidgetCacheWriter.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/App/HealthWidgetCacheWriter.swift; sourceTree = SOURCE_ROOT; };
+		F6A000122F9C0000000000F6 /* HealthWidget.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NodexWidgets/HealthWidget.swift; sourceTree = SOURCE_ROOT; };
+		F6A000132F9C0000000000F6 /* HealthWidgetViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NodexWidgets/HealthWidgetViews.swift; sourceTree = SOURCE_ROOT; };
+		F6A000142F9C0000000000F6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = NodexWidgets/Info.plist; sourceTree = SOURCE_ROOT; };
+		F6A000152F9C0000000000F6 /* NodexWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NodexWidgets/NodexWidgets.entitlements; sourceTree = SOURCE_ROOT; };
+		F6A000162F9C0000000000F6 /* NodexWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NodexWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F6A000172F9C0000000000F6 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		F6A000182F9C0000000000F6 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -291,6 +330,16 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F6A000242F9C0000000000F6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F6A000062F9C0000000000F6 /* NodexCore in Frameworks */,
+				F6A000072F9C0000000000F6 /* WidgetKit.framework in Frameworks */,
+				F6A000082F9C0000000000F6 /* SwiftUI.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -339,6 +388,7 @@
 				C3D210022F93000000000001 /* Nodex.entitlements */,
 				70B0000B2F30000000000001 /* Assets.xcassets */,
 				D429EC8A17E74D699FEF34B5 /* Resources */,
+				F6A000112F9C0000000000F6 /* HealthWidgetCacheWriter.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -466,7 +516,9 @@
 			children = (
 				506964FF2ED891C9008B2E9A /* Nodex */,
 				F10000020000000000000002 /* NodexUITests */,
+				F6A000202F9C0000000000F6 /* NodexWidgets */,
 				17BAF42A278B4DBD93301678 /* nodex.icon */,
+				F6A000212F9C0000000000F6 /* Frameworks */,
 				506964FE2ED891C9008B2E9A /* Products */,
 			);
 			sourceTree = "<group>";
@@ -476,6 +528,7 @@
 			children = (
 				506964FD2ED891C9008B2E9A /* Nodex.app */,
 				F10000010000000000000002 /* NodexUITests.xctest */,
+				F6A000162F9C0000000000F6 /* NodexWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -488,6 +541,7 @@
 				02B82AEAC9F44F6A908D0BA1 /* Models */,
 				2E6D7C5C0CE147078F9E976B /* Services */,
 				50A700042F42000000000001 /* UI */,
+				F6A000192F9C0000000000F6 /* Shared */,
 			);
 			path = Nodex;
 			sourceTree = "<group>";
@@ -700,6 +754,34 @@
 			path = Docker;
 			sourceTree = "<group>";
 		};
+		F6A000192F9C0000000000F6 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				F6A000102F9C0000000000F6 /* HealthWidgetCache.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		F6A000202F9C0000000000F6 /* NodexWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				F6A000122F9C0000000000F6 /* HealthWidget.swift */,
+				F6A000132F9C0000000000F6 /* HealthWidgetViews.swift */,
+				F6A000142F9C0000000000F6 /* Info.plist */,
+				F6A000152F9C0000000000F6 /* NodexWidgets.entitlements */,
+			);
+			path = NodexWidgets;
+			sourceTree = "<group>";
+		};
+		F6A000212F9C0000000000F6 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				F6A000172F9C0000000000F6 /* WidgetKit.framework */,
+				F6A000182F9C0000000000F6 /* SwiftUI.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -710,10 +792,12 @@
 				506964F92ED891C9008B2E9A /* Sources */,
 				506964FA2ED891C9008B2E9A /* Frameworks */,
 				506964FB2ED891C9008B2E9A /* Resources */,
+				F6A000222F9C0000000000F6 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				F6A000292F9C0000000000F6 /* PBXTargetDependency */,
 			);
 			name = Nodex;
 			packageProductDependencies = (
@@ -747,6 +831,26 @@
 			productReference = F10000010000000000000002 /* NodexUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		F6A000262F9C0000000000F6 /* NodexWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F6A000302F9C0000000000F6 /* Build configuration list for PBXNativeTarget "NodexWidgets" */;
+			buildPhases = (
+				F6A000232F9C0000000000F6 /* Sources */,
+				F6A000242F9C0000000000F6 /* Frameworks */,
+				F6A000252F9C0000000000F6 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NodexWidgets;
+			packageProductDependencies = (
+				F6A000272F9C0000000000F6 /* NodexCore */,
+			);
+			productName = NodexWidgets;
+			productReference = F6A000162F9C0000000000F6 /* NodexWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -763,6 +867,9 @@
 			F10000060000000000000002 = {
 						CreatedOnToolsVersion = 26.2;
 						TestTargetID = 506964FC2ED891C9008B2E9A;
+					};
+					F6A000262F9C0000000000F6 = {
+						CreatedOnToolsVersion = 26.2;
 					};
 				};
 			};
@@ -787,6 +894,7 @@
 			targets = (
 				506964FC2ED891C9008B2E9A /* Nodex */,
 				F10000060000000000000002 /* NodexUITests */,
+				F6A000262F9C0000000000F6 /* NodexWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -807,6 +915,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				F10000120000000000000002 /* Products.storekit in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F6A000252F9C0000000000F6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -928,6 +1043,8 @@
 				F2B0000E0000000000000001 /* InitialSyncOverlay.swift in Sources */,
 				F2B0000F0000000000000001 /* SubscriptionProductIDSource.swift in Sources */,
 				F2B000100000000000000001 /* SubscriptionStoreKitFacade.swift in Sources */,
+				F6A000012F9C0000000000F6 /* HealthWidgetCache.swift in Sources */,
+				F6A000022F9C0000000000F6 /* HealthWidgetCacheWriter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -938,6 +1055,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F6A000232F9C0000000000F6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F6A000032F9C0000000000F6 /* HealthWidget.swift in Sources */,
+				F6A000042F9C0000000000F6 /* HealthWidgetViews.swift in Sources */,
+				F6A000052F9C0000000000F6 /* HealthWidgetCache.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -945,6 +1072,11 @@
 			isa = PBXTargetDependency;
 			target = 506964FC2ED891C9008B2E9A /* Nodex */;
 			targetProxy = F10000100000000000000002 /* PBXContainerItemProxy */;
+		};
+		F6A000292F9C0000000000F6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F6A000262F9C0000000000F6 /* NodexWidgets */;
+			targetProxy = F6A000282F9C0000000000F6 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1418,6 +1550,130 @@
 			};
 			name = Dev;
 		};
+		F6A000312F9C0000000000F6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGNING_REQUIRED = YES;
+				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NPSQV9WYS5;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NodexWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nodex;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 6.1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F6A000322F9C0000000000F6 /* Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGNING_REQUIRED = YES;
+				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NPSQV9WYS5;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NodexWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nodex;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 6.1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Dev;
+		};
+		F6A000332F9C0000000000F6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGNING_REQUIRED = YES;
+				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NPSQV9WYS5;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NodexWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nodex;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 6.1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.magrathean.nodexApp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1447,6 +1703,16 @@
 				F10000070000000000000002 /* Debug */,
 				F100000A0000000000000002 /* Dev */,
 				F10000080000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F6A000302F9C0000000000F6 /* Build configuration list for PBXNativeTarget "NodexWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F6A000312F9C0000000000F6 /* Debug */,
+				F6A000322F9C0000000000F6 /* Dev */,
+				F6A000332F9C0000000000F6 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -1495,6 +1761,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 50C001002F0F000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */;
 			productName = _CryptoExtras;
+		};
+		F6A000272F9C0000000000F6 /* NodexCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4E5843010000000000000001 /* XCLocalSwiftPackageReference "NodexCore" */;
+			productName = NodexCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
