@@ -15,6 +15,10 @@ actor HealthWidgetCacheWriter {
 
     private let cache: HealthWidgetCache
     private let reload: @Sendable () -> Void
+    /// Per server, when its row was last invalidated (removed by an edit, delete, opt-out, stale
+    /// pruning or Reset App). Memory only: a check that began before that moment is stale and
+    /// must not recreate the row, however late it reaches the writer.
+    private var invalidatedAt: [UUID: Date] = [:]
 
     init(
         cache: HealthWidgetCache = HealthWidgetCache(),
@@ -24,10 +28,15 @@ actor HealthWidgetCacheWriter {
         self.reload = reload
     }
 
-    /// Adds or replaces the row for `row.serverID`.
+    /// Adds or replaces the row for `row.serverID`. A row is ignored when its check is not newer
+    /// than the server's last invalidation, or is older than the row already stored: a check that
+    /// was queued behind an edit, delete or opt-out, or that finished after a newer one, is stale.
     func upsert(row: HealthWidgetRow) {
+        if let invalidated = invalidatedAt[row.serverID], row.checkedAt <= invalidated { return }
         update { snapshot in
             if let index = snapshot.rows.firstIndex(where: { $0.serverID == row.serverID }) {
+                // A check that finished after a newer one must not roll the row back.
+                guard snapshot.rows[index].checkedAt <= row.checkedAt else { return }
                 snapshot.rows[index] = row
             } else {
                 snapshot.rows.append(row)
@@ -35,13 +44,25 @@ actor HealthWidgetCacheWriter {
         }
     }
 
-    func removeRows(serverIDs: Set<UUID>) {
+    /// Removes the rows and records `invalidatedAt` (the caller's current time) for each server.
+    func removeRows(serverIDs: Set<UUID>, at invalidatedAt: Date = Date()) {
+        for id in serverIDs { markInvalidated(id, at: invalidatedAt) }
         update { $0.rows.removeAll { serverIDs.contains($0.serverID) } }
     }
 
-    /// Drops every row whose server is not in `serverIDs`.
-    func retainOnly(serverIDs: Set<UUID>) {
-        update { $0.rows.removeAll { !serverIDs.contains($0.serverID) } }
+    /// Drops every row whose server is not in `serverIDs` and records `invalidatedAt` for each
+    /// server dropped.
+    func retainOnly(serverIDs: Set<UUID>, at invalidatedAt: Date = Date()) {
+        update { snapshot in
+            for row in snapshot.rows where !serverIDs.contains(row.serverID) {
+                markInvalidated(row.serverID, at: invalidatedAt)
+            }
+            snapshot.rows.removeAll { !serverIDs.contains($0.serverID) }
+        }
+    }
+
+    private func markInvalidated(_ id: UUID, at time: Date) {
+        invalidatedAt[id] = max(time, invalidatedAt[id] ?? .distantPast)
     }
 
     func setAccess(_ access: HealthWidgetAccess) {

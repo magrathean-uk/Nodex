@@ -108,6 +108,10 @@ extension AppViewModel {
             try? context.save()
         }
 
+        // The widget cache holds a row per server; with the records gone no row may outlive them.
+        let widgetResetAt = Date()
+        Task { await HealthWidgetCacheWriter.shared.retainOnly(serverIDs: [], at: widgetResetAt) }
+
         if let bundleID = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
         }

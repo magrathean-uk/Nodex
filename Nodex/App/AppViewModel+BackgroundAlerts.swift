@@ -50,7 +50,7 @@ extension AppViewModel {
             guard await NotificationService.shared.requestAuthorization() else { return .authorizationDenied }
         }
         BackgroundAlertStore.setEnabled(enabled, serverID: serverID)
-        if !enabled { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID]) }
+        if !enabled { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date()) }
         scheduleBackgroundHealthCheck()
         return .applied
     }
@@ -98,7 +98,7 @@ extension AppViewModel {
 
         let config = BackgroundAlertStore.loadConfig()
         // The widget cache keeps rows only for servers that are still opted in.
-        if !isDemoMode { await HealthWidgetCacheWriter.shared.retainOnly(serverIDs: Set(config.serverIDs)) }
+        if !isDemoMode { await HealthWidgetCacheWriter.shared.retainOnly(serverIDs: Set(config.serverIDs), at: Date()) }
         guard !config.serverIDs.isEmpty, !isDemoMode else { return }
         guard await ExternalProbe.isNetworkAvailable() else {
             logger.info("Background health check skipped: no network path")
@@ -112,7 +112,7 @@ extension AppViewModel {
             guard !Task.isCancelled, Date().timeIntervalSince(started) < Self.backgroundRunTimeBudget else { break }
             guard let host = servers.first(where: { $0.id == serverID }) else {
                 staleServerIDs.insert(serverID)
-                await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID])
+                await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date())
                 BackgroundAlertStore.update { state in
                     state.firing[serverID] = nil
                     state.overrides[serverID] = nil
