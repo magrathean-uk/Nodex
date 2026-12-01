@@ -17,29 +17,29 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 1 Dec 2026 18:05 GMT (D116–D121): the Nodex 6.1.1-only persistent Codex Goal is active. Legacy dev-autopilot is disabled. Build 1 is preserved. The frozen build-2 gate passed and the Linux matrix is complete. Focused commerce and signing are pending. [Release receipt](/Users/bolyki/dev/records/Nodex/releases/6.1.1.md)
+Checkpoint 1 Dec 2026 22:36 GMT (D116–D123): Nodex 6.1.1 (2) is waiting for Apple review. The persistent Codex Goal remains paused; the portfolio's overnight authority resumed the work in a normal turn. Legacy dev-autopilot is disabled. [Release receipt](/Users/bolyki/dev/records/Nodex/releases/6.1.1.md)
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
 | main | separate feature lane | yes | yes | `1c6d7c2` at handoff. Widgets and the generated-harness failure remain on the later line. |
 | lane-f1d-probe (/Volumes/4TB/dev/work/worktrees/Nodex-laneF1d) | separate feature lane | no | no | `8adeb44`; earlier review receipt is at `/Volumes/4TB/dev/work/jobs/nodex/laneF1d-review/detail.md`. Parked. |
-| detached d54c9c3 (/Volumes/4TB/dev/work/worktrees/Nodex-release611) | Codex release lead | n/a | n/a | Frozen base of 6.1.1 (1); hold until qualification and submission. |
-| release/6.1.1-build-2 (/Volumes/4TB/dev/work/worktrees/Nodex-release611-repair) | Codex release lead | no | yes | Frozen at `00fa3fd`, Fedora repair and build-2 identity. Fresh review and full local gate passed. |
+| detached d54c9c3 (/Volumes/4TB/dev/work/worktrees/Nodex-release611) | Codex release lead | n/a | n/a | Frozen base of valid build 1 and its evidence. |
+| release/6.1.1-build-2 (/Volumes/4TB/dev/work/worktrees/Nodex-release611-repair) | Codex release lead | no | yes | Frozen at `00fa3fd`, Fedora repair and exact build-2 identity. Annotated `v6.1.1` points here. |
 
-App Store Connect: 6.1.0 live in the UK. 6.1.1 (1) is `VALID` and attached as build `403a5a1b-631d-4772-b555-9d9eac767c2e`, version `d81c0d59-e512-4e1b-94b9-a286ce1d1f22`, with `AFTER_APPROVAL` selected. Submission is pending qualification. IPA and archive: `/Volumes/4TB/dev/work/jobs/nodex/release611-archive` (preserved; manual export plist, D103).
-6.1.1 live results: #8 and #18a (live2), #18b, #18c and #17 (live6), #7 single-send counts and #16 Services polling (live7). [Docker reconnect and foreground](/Users/bolyki/dev/records/Nodex/releases/6.1.1-docker.md) passed with an unchanged host key and independent host polls. [Real systemd](/Users/bolyki/dev/records/Nodex/releases/6.1.1-systemd.md) passed on Debian 13 and the repaired Fedora 44, AlmaLinux 9.8 and openSUSE Leap 16.1 routes. The physical iPhone installed and launched development-signed build 1. See the receipt for signed build 2, commerce and sandbox-device status.
+App Store Connect: the UK storefront reports 6.1.0. Version `d81c0d59-e512-4e1b-94b9-a286ce1d1f22` has valid build 2 (`0bf5a1df-ba18-434a-a378-986e24eb3b67`) attached and submitted at 22:35:17 GMT as `d7a9edd8-9adb-4070-9cef-5c7ac08d9efa`. Both review readbacks say `WAITING_FOR_REVIEW`; `AFTER_APPROVAL` enables automatic release. Build 1 remains valid and its IPA and archive are preserved. Build-2 IPA and archive are under `/Volumes/4TB/dev/work/jobs/nodex/release611-build2`.
+6.1.1 evidence: Docker reconnect and the Linux systemd matrix passed, and build 2's exact release gate and three local StoreKit checks passed. The build-2 archive and App Store export have matching arm64 identity and verified signatures. The paired iPhone launched development-signed build 1; the build-2 install attempt disconnected and the passcode is required. [Commerce](/Users/bolyki/dev/records/Nodex/releases/6.1.1-commerce.md) · [Device and store evidence](/Users/bolyki/dev/records/Nodex/releases/6.1.1.md)
 Main after this run: post-merge check on 8c9a16e passed (LogicChecks BackgroundAlertingRuntime, HealthWidgetCacheRuntime, HealthWidgetAccessChecks 33 tests; unsigned Nodex Dev simulator build with NodexWidgets.appex embedded; /Volumes/4TB/dev/work/jobs/nodex/main-8c9a16e-check). Signed builds from main need provisioning with the App Group (F7).
 Open PRs: none. Open issues: #26 (lows, I16) plus the widgets.
 Worker ledger: `~/dev/records/nodex/worker-runs.tsv`. Uncommitted work: none on main.
-Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (770affe), release-2026-04-29, release-2026-05-06; v6.1.1 goes on d54c9c3 when it is submitted. No GitHub Releases.
+Tags include `v6.1.0` (`770affe`) and `v6.1.1` (`00fa3fd`), whose remote peel was verified after submission. No GitHub Releases.
 Gate: no hosted CI (D24); targeted tests per lane, full gate once per release candidate (D25).
 
 ## 5. Milestones and next 3 actions
 | Milestone | Scope | Status |
 |---|---|---|
-| 6.1.1 safety release | `d54c9c3` with the Fedora PTY fix in `00fa3fd` | Build 1 verified and attached. Build 2 has the full local gate and repaired Linux results. Commerce, signing and submission pending. |
+| 6.1.1 safety release | `d54c9c3` with the Fedora PTY fix in `00fa3fd` | Build 2 submitted and `WAITING_FOR_REVIEW`. Physical build-2 launch and Apple sandbox checks remain separate. |
 | 6.2.0 widgets and the rest | lane F (F1-F8, F1b, F1c, F1d), I16, then smoke checklist, version bump, upload | parked in this lane. F1–F6 merged, F1d unmerged, F7/F8 and I16 pending. |
 
-Next: 1. Finish the focused local StoreKit checks. 2. Sign and verify the build-2 archive and IPA. Apply device checks when the paired iPhone is reachable and capture any exact owner-only Sandbox dependency. 3. The assigned lead stages and submits the accepted build under D19, retains automatic release after approval, and records the submission or public readback. The portfolio coordinator owns dispatch for the later line.
+Next: 1. Apple reviews the submitted build. Record the UK storefront version when it publishes or the exact review outcome if Apple requests changes. 2. When G connects and unlocks the paired iPhone, collect the separate build-2 launch and Apple sandbox restore evidence. 3. The portfolio coordinator owns dispatch for the later line.
 
 Lanes (one branch per lane, one module, about 500 changed lines; a lane that grows splits; owned files are the start point, not a fence for genuinely needed callers):
 | Lane | Issues | Owned files (main start point) | Tier | Wave |
@@ -68,10 +68,10 @@ Status 1 Dec 05:30 GMT (autopilot run 20261201T032141Z, D113-D115):
 - Deferred lists: D97, D101, D105 low 3, D107 speculative, F1b review low, D110, D112, D113 (F3 cancelled write low, Reset App queued first result medium, substring assertion low; F4 write-and-delete failure medium, Debug unlock medium, source wiring low), D114 (status text "Tap to reconnect" does not reconnect; Retry does).
 
 ## 7. Decisions
-`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Current release: D19, D102–D106, D114, D116–D121.
+`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Current release: D19, D102–D106, D114, D116–D123.
 
 ## 8. Waiting on G
-The paired iPhone returned and launched the fresh development-signed build 1. A real Sandbox purchase/restore requires the account on that device. The action is in the digest. D19 authorises the lead to submit the exact accepted build direct to App Store Connect. The [release receipt](/Users/bolyki/dev/records/Nodex/releases/6.1.1.md) records the exact device and Apple state.
+Connect and unlock the paired iPhone and use a Sandbox Apple Account for the separate restore check. The build-2 device install attempt disconnected; CoreDevice required the passcode on readback. The 07:30 digest contains the action. Apple owns the current App Store review. [Release receipt](/Users/bolyki/dev/records/Nodex/releases/6.1.1.md)
 
 ## 9. Project hard rules and external effects
 - Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. No hosted CI: the workflow is removed and disabled (D24); the gate is local (section 4). Nothing deploys.
