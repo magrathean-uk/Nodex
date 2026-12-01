@@ -11,7 +11,7 @@ struct BackgroundAlertingCoverageTests {
         BackgroundCheckEvaluator.evaluate(
             serverDisplayName: "s", rules: rules, plan: BackgroundProbePlanner.plan(for: rules),
             outcome: BackgroundProbeOutcome(sshReachable: true), onHostFacts: facts,
-            onHostCoverage: BackgroundFactCoverage(portsEnumerated: true)
+            onHostCoverage: BackgroundFactCoverage(portsEnumerated: true, failedServicesEnumerated: true)
         )
     }
 
@@ -75,6 +75,117 @@ struct BackgroundAlertingCoverageTests {
     @Test func widgetRowIsPartialWhenTheGpuReadingIsMissing() {
         let rule = HealthRule.gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)
         let result = evaluate([rule], facts: HealthFacts(gpuUsage: nil))
+        let row = HealthWidgetRow.make(
+            serverID: UUID(), checkedAt: now, outcome: BackgroundProbeOutcome(sshReachable: true),
+            findings: result.findings, skippedRuleIDs: result.skippedRuleIDs
+        )
+        #expect(row.partial)
+    }
+
+    // MARK: - F1c: a failed service probe is not an evaluated one
+
+    private let serviceRule = HealthRule.serviceFailed(
+        id: UUID(), serviceName: "nginx.service", severity: .critical, enabled: true)
+
+    private func evaluateParsed(_ raw: String, rules: [HealthRule]) -> (findings: [HealthFinding], skippedRuleIDs: Set<UUID>) {
+        let parsed = BackgroundHostFactsPolicy.parse(raw)
+        return BackgroundCheckEvaluator.evaluate(
+            serverDisplayName: "s", rules: rules, plan: BackgroundProbePlanner.plan(for: rules),
+            outcome: BackgroundProbeOutcome(sshReachable: true), onHostFacts: parsed.facts,
+            onHostCoverage: parsed.coverage
+        )
+    }
+
+    /// Runs the real composite probe under /bin/sh with a stub `systemctl` first on PATH.
+    private func runProbe(for rules: [HealthRule], systemctlStub: String) throws -> String {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nodex-f1c-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let stub = dir.appendingPathComponent("systemctl")
+        try "#!/bin/sh\n\(systemctlStub)\n".write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+
+        let command = try #require(try BackgroundHostFactsPolicy.command(for: rules))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        process.environment = ["PATH": "\(dir.path):/usr/bin:/bin"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    @Test func serviceRuleIsSkippedWhenTheProbeSectionHasNoListingAndALaterSectionSucceeded() {
+        // [FAILED] marker printed, systemctl produced nothing and no success
+        // sentinel; [PORTS] after it parsed fine.
+        let raw = "[FAILED]\n[PORTS]\n22\n"
+        let result = evaluateParsed(raw, rules: [serviceRule])
+        #expect(result.findings.isEmpty)
+        #expect(result.skippedRuleIDs == [serviceRule.id])
+    }
+
+    @Test func serviceRuleIsEvaluatedWhenSystemctlListedNothingSuccessfully() throws {
+        let raw = try runProbe(for: [serviceRule], systemctlStub: "exit 0")
+        let result = evaluateParsed(raw, rules: [serviceRule])
+        #expect(result.findings.isEmpty)
+        #expect(result.skippedRuleIDs.isEmpty)
+    }
+
+    @Test func serviceRuleFiresWhenSystemctlListsTheFailedUnit() throws {
+        let raw = try runProbe(
+            for: [serviceRule],
+            systemctlStub: "echo 'nginx.service loaded failed failed nginx'; exit 0")
+        let result = evaluateParsed(raw, rules: [serviceRule])
+        #expect(result.findings.map(\.ruleID) == [serviceRule.id])
+        #expect(result.skippedRuleIDs.isEmpty)
+    }
+
+    @Test func serviceRuleIsSkippedWhenSystemctlFailsInTheRealProbe() throws {
+        for stub in ["exit 1", "echo 'Failed to connect to bus' >&2; exit 1"] {
+            let raw = try runProbe(for: [serviceRule], systemctlStub: stub)
+            let result = evaluateParsed(raw, rules: [serviceRule])
+            #expect(result.findings.isEmpty, "\(stub)")
+            #expect(result.skippedRuleIDs == [serviceRule.id], "\(stub)")
+        }
+    }
+
+    @Test func serviceRuleIsSkippedWhenSystemctlIsMissingInTheRealProbe() throws {
+        // Command not found (127): only the marker is printed.
+        let raw = try runProbe(for: [serviceRule], systemctlStub: "exit 127")
+        let result = evaluateParsed(raw, rules: [serviceRule])
+        #expect(result.skippedRuleIDs == [serviceRule.id])
+    }
+
+    @Test func failedServiceProbeDoesNotMaskTheOtherRules() throws {
+        let gpu = HealthRule.gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)
+        let result = evaluateParsed("[FAILED]\n[GPU]\n95\n", rules: [serviceRule, gpu])
+        #expect(result.skippedRuleIDs == [serviceRule.id])
+        #expect(result.findings.map(\.ruleID) == [gpu.id])
+    }
+
+    @Test func firingServiceAlertIsNotRecoveredWhenItsProbeFails() throws {
+        let listed = try runProbe(
+            for: [serviceRule], systemctlStub: "echo 'nginx.service loaded failed failed nginx'")
+        let firing = evaluateParsed(listed, rules: [serviceRule])
+        let prior = try #require(firing.findings.first)
+        let previous = [prior.id: FiringAlert(ruleID: serviceRule.id, title: prior.title, severity: .critical)]
+
+        let failed = evaluateParsed(try runProbe(for: [serviceRule], systemctlStub: "exit 1"), rules: [serviceRule])
+        let decision = AlertDeliveryPolicy.decide(
+            findings: failed.findings, previouslyFiring: previous, overrides: [:],
+            skippedRuleIDs: failed.skippedRuleIDs, now: now
+        )
+        #expect(decision.recovered.isEmpty)
+        #expect(decision.newFiring[prior.id] != nil)
+    }
+
+    @Test func widgetRowIsPartialWhenTheServiceProbeFailed() throws {
+        let result = evaluateParsed(try runProbe(for: [serviceRule], systemctlStub: "exit 1"), rules: [serviceRule])
         let row = HealthWidgetRow.make(
             serverID: UUID(), checkedAt: now, outcome: BackgroundProbeOutcome(sshReachable: true),
             findings: result.findings, skippedRuleIDs: result.skippedRuleIDs

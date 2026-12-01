@@ -317,7 +317,8 @@ struct HealthWidgetSnapshotTests {
         let facts = HealthFacts(failedServices: ["nginx.service"])
         let full = BackgroundCheckEvaluator.evaluate(
             serverDisplayName: "s", rules: rules, plan: plan,
-            outcome: BackgroundProbeOutcome(sshReachable: true), onHostFacts: facts
+            outcome: BackgroundProbeOutcome(sshReachable: true), onHostFacts: facts,
+            onHostCoverage: BackgroundFactCoverage(portsEnumerated: false, failedServicesEnumerated: true)
         )
         let fullRow = HealthWidgetRow.make(
             serverID: UUID(), checkedAt: t0, outcome: BackgroundProbeOutcome(sshReachable: true),

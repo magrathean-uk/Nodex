@@ -565,9 +565,11 @@ struct BackgroundHostFactsPolicyTests {
         [FAILED]
         nginx.service loaded failed failed A high performance web server
         ● redis.service loaded failed failed Advanced key-value store
+        [FAILED_END]
         """
-        let facts = BackgroundHostFactsPolicy.parse(raw).facts
+        let (facts, coverage) = BackgroundHostFactsPolicy.parse(raw)
         #expect(facts.failedServices == ["nginx.service", "redis.service"])
+        #expect(coverage.failedServicesEnumerated)
     }
 
     @Test func parsesPortsHTTPAndGPU() {
@@ -643,6 +645,7 @@ struct BackgroundHostFactsPolicyTests {
         #expect(facts.httpResults.isEmpty)
         #expect(facts.gpuUsage == nil)
         #expect(!coverage.portsEnumerated)
+        #expect(!coverage.failedServicesEnumerated)
     }
 
     // MARK: - End-to-end: command facts feed the engine correctly
