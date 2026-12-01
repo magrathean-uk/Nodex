@@ -327,4 +327,60 @@ struct HealthWidgetSnapshotTests {
         #expect(fullRow.status == .warning)
         #expect(!fullRow.partial)
     }
+
+    // MARK: Timeline plan
+
+    /// Nine rows age out before access ends and a tenth stays fresh past it: the cap
+    /// must still keep the locked entry at expiry (F5 review, high).
+    @Test func capNeverDropsTheAccessExpiryEntry() {
+        let expiry = t0.addingTimeInterval(4 * hour)
+        var rows = (1...9).map { i in
+            HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(TimeInterval(i * 60) - hour),
+                            status: .clear, partial: false)
+        }
+        rows.append(row(.warning, age: -2 * hour)) // checked in the future: fresh until expiry and beyond
+        let snap = snapshot(rows, access: .until(expiry))
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snap, now: t0, limit: 10)
+        #expect(plan.dates.count <= 10)
+        #expect(plan.dates.first == t0)
+        #expect(plan.dates.last == expiry)
+        #expect(HealthWidgetSummary(snapshot: snap, now: expiry).display == .locked)
+        // Nine freshness boundaries exist before expiry; the first one omitted is the 9th.
+        #expect(plan.reloadAfter == t0.addingTimeInterval(9 * 60))
+        // No entry after expiry, strictly increasing dates.
+        #expect(plan.dates.allSatisfy { $0 <= expiry })
+        #expect(zip(plan.dates, plan.dates.dropFirst()).allSatisfy { $0 < $1 })
+    }
+
+    @Test func uncappedPlanHasEveryBoundaryAndNoReload() {
+        let expiry = t0.addingTimeInterval(2 * hour)
+        let snap = snapshot([row(.clear, age: 30 * 60), row(.warning, age: 0)], access: .until(expiry))
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snap, now: t0, limit: 10)
+        #expect(plan.dates == [t0, t0.addingTimeInterval(30 * 60), t0.addingTimeInterval(hour), expiry])
+        #expect(plan.reloadAfter == nil)
+    }
+
+    @Test func tinyLimitStillKeepsExpiry() {
+        let expiry = t0.addingTimeInterval(2 * hour)
+        let snap = snapshot([row(.clear, age: 30 * 60), row(.warning, age: 0)], access: .until(expiry))
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snap, now: t0, limit: 1)
+        #expect(plan.dates == [t0, expiry])
+        #expect(plan.reloadAfter == t0.addingTimeInterval(30 * 60))
+    }
+
+    @Test func withoutExpiryTheCapReloadsAtTheFirstOmittedBoundary() {
+        let rows = (1...5).map { i in
+            HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(TimeInterval(i * 60) - hour),
+                            status: .clear, partial: false)
+        }
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot(rows), now: t0, limit: 3)
+        #expect(plan.dates == [t0, t0.addingTimeInterval(60), t0.addingTimeInterval(120)])
+        #expect(plan.reloadAfter == t0.addingTimeInterval(180))
+    }
+
+    @Test func lockedOrPastExpiryPlanIsOneEntry() {
+        let past = snapshot([row(.warning)], access: .until(t0.addingTimeInterval(-1)))
+        #expect(HealthWidgetTimelinePlan.make(snapshot: past, now: t0, limit: 10).dates == [t0])
+        #expect(HealthWidgetTimelinePlan.make(snapshot: nil, now: t0, limit: 10).dates == [t0])
+    }
 }

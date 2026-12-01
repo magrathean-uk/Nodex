@@ -241,3 +241,40 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         return candidates.filter { $0 > now }.min()
     }
 }
+
+// MARK: - Timeline plan
+
+/// Which instants a widget timeline needs entries for, and when to reload. Pure.
+public struct HealthWidgetTimelinePlan: Equatable, Sendable {
+    /// Entry dates: `now` first, strictly increasing.
+    public let dates: [Date]
+    /// Reload at this instant; `nil` means no boundary remains.
+    public let reloadAfter: Date?
+
+    /// Every boundary NodexCore reports is walked, then the cap is applied. When access
+    /// ends (`until` still ahead) the locked entry at that date is always kept: it takes
+    /// a slot and freshness entries are trimmed instead (the cap is raised to 2 if lower).
+    /// `reloadAfter` is the first boundary left without an entry, so no row is shown
+    /// fresh past its boundary.
+    public static func make(snapshot: HealthWidgetSnapshot?, now: Date, limit: Int) -> HealthWidgetTimelinePlan {
+        var boundaries: [Date] = []
+        var at = now
+        while let next = HealthWidgetSummary(snapshot: snapshot, now: at).nextBoundary(after: at) {
+            boundaries.append(next)
+            at = next
+        }
+        var expiry: Date?
+        if case .until(let date)? = snapshot?.access, date > now { expiry = date }
+        let slots = max(limit, expiry == nil ? 1 : 2) - 1  // beyond the entry at `now`
+        if boundaries.count <= slots {
+            return HealthWidgetTimelinePlan(dates: [now] + boundaries, reloadAfter: nil)
+        }
+        if let expiry {
+            let freshness = Array(boundaries.dropLast().prefix(slots - 1))  // the last boundary is expiry
+            let omitted = boundaries.dropLast().dropFirst(freshness.count).first
+            return HealthWidgetTimelinePlan(dates: [now] + freshness + [expiry], reloadAfter: omitted)
+        }
+        return HealthWidgetTimelinePlan(
+            dates: [now] + boundaries.prefix(slots), reloadAfter: boundaries[slots])
+    }
+}
