@@ -8,12 +8,13 @@ the earlier v5 release metadata unchanged.
 
 ## Release proof interface
 
-Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and both `swift test` commands):
+Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and all three SwiftPM suites):
 
-- Run every command below through Clean Development (`clean-development run --session session-only -- <command>`) on the maintainer's machine.
+- Use the routed development shell on the maintainer's machine. Admit SwiftPM and Xcode commands through `hostload run --pool xcode --strict --wait 2400 -- <command>` and use four compiler jobs.
 - Check `${NODEX_BUILD_ENV:-../build-env.sh}`; source it when present. See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for commands and cache requirements.
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.
+- Run `swift test --package-path QA/SSHRuntimeChecks`.
 - Build the `Nodex Dev` scheme with `Nodex/App/Resources/Products.storekit`.
 - Keep `DerivedData`, `.build`, runtime logs, keys, provisioning profiles, and local plist overrides untracked.
 - If the env helper is missing, use explicit build, package-cache, scratch, result-bundle, and archive paths on the approved development drive.
@@ -23,6 +24,7 @@ Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and
 - Build the app target in Xcode for a current iOS simulator.
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.
+- Run `swift test --package-path QA/SSHRuntimeChecks`.
 - Confirm no SSH diagnostic output contains raw password, token, passphrase, private-key blocks, URL user-info credentials, HTTP cookie values, or AWS access-key IDs.
 
 ## First-run and onboarding

@@ -17,15 +17,15 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 1 Dec 2026 05:30 GMT (autopilot run 20261201T032141Z, D113-D115): 6.1.1 (1) uploaded and VALID, not submitted; live part 6 passed #18b, #18c, #17; part 7 (#7, #16) running. Lane F: F3 and F4 merged and pushed (8c9a16e); F1d committed 8adeb44 on lane-f1d-probe (NodexCore BackgroundAlerting 16 and LogicChecks BackgroundAlertingRuntime 20 pass; red not shown, cap), not reviewed or merged; F7 next.
+Checkpoint 1 Dec 2026 15:50 GMT (D116): the portfolio coordinator started the Nodex 6.1.1-only lane with a persistent Codex Goal. Legacy dev-autopilot is disabled. The working build is preserved. Current release acceptance and store state are recorded in [the 6.1.1 release receipt](/Users/bolyki/dev/records/Nodex/releases/6.1.1.md).
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
-| main | dev-autopilot (D25) | yes | yes | 8c9a16e plus the checkpoint commit |
-| lane-f1d-probe (/Volumes/4TB/dev/work/worktrees/Nodex-laneF1d) | lead | no | no | 8adeb44; review job laneF1d-review (codex2, launched 05:33, verdict in /Volumes/4TB/dev/work/jobs/nodex/laneF1d-review/detail.md) running at checkpoint; merge on MERGE |
-| detached d54c9c3 (/Volumes/4TB/dev/work/worktrees/Nodex-release611) | job release611-live7 (claude-4) | n/a | n/a | remove after the last 6.1.1 live pass |
+| main | separate feature lane | yes | yes | `1c6d7c2` at handoff. Widgets and the generated-harness failure remain on the later line. |
+| lane-f1d-probe (/Volumes/4TB/dev/work/worktrees/Nodex-laneF1d) | separate feature lane | no | no | `8adeb44`; earlier review receipt is at `/Volumes/4TB/dev/work/jobs/nodex/laneF1d-review/detail.md`. Parked. |
+| detached d54c9c3 (/Volumes/4TB/dev/work/worktrees/Nodex-release611) | Codex release lead | n/a | n/a | Frozen base of 6.1.1 (1); hold until qualification and submission. |
 
-App Store Connect: 6.1.0 live; 6.1.1 (1) uploaded VALID (build 403a5a1b-631d-4772-b555-9d9eac767c2e), attached to version 6.1.1, not submitted. IPA and archive: /Volumes/4TB/dev/work/jobs/nodex/release611-archive (manual export plist, D103).
-6.1.1 live simulator pass: #8 PASS, #18a PASS (release611-live2); #18b PASS, #18c PASS, #17 PASS (release611-live6, D114). Owed: #7 and #16, running as release611-live7 (claude-4 Opus high, 90-minute cap, started 04:36 GMT; result /Volumes/4TB/dev/work/jobs/nodex/release611-live7/result.md).
+App Store Connect: 6.1.0 live in the UK. 6.1.1 (1) is `VALID` and attached as build `403a5a1b-631d-4772-b555-9d9eac767c2e`, version `d81c0d59-e512-4e1b-94b9-a286ce1d1f22`, with `AFTER_APPROVAL` selected. Submission is pending qualification. IPA and archive: `/Volumes/4TB/dev/work/jobs/nodex/release611-archive` (preserved; manual export plist, D103).
+6.1.1 existing live results: #8 and #18a (live2), #18b, #18c and #17 (live6), #7 single-send counts and #16 Services polling (live7). Live7's fake systemctl leaves real-systemd proof open. Docker is a separate live case. See the release receipt for remaining trust, commerce and device checks.
 Main after this run: post-merge check on 8c9a16e passed (LogicChecks BackgroundAlertingRuntime, HealthWidgetCacheRuntime, HealthWidgetAccessChecks 33 tests; unsigned Nodex Dev simulator build with NodexWidgets.appex embedded; /Volumes/4TB/dev/work/jobs/nodex/main-8c9a16e-check). Signed builds from main need provisioning with the App Group (F7).
 Open PRs: none. Open issues: #26 (lows, I16) plus the widgets.
 Worker ledger: `~/dev/records/nodex/worker-runs.tsv`. Uncommitted work: none on main.
@@ -35,10 +35,10 @@ Gate: no hosted CI (D24); targeted tests per lane, full gate once per release ca
 ## 5. Milestones and next 3 actions
 | Milestone | Scope | Status |
 |---|---|---|
-| 6.1.1 safety release | lanes A-E, G, H, I at d54c9c3 | uploaded, VALID; live checks all passed except #7 and #16 (running); then submission (section 8) |
-| 6.2.0 widgets and the rest | lane F (F1-F8, F1b, F1c, F1d), I16, then smoke checklist, version bump, upload | in progress: F1, F1b, F1c, F2, F3, F4, F5, F6 merged; F1d committed 8adeb44 on lane-f1d-probe (NodexCore BackgroundAlerting 16 and LogicChecks BackgroundAlertingRuntime 20 pass; red not shown, cap), not reviewed or merged; F7, F8, I16 to do |
+| 6.1.1 safety release | lanes A-E, G, H, I at d54c9c3 | build 1 verified and attached. Docker, real systemd and remaining device/checklist evidence in progress. |
+| 6.2.0 widgets and the rest | lane F (F1-F8, F1b, F1c, F1d), I16, then smoke checklist, version bump, upload | parked in this lane. F1–F6 merged, F1d unmerged, F7/F8 and I16 pending. |
 
-Next: 0. First, likely high on main (F3 fallout, D115): QA/LogicChecks ConnectionLifecycleRuntime harness fails to compile ("cannot find HealthWidgetCacheWriter", 23 errors, seen by laneF1d-w1/green-logic.log) because F3 added writer calls to app files that harness compiles; confirm with `--filter ConnectionLifecycleRuntime` on main and give the harness the writer (and cache) source files, small job with BOLYKI_BUILD_GATE_WAIT=2400; before 6.2.0 run the whole LogicChecks suite once. 1. Read release611-live7/result.md. If #7 and #16 pass: tag v6.1.1 on d54c9c3 (annotated), tick the 6.1.1 smoke checklist record, remove the Nodex-release611 worktree, stop with `needs-g` for the submission (section 8). A defect means a fix lane and build 2. If the job ran nothing, relaunch from its outdir with a new script name (run-job dirs cannot be reused). 2. F1d: reviewed on the merged commit within the hour (Tier B small fix). 3. F7 from its standing brief /Volumes/4TB/dev/work/jobs/nodex/laneF7-w1/brief.md (large, Opus high; relaunch in a new outdir such as laneF7-w2; portal steps that need an Apple Account web session go to G as "Needs G"), then F8 (signed device checks), I16.
+Next: 1. Qualify Docker reconnect and real systemd on the frozen source, with independent guest-side actions and target evidence. 2. Complete the remaining checklist rows or give the exact physical/account dependency in the release receipt. Repair an in-scope failure on the release line and requalify affected paths. 3. The assigned lead submits the accepted build under D19, retains automatic release after approval, and records the submission or public readback. The portfolio coordinator owns dispatch for the later line.
 
 Lanes (one branch per lane, one module, about 500 changed lines; a lane that grows splits; owned files are the start point, not a fence for genuinely needed callers):
 | Lane | Issues | Owned files (main start point) | Tier | Wave |
@@ -67,10 +67,10 @@ Status 1 Dec 05:30 GMT (autopilot run 20261201T032141Z, D113-D115):
 - Deferred lists: D97, D101, D105 low 3, D107 speculative, F1b review low, D110, D112, D113 (F3 cancelled write low, Reset App queued first result medium, substring assertion low; F4 write-and-delete failure medium, Debug unlock medium, source wiring low), D114 (status text "Tap to reconnect" does not reconnect; Retry does).
 
 ## 7. Decisions
-`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D25
+`/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Current release: D19, D102–D106, D114, D116.
 
 ## 8. Waiting on G
-Nothing blocks work. App Store submission: G approved shipping direct to App Store Connect without TestFlight (D19). AGENTS.md has no Production autopilot section, so the autopilot uploads and prepares each version and stops with `needs-g`; the herd chat (which sequences Nodex under DEC-046) then wakes this project's lead chat, which submits it for review under D19 without asking G again.
+The paired physical iPhone was locked at the first device read, and the paired iPad was unavailable. Simulator and Linux guest work can proceed. D19 authorises the assigned lead to submit the exact accepted build direct to App Store Connect. The active Codex goal and [release receipt](/Users/bolyki/dev/records/Nodex/releases/6.1.1.md) record remaining evidence.
 
 ## 9. Project hard rules and external effects
 - Push policy: standing grant in `~/AGENTS.md`; the global hooks run gitleaks on commit. No hosted CI: the workflow is removed and disabled (D24); the gate is local (section 4). Nothing deploys.
@@ -83,6 +83,7 @@ Nothing blocks work. App Store submission: G approved shipping direct to App Sto
 - `docs/development/release.md`, `QA/ReleaseSmokeChecklist.md`
 
 ## 11. Surprises and known issues (with evidence)
+- 2026-12-01: live7's green first test sent zero commands. The rerun counted one send per action. Real systemd still needs separate `InvocationID` evidence. [Live7](/Volumes/4TB/dev/work/jobs/nodex/release611-live7/result.md)
 - 2026-11-25: release docs said build 1 while HEAD is build 2; fixed by PR #30 (1fdcba9).
 - 2026-11-25: hygiene pass done (see D1-D8): scaffolding, tags, decisions log.
 - 2026-11-25: every hosted "Fast Checks" job since 22 Nov 22:33 UTC fails in 3 seconds with "recent account payments have failed or your spending limit needs to be increased" (run 45080276588); PRs #27 and #28 had passed minutes earlier. Shared cause of the three red PRs (#29-31); not a code fault (D9).

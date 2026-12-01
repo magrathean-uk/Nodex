@@ -10,7 +10,7 @@ Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and
 
 ## Fast checks
 
-There is no hosted CI. Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards below and these commands; on the maintainer's machine run it through Clean Development (`clean-development run --session session-only -- <command>`) so SwiftPM's shared cache stays on the approved development drive:
+There is no hosted CI. Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards and the commands below. On the maintainer's machine use the routed development shell and admit builds with `hostload run --pool xcode --strict --wait 2400 -- <command>`. Use `-j 4` and an explicit `--scratch-path` under `$CLEAN_DEV_BUILDS` when running SwiftPM in the source checkout.
 
 ```sh
 swift test --package-path Packages/NodexCore
@@ -34,8 +34,9 @@ For the maintainer's shared environment, set `NODEX_BUILD_ENV` to a local helper
 source "${NODEX_BUILD_ENV:-../build-env.sh}"
 : "${XCODE_DERIVED_DATA_PATH:?Set in the local build environment}"
 : "${SWIFTPM_SHARED_CACHE:?Set in the local build environment}"
-clean-development run --session session-only -- \
+hostload run --pool xcode --strict --wait 2400 -- \
   xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
+    -jobs 4 \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$XCODE_DERIVED_DATA_PATH" \
     -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE/Nodex" \
@@ -56,7 +57,7 @@ The commerce UI tests disable the development purchase bypass with `-NODEX_UI_TE
 
 For ASC pricing, use explicit price point IDs from `asc iap pricing price-points list`. The installed ASC CLI's `--price`/`--tier` resolver writes a tier cache to `~/.asc/cache` despite `ASC_CONFIG_PATH`; preserve any resulting cache under `$XDG_CACHE_HOME/asc` and remove empty home directories before the final audit.
 
-The maintainer's local workflow uses [Clean Development](https://github.com/magrathean-uk/clean-development) with `CLEAN_DEVELOPMENT_ROOT` on the approved 4TB drive. Route child commands through it and give Xcode and SwiftPM explicit native output paths; Clean Development does not replace `-derivedDataPath`, `-clonedSourcePackagesDirPath`, or SwiftPM's `--scratch-path`.
+The maintainer's [Clean Development](https://github.com/magrathean-uk/clean-development) shell provides routed paths. Pass `-derivedDataPath`, `-clonedSourcePackagesDirPath`, and SwiftPM's `--scratch-path` explicitly when running from the source checkout.
 
 ## UI and release checks
 
