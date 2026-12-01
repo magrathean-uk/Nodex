@@ -158,14 +158,19 @@ public struct BackgroundProbeOutcome: Equatable, Sendable {
 public struct BackgroundFactCoverage: Equatable, Sendable {
     /// True when a working `ss`/`netstat` produced the open-port list.
     public var portsEnumerated: Bool
+    /// True when `systemctl --failed` ran and exited successfully (the probe
+    /// printed its end marker). An empty failed set is only a reading then;
+    /// otherwise `serviceFailed` rules are reported as skipped.
+    public var failedServicesEnumerated: Bool
 
-    public init(portsEnumerated: Bool) {
+    public init(portsEnumerated: Bool, failedServicesEnumerated: Bool = false) {
         self.portsEnumerated = portsEnumerated
+        self.failedServicesEnumerated = failedServicesEnumerated
     }
 
     /// Used when no on-host facts were gathered at all (locked device); every
     /// absence-firing rule is then suppressed.
-    public static let none = BackgroundFactCoverage(portsEnumerated: false)
+    public static let none = BackgroundFactCoverage(portsEnumerated: false, failedServicesEnumerated: false)
 }
 
 public enum BackgroundCheckEvaluator {
@@ -228,7 +233,7 @@ public enum BackgroundCheckEvaluator {
                 }
                 // A rule whose reading is absent was not evaluated: it must be
                 // reported as skipped (never "evaluated, no finding", #11 class).
-                return hasReading(for: rule, in: onHostFacts)
+                return hasReading(for: rule, in: onHostFacts, coverage: onHostCoverage)
             }
             evaluated.formUnion(safeRules.map(\.id))
             findings += HealthRuleEngine.evaluate(rules: safeRules, facts: onHostFacts)
@@ -238,10 +243,10 @@ public enum BackgroundCheckEvaluator {
     }
 
     /// False when the fact the rule reads was not gathered (no nvidia-smi, no
-    /// parsable cpu/mem/disk sample, no HTTP client). `serviceFailed` and
-    /// `portClosed` read sets whose emptiness is a valid reading (ports are
-    /// gated by coverage), so they always have a reading.
-    private static func hasReading(for rule: HealthRule, in facts: HealthFacts) -> Bool {
+    /// parsable cpu/mem/disk sample, no HTTP client, a failed `systemctl`).
+    /// `serviceFailed` and `portClosed` read sets whose emptiness is only a
+    /// valid reading when the lister ran, which coverage records.
+    private static func hasReading(for rule: HealthRule, in facts: HealthFacts, coverage: BackgroundFactCoverage) -> Bool {
         switch rule {
         case .threshold(_, let metric, _, _, _):
             switch metric {
@@ -251,7 +256,8 @@ public enum BackgroundCheckEvaluator {
             }
         case .gpuThreshold: return facts.gpuUsage != nil
         case .httpCheck(_, let name, _, _, _): return facts.httpResults[name] != nil
-        case .serviceFailed, .portClosed: return true
+        case .serviceFailed: return coverage.failedServicesEnumerated
+        case .portClosed: return true
         }
     }
 }
@@ -511,7 +517,16 @@ public enum BackgroundHostFactsPolicy {
             command += "printf '[DISK]\\n'; df -B1 -P / 2>/dev/null\n"
         }
         if needsFailedServices {
-            command += "printf '[FAILED]\\n'; systemctl --failed --plain --no-legend --type=service 2>/dev/null\n"
+            // [FAILED_END] is printed only when systemctl exits 0, so an empty
+            // listing from a failed or missing systemctl is never read as
+            // "no failed services".
+            command += """
+            printf '[FAILED]\\n'
+            if systemctl --failed --plain --no-legend --type=service 2>/dev/null; then
+              printf '[FAILED_END]\\n'
+            fi
+            """
+            command += "\n"
         }
         if !ports.isEmpty {
             // PORTS_UNAVAILABLE distinguishes "no listener-enumeration tool" from
@@ -569,13 +584,14 @@ public enum BackgroundHostFactsPolicy {
         var memAvailable: Double?
         var diskUsage: Double?
         var failedServices: Set<String> = []
+        var failedServicesEnumerated = false
         var ports: Set<Int> = []
         var portsRequested = false
         var portsUnavailable = false
         var httpResults: [String: Bool] = [:]
         var gpuUsage: Double?
 
-        let markers: Set<String> = ["[CPU1]", "[CPU2]", "[MEM]", "[DISK]", "[FAILED]", "[PORTS]", "[HTTP]", "[GPU]"]
+        let markers: Set<String> = ["[CPU1]", "[CPU2]", "[MEM]", "[DISK]", "[FAILED]", "[FAILED_END]", "[PORTS]", "[HTTP]", "[GPU]"]
 
         for line in raw.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -583,6 +599,7 @@ public enum BackgroundHostFactsPolicy {
             if markers.contains(trimmed) {
                 section = trimmed
                 if trimmed == "[PORTS]" { portsRequested = true }
+                if trimmed == "[FAILED_END]" { failedServicesEnumerated = true }
                 continue
             }
 
@@ -666,7 +683,8 @@ public enum BackgroundHostFactsPolicy {
         )
         let coverage = BackgroundFactCoverage(
             // A host running SSH always has a listener, so an empty list means the probe failed.
-            portsEnumerated: portsRequested && !portsUnavailable && !ports.isEmpty
+            portsEnumerated: portsRequested && !portsUnavailable && !ports.isEmpty,
+            failedServicesEnumerated: failedServicesEnumerated
         )
         return (facts, coverage)
     }
