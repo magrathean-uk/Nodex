@@ -169,6 +169,13 @@ extension AppViewModel {
     /// public IP when its lookup was toggled and reconnect when a connection setting changed.
     private func didSaveServer(from previous: HostConfig) {
         updateSystemSurfaceCatalog()
+        // A widget row belongs to the endpoint it was checked against (host, port, user).
+        if let saved = servers.first(where: { $0.id == previous.id }),
+            saved.hostname != previous.hostname || saved.port != previous.port || saved.username != previous.username
+        {
+            let id = previous.id
+            Task { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [id]) }
+        }
         guard previous.id == selectedServerID, let server = servers.first(where: { $0.id == previous.id })
         else { return }
 
@@ -221,6 +228,7 @@ extension AppViewModel {
         favoriteServerIDs = serverStore.favoriteServerIDs
         NodexShortcutServiceCatalogStore.removeServices(for: id)
         NodexShortcutContainerCatalogStore.removeContainers(for: id)
+        Task { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [id]) }
 
         if selectedServerID == nil {
             selectedServerID = servers.first?.id

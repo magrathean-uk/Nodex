@@ -293,6 +293,87 @@ struct BackgroundAlertingRuntimeTests {
         #expect(store.contains("private static func saveConfig("))
     }
 
+    // MARK: - F3 widget cache publishing
+
+    /// The text of `func name` (signature to closing brace) in comment- and string-stripped source.
+    private func body(of name: String, in source: String) throws -> String {
+        let start = try #require(source.range(of: "func \(name)"), "no func \(name)")
+        let open = try #require(source[start.upperBound...].firstIndex(of: "{"))
+        var depth = 0
+        var index = open
+        while index < source.endIndex {
+            if source[index] == "{" { depth += 1 }
+            if source[index] == "}" { depth -= 1; if depth == 0 { break } }
+            index = source.index(after: index)
+        }
+        return String(source[start.lowerBound...index])
+    }
+
+    private func position(of needle: String, in text: String) throws -> Int {
+        let range = try #require(text.range(of: needle), "missing \(needle)")
+        return text.distance(from: text.startIndex, to: range.lowerBound)
+    }
+
+    private func stripped(_ path: String) throws -> String {
+        SourceScan.stripCommentsAndStrings(
+            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+    }
+
+    /// `AppViewModel` cannot be compiled by the harness, so the wiring is checked in comment-stripped
+    /// source order: the row is built from the completed evaluation and published after the
+    /// cancellation guard and before delivery can suspend; a cancelled or budget-skipped server never
+    /// reaches it; the publish re-checks the opt-in and the endpoint first.
+    @Test func completedCheckPublishesItsRowBeforeDeliveryAndOnlyWhileCurrent() throws {
+        let source = try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift")
+        let run = try body(of: "runBackgroundHealthCheck()", in: source)
+        let evaluate = try position(of: "BackgroundCheckEvaluator.evaluate(", in: run)
+        let publish = try position(of: "publishWidgetRow(", in: run)
+        let deliver = try position(of: "BackgroundAlertStore.deliver(", in: run)
+        #expect(run.components(separatedBy: "publishWidgetRow(").count == 2, "one publish call per server")
+        #expect(evaluate < publish && publish < deliver, "publish sits between evaluation and delivery")
+        let guardBetween = run[run.index(run.startIndex, offsetBy: evaluate)..<run.index(run.startIndex, offsetBy: publish)]
+        #expect(guardBetween.contains("guard !Task.isCancelled"), "a cancelled check publishes nothing")
+        #expect(run.contains("evaluation.findings") && run.contains("evaluation.skippedRuleIDs"))
+
+        let publisher = try body(of: "publishWidgetRow(", in: source)
+        let enabled = try position(of: "BackgroundAlertStore.isEnabled(serverID:", in: publisher)
+        let endpoint = try position(of: ".hostname == host.hostname", in: publisher)
+        let upsert = try position(of: "HealthWidgetCacheWriter.shared.upsert(", in: publisher)
+        let make = try position(of: "HealthWidgetRow.make(", in: publisher)
+        #expect(enabled < upsert && endpoint < upsert, "re-validate before anything is published")
+        #expect(upsert < make, "the upserted row is the one built from this evaluation")
+        #expect(publisher.contains(".port == host.port") && publisher.contains(".username == host.username"))
+        #expect(publisher.contains("checkedAt:") && publisher.contains("outcome:")
+            && publisher.contains("findings:") && publisher.contains("skippedRuleIDs:"))
+    }
+
+    @Test func invalidationRemovesRowsOnDisableDeleteEndpointEditAndStaleRunStart() throws {
+        let alerts = try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift")
+        let toggle = try body(of: "setBackgroundAlerts(", in: alerts)
+        let setEnabled = try position(of: "BackgroundAlertStore.setEnabled(", in: toggle)
+        let removeOnDisable = try position(of: "HealthWidgetCacheWriter.shared.removeRows(", in: toggle)
+        #expect(setEnabled < removeOnDisable && toggle.contains("if !enabled"), "disabling removes the row")
+
+        let run = try body(of: "runBackgroundHealthCheck()", in: alerts)
+        let retain = try position(of: "HealthWidgetCacheWriter.shared.retainOnly(serverIDs:", in: run)
+        #expect(retain < (try position(of: "for serverID in", in: run)), "retain before the per-server loop")
+        #expect(run.contains("config.serverIDs"))
+        let stale = try position(of: "staleServerIDs.insert(", in: run)
+        #expect(run[run.index(run.startIndex, offsetBy: stale)...].contains("HealthWidgetCacheWriter.shared.removeRows("),
+                "a server missing from the store loses its row")
+
+        let helpers = try stripped("Nodex/App/AppViewModel+Helpers.swift")
+        let delete = try body(of: "deleteServer(", in: helpers)
+        #expect(delete.contains("HealthWidgetCacheWriter.shared.removeRows(serverIDs: [id])"))
+        let saved = try body(of: "didSaveServer(", in: helpers)
+        let remove = try position(of: "HealthWidgetCacheWriter.shared.removeRows(", in: saved)
+        let change = try position(of: ".hostname != ", in: saved)
+        #expect(change < remove, "removal is conditional on an endpoint change")
+        #expect(saved.contains(".port != ") && saved.contains(".username != "))
+        #expect(remove < (try position(of: "guard previous.id == selectedServerID", in: saved)),
+                "removal covers every server, not only the selected one")
+    }
+
     // MARK: - 19 redirects
 
     /// Every URL is keyed by its absolute string: a 302 to the listed location, a

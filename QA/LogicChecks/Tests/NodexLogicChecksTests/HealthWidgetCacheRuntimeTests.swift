@@ -119,6 +119,36 @@ struct HealthWidgetCacheRuntimeTests {
             """)
     }
 
+    /// D107 medium: a change whose result equals the empty default (removeRows, retainOnly,
+    /// setAccess(.unknown)) still replaces a file that is present but unreadable or unsupported,
+    /// so the widget reloads and stops showing unavailable.
+    @Test func emptyResultStillReplacesAPresentButUnusableFile() throws {
+        _ = try runWriter("""
+            let a = UUID()
+            let v2 = #"{"schemaVersion":2,"access":{"kind":"lifetime"},"rows":[]}"#
+            let unusable = ["not json", v2]
+            for (n, content) in unusable.enumerated() {
+                for step in 0..<3 {
+                    try Data(content.utf8).write(to: url)
+                    let before = reloads.count
+                    switch step {
+                    case 0: await writer.removeRows(serverIDs: [a])
+                    case 1: await writer.retainOnly(serverIDs: [a])
+                    default: await writer.setAccess(.unknown)
+                    }
+                    let snap = cache.load()
+                    check(snap?.schemaVersion == 1 && snap?.rows.isEmpty == true && snap?.access == .unknown,
+                          "case \\(n) step \\(step): replaced by the empty v1 snapshot")
+                    check(reloads.count == before + 1, "case \\(n) step \\(step): reloads once")
+                }
+            }
+            // Once the file is valid, the same empty-result change is a no-op again.
+            let settled = reloads.count
+            await writer.removeRows(serverIDs: [a])
+            check(reloads.count == settled, "a valid empty file is not rewritten")
+            """)
+    }
+
     @Test func noOpChangesNeitherWriteNorReload() throws {
         _ = try runWriter("""
             let a = UUID(), b = UUID()

@@ -55,14 +55,17 @@ actor HealthWidgetCacheWriter {
     }
 
     /// An unreadable or unsupported file starts from an empty v1 snapshot. Nothing is
-    /// written, and nothing reloaded, when the change leaves the content as it was.
+    /// written, and nothing reloaded, when the change leaves the content as it was, except
+    /// that a file which is present but unusable is always replaced (D107): otherwise a
+    /// change that equals the empty default would leave a corrupt file for the widget.
     private func update(_ change: (inout HealthWidgetSnapshot) -> Void) {
         guard let url = cache.fileURL else { return }
         let current = cache.load()
         let empty = HealthWidgetSnapshot(access: .unknown, rows: [])
         var next = current ?? empty
         change(&next)
-        guard next != (current ?? empty) else { return }
+        let unusable = current == nil && FileManager.default.fileExists(atPath: url.path)
+        guard unusable || next != (current ?? empty) else { return }
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
