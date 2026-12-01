@@ -17,19 +17,19 @@ Continue in `/Users/bolyki/dev/source/Nodex`. Read this file and `~/.agents/skil
 - Non-goals: features beyond the widgets; GitHub Releases; hosted CI.
 
 ## 4. State (at most 40 lines)
-Checkpoint 1 Dec 2026 00:45 GMT (autopilot run 20261130T221924Z, D100-D107): lane I complete (I4c2, I17 merged); 6.1.1 (1) cut at d54c9c3, archived and uploaded to App Store Connect (build 403a5a1b-631d-4772-b555-9d9eac767c2e, VALID, attached to version 6.1.1 with its metadata, not submitted); lane F (widgets, 6.2.0) started: F1 5dbf549, F1b 7ed6e4f, F2 4babda7 merged. #26 stays open for its listed lows and I16.
+Checkpoint 1 Dec 2026 03:20 GMT (autopilot run 20261201T005935Z, D109-D112): 6.1.1 (1) uploaded and VALID, not submitted; its remaining live checks ran nothing again (parts 4 and 5, machine load and harness). Lane F: F1c 2fc3897, F5 plus F6 a6f54cf merged and pushed (widget views, NodexWidgets extension target, App Group entitlements on both targets); F3 and F4 fix rounds finishing now.
 | Branch or worktree | Owner | Merged | Pushed | Notes |
 |---|---|---|---|---|
-| main | dev-autopilot (D25) | yes | yes | see git log |
-| lane-f3-publish (/Volumes/4TB/dev/work/worktrees/Nodex-laneF3) | next run | no | no | empty branch at 09c271b; brief ready, never started (memory gate) |
-| lane-f4-access (/Volumes/4TB/dev/work/worktrees/Nodex-laneF4) | next run | no | no | empty branch at 09c271b; brief ready, never started (memory gate) |
+| main | dev-autopilot (D25) | yes | yes | a6f54cf |
+| lane-f3-publish (/Volumes/4TB/dev/work/worktrees/Nodex-laneF3) | job laneF3-fix3 (claude-4) | no | no | eb99d56 reviewed (laneF3-review); fix WIP 1e96f70; job squashes to one commit |
+| lane-f4-access (/Volumes/4TB/dev/work/worktrees/Nodex-laneF4) | job laneF4-fix3 (claude-2) | no | no | 387a62e reviewed (laneF4-review2); fix WIP 2b5b31e; job squashes to one commit |
 | detached d54c9c3 (/Volumes/4TB/dev/work/worktrees/Nodex-release611) | live pass | n/a | n/a | remove after the last 6.1.1 live pass |
 
-App Store Connect (asc, 1 Dec 00:04 GMT): 6.1.0 live; 6.1.1 (1) uploaded and VALID, not submitted. IPA and archive: /Volumes/4TB/dev/work/jobs/nodex/release611-archive (manual export plist there; Xcode has no signed-in account, D103).
-6.1.1 live simulator pass (Docker sshd, iOS 27.2 simulator): #8 host-key change PASS and #18 rejected credential hold PASS (release611-live2); #18 Retry after restoring the password (inconclusive: the harness tapped the status text), #18 pre-auth close, #17 EC PEM fingerprint, #7 sudo probe once and #16 polling resume NOT RUN: release611-live3 spent its 45 minutes on the shared Xcode slot, the memory gate and two compile errors in its temporary UI test, and ran nothing. Next live pass: keep the driver test file in the outdir (copy it in, never only in the worktree), compile it once first, start early in the run, at most three checks per job.
-Gate on the 6.1.1 candidate: guards, NodexCore, LogicChecks 455, SSHRuntimeChecks 45 pass on ad93cda (gate611-a); app build failed there (I17 files missing from the project, fixed d54c9c3, D102); Release archive of d54c9c3 and the live pass's Nodex Dev build-for-testing succeeded.
+App Store Connect: 6.1.0 live; 6.1.1 (1) uploaded VALID (build 403a5a1b-631d-4772-b555-9d9eac767c2e), attached to version 6.1.1, not submitted. IPA and archive: /Volumes/4TB/dev/work/jobs/nodex/release611-archive (manual export plist, D103).
+6.1.1 live simulator pass: #8 PASS and #18a PASS (release611-live2). Still owed: #18b Retry after restoring the password, #18c pre-auth close, #17 EC PEM fingerprint (driver and orchestrator ready in /Volumes/4TB/dev/work/jobs/nodex/release611-live5), then #7 sudo probe once and #16 polling resume. Parts 3 to 5 ran nothing (D108, D111).
+Main after this run: NodexCore HealthWidget and BackgroundAlerting 50 of 50 pass on a6f54cf; unsigned Nodex Dev simulator build with embedded NodexWidgets.appex passed on befb0c3 (laneF6-w1/build.log). Signed builds from main now need provisioning with the App Group (F7).
 Open PRs: none. Open issues: #26 (lows, I16) plus the widgets.
-Worker ledger: `~/dev/records/nodex/worker-runs.tsv`. Uncommitted work: none.
+Worker ledger: `~/dev/records/nodex/worker-runs.tsv`. Uncommitted work: none on main.
 Tags: v0.9, v1.1.0, v1.5, v4.0.0, v6.0.0, v6.1.0 (770affe), release-2026-04-29, release-2026-05-06; v6.1.1 goes on d54c9c3 when it is submitted. No GitHub Releases.
 Gate: no hosted CI (D24); targeted tests per lane, full gate once per release candidate (D25).
 
@@ -37,9 +37,9 @@ Gate: no hosted CI (D24); targeted tests per lane, full gate once per release ca
 | Milestone | Scope | Status |
 |---|---|---|
 | 6.1.1 safety release | lanes A-E, G, H, I at d54c9c3 | uploaded, VALID; remaining live checks, then submission (section 8) |
-| 6.2.0 widgets and the rest | lane F (F1-F8), I16, then smoke checklist, version bump, upload | in progress (F1, F1b, F2 merged) |
+| 6.2.0 widgets and the rest | lane F (F1-F8, F1b, F1c, F1d), I16, then smoke checklist, version bump, upload | in progress: F1, F1b, F1c, F2, F5, F6 merged; F3, F4 fixes finishing |
 
-Next: 1. Finish the 6.1.1 live checks not yet passed (see State), relaunching the live-pass brief with only those checks (template /Volumes/4TB/dev/work/jobs/nodex/release611-live3/brief.md, large, claude-4 Sonnet high, 45 minutes); a defect found means a fix, build 2 and a new upload. 2. When they pass: tag v6.1.1 on d54c9c3, tick the smoke checklist record, remove the Nodex-release611 worktree, stop with `needs-g` for the submission (section 8). 3. In parallel: F3 and F4 from their ready briefs (/Volumes/4TB/dev/work/jobs/nodex/laneF3-w1/brief.md on claude-2, laneF4-w1/brief.md on claude-3; small, Sonnet high, BOLYKI_AGENT_GATE_WAIT=1800), each reviewed on codex2 (F4 Tier A before merge, F3 after merge); then F5 (widget views, medium; the F1 review's medium 2: a locked or unavailable display renders no health data; render the .stale state), F6 (Xcode target, entitlements, pbxproj: add Nodex/Shared/HealthWidgetCache.swift and Nodex/App/HealthWidgetCacheWriter.swift to the app target and the reader to the widget target), F7 (portal App Group and profiles; asc web needs an Apple Account web session, which may need G), F8 (signed device checks, needs a device), I16.
+Next: 1. First, as the only Nodex job in the run: the 6.1.1 live checks #18b, #18c, #17 from /Volumes/4TB/dev/work/jobs/nodex/release611-live5 (driver/, orch.sh, setup2.sh; read its result.md "For the next run"): every long step launched as `nohup run-job <dir> -- bash <script> >/dev/null 2>&1 </dev/null &` and polled by .done, build-for-testing with ARCHS=arm64 ONLY_ACTIVE_ARCH=YES, large, Opus high on claude-4, 60 minutes; then #7 and #16 likewise. If a quiet Mac cannot be had, the lead chat may weigh submitting on the unit, runtime and partial live evidence (D111). When they pass: tag v6.1.1 on d54c9c3, tick the smoke checklist record, remove the Nodex-release611 worktree, stop with `needs-g` for the submission (section 8). 2. Read laneF3-fix3 and laneF4-fix3 results; one targeted fix-diff check each on codex2 (F4 Tier A before merge; F3 too, before merge, since its fix changes the writer); merge both, run the LogicChecks filters 'BackgroundAlertingRuntime|HealthWidgetCacheRuntime|HealthWidgetAccessChecks' once on main and one unsigned Nodex Dev simulator build (F3 and F4 compile in the app only there). 3. F1d (small, NodexCore probe text and AppViewModel catch-up: systemctl --full --no-pager, the catch-up does not clear a service alert without a reading; D112), then F7 (portal: widget bundle ID, App Group, assign to both IDs, development and App Store profiles for both IDs per the F6 review; asc web needs an Apple Account web session, which may need G), F8 (signed device checks), I16.
 
 Lanes (one branch per lane, one module, about 500 changed lines; a lane that grows splits; owned files are the start point, not a fence for genuinely needed callers):
 | Lane | Issues | Owned files (main start point) | Tier | Wave |
@@ -59,12 +59,11 @@ Reviews keep finding (paste into every coding brief): tests that copy app logic 
 Also found in PR review, no issue filed, fold into the matching lane if cheap: HTTP rules on a host with neither curl nor wget report false recovery (background alerting); an empty `ss` listing from another network namespace suppresses port alerts (accepted, D10); the #28 test is a source-contract check, not a behaviour test (lane C).
 
 ## 6. Lanes and workers
-Status 1 Dec 00:45 GMT (autopilot run 20261130T221924Z, D100-D107):
-- Merged and pushed: 6.1.1 prep afbc8c3 (D100), I17 8c04a7c, I4c2 ad93cda with lead fix 6842672 (D101), project fix d54c9c3 (D102), F1 5dbf549 (D105), F1b 7ed6e4f (merged-commit review laneF1b-review: fine), F2 4babda7 (D107).
-- Running at checkpoint: release611-live3 (claude-4, outdir /Volumes/4TB/dev/work/jobs/nodex/release611-live3), see State for its outcome.
-- Not started: laneF3-w1 and laneF4-w1 (exit 75: hostload refused for 20 minutes, compressor at 36% of memory). Relaunch with BOLYKI_AGENT_GATE_WAIT=1800 early in the next run.
-- Lessons: the app target lists every source file in project.pbxproj (only NodexUITests is synchronised), so a brief that adds an app file must add it to the project or name the slice that will (D102); a live pass needs its harness scripts executable and its orchestration in the foreground, and loses about 20 minutes to the shared Xcode slot, so cap it at 45 minutes for at most three checks; Xcode has no signed-in account, so exports use the manual plist (D103).
-- Deferred lists: D97, D101 (GPU-vs-GPU display priority, unreadable first temp input), D105 low 3, D107 medium (folded into F3) and speculative, F1b review low (tests omit zero and explicit HTTP failure readings).
+Status 1 Dec 03:20 GMT (autopilot run 20261201T005935Z, D109-D112):
+- Merged and pushed this run: F1c 2cf15aa (merge 2fc3897), F5 5a08c26 + 74f338d + lead cap edit decce17, F6 befb0c3 (merge a6f54cf).
+- Running at checkpoint (detached, outlive this run): laneF3-fix3 (claude-4 Sonnet high, /Volumes/4TB/dev/work/jobs/nodex/laneF3-fix3), laneF4-fix3 (claude-2 Sonnet high, /Volumes/4TB/dev/work/jobs/nodex/laneF4-fix3). Each squashes its branch to one tested commit and writes result.md.
+- Lessons: run-job must be launched detached (`nohup run-job ... &`) from a lead or worker tool shell: a shell call held open is killed at the tool's limit or when the script fails, and TERM reaches the job (live5, laneF3-fix2, laneF4-fix2). Small jobs (30-minute cap) cannot hold a LogicChecks run under load (about 7 minutes plus the Xcode queue): size LogicChecks work as medium. Do not run lane F work beside the live pass: the Mac reached load 74 to 125 and tool hooks timed out. The app target lists every source file in project.pbxproj (D102).
+- Deferred lists: D97, D101, D105 low 3, D107 speculative, F1b review low, D110 (F5 residual: more than 59 timeline boundaries; F4 medium 3 Debug dev unlock, low 4 source-text wiring test), D112 (F6 low NO_PAYWALL in Debug widget).
 
 ## 7. Decisions
 `/Users/bolyki/dev/source/Nodex/docs/DECISIONS.md` (append-only). Latest relevant: D25
