@@ -326,7 +326,7 @@ actor PTYCommandRunner {
                     let statusRaw = String(afterToken[..<newlineRange.lowerBound])
                     let status = parseExitStatus(statusRaw)
                     buffer = String(afterToken[newlineRange.upperBound...])
-                    var output = stripBracketedPasteControls(activeOutputBuffer.result().text)
+                    var output = stripShellControls(activeOutputBuffer.result().text)
                     var unstripped: String?
                     // The terminal may have echoed the typed-ahead input (a password) into the output: only the
                     // sudo prime's classifier ever sees it unstripped (unstrippedOutput).
@@ -413,9 +413,15 @@ actor PTYCommandRunner {
         return Int(number) ?? -1
     }
 
-    private func stripBracketedPasteControls(_ text: String) -> String {
-        guard text.contains("\u{1B}[?2004") else { return text }
-        return text
+    private func stripShellControls(_ text: String) -> String {
+        // Fedora's shell integration emits OSC 3008 sequences around commands,
+        // including immediately before section markers and JSON output.
+        let withoutIntegration = text.replacingOccurrences(
+            of: "\u{1B}\\]3008;[^\u{07}\u{1B}]*(?:\u{07}|\u{1B}\\\\)",
+            with: "",
+            options: .regularExpression
+        )
+        return withoutIntegration
             .replacingOccurrences(of: "\u{1B}[?2004h", with: "")
             .replacingOccurrences(of: "\u{1B}[?2004l", with: "")
     }

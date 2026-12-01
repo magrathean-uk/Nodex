@@ -2,7 +2,7 @@
 
 Run this checklist before TestFlight or App Store submission. Record the revision, build configuration, device or simulator, results, and skipped checks with blockers in the release record.
 
-The current release candidate is **6.1.1 (1)**. Validate the matching
+The current release candidate is **6.1.1 (2)**. Validate the matching
 [`marketing/app-store/6.1.1/metadata`](../marketing/app-store/6.1.1/metadata) and keep
 the earlier v5 release metadata unchanged.
 
