@@ -60,7 +60,7 @@ struct HealthWidgetEntry: TimelineEntry {
 
 struct HealthWidgetProvider: TimelineProvider {
     /// Upper bound on entries per timeline; the policy asks for a fresh one after the last.
-    static let maxEntries = 10
+    static let maxEntries = 60
     /// Safety refresh when no boundary remains (locked, unavailable, all stale, lifetime).
     static let idleRefresh: TimeInterval = 60 * 60
 
