@@ -141,6 +141,22 @@ final class SubscriptionManager: ObservableObject {
         }
         enforceExpiration()
         scheduleExpirationRefresh()
+        // Last statement, after the superseded-refresh guard, so only the newest verified
+        // resolution is published. The Debug unlock returns above and never publishes.
+        await HealthWidgetCacheWriter.shared.setAccess(Self.widgetAccess(for: snapshot.entitlement))
+    }
+
+    /// What the widget cache (D104) learns from a resolved entitlement. A lifetime purchase
+    /// is permanent; a trial or legacy yearly subscription lasts until its verified expiry.
+    /// A failed or superseded resolution never reaches this function, so the cache keeps its
+    /// last value and a StoreKit error cannot publish `.inactive`.
+    nonisolated static func widgetAccess(for entitlement: FullAccessEntitlement) -> HealthWidgetAccess {
+        switch entitlement {
+        case .inactive: return .inactive
+        case .lifetime: return .lifetime
+        case .trial(let endDate): return .until(endDate)
+        case .legacySubscription(let expirationDate): return .until(expirationDate)
+        }
     }
 
     func purchase() async throws {
