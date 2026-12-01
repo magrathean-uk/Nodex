@@ -70,7 +70,7 @@ struct HealthWidgetCacheRuntimeTests {
     @Test func removeAndRetainOnlyDropRowsAndKeepAccess() throws {
         _ = try runWriter("""
             let a = UUID(), b = UUID(), c = UUID()
-            await writer.setAccess(.lifetime)
+            await writer.setAccess(.lifetime, sequence: 1)
             for id in [a, b, c] { await writer.upsert(row: row(id)) }
             await writer.removeRows(serverIDs: [b, UUID()])
             check(ids(cache.load()) == [a, c], "removeRows removes only the named rows")
@@ -127,12 +127,12 @@ struct HealthWidgetCacheRuntimeTests {
             let a = UUID()
             let until = Date(timeIntervalSinceReferenceDate: 5_000)
             await writer.upsert(row: row(a, .info))
-            await writer.setAccess(.until(until))
+            await writer.setAccess(.until(until), sequence: 2)
             check(cache.load()?.access == .until(until), "access written")
             check(cache.load()?.rows == [row(a, .info)], "access change keeps rows")
             await writer.upsert(row: row(a, .critical))
             check(cache.load()?.access == .until(until), "row change keeps access")
-            await writer.setAccess(.inactive)
+            await writer.setAccess(.inactive, sequence: 3)
             check(cache.load()?.rows == [row(a, .critical)], "second access change keeps rows")
             """)
     }
@@ -147,7 +147,7 @@ struct HealthWidgetCacheRuntimeTests {
             let v2 = #"{"schemaVersion":2,"access":{"kind":"lifetime"},"rows":[]}"#
             try Data(v2.utf8).write(to: url)
             check(cache.load() == nil, "v2 reads as nil")
-            await writer.setAccess(.lifetime)
+            await writer.setAccess(.lifetime, sequence: 4)
             let snap = cache.load()
             check(snap?.schemaVersion == 1 && snap?.access == .lifetime && snap?.rows.isEmpty == true, "v2 replaced by empty v1 plus access")
             let dupeRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":1,"status":"clear","partial":false}"#
@@ -173,7 +173,7 @@ struct HealthWidgetCacheRuntimeTests {
                     switch step {
                     case 0: await writer.removeRows(serverIDs: [a])
                     case 1: await writer.retainOnly(serverIDs: [a])
-                    default: await writer.setAccess(.unknown)
+                    default: await writer.setAccess(.unknown, sequence: n)
                     }
                     let snap = cache.load()
                     check(snap?.schemaVersion == 1 && snap?.rows.isEmpty == true && snap?.access == .unknown,
@@ -192,13 +192,13 @@ struct HealthWidgetCacheRuntimeTests {
         _ = try runWriter("""
             let a = UUID(), b = UUID()
             await writer.upsert(row: row(a, .warning))
-            await writer.setAccess(.lifetime)
+            await writer.setAccess(.lifetime, sequence: 5)
             // Re-lay the same content with different bytes; a real write would normalise them.
             let marker = try Data(contentsOf: url) + Data("\\n".utf8)
             try marker.write(to: url)
             let before = reloads.count
             await writer.upsert(row: row(a, .warning))
-            await writer.setAccess(.lifetime)
+            await writer.setAccess(.lifetime, sequence: 6)
             await writer.removeRows(serverIDs: [b])
             await writer.retainOnly(serverIDs: [a, b])
             check(reloads.count == before, "no-op changes do not reload")
@@ -213,7 +213,7 @@ struct HealthWidgetCacheRuntimeTests {
         _ = try runWriter("""
             await writer.removeRows(serverIDs: [UUID()])
             await writer.retainOnly(serverIDs: [])
-            await writer.setAccess(.unknown)
+            await writer.setAccess(.unknown, sequence: 7)
             check(!FileManager.default.fileExists(atPath: url.path), "no-op on a missing file creates no file")
             check(reloads.count == 0, "no-op on a missing file does not reload")
             // The cache path sits below a regular file, so the write cannot succeed.
@@ -225,6 +225,47 @@ struct HealthWidgetCacheRuntimeTests {
             await badWriter.upsert(row: row(UUID()))
             check(badCache.load() == nil, "failed write leaves nothing readable")
             check(badReloads.count == 0, "failed write does not reload")
+            """)
+    }
+
+    @Test func aStaleAccessSequenceIsIgnored() throws {
+        _ = try runWriter("""
+            await writer.setAccess(.inactive, sequence: 2)
+            await writer.setAccess(.lifetime, sequence: 1)
+            check(cache.load()?.access == .inactive, "older lifetime must not resurrect access after a downgrade")
+            await writer.setAccess(.lifetime, sequence: 3)
+            check(cache.load()?.access == .lifetime, "a newer sequence applies")
+            await writer.setAccess(.inactive, sequence: 3)
+            check(cache.load()?.access == .inactive, "an equal sequence applies (same refresh)")
+            """)
+    }
+
+    @Test func aFailedNonLifetimeWriteRemovesTheStaleFileAndLifetimeKeepsIt() throws {
+        _ = try runWriter("""
+            // A real failing write on an existing, readable file: once the process file-size
+            // limit is below the snapshot size, the atomic write hits EFBIG, while reading and
+            // removing the file still work. SIGXFSZ is ignored so the failure is an error, not a kill.
+            signal(SIGXFSZ, SIG_IGN)
+            var original = rlimit()
+            getrlimit(RLIMIT_FSIZE, &original)
+            func limitFileSize(_ bytes: UInt64?) {
+                var limit = original
+                if let bytes { limit.rlim_cur = rlim_t(bytes) }
+                setrlimit(RLIMIT_FSIZE, &limit)
+            }
+            let until = Date(timeIntervalSinceReferenceDate: 5_000)
+            await writer.setAccess(.until(until), sequence: 1)
+            check(cache.load()?.access == .until(until), "access written before the limit")
+            limitFileSize(8)
+            let reloadsBefore = reloads.count
+            await writer.setAccess(.lifetime, sequence: 2)
+            check(cache.load()?.access == .until(until), "a failed lifetime write keeps the existing file")
+            check(reloads.count == reloadsBefore, "a failed lifetime write does not reload")
+            await writer.setAccess(.inactive, sequence: 3)
+            check(!FileManager.default.fileExists(atPath: url.path), "a failed downgrade removes the stale file")
+            check(cache.load() == nil, "the widget then reads unavailable")
+            check(reloads.count == reloadsBefore + 1, "removal reloads once")
+            limitFileSize(nil)
             """)
     }
 
