@@ -83,6 +83,45 @@ struct HealthWidgetCacheRuntimeTests {
             """)
     }
 
+    /// F3 fix round (finding 1 and the overlap): the real writer refuses a row that is stale at commit
+    /// time, whatever order the callers' tasks reach the actor in.
+    @Test func staleRowsAreRefusedAtCommitTime() throws {
+        _ = try runWriter("""
+            func at(_ t: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: t) }
+            let a = UUID(), b = UUID(), c = UUID()
+            // (a) a check that began at 1_000 reaches the writer after the row was invalidated at 2_000.
+            await writer.removeRows(serverIDs: [a], at: at(2_000))
+            await writer.upsert(row: row(a, .critical, at: 1_000))
+            check(cache.load() == nil, "(a) a stale upsert after removeRows leaves no row")
+            await writer.upsert(row: row(a, .critical, at: 2_000))
+            check(cache.load() == nil, "(a) a check at the invalidation instant is not after it")
+            // (a2) the same through retainOnly, for the servers it drops only.
+            await writer.upsert(row: row(b, .warning, at: 3_000))
+            await writer.upsert(row: row(c, .warning, at: 3_000))
+            await writer.retainOnly(serverIDs: [c], at: at(4_000))
+            await writer.upsert(row: row(b, .critical, at: 3_500))
+            check(ids(cache.load()) == [c], "(a2) a stale upsert after retainOnly leaves no row for the dropped server")
+            await writer.upsert(row: row(c, .clear, at: 3_500))
+            check(cache.load()?.rows == [row(c, .clear, at: 3_500)], "(a2) a server retainOnly kept is not invalidated")
+            // (b) an older check never overwrites a newer stored row.
+            let d = UUID()
+            await writer.upsert(row: row(d, .clear, at: 6_000))
+            await writer.upsert(row: row(d, .critical, at: 5_000))
+            check(cache.load()?.rows.first(where: { $0.serverID == d }) == row(d, .clear, at: 6_000), "(b) older upsert keeps the newer row")
+            // (c) a later check, after an invalidation, is accepted again.
+            await writer.removeRows(serverIDs: [d], at: at(7_000))
+            await writer.upsert(row: row(d, .warning, at: 7_500))
+            check(cache.load()?.rows.first(where: { $0.serverID == d }) == row(d, .warning, at: 7_500), "(c) a later check is accepted")
+            await writer.upsert(row: row(a, .info, at: 9_000))
+            check(cache.load()?.rows.first(where: { $0.serverID == a }) == row(a, .info, at: 9_000), "(c) a re-checked server returns")
+            // An earlier invalidation never moves the mark backwards.
+            await writer.removeRows(serverIDs: [a], at: at(10_000))
+            await writer.removeRows(serverIDs: [a], at: at(8_000))
+            await writer.upsert(row: row(a, .info, at: 9_500))
+            check(cache.load()?.rows.contains(where: { $0.serverID == a }) == false, "the later invalidation mark stands")
+            """)
+    }
+
     @Test func accessChangeKeepsRowsAndRowChangeKeepsAccess() throws {
         _ = try runWriter("""
             let a = UUID()
@@ -116,6 +155,36 @@ struct HealthWidgetCacheRuntimeTests {
             try Data(dupes.utf8).write(to: url)
             check(cache.load() == nil, "duplicate rows read as nil")
             _ = b
+            """)
+    }
+
+    /// D107 medium: a change whose result equals the empty default (removeRows, retainOnly,
+    /// setAccess(.unknown)) still replaces a file that is present but unreadable or unsupported,
+    /// so the widget reloads and stops showing unavailable.
+    @Test func emptyResultStillReplacesAPresentButUnusableFile() throws {
+        _ = try runWriter("""
+            let a = UUID()
+            let v2 = #"{"schemaVersion":2,"access":{"kind":"lifetime"},"rows":[]}"#
+            let unusable = ["not json", v2]
+            for (n, content) in unusable.enumerated() {
+                for step in 0..<3 {
+                    try Data(content.utf8).write(to: url)
+                    let before = reloads.count
+                    switch step {
+                    case 0: await writer.removeRows(serverIDs: [a])
+                    case 1: await writer.retainOnly(serverIDs: [a])
+                    default: await writer.setAccess(.unknown)
+                    }
+                    let snap = cache.load()
+                    check(snap?.schemaVersion == 1 && snap?.rows.isEmpty == true && snap?.access == .unknown,
+                          "case \\(n) step \\(step): replaced by the empty v1 snapshot")
+                    check(reloads.count == before + 1, "case \\(n) step \\(step): reloads once")
+                }
+            }
+            // Once the file is valid, the same empty-result change is a no-op again.
+            let settled = reloads.count
+            await writer.removeRows(serverIDs: [a])
+            check(reloads.count == settled, "a valid empty file is not rewritten")
             """)
     }
 

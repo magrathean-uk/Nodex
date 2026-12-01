@@ -50,6 +50,7 @@ extension AppViewModel {
             guard await NotificationService.shared.requestAuthorization() else { return .authorizationDenied }
         }
         BackgroundAlertStore.setEnabled(enabled, serverID: serverID)
+        if !enabled { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date()) }
         scheduleBackgroundHealthCheck()
         return .applied
     }
@@ -96,6 +97,8 @@ extension AppViewModel {
         }
 
         let config = BackgroundAlertStore.loadConfig()
+        // The widget cache keeps rows only for servers that are still opted in.
+        if !isDemoMode { await HealthWidgetCacheWriter.shared.retainOnly(serverIDs: Set(config.serverIDs), at: Date()) }
         guard !config.serverIDs.isEmpty, !isDemoMode else { return }
         guard await ExternalProbe.isNetworkAvailable() else {
             logger.info("Background health check skipped: no network path")
@@ -109,6 +112,7 @@ extension AppViewModel {
             guard !Task.isCancelled, Date().timeIntervalSince(started) < Self.backgroundRunTimeBudget else { break }
             guard let host = servers.first(where: { $0.id == serverID }) else {
                 staleServerIDs.insert(serverID)
+                await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date())
                 BackgroundAlertStore.update { state in
                     state.firing[serverID] = nil
                     state.overrides[serverID] = nil
@@ -174,6 +178,14 @@ extension AppViewModel {
             )
             guard !Task.isCancelled else { return }
 
+            // Publish this completed check to the widget cache before delivery can suspend. A
+            // cancelled, unreached or budget-skipped server never gets here, so its old row keeps
+            // its old time.
+            await publishWidgetRow(
+                host: host, checkedAt: now,
+                outcome: BackgroundProbeOutcome(sshReachable: reachable, httpResults: httpResults),
+                findings: evaluation.findings, skippedRuleIDs: evaluation.skippedRuleIDs)
+
             // Per finding: post (or clear), then persist that finding's firing
             // change; the state is re-read before each post (see deliver).
             await BackgroundAlertStore.deliver(
@@ -201,6 +213,23 @@ extension AppViewModel {
 
         BackgroundAlertStore.update { $0.lastRunAt = Date() }
         logger.info("Background health check completed")
+    }
+
+    /// Publishes one completed check, unless the server was opted out, deleted or re-pointed (host,
+    /// port or user) while it was probing: a result for an endpoint the user no longer has must not
+    /// become that server's row.
+    private func publishWidgetRow(
+        host: HostConfig, checkedAt: Date, outcome: BackgroundProbeOutcome,
+        findings: [HealthFinding], skippedRuleIDs: Set<UUID>
+    ) async {
+        guard BackgroundAlertStore.isEnabled(serverID: host.id),
+            let current = servers.first(where: { $0.id == host.id }),
+            current.hostname == host.hostname, current.port == host.port, current.username == host.username
+        else { return }
+        await HealthWidgetCacheWriter.shared.upsert(
+            row: HealthWidgetRow.make(
+                serverID: host.id, checkedAt: checkedAt, outcome: outcome,
+                findings: findings, skippedRuleIDs: skippedRuleIDs))
     }
 
     private static func probeExternalHTTP(_ probes: [ExternalHTTPProbe]) async -> [String: Bool] {
