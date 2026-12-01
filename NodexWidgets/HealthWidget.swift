@@ -19,7 +19,7 @@ enum HealthWidgetContent: Equatable, Sendable {
     case unavailable
     case empty
     case allClear(servers: Int)
-    case stale(servers: Int)
+    case stale(servers: Int, partial: Int)
     case attention(Attention)
 
     init(_ summary: HealthWidgetSummary) {
@@ -33,7 +33,7 @@ enum HealthWidgetContent: Equatable, Sendable {
         case .allClear:
             self = .allClear(servers: summary.freshCount(.clear))
         case .stale:
-            self = .stale(servers: summary.staleCount)
+            self = .stale(servers: summary.staleCount, partial: summary.partialCount)
         case .attention(let worst):
             var fresh: [HealthWidgetStatus: Int] = [:]
             for status in HealthWidgetStatus.allCases where summary.freshCount(status) > 0 {
@@ -85,18 +85,14 @@ struct HealthWidgetProvider: TimelineProvider {
     static func entries(
         snapshot: HealthWidgetSnapshot?, now: Date, limit: Int = maxEntries
     ) -> (entries: [HealthWidgetEntry], policy: TimelineReloadPolicy) {
-        var result: [HealthWidgetEntry] = []
-        var at = now
-        while true {
-            let summary = HealthWidgetSummary(snapshot: snapshot, now: at)
-            result.append(HealthWidgetEntry(date: at, content: HealthWidgetContent(summary)))
-            guard let next = summary.nextBoundary(after: at) else {
-                return (result, .after(at.addingTimeInterval(idleRefresh)))
-            }
-            // The last entry stays correct until `next`, so regenerate then.
-            if result.count >= max(limit, 1) { return (result, .after(next)) }
-            at = next
+        // NodexCore plans the dates (expiry always keeps its locked entry, whatever the cap)
+        // and the reload at the first boundary left without an entry.
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot, now: now, limit: limit)
+        let result = plan.dates.map { date in
+            HealthWidgetEntry(
+                date: date, content: HealthWidgetContent(HealthWidgetSummary(snapshot: snapshot, now: date)))
         }
+        return (result, .after(plan.reloadAfter ?? plan.dates[plan.dates.count - 1].addingTimeInterval(idleRefresh)))
     }
 }
 

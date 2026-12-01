@@ -45,30 +45,33 @@ private struct Presentation {
     let detail: String
     /// Compact line for inline and circular families.
     let short: String
+    /// Partial or out-of-date rows sit alongside what is shown (compact families mark it).
+    let incomplete: Bool
 
     init(_ content: HealthWidgetContent) {
         switch content {
         case .locked:
             self = Self(
                 symbol: "lock.fill", tint: .secondary, title: "Full Access needed",
-                detail: "Open Nodex to unlock server health.", short: "Locked")
+                detail: "Open Nodex to unlock server health.", short: "Locked", incomplete: false)
         case .unavailable:
             self = Self(
                 symbol: "questionmark.circle", tint: .secondary, title: "No health data",
-                detail: "Open Nodex and let a background check finish.", short: "No data")
+                detail: "Open Nodex and let a background check finish.", short: "No data", incomplete: false)
         case .empty:
             self = Self(
                 symbol: "server.rack", tint: .secondary, title: "No servers checked",
-                detail: "Turn on background alerts for a server in Nodex.", short: "None")
+                detail: "Turn on background alerts for a server in Nodex.", short: "None", incomplete: false)
         case .allClear(let n):
             self = Self(
                 symbol: HealthWidgetStatus.clear.symbol, tint: HealthWidgetStatus.clear.tint,
-                title: "All clear", detail: "\(servers(n)) checked, no findings.", short: "All clear")
-        case .stale(let n):
+                title: "All clear", detail: "\(servers(n)) checked, no findings.", short: "All clear", incomplete: false)
+        case .stale(let n, let partial):
+            let note = partial > 0 ? " \(partial) partial." : ""
             self = Self(
                 symbol: "clock.badge.exclamationmark", tint: .orange, title: "Out of date",
-                detail: "\(servers(n)) not checked for over an hour. iOS decides when checks run; open Nodex to refresh.",
-                short: "Out of date")
+                detail: "\(servers(n)) not checked for over an hour.\(note) iOS decides when checks run; open Nodex to refresh.",
+                short: "Out of date", incomplete: partial > 0)
         case .attention(let a):
             let incomplete = [
                 a.partialCount > 0 ? "\(a.partialCount) partial" : nil,
@@ -81,22 +84,31 @@ private struct Presentation {
             if a.worst == .clear {
                 self = Self(
                     symbol: "checkmark.circle", tint: .green, title: "Clear, incomplete",
-                    detail: incomplete, short: "Incomplete")
+                    detail: incomplete, short: "Incomplete", incomplete: true)
             } else {
                 self = Self(
                     symbol: a.worst.symbol, tint: a.worst.tint, title: a.worst.title,
                     detail: incomplete.isEmpty ? breakdown : "\(breakdown); \(incomplete)",
-                    short: breakdown)
+                    short: breakdown, incomplete: !incomplete.isEmpty)
             }
         }
     }
 
-    private init(symbol: String, tint: Color, title: String, detail: String, short: String) {
+    private init(symbol: String, tint: Color, title: String, detail: String, short: String, incomplete: Bool) {
         self.symbol = symbol
         self.tint = tint
         self.title = title
         self.detail = detail
         self.short = short
+        self.incomplete = incomplete
+    }
+
+    /// One line for the inline family: the title once when it already says the short label,
+    /// plus a trailing marker when coverage is incomplete.
+    var inline: String {
+        var text = title.localizedCaseInsensitiveContains(short) || short.isEmpty ? title : "\(title): \(short)"
+        if incomplete && !text.localizedCaseInsensitiveContains("incomplete") { text += " +incomplete" }
+        return text
     }
 
     var spoken: String { detail.isEmpty ? title : "\(title). \(detail)" }
@@ -111,7 +123,7 @@ struct HealthWidgetEntryView: View {
         Group {
             switch family {
             case .accessoryInline:
-                Label(p.short.isEmpty ? p.title : "\(p.title): \(p.short)", systemImage: p.symbol)
+                Label(p.inline, systemImage: p.symbol)
             case .accessoryCircular:
                 ZStack {
                     AccessoryWidgetBackground()
@@ -120,6 +132,11 @@ struct HealthWidgetEntryView: View {
                         Text(p.short).font(.system(size: 9, weight: .semibold)).minimumScaleFactor(0.5)
                             .lineLimit(2).multilineTextAlignment(.center)
                     }.padding(4)
+                    if p.incomplete {
+                        Image(systemName: "ellipsis.circle.fill").font(.system(size: 10))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                            .padding(3).widgetAccentable()
+                    }
                 }
             case .accessoryRectangular:
                 VStack(alignment: .leading, spacing: 1) {
