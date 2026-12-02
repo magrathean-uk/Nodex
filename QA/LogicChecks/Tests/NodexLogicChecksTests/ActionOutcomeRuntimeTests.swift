@@ -425,6 +425,122 @@ struct ActionOutcomeRuntimeTests {
         ])
     }
 
+    static let dockerViewModel = #"""
+        extension HostConfig { var capabilities: DockerCapabilities? { nil } }
+        struct DockerCapabilities { var dockerNeedsSudo = false }
+        struct ServerSaid: LocalizedError {
+            var errorDescription: String? { "Error response from daemon: No such container" }
+        }
+
+        actor DockerMonitoring {
+            private(set) var sent: [String] = []
+            let outcome: Result<String, Error>
+            init(outcome: Result<String, Error>) { self.outcome = outcome }
+            func performDockerAction(host: HostConfig, action: DockerCommandAction, containerID: String) async throws -> String {
+                sent.append("\(action.rawValue) \(containerID)")
+                return try outcome.get()
+            }
+        }
+
+        /// Minimal view model for exercising the app's Docker action handler.
+        @MainActor
+        final class AppViewModel {
+            enum HapticEvent { case selection, light, medium, heavy, success, warning, error }
+            var hostConfig = HostConfig()
+            var isDemoMode = false
+            var connectionState: ConnectionState = .connected
+            let monitoringService: DockerMonitoring
+            var transcript: [ActionTranscriptEntry] = []
+            var haptics: [HapticEvent] = []
+            init(monitoring: DockerMonitoring) { monitoringService = monitoring }
+            func triggerHaptic(_ event: HapticEvent) { haptics.append(event) }
+            func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
+            @discardableResult func refreshDockerNow() async -> Int { 0 }
+        }
+
+        """#
+
+    static let dockerScenarios = #"""
+        func docker(_ label: String, outcome: Result<String, Error> = .success("")) async -> String {
+            let monitoring = DockerMonitoring(outcome: outcome)
+            let vm = await AppViewModel(monitoring: monitoring)
+            let result = await vm.performDockerAction(.removeForce, containerID: "web1")
+            let shown: String
+            switch result {
+            case .success(let message): shown = "success:\(message)"
+            case .failure(let message): shown = "failure:\(message)"
+            }
+            let sent = await monitoring.sent.count
+            let transcript = await vm.transcript.last.map { "\($0.outcome)" } ?? "none"
+            let haptic = await vm.haptics.last.map { "\($0)" } ?? "none"
+            return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript) haptic=\(haptic)"
+        }
+
+        async let ok = docker("docker-ok")
+        async let failed = docker("docker-failed", outcome: .failure(ServerSaid()))
+        for line in await [ok, failed] { print(line) }
+        """#
+
+    /// Issue #26 item 25: preserve the screen result, haptic and transcript for Docker actions.
+    @Test(.timeLimit(.minutes(5)))
+    func dockerActionsReportSuccessAndFailure() throws {
+        let connection = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum ConnectionState: Equatable, Sendable {", in: "Nodex/Models/Models.swift")
+        let result = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum QuickActionResult: Sendable {", in: "Nodex/Models/Models.swift")
+        let handler = try ConnectionLifecycleRuntimeTests.declaration(
+            "func performDockerAction(", in: "Nodex/App/AppViewModel+Docker.swift")
+        let extra = connection + "\n\n" + result + "\n\n" + Self.dockerViewModel
+            + "extension AppViewModel {\n" + handler + "\n}\n"
+        Self.expect(try Self.run(extra: extra, scenarios: Self.dockerScenarios), [
+            "docker-ok sent=1 shown=success:Done transcript=success haptic=success",
+            "docker-failed sent=1 shown=failure:Error response from daemon: No such container transcript=failure haptic=error",
+        ])
+    }
+
+    static let resendScenarios = #"""
+        /// SudoSession.prime's ticket probe, `sudo -n true`, which its caller marks read-only: its reply never
+        /// comes (it times out after 5 s), or its status line comes back unreadable.
+        func probe(_ label: String, reply: Reply) async {
+            let shell = FakeShell { $0.contains("sudo -n true") ? reply : .exit(0, "") }
+            let client = SSHClient(shell: shell)
+            let outcome: String
+            do {
+                try await SudoSession(server: HostConfig(), client: client).prime(password: "pw", channel: .ops)
+                outcome = "ok"
+            } catch {
+                outcome = describe(error)
+            }
+            let direct = await client.directSends.filter { $0.contains("sudo") }.count
+            print("\(label) shell=\(await shell.sent("sudo -n true")) direct=\(direct) result=\(outcome)")
+        }
+
+        /// A read-only status probe whose status line comes back unreadable; its one direct attempt times out.
+        func unreadableThenDirectTimeout() async {
+            let command = "cat /proc/loadavg"
+            let shell = FakeShell { $0.contains(command) ? .exit(-1, "") : .exit(0, "") }
+            let client = SSHClient(shell: shell)
+            await client.failNextDirect(with: SSHError.timeout)
+            let outcome: String
+            do {
+                let result = try await client.executeWithStatus(on: HostConfig(), rawCommand: command, readOnly: true)
+                outcome = "ok:\(result.exitCode)"
+            } catch {
+                outcome = describe(error)
+            }
+            let direct = await client.directSends.count
+            print("ro-unreadable-direct-timeout shell=\(await shell.sent(command)) direct=\(direct) result=\(outcome)")
+        }
+
+        async let timedOut: Void = probe("sudo-probe-timeout", reply: .silent)
+        async let unreadable: Void = probe("sudo-probe-unreadable", reply: .exit(-1, ""))
+        async let statusTimeout: Void = unreadableThenDirectTimeout()
+        _ = await (timedOut, unreadable, statusTimeout)
+        """#
+
+    /// D48 blocker 2: a command that runs sudo is never sent again on the direct channel, even when its caller
+    /// marks it read-only (SudoSession.prime's ticket probe); and a status probe whose one direct attempt fails
+    /// gets no second direct attempt.
     @Test(.timeLimit(.minutes(5)))
     func sudoProbeAndStatusFallbackSendOnce() throws {
         Self.expect(try Self.run(scenarios: Self.resendScenarios), [
