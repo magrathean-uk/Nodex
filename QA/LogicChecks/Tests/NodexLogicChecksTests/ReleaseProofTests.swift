@@ -13,7 +13,7 @@ struct ReleaseProofTests {
         #expect(checklist.contains("swift test --package-path Packages/NodexCore"))
         #expect(checklist.contains("swift test --package-path QA/LogicChecks"))
         #expect(checklist.contains("Nodex Dev"))
-        #expect(checklist.contains("every feature is available"))
+        #expect(checklist.contains("available without purchase prompts"))
     }
 
     @Test

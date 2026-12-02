@@ -484,6 +484,11 @@ struct ConnectionLifecycleRuntimeTests {
     import Observation
     import os
 
+    actor HealthWidgetCacheWriter {
+        static let shared = HealthWidgetCacheWriter()
+        func removeRows(serverIDs: Set<UUID>) {}
+    }
+
     enum SSHError: Error, LocalizedError, Sendable {
         case notImplemented
         case connectionFailed(String)

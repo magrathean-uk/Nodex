@@ -123,7 +123,7 @@ struct HealthWidgetCacheRuntimeTests {
 
     @Test func corruptOrNewerFileReadsAsNilAndTheNextWriteReplacesIt() throws {
         _ = try runWriter("""
-            let a = UUID(), b = UUID()
+            let a = UUID()
             try Data("not json".utf8).write(to: url)
             check(cache.load() == nil, "corrupt reads as nil")
             await writer.upsert(row: row(a))
@@ -131,18 +131,18 @@ struct HealthWidgetCacheRuntimeTests {
             let v2 = #"{"schemaVersion":2,"access":{"kind":"lifetime"},"rows":[]}"#
             try Data(v2.utf8).write(to: url)
             check(cache.load() == nil, "v2 reads as nil")
+            await writer.retainOnly(serverIDs: [])
             let snap = cache.load()
-            check(snap?.schemaVersion == 1 && snap?.access == .lifetime && snap?.rows.isEmpty == true, "v2 replaced by empty v1 plus access")
+            check(snap?.schemaVersion == 1 && snap?.access == .unknown && snap?.rows.isEmpty == true,
+                  "v2 replaced by an empty v1 snapshot")
             let dupeRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":1,"status":"clear","partial":false}"#
             let dupes = #"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":["# + dupeRow + "," + dupeRow + "]}"
             try Data(dupes.utf8).write(to: url)
             check(cache.load() == nil, "duplicate rows read as nil")
-            _ = b
             """)
     }
 
-    /// D107 medium: a change whose result equals the empty default (removeRows, retainOnly,
-    /// a row update still replaces a file that is present but unreadable or unsupported,
+    /// D107 medium: an empty-result row update still replaces a file that is present but unreadable or unsupported,
     /// so the widget reloads and stops showing unavailable.
     @Test func emptyResultStillReplacesAPresentButUnusableFile() throws {
         _ = try runWriter("""
@@ -153,9 +153,10 @@ struct HealthWidgetCacheRuntimeTests {
                 for step in 0..<2 {
                     try Data(content.utf8).write(to: url)
                     let before = reloads.count
-                    switch step {
-                    case 0: await writer.removeRows(serverIDs: [a])
-                    case 1: await writer.retainOnly(serverIDs: [a])
+                    if step == 0 {
+                        await writer.removeRows(serverIDs: [a])
+                    } else {
+                        await writer.retainOnly(serverIDs: [a])
                     }
                     let snap = cache.load()
                     check(snap?.schemaVersion == 1 && snap?.rows.isEmpty == true && snap?.access == .unknown,
