@@ -8,7 +8,6 @@ final class NodexUITests: XCTestCase {
     }
 
     @MainActor
-    @MainActor
     private func waitForEnabled(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
         let predicate = NSPredicate(format: "exists == true AND enabled == true")
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)

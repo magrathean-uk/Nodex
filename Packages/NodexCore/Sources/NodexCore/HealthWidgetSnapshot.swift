@@ -205,7 +205,7 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         partialCount = partial
         worstFreshStatus = worst
 
-        guard let snapshot else {
+        guard snapshot != nil else {
             display = .unavailable
             return
         }
