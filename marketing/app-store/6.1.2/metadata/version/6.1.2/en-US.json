@@ -1,0 +1,8 @@
+{
+  "description": "Nodex is an SSH-first server monitoring app for Linux hosts.\n\nNo agent required. Connect directly over SSH and get the operational data you need in seconds.\n\n- Monitor system health. Track CPU, memory, disk, swap, uptime, and network activity across your servers.\n\n- Manage services quickly. View service states and run common systemd actions like start, stop, restart, enable, and disable.\n\n- Review alerts and logs. Spot failed services and recent journal events to troubleshoot issues faster.\n\n- Work across multiple servers. Save multiple hosts, switch quickly, and keep your favourite systems one tap away.\n\n- Keep credentials protected. Authentication secrets are stored in iOS Keychain, and the app verifies the SSH host key before authentication.\n\nNodex is free to use. Every feature is available without a subscription or in-app purchase.\n\nNodex is built for developers, operators, and self-hosters who want practical server visibility from mobile without unnecessary complexity.\n\nEULA: https://magrathean.uk/solutions/nodex/terms/",
+  "keywords": "homelab,vps,uptime,cpu,disk,widget,metrics,health,devops,sysadmin,alert,container,selfhosted,load",
+  "marketingUrl": "https://magrathean.uk/solutions/nodex/",
+  "supportUrl": "https://magrathean.uk/solutions/nodex/",
+  "whatsNew": "Listing update: free and open source, no subscription.",
+  "promotionalText": "Free and open source, no subscription. Monitor Linux servers over plain SSH with nothing to install on them: CPU, memory, disks, containers and uptime at a glance."
+}
