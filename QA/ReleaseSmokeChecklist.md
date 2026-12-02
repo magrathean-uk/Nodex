@@ -2,7 +2,7 @@
 
 Run this checklist before TestFlight or App Store submission. Record the revision, build configuration, device or simulator, results, and skipped checks with blockers in the release record.
 
-The current release candidate is **6.1.1 (1)**. Validate the matching
+The current release candidate is **6.1.1 (3)**. Validate the matching
 [`marketing/app-store/6.1.1/metadata`](../marketing/app-store/6.1.1/metadata) and keep
 the earlier v5 release metadata unchanged.
 
@@ -15,7 +15,7 @@ Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.
 - Run `swift test --package-path QA/SSHRuntimeChecks`.
-- Build the `Nodex Dev` scheme with `Nodex/App/Resources/Products.storekit`.
+- Build the `Nodex Dev` scheme; the shared schemes have no StoreKit configuration.
 - Keep `DerivedData`, `.build`, runtime logs, keys, provisioning profiles, and local plist overrides untracked.
 - If the env helper is missing, use explicit build, package-cache, scratch, result-bundle, and archive paths on the approved development drive.
 
@@ -54,24 +54,12 @@ Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and
 
 - Confirm the Services list is populated on Fedora when systemctl JSON runs through the app's interactive PTY.
 
-## Docker and premium gates
+## Free features and remote-operation safety
 
 - Docker capability detection handles Docker, Podman, and missing runtime hosts.
-- Premium-locked Docker actions show the paywall/lockout while core monitoring remains available.
-- Premium-locked service actions do not block service status display.
-
-## StoreKit sanity
-
-- Product lookup succeeds against local StoreKit config.
-- The paywall offers a localized one-time price for `com.magrathean.nodex.lifetime`; it never offers the legacy yearly product `11` for a new purchase.
-- Starting the free `com.magrathean.nodex.trial7days` purchase grants all app features for seven days from its verified original purchase date. The trial disclosure explains the duration, what remains free after expiry, the one-time unlock price, and that no charge happens automatically.
-- Restore or reset/reinstall with the same Apple purchase account retains a redeemed trial's original end date when StoreKit returns its verified purchase history. Check active and expired trial restoration, and access immediately before and at expiry, including returning from the background. Record a real Apple sandbox/device reinstall separately from local StoreKit and app-preference-reset tests.
-- Lifetime purchase and restore unlock premium features without an expiry or renewal date. Revoked or unverified purchases do not grant access.
-- Existing non-consumable product `02` restores permanent access. Existing yearly product `11` retains access only through its verified expiry; subscription management remains available for those customers.
-- Restore calls App Store sync and refreshes entitlement state.
-- Dev unlock bypasses premium gates only in the intended build mode.
-- Exercise commerce with `Nodex Dev` and the local StoreKit configuration. The commerce UI tests use `-NODEX_UI_TEST_STOREKIT` alongside the existing UI test bootstrap to disable the development purchase bypass in Debug builds. Record Apple sandbox, device, refund, and Family Sharing checks separately from local StoreKit tests.
-- In light and dark mode, confirm the Termex-style Full Access screen shows Nodex branding, the localized one-time price, plain trial terms, both pinned purchase/trial actions when eligible, Restore Purchases, and Close. Both actions stay reachable after scrolling the trial details. An expired trial has no new trial action.
+- On a clean install and an upgrade, container actions, service actions, and CSV history export are available without purchase prompts.
+- Destructive container, service, power, and history operations retain their confirmation steps and stay bound to the selected server.
+- Operations remain unavailable when the target server lacks the required capability or connection.
 
 ## Store assets
 
@@ -80,7 +68,7 @@ Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and
   bundle. Export them to the approved artifact drive with
   `xcrun xcresulttool export attachments --path <run.xcresult> --output-path <screenshots-directory> --filter '*.png'`.
 - Re-check deployment target and release metadata before archiving.
-- Run `asc metadata validate --dir marketing/app-store/6.1.1/metadata`. Check the description, “What's New,” and support, marketing, privacy, and EULA URLs before applying metadata in ASC.
+- Run `asc metadata validate --dir marketing/app-store/6.1.1/metadata`. Check the description, “What's New,” and support, marketing, and privacy URLs before applying metadata in ASC.
 - Build and export a signed Release archive before upload. Upload the verified build to App Store Connect, then confirm its version, build number, and processing state there. Upload does not imply submission for review.
 
 ## Regression guards

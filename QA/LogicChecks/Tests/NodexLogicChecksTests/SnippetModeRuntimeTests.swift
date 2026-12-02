@@ -58,7 +58,6 @@ struct SnippetModeRuntimeTests {
             var isDemoMode = false
             var tmuxSendTail: Task<Void, Never>?
             func triggerHaptic(_ event: HapticEvent) {}
-            func requireAuthorizedRemoteAction(_ action: RemoteAction) throws {}
         }
 
         @MainActor

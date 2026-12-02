@@ -15,13 +15,11 @@ import os
 
 struct HistoryView: View {
     @Environment(AppViewModel.self) private var viewModel
-    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     private var metricsStore = MetricsStore.shared
     private let maxChartPoints = 360
     @State private var selectedPeriod: HistoryPeriod = .day
     @State private var showingExport = false
     @State private var exportURL: URL?
-    @State private var showPaywall = false
     @State private var pendingClearConfirmation: PendingClearHistory?
     
     enum HistoryPeriod: String, CaseIterable {
@@ -42,19 +40,6 @@ struct HistoryView: View {
         metricsStore.records(for: viewModel.hostConfig.id, lastHours: selectedPeriod.hours)
     }
 
-    private var historyExportGate: PremiumFeatureGateResult {
-        PremiumFeatureAccessPolicy.evaluate(
-            .historyExport,
-            status: subscriptionManager.status,
-            isDemoMode: viewModel.isDemoMode,
-            isDevUnlocked: BuildGate.isDevUnlocked
-        )
-    }
-
-    private var canExportHistory: Bool {
-        historyExportGate.isUnlocked
-    }
-    
     var body: some View {
         let records = filteredRecords
         let aggregated = aggregatedMetrics(from: records)
@@ -114,18 +99,10 @@ struct HistoryView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Menu {
-                    if canExportHistory {
-                        Button {
-                            exportData()
-                        } label: {
-                            Label("Export CSV", systemImage: "square.and.arrow.up")
-                        }
-                    } else {
-                        Button {
-                            presentPaywall(historyExportGate.paywallAction)
-                        } label: {
-                            Label("Export CSV (Premium)", systemImage: "lock.fill")
-                        }
+                    Button {
+                        exportData()
+                    } label: {
+                        Label("Export CSV", systemImage: "square.and.arrow.up")
                     }
                     
                     Button(role: .destructive) {
@@ -180,10 +157,6 @@ struct HistoryView: View {
 #endif
                 }
             }
-        }
-        .sheet(isPresented: $showPaywall) {
-            PaywallView(onSubscribed: { showPaywall = false })
-                .environmentObject(subscriptionManager)
         }
     }
 
@@ -318,25 +291,6 @@ struct HistoryView: View {
                 }
             }
 
-            if !canExportHistory {
-                Card {
-                    CardRow(
-                        title: PremiumFeature.historyExport.title,
-                        subtitle: PremiumFeature.historyExport.lockedMessage,
-                        leadingIcon: "lock.fill",
-                        leadingIconColor: DS.warning,
-                        action: {
-                            presentPaywall(historyExportGate.paywallAction)
-                        },
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
         }
     }
     
@@ -349,11 +303,6 @@ struct HistoryView: View {
     }
 
     private func exportData() {
-        guard canExportHistory else {
-            presentPaywall(historyExportGate.paywallAction)
-            return
-        }
-
         let since = Calendar.current.date(byAdding: .hour, value: -selectedPeriod.hours, to: Date()) ?? Date()
         let csv = metricsStore.exportCSV(for: viewModel.hostConfig.id, since: since)
         
@@ -385,10 +334,6 @@ struct HistoryView: View {
         }
     }
 
-    private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
-        guard action != nil else { return }
-        showPaywall = true
-    }
 }
 
 // MARK: - History Chart (Swift Charts)

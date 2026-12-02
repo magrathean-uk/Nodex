@@ -5,10 +5,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-echo "StoreKit scheme guard"
+echo "Removed commerce references guard"
 for scheme in "Nodex Dev" "Nodex"; do
-  grep -q "../../Nodex/App/Resources/Products.storekit" \
-    "Nodex.xcodeproj/xcshareddata/xcschemes/$scheme.xcscheme"
+  if grep -Eq "StoreKitConfigurationFileReference|Products\.storekit" \
+    "Nodex.xcodeproj/xcshareddata/xcschemes/$scheme.xcscheme"; then
+    echo "Retired StoreKit configuration remains in $scheme" >&2
+    exit 1
+  fi
 done
 
 echo "Generated state and secret guard"

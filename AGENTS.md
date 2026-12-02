@@ -1,7 +1,7 @@
 # Nodex agent context
 
 <!-- clean-development-policy:v6 -->
-Purpose: SwiftUI iOS SSH client (swift-nio-ssh transport, `Packages/NodexCore` pure policies, StoreKit entitlements). App Store app 6759264620; no server deployment.
+Purpose: SwiftUI iOS SSH client (swift-nio-ssh transport, `Packages/NodexCore` pure policies). App Store app 6759264620; no server deployment.
 
 ## Commands
 - Fast checks (local only, no hosted CI): `QA/fast-checks.sh`, or `swift test --package-path` with `Packages/NodexCore`, `QA/LogicChecks` and `QA/SSHRuntimeChecks` (real key parser and auth handler against vendored swift-nio-ssh; one test: add `--filter <regex>`).
@@ -11,7 +11,7 @@ Purpose: SwiftUI iOS SSH client (swift-nio-ssh transport, `Packages/NodexCore` p
 ## Constraints
 - Host-key verification distinguishes trusted, unknown and changed keys. Credentials use the device-only unlocked Keychain tier. Diagnostics stay local.
 - `Packages/swift-nio-ssh/` is vendored with its licences and notices; do not edit it casually.
-- Both shared schemes reference `Nodex/App/Resources/Products.storekit`.
+- App Store monetisation was removed for the free 6.1.1 source line.
 - Keep archives, IPAs, xcresult bundles, logs, screenshots and VM disks outside the repo (`docs/development/release.md`).
 - Approved targets follow `~/AGENTS.md`; production N/A (App Store submission is G's decision).
 

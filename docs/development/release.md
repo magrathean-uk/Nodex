@@ -1,28 +1,17 @@
 # Nodex release workflow
 
-Use [the release smoke checklist](../../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, screenshots, and result bundles on the approved development drive outside this repository. A passing simulator test does not establish physical-device, StoreKit transaction, or production-server behavior.
+Use [the release smoke checklist](../../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, screenshots, and result bundles on the approved development drive outside this repository. A passing simulator test does not establish physical-device or production-server behavior.
 
-For the current release candidate, use marketing version `6.1.1`, build number `1`, and [`marketing/app-store/6.1.1/metadata`](../../marketing/app-store/6.1.1/metadata). The “What’s New” text is in `metadata/version/6.1.1/en-GB.json`. The earlier metadata directories record their respective releases.
+For the current release candidate, use marketing version `6.1.1`, build number `3`, and [`marketing/app-store/6.1.1/metadata`](../../marketing/app-store/6.1.1/metadata). The “What’s New” text is in `metadata/version/6.1.1/en-GB.json`. The earlier metadata directories record their respective releases.
 
-V6 replaces new yearly purchases with a US $9.99 one-time Full Access product and an
-optional free seven-day trial of every app feature. The trial ends automatically without
-a charge. The purchase screen uses the Termex layout with Nodex branding and feature
-copy; the localized price, purchase and trial actions, and restore controls stay together.
-Existing permanent purchases remain restorable, and legacy yearly purchases retain
-access through their verified expiry.
-
-Trial restoration depends on the original verified purchase history from the same Apple
-purchase account. Local StoreKit checks must cover the original seven-day boundary,
-expired trial restoration, and app data reset/reinstall without a new trial. Record real
-Apple sandbox/device reinstall and account restoration separately; local tests alone do
-not establish behavior for every Apple account or StoreKit condition.
+Nodex is free, and every feature is available without a subscription or in-app purchase.
 
 ## Verify before archiving
 
-1. Check `git status --short`, the version and build number in `Nodex.xcodeproj`, both shared schemes' `Products.storekit` reference, and the matching `marketing/app-store/<version>/metadata` directory.
+1. Check `git status --short`, the version and build number in `Nodex.xcodeproj`, the shared schemes, and the matching `marketing/app-store/<version>/metadata` directory.
 2. Run the NodexCore, QA/LogicChecks and QA/SSHRuntimeChecks SwiftPM suites, the Release simulator build, and the `Nodex Dev` UI suite on an iOS 27.2 simulator. Use explicit routed paths for SwiftPM scratch, Xcode DerivedData, package cache, temporary files, logs, and result bundles. Keep Xcode's package checkouts at `$SWIFTPM_SHARED_CACHE/Nodex` for both resolution and builds, preserving the locked dependency versions. On the maintainer's machine, admit SwiftPM and Xcode through `hostload run --pool xcode --strict --wait 2400 -- <command>` and use four compiler jobs. Use the sim gate to keep at most one simulator booted.
 3. Run the opt-in live key, password, and sudo UI checks against four isolated Linux VMs, one guest at a time. Record each guest's OS/version, host-key trust decision, SSH result, UI action result, and the `nodex-smoke.service` `InvocationID` before and after restart. Use a password-protected sudo account for valid and invalid password checks. Keep credentials out of the repository and review any failed run before retrying.
-4. Run the focused commerce UI checks with the local StoreKit configuration, including price/trial disclosure, both pinned actions, dismissal, trial-to-lifetime upgrade, restoration, and expired-trial restoration. Review the named light and dark paywall attachments in the external `.xcresult` bundles and use the matching final screen for each product's ASC review screenshot. Complete any physical-device, Apple sandbox purchase/restore/reinstall, background-scheduling, and production-host checks separately, or list the exact blocker in the release record.
+4. Confirm a clean install and an upgrade both expose Docker and service actions and CSV export without purchase prompts. Confirm destructive actions still require their normal confirmation and operations still respect server capabilities. Complete physical-device, background-scheduling, and production-host checks separately, or list the exact blocker in the release record.
 
 ## Archive and upload
 

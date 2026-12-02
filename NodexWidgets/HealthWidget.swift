@@ -3,9 +3,7 @@ import SwiftUI
 import WidgetKit
 
 /// What a widget entry may show. Built from NodexCore's `HealthWidgetSummary`; no
-/// aggregation or staleness rule lives here. The `locked` and `unavailable` cases carry
-/// nothing, so a locked or unavailable entry cannot render counts, a worst status or a
-/// server count (F1 review medium 2, D105).
+/// aggregation or staleness rule lives here.
 enum HealthWidgetContent: Equatable, Sendable {
     struct Attention: Equatable, Sendable {
         let worst: HealthWidgetStatus
@@ -15,7 +13,6 @@ enum HealthWidgetContent: Equatable, Sendable {
         let partialCount: Int
     }
 
-    case locked
     case unavailable
     case empty
     case allClear(servers: Int)
@@ -24,8 +21,6 @@ enum HealthWidgetContent: Equatable, Sendable {
 
     init(_ summary: HealthWidgetSummary) {
         switch summary.display {
-        case .locked:
-            self = .locked
         case .unavailable:
             self = .unavailable
         case .empty:
@@ -61,7 +56,7 @@ struct HealthWidgetEntry: TimelineEntry {
 struct HealthWidgetProvider: TimelineProvider {
     /// Upper bound on entries per timeline; the policy asks for a fresh one after the last.
     static let maxEntries = 60
-    /// Safety refresh when no boundary remains (locked, unavailable, all stale, lifetime).
+    /// Safety refresh when no boundary remains (unavailable or all rows are stale).
     static let idleRefresh: TimeInterval = 60 * 60
 
     func placeholder(in context: Context) -> HealthWidgetEntry { .sample }
@@ -80,13 +75,12 @@ struct HealthWidgetProvider: TimelineProvider {
         completion(Timeline(entries: built.entries, policy: built.policy))
     }
 
-    /// One entry now, then one at each instant NodexCore says the display can change
-    /// (a row turning stale after 60 minutes, access ending). Pure over its inputs.
+    /// One entry now, then one at each instant NodexCore says a row turns stale.
+    /// Pure over its inputs.
     static func entries(
         snapshot: HealthWidgetSnapshot?, now: Date, limit: Int = maxEntries
     ) -> (entries: [HealthWidgetEntry], policy: TimelineReloadPolicy) {
-        // NodexCore plans the dates (expiry always keeps its locked entry, whatever the cap)
-        // and the reload at the first boundary left without an entry.
+        // NodexCore plans the dates and reloads at the first freshness boundary left without an entry.
         let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot, now: now, limit: limit)
         let result = plan.dates.map { date in
             HealthWidgetEntry(
@@ -104,7 +98,7 @@ struct HealthWidget: Widget {
             HealthWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("Server Health")
-        .description("See at a glance whether your servers' last background checks found problems. Needs Full Access.")
+        .description("See at a glance whether your servers' last background checks found problems.")
         .supportedFamilies([
             .systemSmall, .systemMedium, .accessoryInline, .accessoryCircular, .accessoryRectangular,
         ])

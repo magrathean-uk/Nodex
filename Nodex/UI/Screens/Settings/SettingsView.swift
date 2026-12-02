@@ -2,15 +2,11 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.openURL) var openURL
-    @EnvironmentObject var subscriptionManager: SubscriptionManager
     @State var settings: SettingsState
     @State var showingOnboarding = false
     @State var editingServer: HostConfig?
-    @State var purchaseErrorMessage = ""
-    @State var showPurchaseError = false
     @State var showDemoModeAlert = false
     @State var showResetConfirmation = false
-    @State var showPaywall = false
     @State private var toolRoute: AppViewModel.SettingsToolRoute?
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("com.nodex.theme") var themeSelection: Int = 0
@@ -34,7 +30,6 @@ struct SettingsView: View {
 
                 appearanceSection
 
-                premiumSection
 
                 aboutSection
 
@@ -69,11 +64,6 @@ struct SettingsView: View {
             }
             .presentationDetents([.large])
         }
-        .alert("Purchases", isPresented: $showPurchaseError) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(purchaseErrorMessage)
-        }
         .alert("Demo Mode", isPresented: $showDemoModeAlert) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -91,7 +81,6 @@ struct SettingsView: View {
             Text("This will remove all servers, credentials, history, and preferences.")
         }
         .task {
-            await subscriptionManager.bootstrap()
             consumePendingToolRoute()
         }
         .onChange(of: settings.pendingSettingsToolRoute) { _, _ in

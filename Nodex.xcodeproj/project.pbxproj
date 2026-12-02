@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		F10000120000000000000002 /* Products.storekit in Resources */ = {isa = PBXBuildFile; fileRef = D5A7BBCF14F14A1893CEA46D /* Products.storekit */; };
 		376B734509246C67EBB0AA2C /* AppViewModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */; };
 		48F069698FF5D79BC02B5A61 /* AppViewModel+Helpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */; };
 		4A5393214A7043E18B814D60 /* ContentGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ECA3755CA4D4B57A307A439 /* ContentGate.swift */; };
@@ -47,9 +46,6 @@
 		50A001022F00000000000001 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = 50A001012F00000000000001 /* NIOSSH */; };
 		50A200112F20000000000001 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A200102F20000000000001 /* OnboardingView.swift */; };
 		50A500112F40000000000001 /* SettingsState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500012F40000000000001 /* SettingsState.swift */; };
-		50A500122F40000000000001 /* SubscriptionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500022F40000000000001 /* SubscriptionManager.swift */; };
-		50A500132F40000000000001 /* BuildGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500032F40000000000001 /* BuildGate.swift */; };
-		50A500142F40000000000001 /* StoreKitHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A500042F40000000000001 /* StoreKitHelpers.swift */; };
 		50A700012F42000000000001 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A700002F42000000000001 /* DesignTokens.swift */; };
 		50A700032F42000000000001 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A700022F42000000000001 /* Components.swift */; };
 		50A900112F50000000000001 /* PTYCommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A900012F50000000000001 /* PTYCommandRunner.swift */; };
@@ -85,7 +81,6 @@
 		B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500052F92000000000001 /* SettingsLegalResetSection.swift */; };
 		B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500062F92000000000001 /* SettingsPollingSection.swift */; };
 		B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500072F92000000000001 /* SettingsServerSection.swift */; };
-		B1C500102F92000000000001 /* SettingsSubscriptionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */; };
 		B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500112F92000000000001 /* SettingsMonitoringSection.swift */; };
 		B1C500192F92000000000001 /* SettingsToolsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500122F92000000000001 /* SettingsToolsSection.swift */; };
 		C0AA00052F60000000000001 /* AppViewModel+Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA00012F60000000000001 /* AppViewModel+Connection.swift */; };
@@ -119,9 +114,6 @@
 		F2B0000C0000000000000001 /* RootTabShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000C0000000000000001 /* RootTabShell.swift */; };
 		F2B0000D0000000000000001 /* HostKeyPromptPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000D0000000000000001 /* HostKeyPromptPresentation.swift */; };
 		F2B0000E0000000000000001 /* InitialSyncOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000E0000000000000001 /* InitialSyncOverlay.swift */; };
-		F2B0000F0000000000000001 /* SubscriptionProductIDSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000F0000000000000001 /* SubscriptionProductIDSource.swift */; };
-		F2B000100000000000000001 /* SubscriptionStoreKitFacade.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000100000000000000001 /* SubscriptionStoreKitFacade.swift */; };
-		FC784FADF51E4369A7C08AA2 /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F030D7DAD244E29407B0B3 /* PaywallView.swift */; };
 		BA10000120260611000000A1 /* ExternalProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001120260611000000A1 /* ExternalProbe.swift */; };
 		BA10000220260611000000A1 /* BackgroundAlertStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001220260611000000A1 /* BackgroundAlertStore.swift */; };
 		BA10000320260611000000A1 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA10001320260611000000A1 /* NotificationService.swift */; };
@@ -215,9 +207,6 @@
 		50A000112F00000000000001 /* UIHelpers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/UIHelpers.swift; sourceTree = SOURCE_ROOT; };
 		50A200102F20000000000001 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingView.swift; sourceTree = SOURCE_ROOT; };
 		50A500012F40000000000001 /* SettingsState.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/SettingsState.swift; sourceTree = SOURCE_ROOT; };
-		50A500022F40000000000001 /* SubscriptionManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionManager.swift; sourceTree = SOURCE_ROOT; };
-		50A500032F40000000000001 /* BuildGate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/Utils/BuildGate.swift; sourceTree = SOURCE_ROOT; };
-		50A500042F40000000000001 /* StoreKitHelpers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/StoreKitHelpers.swift; sourceTree = SOURCE_ROOT; };
 		50A700002F42000000000001 /* DesignTokens.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/DesignSystem/DesignTokens.swift; sourceTree = SOURCE_ROOT; };
 		50A700022F42000000000001 /* Components.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Core/DesignSystem/Components.swift; sourceTree = SOURCE_ROOT; };
 		50A900012F50000000000001 /* PTYCommandRunner.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/PTY/PTYCommandRunner.swift; sourceTree = SOURCE_ROOT; };
@@ -232,7 +221,6 @@
 		70B0000E2F30000000000001 /* SudoSuggestionBanner.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/SudoSuggestionBanner.swift; sourceTree = SOURCE_ROOT; };
 		70C000012F70000000000001 /* HostKeyTrustStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/HostKeyTrustStore.swift; sourceTree = SOURCE_ROOT; };
 		70C000032F70000000000001 /* HostKeyTrustPromptView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift; sourceTree = SOURCE_ROOT; };
-		78F030D7DAD244E29407B0B3 /* PaywallView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Paywall/PaywallView.swift; sourceTree = SOURCE_ROOT; };
 		7E19D11FA1959DD920160F9D /* OverviewMetricsGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewMetricsGrid.swift; sourceTree = SOURCE_ROOT; };
 		9DCF8CEA650BDE7281B45AE0 /* OverviewStorageSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Dashboard/OverviewStorageSection.swift; sourceTree = SOURCE_ROOT; };
 		9ECA3755CA4D4B57A307A439 /* ContentGate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/ContentGate.swift; sourceTree = SOURCE_ROOT; };
@@ -252,7 +240,6 @@
 		B1C500052F92000000000001 /* SettingsLegalResetSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsLegalResetSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500062F92000000000001 /* SettingsPollingSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsPollingSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500072F92000000000001 /* SettingsServerSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsServerSection.swift; sourceTree = SOURCE_ROOT; };
-		B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsSubscriptionSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500112F92000000000001 /* SettingsMonitoringSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsMonitoringSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500122F92000000000001 /* SettingsToolsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsToolsSection.swift; sourceTree = SOURCE_ROOT; };
 		C0AA00012F60000000000001 /* AppViewModel+Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Nodex/App/AppViewModel+Connection.swift"; sourceTree = SOURCE_ROOT; };
@@ -264,7 +251,6 @@
 		D0A000142F60000000000001 /* MetricRecordData.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/MetricRecordData.swift; sourceTree = SOURCE_ROOT; };
 		D0A000022F60000000000001 /* DataContainer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataContainer.swift; sourceTree = SOURCE_ROOT; };
 		D0A000032F60000000000001 /* DataMigration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataMigration.swift; sourceTree = SOURCE_ROOT; };
-		D5A7BBCF14F14A1893CEA46D /* Products.storekit */ = {isa = PBXFileReference; lastKnownFileType = file.storekit; path = Nodex/App/Resources/Products.storekit; sourceTree = SOURCE_ROOT; };
 		E0A000012FA0000000000001 /* SSHKeyStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/SSHKeyStore.swift; sourceTree = SOURCE_ROOT; };
 		E0B000012FA0000000000001 /* SSHKeyLibraryView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift; sourceTree = SOURCE_ROOT; };
 		E74AC99E51824B46AD14A35E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = file.xcprivacy; path = Nodex/App/Resources/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
@@ -287,8 +273,6 @@
 		F2C0000C0000000000000001 /* RootTabShell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/RootTabShell.swift; sourceTree = SOURCE_ROOT; };
 		F2C0000D0000000000000001 /* HostKeyPromptPresentation.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/HostKeyPromptPresentation.swift; sourceTree = SOURCE_ROOT; };
 		F2C0000E0000000000000001 /* InitialSyncOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/InitialSyncOverlay.swift; sourceTree = SOURCE_ROOT; };
-		F2C0000F0000000000000001 /* SubscriptionProductIDSource.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionProductIDSource.swift; sourceTree = SOURCE_ROOT; };
-		F2C000100000000000000001 /* SubscriptionStoreKitFacade.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift; sourceTree = SOURCE_ROOT; };
 		BA10001120260611000000A1 /* ExternalProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/Monitoring/ExternalProbe.swift; sourceTree = SOURCE_ROOT; };
 		BA10001220260611000000A1 /* BackgroundAlertStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/BackgroundAlertStore.swift; sourceTree = SOURCE_ROOT; };
 		BA10001320260611000000A1 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/App/NotificationService.swift; sourceTree = SOURCE_ROOT; };
@@ -463,7 +447,6 @@
 		4C65B6C6BEAC41A69B895692 /* Utils */ = {
 			isa = PBXGroup;
 			children = (
-				50A500032F40000000000001 /* BuildGate.swift */,
 				A1B200042F80000000000002 /* Logging.swift */,
 			);
 			path = Utils;
@@ -622,10 +605,6 @@
 		BDE04357C1F94ABEB4CED616 /* Subscription */ = {
 			isa = PBXGroup;
 			children = (
-				50A500022F40000000000001 /* SubscriptionManager.swift */,
-				F2C0000F0000000000000001 /* SubscriptionProductIDSource.swift */,
-				F2C000100000000000000001 /* SubscriptionStoreKitFacade.swift */,
-				50A500042F40000000000001 /* StoreKitHelpers.swift */,
 			);
 			path = Subscription;
 			sourceTree = "<group>";
@@ -653,7 +632,6 @@
 			isa = PBXGroup;
 			children = (
 				E74AC99E51824B46AD14A35E /* PrivacyInfo.xcprivacy */,
-				D5A7BBCF14F14A1893CEA46D /* Products.storekit */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -669,7 +647,6 @@
 				B1C500052F92000000000001 /* SettingsLegalResetSection.swift */,
 				B1C500062F92000000000001 /* SettingsPollingSection.swift */,
 				B1C500072F92000000000001 /* SettingsServerSection.swift */,
-				B1C500082F92000000000001 /* SettingsSubscriptionSection.swift */,
 				B1C500112F92000000000001 /* SettingsMonitoringSection.swift */,
 				B1C500122F92000000000001 /* SettingsToolsSection.swift */,
 				70C000032F70000000000001 /* HostKeyTrustPromptView.swift */,
@@ -728,14 +705,6 @@
 				4E58430D0000000000000001 /* ServerSetupCoordinator.swift */,
 			);
 			path = Onboarding;
-			sourceTree = "<group>";
-		};
-		E98D2614C7294BD18624E567 /* Paywall */ = {
-			isa = PBXGroup;
-			children = (
-				78F030D7DAD244E29407B0B3 /* PaywallView.swift */,
-			);
-			path = Paywall;
 			sourceTree = "<group>";
 		};
 		EC9790BA020A44478DCDF6D6 /* Network */ = {
@@ -914,7 +883,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F10000120000000000000002 /* Products.storekit in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -968,12 +936,9 @@
 				50A000222F00000000000001 /* ServicesView.swift in Sources */,
 				50A000232F00000000000001 /* AlertsView.swift in Sources */,
 				50A000242F00000000000001 /* SettingsView.swift in Sources */,
-				50A500132F40000000000001 /* BuildGate.swift in Sources */,
 				50A500112F40000000000001 /* SettingsState.swift in Sources */,
 				50A700012F42000000000001 /* DesignTokens.swift in Sources */,
 				50A700032F42000000000001 /* Components.swift in Sources */,
-				50A500122F40000000000001 /* SubscriptionManager.swift in Sources */,
-				50A500142F40000000000001 /* StoreKitHelpers.swift in Sources */,
 				50A000252F00000000000001 /* SSHAbstractions.swift in Sources */,
 				50D000022F00000000000001 /* SSHDiagnostic.swift in Sources */,
 				50A000262F00000000000001 /* SSHCommands.swift in Sources */,
@@ -1010,10 +975,8 @@
 				B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */,
 				B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */,
 				B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */,
-				B1C500102F92000000000001 /* SettingsSubscriptionSection.swift in Sources */,
 				B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */,
 				B1C500192F92000000000001 /* SettingsToolsSection.swift in Sources */,
-				FC784FADF51E4369A7C08AA2 /* PaywallView.swift in Sources */,
 				D0A000112F60000000000001 /* PersistentModels.swift in Sources */,
 				D0A000152F60000000000001 /* MetricRecordData.swift in Sources */,
 				D0A000122F60000000000001 /* DataContainer.swift in Sources */,
@@ -1041,8 +1004,6 @@
 				F2B0000C0000000000000001 /* RootTabShell.swift in Sources */,
 				F2B0000D0000000000000001 /* HostKeyPromptPresentation.swift in Sources */,
 				F2B0000E0000000000000001 /* InitialSyncOverlay.swift in Sources */,
-				F2B0000F0000000000000001 /* SubscriptionProductIDSource.swift in Sources */,
-				F2B000100000000000000001 /* SubscriptionStoreKitFacade.swift in Sources */,
 				F6A000012F9C0000000000F6 /* HealthWidgetCache.swift in Sources */,
 				F6A000022F9C0000000000F6 /* HealthWidgetCacheWriter.swift in Sources */,
 			);
@@ -1139,7 +1100,7 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG NO_PAYWALL $(inherited)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
 			name = Debug;
@@ -1211,7 +1172,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1265,7 +1226,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG NO_PAYWALL $(inherited)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "Nodex/Core/Bridging/Nodex-Bridging-Header.h";
@@ -1286,7 +1247,7 @@
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1357,7 +1318,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1411,7 +1372,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "NO_PAYWALL $(inherited)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "Nodex/Core/Bridging/Nodex-Bridging-Header.h";
@@ -1488,7 +1449,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -1510,7 +1471,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -1532,7 +1493,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -1559,7 +1520,7 @@
 				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1601,7 +1562,7 @@
 				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1642,7 +1603,7 @@
 				CODE_SIGN_ENTITLEMENTS = NodexWidgets/NodexWidgets.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = NPSQV9WYS5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;

@@ -117,7 +117,7 @@ struct HardeningPolicyTests {
     }
 
     @Test
-    func redactionAndEntitlementPolicyProtectSensitivePaths() {
+    func redactionPolicyProtectsSensitivePaths() {
         let scrubbed = RedactionPolicy.redact(
             "password=secret ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM2bxG7NOQF2W6m0u7S4qR9P1t4kN6k4O5pA7l1x SHA256:ABCDEF1234567890abcdef1234567890"
         )
@@ -125,9 +125,5 @@ struct HardeningPolicyTests {
         #expect(scrubbed.contains("[REDACTED SSH PUBLIC KEY]"))
         #expect(scrubbed.contains("SHA256:[REDACTED]"))
 
-        let locked = EntitlementSnapshot(premiumUnlocked: false)
-        #expect(EntitlementActionPolicy.isAllowed(.dockerRead, entitlement: locked))
-        #expect(!EntitlementActionPolicy.isAllowed(.dockerMutate, entitlement: locked))
-        #expect((try? ActionAuthorizationGuard(entitlement: locked).require(.dockerMutate)) == nil)
     }
 }

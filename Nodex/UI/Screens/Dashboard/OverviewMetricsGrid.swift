@@ -94,7 +94,7 @@ extension OverviewView {
     }
 }
 
-// MARK: - Metrics Instructions / Unlock More Metrics
+// MARK: - Metrics Instructions
 
 extension OverviewView {
     var metricsInstructionsSection: some View {
@@ -126,7 +126,7 @@ extension OverviewView {
             return AnyView(EmptyView())
         }
 
-        // "Unlock More Metrics" callout — always shown when tools are missing
+        // Show the server tools needed to enable additional metrics.
         return AnyView(
             Card {
                 VStack(alignment: .leading, spacing: 0) {
@@ -141,7 +141,7 @@ extension OverviewView {
                                 Text("More Metrics Available")
                                     .font(DS.sectionFont)
                                     .foregroundStyle(DS.textPrimary)
-                                Text("Upgrade to unlock thermal, NUMA, and advanced disk stats")
+                                Text("Install server utilities for thermal, NUMA, and advanced disk metrics")
                                     .font(DS.rowSubtitleFont)
                                     .foregroundStyle(DS.textSecondary)
                                     .lineLimit(2)

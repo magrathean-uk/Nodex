@@ -475,14 +475,12 @@ private struct PendingServiceConfirmation {
 
 private struct ServiceDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
-    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     let service: ServiceInfo
 
     @State private var details: SystemdServiceDetails?
     @State private var detailsError: String?
     @State private var isLoadingDetails = false
     @State private var showPasswordPrompt = false
-    @State private var showPaywall = false
     @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
     @State private var shortcutActionConfirmation: ServiceAction?
@@ -498,19 +496,6 @@ private struct ServiceDetailView: View {
     @State private var isLoadingTimeline = true
     private let maxActionHistory = 12
 
-    private var serviceActionGate: PremiumFeatureGateResult {
-        PremiumFeatureAccessPolicy.evaluate(
-            .serviceActions,
-            status: subscriptionManager.status,
-            isDemoMode: viewModel.isDemoMode,
-            isDevUnlocked: BuildGate.isDevUnlocked
-        )
-    }
-
-    private var canRunServiceActions: Bool {
-        serviceActionGate.isUnlocked
-    }
-    
     var body: some View {
         ScreenScaffold {
             statusSection
@@ -546,10 +531,6 @@ private struct ServiceDetailView: View {
                 }
             )
             .presentationDetents([.height(280)])
-        }
-        .sheet(isPresented: $showPaywall) {
-            PaywallView(onSubscribed: { showPaywall = false })
-                .environmentObject(subscriptionManager)
         }
         .confirmationDialog(
             shortcutActionConfirmationTitle,
@@ -676,25 +657,8 @@ private struct ServiceDetailView: View {
         VStack(alignment: .leading, spacing: AppSpacing.s) {
             DSSectionHeader(title: "Quick Actions")
             Card {
-                if canRunServiceActions {
-                    quickActionsGrid
-                        .padding(DS.cardPadding)
-                } else {
-                    CardRow(
-                        title: PremiumFeature.serviceActions.title,
-                        subtitle: PremiumFeature.serviceActions.lockedMessage,
-                        leadingIcon: "lock.fill",
-                        leadingIconColor: DS.warning,
-                        action: {
-                            presentPaywall(serviceActionGate.paywallAction)
-                        },
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
+                quickActionsGrid
+                    .padding(DS.cardPadding)
             }
         }
     }
@@ -958,8 +922,6 @@ private struct ServiceDetailView: View {
     private func handleActionTap(_ action: ServiceAction) {
         let serverID = viewModel.hostConfig.id  // captured now, not when the user confirms
         switch serviceRoute(for: action) {
-        case .paywall:
-            presentPaywall(serviceActionGate.paywallAction)
         case .confirm(let confirmation):
             pendingActionConfirmation = PendingServiceConfirmation(action: action, confirmation: confirmation, serverID: serverID)
         case .run:
@@ -969,7 +931,7 @@ private struct ServiceDetailView: View {
 
     private func serviceRoute(for action: ServiceAction) -> ActionConfirmationPolicy.Route {
         ActionConfirmationPolicy.serviceRoute(
-            entitled: canRunServiceActions, action: action.rawValue, service: service.name,
+            action: action.rawValue, service: service.name,
             server: viewModel.hostConfig.displayName)
     }
 
@@ -1000,10 +962,6 @@ private struct ServiceDetailView: View {
         sudoPassword: String?,
         allowPromptOnFailure: Bool = false
     ) {
-        guard canRunServiceActions else {
-            presentPaywall(serviceActionGate.paywallAction)
-            return
-        }
         isPerformingAction = true
         let entryID = appendActionHistory(for: action, sudoPassword: sudoPassword)
 
@@ -1040,11 +998,6 @@ private struct ServiceDetailView: View {
             }
             await loadTimeline()
         }
-    }
-
-    private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
-        guard action != nil else { return }
-        showPaywall = true
     }
 
     private var shortcutActionConfirmationTitle: String {
@@ -1176,8 +1129,6 @@ private struct ServiceDetailView: View {
         }
         viewModel.pendingServiceRoute = nil
         switch serviceRoute(for: action) {
-        case .paywall:
-            presentPaywall(serviceActionGate.paywallAction)
         case .confirm:
             handleActionTap(action)  // the same confirmation gate as a tap
         case .run:

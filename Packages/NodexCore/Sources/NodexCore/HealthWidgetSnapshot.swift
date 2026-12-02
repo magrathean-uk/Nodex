@@ -2,22 +2,13 @@ import Foundation
 
 // MARK: - Schema
 
-/// What the widget extension may know about the user's Full Access entitlement.
-/// The app resolves it and publishes it; the extension only checks the clock.
+/// Legacy cache field retained so existing widget snapshots continue to decode.
+/// Widget visibility no longer depends on this value.
 public enum HealthWidgetAccess: Codable, Equatable, Sendable {
     case unknown
     case inactive
     case lifetime
     case until(Date)
-
-    /// `until` is active strictly before its date; at the date itself it is over.
-    public func isActive(at now: Date) -> Bool {
-        switch self {
-        case .unknown, .inactive: return false
-        case .lifetime: return true
-        case .until(let date): return now < date
-        }
-    }
 
     private enum CodingKeys: String, CodingKey { case kind, until }
 
@@ -165,8 +156,6 @@ public struct HealthWidgetSummary: Equatable, Sendable {
     public enum Display: Equatable, Sendable {
         /// No readable snapshot.
         case unavailable
-        /// Access not active at `now`: show no health.
-        case locked
         case empty
         /// Every row fresh, complete and clear.
         case allClear
@@ -220,9 +209,7 @@ public struct HealthWidgetSummary: Equatable, Sendable {
             display = .unavailable
             return
         }
-        if !snapshot.access.isActive(at: now) {
-            display = .locked
-        } else if rows.isEmpty {
+        if rows.isEmpty {
             display = .empty
         } else if let worst {
             display = (stale == 0 && partial == 0 && worst == .clear) ? .allClear : .attention(worst)
@@ -232,12 +219,10 @@ public struct HealthWidgetSummary: Equatable, Sendable {
     }
 
     /// The earliest instant strictly after `now` at which the display or its counts can
-    /// change: a row turning stale or the access ending. `nil` when nothing will change
-    /// (including while locked, since a locked widget shows no health).
+    /// change as a row turns stale. `nil` when nothing will change.
     public func nextBoundary(after now: Date) -> Date? {
-        guard let snapshot, snapshot.access.isActive(at: now) else { return nil }
-        var candidates = snapshot.rows.map { $0.checkedAt.addingTimeInterval(staleAfter) }
-        if case .until(let date) = snapshot.access { candidates.append(date) }
+        guard let snapshot else { return nil }
+        let candidates = snapshot.rows.map { $0.checkedAt.addingTimeInterval(staleAfter) }
         return candidates.filter { $0 > now }.min()
     }
 }
@@ -251,9 +236,7 @@ public struct HealthWidgetTimelinePlan: Equatable, Sendable {
     /// Reload at this instant; `nil` means no boundary remains.
     public let reloadAfter: Date?
 
-    /// Every boundary NodexCore reports is walked, then the cap is applied. When access
-    /// ends (`until` still ahead) the locked entry at that date is always kept: it takes
-    /// a slot and freshness entries are trimmed instead (the cap is raised to 2 if lower).
+    /// Every freshness boundary NodexCore reports is walked, then the cap is applied.
     /// `reloadAfter` is the first boundary left without an entry, so no row is shown
     /// fresh past its boundary.
     public static func make(snapshot: HealthWidgetSnapshot?, now: Date, limit: Int) -> HealthWidgetTimelinePlan {
@@ -263,16 +246,9 @@ public struct HealthWidgetTimelinePlan: Equatable, Sendable {
             boundaries.append(next)
             at = next
         }
-        var expiry: Date?
-        if case .until(let date)? = snapshot?.access, date > now { expiry = date }
-        let slots = max(limit, expiry == nil ? 1 : 2) - 1  // beyond the entry at `now`
+        let slots = max(limit, 1) - 1  // beyond the entry at `now`
         if boundaries.count <= slots {
             return HealthWidgetTimelinePlan(dates: [now] + boundaries, reloadAfter: nil)
-        }
-        if let expiry {
-            let freshness = Array(boundaries.dropLast().prefix(slots - 1))  // the last boundary is expiry
-            let omitted = boundaries.dropLast().dropFirst(freshness.count).first
-            return HealthWidgetTimelinePlan(dates: [now] + freshness + [expiry], reloadAfter: omitted)
         }
         return HealthWidgetTimelinePlan(
             dates: [now] + boundaries.prefix(slots), reloadAfter: boundaries[slots])

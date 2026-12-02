@@ -50,10 +50,6 @@ private struct Presentation {
 
     init(_ content: HealthWidgetContent) {
         switch content {
-        case .locked:
-            self = Self(
-                symbol: "lock.fill", tint: .secondary, title: "Full Access needed",
-                detail: "Open Nodex to unlock server health.", short: "Locked", incomplete: false)
         case .unavailable:
             self = Self(
                 symbol: "questionmark.circle", tint: .secondary, title: "No health data",
@@ -178,5 +174,4 @@ struct HealthWidgetEntryView: View {
 } timeline: {
     HealthWidgetEntry.sample
     HealthWidgetEntry(date: .now, content: .allClear(servers: 3))
-    HealthWidgetEntry(date: .now, content: .locked)
 }

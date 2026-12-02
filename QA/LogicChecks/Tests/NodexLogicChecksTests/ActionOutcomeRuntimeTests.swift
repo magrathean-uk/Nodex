@@ -274,13 +274,9 @@ struct ActionOutcomeRuntimeTests {
             func refreshServices() async {}
             func refreshTopProcesses() async {}
             /// Simulates an Open Server Shortcut landing while the action is between its two checks.
-            var switchServerOnAuthorize = false
             init(sshClient: SSHClient) { self.sshClient = sshClient }
             func triggerHaptic(_ event: HapticEvent) {}
             func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
-            func requireAuthorizedRemoteAction(_ action: RemoteAction) throws {
-                if switchServerOnAuthorize { hostConfig = HostConfig() }
-            }
             func disconnect() { disconnects += 1 }
         }
 
@@ -293,7 +289,7 @@ struct ActionOutcomeRuntimeTests {
         func power(
             _ label: String, _ action: ServerPowerAction, probe: Int, prime: Int = 0, command: Reply,
             writeLost: Bool = false, resetWhenSent: Bool = false, expectOther: Bool = false,
-            switchBeforeSend: Bool = false, switchWhileRunning: Bool = false
+            switchWhileRunning: Bool = false
         ) async -> String {
             let shell = FakeShell { line in
                 if line.contains("sudo -S -p") { return .exit(prime, prime == 0 ? "" : "Sorry, try again.") }
@@ -306,7 +302,6 @@ struct ActionOutcomeRuntimeTests {
             let vm = await AppViewModel(sshClient: client)
             let host = await vm.hostConfig
             let expected = expectOther ? UUID() : host.id
-            if switchBeforeSend { await MainActor.run { vm.switchServerOnAuthorize = true } }
             let task = Task { await vm.serverPowerAction(action, expectedServerID: expected, sudoPassword: "pw") }
             if resetWhenSent {
                 await waitUntilSent(shell, action.command)
@@ -338,10 +333,9 @@ struct ActionOutcomeRuntimeTests {
         async let writePending = power("poweroff-write-pending", .poweroff, probe: 0, command: .exit(0, ""), writeLost: true)
         async let localReset = power("poweroff-local-reset", .poweroff, probe: 0, command: .silent, resetWhenSent: true)
         async let otherServer = power("reboot-other-server", .reboot, probe: 0, command: .exit(0, ""), expectOther: true)
-        async let switched = power("reboot-switched-before-send", .reboot, probe: 0, command: .exit(0, ""), switchBeforeSend: true)
         async let switchedReturn = power("reboot-returned-after-switch", .reboot, probe: 0, command: .exitLater(0, ""), switchWhileRunning: true)
         async let switchedDrop = power("reboot-dropped-after-switch", .reboot, probe: 0, command: .drop, switchWhileRunning: true)
-        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, writePending, localReset, otherServer, switched, switchedReturn, switchedDrop] { print(line) }
+        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, writePending, localReset, otherServer, switchedReturn, switchedDrop] { print(line) }
         """#
 
     /// D46 blocker 4, D48 blocker 1: a power action shows "initiated" when its command's write completed and the
@@ -365,7 +359,6 @@ struct ActionOutcomeRuntimeTests {
             "poweroff-local-reset sent=1 shown=outcome-unknown transcript=failure disconnected=false",
             // D55: the confirmation named another server, or the active one changed after the first check.
             "reboot-other-server sent=0 shown=other:SSH command failed: The active server changed. Nothing was sent. transcript=none disconnected=false",
-            "reboot-switched-before-send sent=0 shown=other:SSH command failed: The active server changed. Nothing was sent. transcript=none disconnected=false",
             // Issue #26 item 23 (D80): the command was sent on A and the user switched to B while it ran, so B stays connected.
             "reboot-returned-after-switch sent=1 shown=tick:Reboot initiated transcript=success disconnected=false",
             "reboot-dropped-after-switch sent=1 shown=tick:Reboot initiated (disconnected) transcript=success disconnected=false",
@@ -376,7 +369,7 @@ struct ActionOutcomeRuntimeTests {
         /// manageService and killProcess, each on the confirmed server, on another one, and with the active server
         /// switched after the first check (an Open Server Shortcut landing while the sudo lookup was suspended).
         func guarded(
-            _ label: String, kill: Bool, expectOther: Bool = false, switchBeforeSend: Bool = false
+            _ label: String, kill: Bool, expectOther: Bool = false
         ) async -> String {
             let command = kill ? "kill -15 4242" : "systemctl stop"
             let shell = FakeShell { line in
@@ -386,7 +379,6 @@ struct ActionOutcomeRuntimeTests {
             }
             let vm = await AppViewModel(sshClient: SSHClient(shell: shell))
             let expected = expectOther ? UUID() : await vm.hostConfig.id
-            if switchBeforeSend { await MainActor.run { vm.switchServerOnAuthorize = true } }
             let result: QuickActionResult
             if kill {
                 result = await vm.killProcess(pid: 4242, expectedServerID: expected, sudoPassword: "pw")
@@ -405,15 +397,13 @@ struct ActionOutcomeRuntimeTests {
 
         async let a = guarded("service-confirmed-server", kill: false)
         async let b = guarded("service-other-server", kill: false, expectOther: true)
-        async let c = guarded("service-switched-before-send", kill: false, switchBeforeSend: true)
         async let d = guarded("kill-confirmed-server", kill: true)
         async let e = guarded("kill-other-server", kill: true, expectOther: true)
-        async let f = guarded("kill-switched-before-send", kill: true, switchBeforeSend: true)
-        for line in await [a, b, c, d, e, f] { print(line) }
+        for line in await [a, b, d, e] { print(line) }
         """#
 
     /// Issue #26 item 33 (D87): a confirmed service action or process kill runs only on the server the user
-    /// confirmed it for; a changed server, at entry or after the authorisation check, sends nothing.
+    /// confirmed it for; a server mismatch at entry sends nothing.
     @Test(.timeLimit(.minutes(5)))
     func serviceAndKillActionsRunOnlyOnTheConfirmedServer() throws {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
@@ -430,138 +420,11 @@ struct ActionOutcomeRuntimeTests {
         Self.expect(try Self.run(extra: extra, scenarios: Self.serviceScenarios), [
             "service-confirmed-server sent=1 shown=tick:Done transcript=success",
             "service-other-server sent=0 shown=\(refusal) transcript=none",
-            "service-switched-before-send sent=0 shown=\(refusal) transcript=none",
             "kill-confirmed-server sent=1 shown=tick:Killed 4242 transcript=success",
             "kill-other-server sent=0 shown=\(refusal) transcript=none",
-            "kill-switched-before-send sent=0 shown=\(refusal) transcript=none",
         ])
     }
 
-    static let dockerViewModel = #"""
-        extension HostConfig { var capabilities: DockerCapabilities? { nil } }
-        struct DockerCapabilities { var dockerNeedsSudo = false }
-        struct ServerSaid: LocalizedError {
-            var errorDescription: String? { "Error response from daemon: No such container" }
-        }
-
-        actor DockerMonitoring {
-            private(set) var sent: [String] = []
-            let outcome: Result<String, Error>
-            init(outcome: Result<String, Error>) { self.outcome = outcome }
-            func performDockerAction(host: HostConfig, action: DockerCommandAction, containerID: String) async throws -> String {
-                sent.append("\(action.rawValue) \(containerID)")
-                return try outcome.get()
-            }
-        }
-
-        /// The members performDockerAction uses; what it decides and returns is its own code. Entitlement is the
-        /// real ActionAuthorizationGuard, reached through the real requireAuthorizedRemoteAction.
-        @MainActor
-        final class AppViewModel {
-            enum HapticEvent { case selection, light, medium, heavy, success, warning, error }
-            var hostConfig = HostConfig()
-            var isDemoMode = false
-            var connectionState: ConnectionState = .connected
-            var premiumUnlocked = true
-            let monitoringService: DockerMonitoring
-            var transcript: [ActionTranscriptEntry] = []
-            var haptics: [HapticEvent] = []
-            init(monitoring: DockerMonitoring) { monitoringService = monitoring }
-            var premiumActionEntitlement: EntitlementSnapshot { EntitlementSnapshot(premiumUnlocked: premiumUnlocked) }
-            func triggerHaptic(_ event: HapticEvent) { haptics.append(event) }
-            func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
-            @discardableResult func refreshDockerNow() async -> Int { 0 }
-        }
-
-        """#
-
-    static let dockerScenarios = #"""
-        func docker(_ label: String, outcome: Result<String, Error> = .success(""), premium: Bool = true) async -> String {
-            let monitoring = DockerMonitoring(outcome: outcome)
-            let vm = await AppViewModel(monitoring: monitoring)
-            await MainActor.run { vm.premiumUnlocked = premium }
-            let result = await vm.performDockerAction(.removeForce, containerID: "web1")
-            let shown: String
-            switch result {
-            case .success(let message): shown = "success:\(message)"
-            case .failure(let message): shown = "failure:\(message)"
-            }
-            let sent = await monitoring.sent.count
-            let transcript = await vm.transcript.last.map { "\($0.outcome)" } ?? "none"
-            let haptic = await vm.haptics.last.map { "\($0)" } ?? "none"
-            return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript) haptic=\(haptic)"
-        }
-
-        async let ok = docker("docker-ok")
-        async let refused = docker("docker-refused", premium: false)
-        async let failed = docker("docker-failed", outcome: .failure(ServerSaid()))
-        for line in await [ok, refused, failed] { print(line) }
-        """#
-
-    /// Issue #26 item 25: a Docker action that is refused (entitlement) or fails on the server is returned to the
-    /// screen as a failure, with its haptic and transcript kept, so it is never shown as done.
-    @Test(.timeLimit(.minutes(5)))
-    func dockerActionsReportRefusalAndFailure() throws {
-        let connection = try ConnectionLifecycleRuntimeTests.declaration(
-            "enum ConnectionState: Equatable, Sendable {", in: "Nodex/Models/Models.swift")
-        let result = try ConnectionLifecycleRuntimeTests.declaration(
-            "enum QuickActionResult: Sendable {", in: "Nodex/Models/Models.swift")
-        let handler = try ConnectionLifecycleRuntimeTests.declaration(
-            "func performDockerAction(", in: "Nodex/App/AppViewModel+Docker.swift")
-        let authorize = try ConnectionLifecycleRuntimeTests.declaration(
-            "func requireAuthorizedRemoteAction(", in: "Nodex/App/AppViewModel+Services.swift")
-        let extra = connection + "\n\n" + result + "\n\n" + Self.dockerViewModel
-            + "extension AppViewModel {\n" + handler + "\n\n" + authorize + "\n}\n"
-        Self.expect(try Self.run(extra: extra, scenarios: Self.dockerScenarios), [
-            "docker-ok sent=1 shown=success:Done transcript=success haptic=success",
-            "docker-refused sent=0 shown=failure:This action requires an active premium entitlement. transcript=none haptic=warning",
-            "docker-failed sent=1 shown=failure:Error response from daemon: No such container transcript=failure haptic=error",
-        ])
-    }
-
-    static let resendScenarios = #"""
-        /// SudoSession.prime's ticket probe, `sudo -n true`, which its caller marks read-only: its reply never
-        /// comes (it times out after 5 s), or its status line comes back unreadable.
-        func probe(_ label: String, reply: Reply) async {
-            let shell = FakeShell { $0.contains("sudo -n true") ? reply : .exit(0, "") }
-            let client = SSHClient(shell: shell)
-            let outcome: String
-            do {
-                try await SudoSession(server: HostConfig(), client: client).prime(password: "pw", channel: .ops)
-                outcome = "ok"
-            } catch {
-                outcome = describe(error)
-            }
-            let direct = await client.directSends.filter { $0.contains("sudo") }.count
-            print("\(label) shell=\(await shell.sent("sudo -n true")) direct=\(direct) result=\(outcome)")
-        }
-
-        /// A read-only status probe whose status line comes back unreadable; its one direct attempt times out.
-        func unreadableThenDirectTimeout() async {
-            let command = "cat /proc/loadavg"
-            let shell = FakeShell { $0.contains(command) ? .exit(-1, "") : .exit(0, "") }
-            let client = SSHClient(shell: shell)
-            await client.failNextDirect(with: SSHError.timeout)
-            let outcome: String
-            do {
-                let result = try await client.executeWithStatus(on: HostConfig(), rawCommand: command, readOnly: true)
-                outcome = "ok:\(result.exitCode)"
-            } catch {
-                outcome = describe(error)
-            }
-            let direct = await client.directSends.count
-            print("ro-unreadable-direct-timeout shell=\(await shell.sent(command)) direct=\(direct) result=\(outcome)")
-        }
-
-        async let timedOut: Void = probe("sudo-probe-timeout", reply: .silent)
-        async let unreadable: Void = probe("sudo-probe-unreadable", reply: .exit(-1, ""))
-        async let statusTimeout: Void = unreadableThenDirectTimeout()
-        _ = await (timedOut, unreadable, statusTimeout)
-        """#
-
-    /// D48 blocker 2: a command that runs sudo is never sent again on the direct channel, even when its caller
-    /// marks it read-only (SudoSession.prime's ticket probe); and a status probe whose one direct attempt fails
-    /// gets no second direct attempt.
     @Test(.timeLimit(.minutes(5)))
     func sudoProbeAndStatusFallbackSendOnce() throws {
         Self.expect(try Self.run(scenarios: Self.resendScenarios), [

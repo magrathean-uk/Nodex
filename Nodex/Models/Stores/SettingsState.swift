@@ -27,9 +27,6 @@ final class SettingsState {
     var snippetTargetName: String { viewModel.hostConfig.displayName }
     var snippetTargetID: UUID { viewModel.hostConfig.id }
 
-    /// The same entitlement `serverPowerAction` enforces, checked before its confirmation.
-    var canRunServerPowerActions: Bool { viewModel.premiumActionEntitlement.premiumUnlocked }
-
     var selectedServerID: UUID? {
         get { viewModel.selectedServerID }
         set { viewModel.selectedServerID = newValue }

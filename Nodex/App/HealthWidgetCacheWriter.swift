@@ -19,7 +19,6 @@ actor HealthWidgetCacheWriter {
     /// pruning or Reset App). Memory only: a check that began before that moment is stale and
     /// must not recreate the row, however late it reaches the writer.
     private var invalidatedAt: [UUID: Date] = [:]
-    private var lastAccessSequence = Int.min
 
     init(
         cache: HealthWidgetCache = HealthWidgetCache(),
@@ -64,17 +63,6 @@ actor HealthWidgetCacheWriter {
 
     private func markInvalidated(_ id: UUID, at time: Date) {
         invalidatedAt[id] = max(time, invalidatedAt[id] ?? .distantPast)
-    }
-
-    /// `sequence` is the refresh generation that resolved `access`. Actor calls from two
-    /// refreshes can run out of order, so a value older than the last one applied is dropped
-    /// here rather than trusted to the caller. If the write fails, the cache file is removed
-    /// unless the new access is `.lifetime`: the widget then reads unavailable instead of
-    /// keeping a stale grant.
-    func setAccess(_ access: HealthWidgetAccess, sequence: Int) {
-        guard sequence >= lastAccessSequence else { return }
-        lastAccessSequence = sequence
-        update(removeFileOnFailure: access != .lifetime) { $0.access = access }
     }
 
     @Sendable static func reloadTimelines() {

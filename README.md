@@ -29,24 +29,16 @@ target host. It does not install an agent on the host.
 - Supports sudo-backed operations through a separate PTY password step. Passwords are not
   included in command text.
 - Provides background health checks and local notifications when enabled.
-- Keeps core monitoring available while premium gates protect container actions, service
-  actions, and history export.
+- Includes container actions, service actions, and CSV history export at no cost; remote
+  operations retain their confirmation and server capability checks.
 
 The remote host needs SSH access. Optional features depend on commands available on that
 host, including `systemctl`, `journalctl`, Docker or Podman, `sudo`, and common Linux
 interfaces under `/proc` and `/sys`.
 
-## Full Access
+## Pricing
 
-Nodex 6 offers Full Access as a one-time purchase at US $9.99, with localized App Store
-pricing. Start an optional free seven-day trial to use every app feature. The trial ends
-automatically and never charges you. Core diagnostics stay free afterward; container
-controls, service controls, and CSV history export require Full Access.
-
-Restore Purchases recovers eligible existing purchases. When StoreKit returns the original
-verified trial purchase for the same Apple purchase account, restore or reinstall keeps
-its original seven-day end date. Existing yearly purchases retain access through their
-verified expiry, and previous permanent purchases remain restorable.
+Nodex is free. Every feature is available without a subscription or in-app purchase.
 
 ## Getting started
 
@@ -62,7 +54,7 @@ tests with `~/.agents/skills/plan/scripts/hostload.sh run --label nodex -- <comm
 
 For local build setup, the simulator build command, and UI tests, see
 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The current App Store release candidate
-is **Nodex 6.1.1 (1)**; its listing and "What's New" copy are in
+is **Nodex 6.1.1 (3)**; its listing and "What's New" copy are in
 [`marketing/app-store/6.1.1/metadata`](marketing/app-store/6.1.1/metadata), and the
 [release workflow](docs/development/release.md) identifies the matching build and
 verification evidence. This update fixes host-key, credential, data-loss and command-guard
@@ -70,10 +62,9 @@ issues found since 6.1.0.
 
 ## Repository layout
 
-- `Nodex/App/`: app entry, polling, background alerts, resources, and StoreKit configuration
+- `Nodex/App/`: app entry, polling, background alerts, and resources
 - `Nodex/Models/`: persisted server state, credentials, known-host trust, and metric stores
 - `Nodex/Services/SSH/`: SSH transport, authentication, host-key verification, PTY sessions, commands, and parsers
-- `Nodex/Services/Subscription/`: StoreKit product and entitlement handling
 - `Nodex/UI/`: onboarding, navigation, dashboards, services, Docker, history, and settings
 - `Packages/NodexCore/`: pure Swift policies and logic
 - `QA/LogicChecks/`: SwiftPM logic checks for app behavior and source invariants

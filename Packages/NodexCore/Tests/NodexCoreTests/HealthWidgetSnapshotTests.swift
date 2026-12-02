@@ -91,19 +91,6 @@ struct HealthWidgetSnapshotTests {
         #expect(Set(access.keys) == ["kind", "until"])
     }
 
-    // MARK: Access
-
-    @Test func accessActivity() {
-        #expect(!HealthWidgetAccess.unknown.isActive(at: t0))
-        #expect(!HealthWidgetAccess.inactive.isActive(at: t0))
-        #expect(HealthWidgetAccess.lifetime.isActive(at: t0))
-        #expect(HealthWidgetAccess.lifetime.isActive(at: .distantFuture))
-        let until = HealthWidgetAccess.until(t0)
-        #expect(until.isActive(at: t0.addingTimeInterval(-0.001)))
-        #expect(!until.isActive(at: t0))
-        #expect(!until.isActive(at: t0.addingTimeInterval(1)))
-    }
-
     // MARK: Precedence and display
 
     @Test func statusPrecedence() {
@@ -174,34 +161,21 @@ struct HealthWidgetSnapshotTests {
         #expect(summary(snapshot([row(.clear), row(.info)])).display == .attention(.info))
     }
 
-    @Test func unavailableLockedAndEmptyDisplays() {
+    @Test func unavailableAndEmptyDisplaysIgnoreLegacyAccessStatus() {
         #expect(summary(nil).display == .unavailable)
-        #expect(summary(snapshot([row(.critical)], access: .unknown)).display == .locked)
-        #expect(summary(snapshot([row(.critical)], access: .inactive)).display == .locked)
+        #expect(summary(snapshot([row(.critical)], access: .unknown)).display == .attention(.critical))
+        #expect(summary(snapshot([row(.critical)], access: .inactive)).display == .attention(.critical))
         #expect(summary(snapshot([])).display == .empty)
-        // Locked wins over empty, and a locked summary exposes no health.
-        #expect(summary(snapshot([], access: .inactive)).display == .locked)
-    }
-
-    @Test func accessExpiryInstantIsLocked() {
-        let snap = snapshot([row(.clear)], access: .until(t0))
-        #expect(HealthWidgetSummary(snapshot: snap, now: t0.addingTimeInterval(-0.001)).display == .allClear)
-        #expect(HealthWidgetSummary(snapshot: snap, now: t0).display == .locked)
-        #expect(HealthWidgetSummary(snapshot: snap, now: t0.addingTimeInterval(1)).display == .locked)
+        #expect(summary(snapshot([], access: .inactive)).display == .empty)
     }
 
     // MARK: Timeline boundary
 
-    @Test func nextBoundaryPicksTheEarliestOfStalenessAndExpiry() {
+    @Test func nextBoundaryUsesRowFreshnessRegardlessOfLegacyAccessStatus() {
         let rows = [row(.clear, age: 600), row(.clear, age: 1800)]  // stale at +3000 and +1800
-        let early = summary(snapshot(rows, access: .until(t0.addingTimeInterval(100))))
-        #expect(early.nextBoundary(after: t0) == t0.addingTimeInterval(100))
-        let mid = summary(snapshot(rows, access: .until(t0.addingTimeInterval(2000))))
-        #expect(mid.nextBoundary(after: t0) == t0.addingTimeInterval(1800))
-        let late = summary(snapshot(rows, access: .until(t0.addingTimeInterval(9000))))
-        #expect(late.nextBoundary(after: t0) == t0.addingTimeInterval(1800))
-        let lifetime = summary(snapshot(rows))
-        #expect(lifetime.nextBoundary(after: t0) == t0.addingTimeInterval(1800))
+        for access in [HealthWidgetAccess.unknown, .inactive, .until(t0.addingTimeInterval(100))] {
+            #expect(summary(snapshot(rows, access: access)).nextBoundary(after: t0) == t0.addingTimeInterval(1800))
+        }
     }
 
     @Test func nextBoundaryIsStrictlyInTheFuture() {
@@ -219,9 +193,11 @@ struct HealthWidgetSnapshotTests {
         #expect(summary(snapshot([row(.clear, age: 7200)], access: .until(t0.addingTimeInterval(-1)))).nextBoundary(after: t0) == nil)
     }
 
-    @Test func lockedSnapshotHasNoBoundaryBecauseNothingVisibleCanChange() {
-        #expect(summary(snapshot([row(.clear)], access: .inactive)).nextBoundary(after: t0) == nil)
-        #expect(summary(snapshot([row(.clear)], access: .unknown)).nextBoundary(after: t0) == nil)
+    @Test func legacyExpiredAccessDoesNotHideHealthOrStopFreshnessUpdates() {
+        let snap = snapshot([row(.critical)], access: .until(t0.addingTimeInterval(-1)))
+        let current = HealthWidgetSummary(snapshot: snap, now: t0)
+        #expect(current.display == .attention(.critical))
+        #expect(current.nextBoundary(after: t0) == t0.addingTimeInterval(3600))
     }
 
     @Test func nextBoundaryHonoursACustomStaleThreshold() {
@@ -330,9 +306,8 @@ struct HealthWidgetSnapshotTests {
 
     // MARK: Timeline plan
 
-    /// Nine rows age out before access ends and a tenth stays fresh past it: the cap
-    /// must still keep the locked entry at expiry (F5 review, high).
-    @Test func capNeverDropsTheAccessExpiryEntry() {
+    /// Legacy access expiry does not add an entry or displace health freshness boundaries.
+    @Test func capPlansOnlyHealthFreshnessBoundaries() {
         let expiry = t0.addingTimeInterval(4 * hour)
         var rows = (1...9).map { i in
             HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(TimeInterval(i * 60) - hour),
@@ -343,28 +318,23 @@ struct HealthWidgetSnapshotTests {
         let plan = HealthWidgetTimelinePlan.make(snapshot: snap, now: t0, limit: 10)
         #expect(plan.dates.count <= 10)
         #expect(plan.dates.first == t0)
-        #expect(plan.dates.last == expiry)
-        #expect(HealthWidgetSummary(snapshot: snap, now: expiry).display == .locked)
-        // Nine freshness boundaries exist before expiry; the first one omitted is the 9th.
-        #expect(plan.reloadAfter == t0.addingTimeInterval(9 * 60))
-        // No entry after expiry, strictly increasing dates.
-        #expect(plan.dates.allSatisfy { $0 <= expiry })
+        #expect(plan.dates.last == t0.addingTimeInterval(9 * 60))
+        #expect(HealthWidgetSummary(snapshot: snap, now: expiry).display == .stale)
+        #expect(plan.reloadAfter == t0.addingTimeInterval(3 * hour))
         #expect(zip(plan.dates, plan.dates.dropFirst()).allSatisfy { $0 < $1 })
     }
 
     @Test func uncappedPlanHasEveryBoundaryAndNoReload() {
-        let expiry = t0.addingTimeInterval(2 * hour)
-        let snap = snapshot([row(.clear, age: 30 * 60), row(.warning, age: 0)], access: .until(expiry))
+        let snap = snapshot([row(.clear, age: 30 * 60), row(.warning, age: 0)], access: .until(t0.addingTimeInterval(15 * 60)))
         let plan = HealthWidgetTimelinePlan.make(snapshot: snap, now: t0, limit: 10)
-        #expect(plan.dates == [t0, t0.addingTimeInterval(30 * 60), t0.addingTimeInterval(hour), expiry])
+        #expect(plan.dates == [t0, t0.addingTimeInterval(30 * 60), t0.addingTimeInterval(hour)])
         #expect(plan.reloadAfter == nil)
     }
 
-    @Test func tinyLimitStillKeepsExpiry() {
-        let expiry = t0.addingTimeInterval(2 * hour)
-        let snap = snapshot([row(.clear, age: 30 * 60), row(.warning, age: 0)], access: .until(expiry))
+    @Test func tinyLimitKeepsTheFirstHealthFreshnessReload() {
+        let snap = snapshot([row(.clear, age: 30 * 60), row(.warning, age: 0)], access: .until(t0.addingTimeInterval(15 * 60)))
         let plan = HealthWidgetTimelinePlan.make(snapshot: snap, now: t0, limit: 1)
-        #expect(plan.dates == [t0, expiry])
+        #expect(plan.dates == [t0])
         #expect(plan.reloadAfter == t0.addingTimeInterval(30 * 60))
     }
 
@@ -378,9 +348,9 @@ struct HealthWidgetSnapshotTests {
         #expect(plan.reloadAfter == t0.addingTimeInterval(180))
     }
 
-    @Test func lockedOrPastExpiryPlanIsOneEntry() {
+    @Test func pastLegacyExpiryDoesNotSuppressTheHealthTimeline() {
         let past = snapshot([row(.warning)], access: .until(t0.addingTimeInterval(-1)))
-        #expect(HealthWidgetTimelinePlan.make(snapshot: past, now: t0, limit: 10).dates == [t0])
+        #expect(HealthWidgetTimelinePlan.make(snapshot: past, now: t0, limit: 10).dates == [t0, t0.addingTimeInterval(hour)])
         #expect(HealthWidgetTimelinePlan.make(snapshot: nil, now: t0, limit: 10).dates == [t0])
     }
 }

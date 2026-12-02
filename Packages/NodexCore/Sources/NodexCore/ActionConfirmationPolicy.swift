@@ -100,28 +100,22 @@ public enum ActionConfirmationPolicy {
         }
     }
 
-    /// Where a tap or a Shortcut lands, decided before anything is shown or run: the paywall comes first
-    /// (no confirmation, password lookup or sheet for a free user), then the confirmation, then the action.
+    /// Whether a tap or Shortcut needs a safety confirmation before running the action.
     public enum Route: Equatable, Sendable {
-        case paywall
         case confirm(ActionConfirmation)
         case run
     }
 
     /// `savedServer` is the profile the command runs on, never the unsaved form.
-    public static func powerRoute(entitled: Bool, action: String, savedServer: String) -> Route {
-        entitled ? .confirm(power(action: action, server: savedServer)) : .paywall
+    public static func powerRoute(action: String, savedServer: String) -> Route {
+        .confirm(power(action: action, server: savedServer))
     }
 
-    public static func serviceRoute(entitled: Bool, action: String, service: String, server: String) -> Route {
-        guard entitled else { return .paywall }
+    public static func serviceRoute(action: String, service: String, server: String) -> Route {
         return self.service(action: action, service: service, server: server).map(Route.confirm) ?? .run
     }
 
-    public static func containerRoute(
-        entitled: Bool, action: DockerCommandAction, container: String, server: String
-    ) -> Route {
-        guard entitled else { return .paywall }
+    public static func containerRoute(action: DockerCommandAction, container: String, server: String) -> Route {
         return self.container(action: action, container: container, server: server).map(Route.confirm) ?? .run
     }
 
@@ -198,15 +192,12 @@ public struct PendingPowerAction: Equatable, Sendable {
     public enum ConfirmOutcome: Equatable, Sendable {
         /// The active server changed: run nothing, read no saved password.
         case dismiss
-        /// The entitlement lapsed while the prompt was open.
-        case paywall
         case proceed
     }
 
     /// Decided on the confirm tap, before any saved-password read or password sheet.
-    public func confirmOutcome(activeServerID: UUID, entitled: Bool) -> ConfirmOutcome {
-        guard isCurrent(shownServerID: activeServerID) else { return .dismiss }
-        return entitled ? .proceed : .paywall
+    public func confirmOutcome(activeServerID: UUID) -> ConfirmOutcome {
+        isCurrent(shownServerID: activeServerID) ? .proceed : .dismiss
     }
 }
 

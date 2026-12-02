@@ -340,31 +340,6 @@ struct FeatureExpansionSourceTests {
     }
 
     @Test
-    func containerReadsStayFreeWhileActionsStayPremium() throws {
-        let docker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),
-            encoding: .utf8
-        )
-        let paywall = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Paywall/PaywallView.swift"),
-            encoding: .utf8
-        )
-        let settings = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsSubscriptionSection.swift"),
-            encoding: .utf8
-        )
-
-        #expect(docker.contains("Container reads stay free"))
-        #expect(docker.contains("subscriptionManager.isSubscribed"))
-        #expect(docker.contains(".dockerActions"))
-        #expect(docker.contains("View Logs"))
-        #expect(!docker.contains("lockedDockerView"))
-        #expect(paywall.contains("Container controls"))
-        #expect(paywall.contains("Core diagnostics remain free. Container and service controls, and CSV export require Full Access."))
-        #expect(settings.contains("container reads"))
-    }
-
-    @Test
     func containerReadPathGroupsComposeAndPods() throws {
         let docker = try String(
             contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),

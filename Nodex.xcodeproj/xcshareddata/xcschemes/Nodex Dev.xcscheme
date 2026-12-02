@@ -49,9 +49,6 @@
             </BuildableReference>
          </TestableReference>
       </Testables>
-      <StoreKitConfigurationFileReference
-         identifier = "../../Nodex/App/Resources/Products.storekit">
-      </StoreKitConfigurationFileReference>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Dev"
@@ -73,9 +70,6 @@
             ReferencedContainer = "container:Nodex.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
-      <StoreKitConfigurationFileReference
-         identifier = "../../Nodex/App/Resources/Products.storekit">
-      </StoreKitConfigurationFileReference>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"

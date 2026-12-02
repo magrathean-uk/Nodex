@@ -25,7 +25,7 @@ struct RootTabView: View {
                     )
                 }
             }
-            if showInitialSync && !BuildGate.isDevUnlocked {
+            if showInitialSync {
                 InitialSyncOverlay(
                     startDate: initialSyncStart,
                     onRetry: { Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) } },

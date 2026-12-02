@@ -24,7 +24,7 @@ For example, focus the SSH runtime policy checks:
 swift test --package-path QA/LogicChecks --filter 'SSHRuntimePolicyLogicTests'
 ```
 
-`QA/fast-checks.sh` also checks StoreKit scheme references and tracked generated or secret files (`--guards-only` runs just those). There is no separate configured lint, formatting, or static typecheck command.
+`QA/fast-checks.sh` checks that shared schemes have no retired commerce configuration and scans for tracked generated or secret files (`--guards-only` runs just those). There is no separate configured lint, formatting, or static typecheck command.
 
 ## Simulator build
 
@@ -51,11 +51,8 @@ resolve different versions of the same package, so sharing the checkout director
 itself can replace source files during another app's build. Resolve and build with
 the same checkout path and preserve the versions in `Package.resolved`.
 
-Both `Nodex Dev` and `Nodex` use `Nodex/App/Resources/Products.storekit`. Use the Dev scheme for local StoreKit scenarios and UI tests.
+Use the `Nodex Dev` scheme for UI tests. Keep dependency compiler flags intact; replacing `SWIFT_ACTIVE_COMPILATION_CONDITIONS` globally also replaces Swift package defines.
 
-The commerce UI tests disable the development purchase bypass with `-NODEX_UI_TEST_STOREKIT` together with the existing UI test bootstrap. Keep dependency compiler flags intact; replacing `SWIFT_ACTIVE_COMPILATION_CONDITIONS` globally also replaces Swift package defines.
-
-For ASC pricing, use explicit price point IDs from `asc iap pricing price-points list`. The installed ASC CLI's `--price`/`--tier` resolver writes a tier cache to `~/.asc/cache` despite `ASC_CONFIG_PATH`; preserve any resulting cache under `$XDG_CACHE_HOME/asc` and remove empty home directories before the final audit.
 
 The maintainer's [Clean Development](https://github.com/magrathean-uk/clean-development) shell provides routed paths. Pass `-derivedDataPath`, `-clonedSourcePackagesDirPath`, and SwiftPM's `--scratch-path` explicitly when running from the source checkout.
 
@@ -63,7 +60,7 @@ The maintainer's [Clean Development](https://github.com/magrathean-uk/clean-deve
 
 Run `NodexUITests` through Xcode's Test action with the `Nodex Dev` scheme and an iOS 27 simulator. The test action includes the UI test target. Tests that need imported keys or a live SSH host use opt-in local configuration from `NodexUITests/LiveSSHTestConfiguration.swift`; missing fixtures may skip those tests. A live sudo test additionally requires `NODEX_UI_TEST_LIVE_SUDO_SERVICE` and optionally `NODEX_UI_TEST_LIVE_SUDO_PASSWORD`; set `NODEX_UI_TEST_LIVE_REQUIRE_SUDO_PASSWORD=1` only for a password-protected sudo account. Use an isolated host you are authorized to test and a disposable systemd unit for restart checks. Never commit fixture credentials or test-runner configuration containing them. For the four-VM release matrix, run live tests against each guest and verify the unit's `InvocationID` changes after the UI reports success.
 
-Complete [the release smoke checklist](../QA/ReleaseSmokeChecklist.md) and follow [the release workflow](../docs/development/release.md) before submission. Record the revision, configuration, device or simulator, checks performed, and skips in the review or release record. Passing logic checks does not establish device, purchase, or live-server acceptance.
+Complete [the release smoke checklist](../QA/ReleaseSmokeChecklist.md) and follow [the release workflow](../docs/development/release.md) before submission. Record the revision, configuration, device or simulator, checks performed, and skips in the review or release record. Passing logic checks does not establish device or live-server acceptance.
 
 ## Review material
 

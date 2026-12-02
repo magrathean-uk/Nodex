@@ -2,7 +2,7 @@ import Foundation
 import NodexCore
 
 /// Read side of the widget health cache. Shared by the app and the widget extension, so
-/// it stays Foundation plus NodexCore only: no UIKit, StoreKit, SwiftData or app types.
+/// it stays Foundation plus NodexCore only: no UIKit, SwiftData or app types.
 /// The app alone writes the file (`HealthWidgetCacheWriter`).
 struct HealthWidgetCache: Sendable {
     static let appGroupIdentifier = "group.com.magrathean.nodexApp.health"

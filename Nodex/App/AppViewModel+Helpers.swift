@@ -1217,12 +1217,6 @@ extension AppViewModel {
         guard !trimmed.isEmpty else { return .failure("Command is empty.") }
         if isDemoMode { return .success("Sent to demo workspace.") }
         do {
-            try requireAuthorizedRemoteAction(.tmuxSend)
-        } catch {
-            triggerHaptic(.warning)
-            return .failure(error.localizedDescription)
-        }
-        do {
             let session = tmuxSessionName(for: server)
             _ = try await sshClient.execute(
                 on: server,
@@ -1255,12 +1249,6 @@ extension AppViewModel {
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         if isDemoMode { return .success("Interrupted demo workspace.") }
         do {
-            try requireAuthorizedRemoteAction(.tmuxSend)
-        } catch {
-            triggerHaptic(.warning)
-            return .failure(error.localizedDescription)
-        }
-        do {
             _ = try await sshClient.execute(
                 on: server,
                 rawCommand: TmuxWorkspacePolicy.interruptCommand(sessionName: tmuxSessionName(for: server)),
@@ -1277,12 +1265,6 @@ extension AppViewModel {
         let server = hostConfig
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         if isDemoMode { return .success("Killed demo workspace.") }
-        do {
-            try requireAuthorizedRemoteAction(.tmuxSend)
-        } catch {
-            triggerHaptic(.warning)
-            return .failure(error.localizedDescription)
-        }
         do {
             _ = try await sshClient.execute(
                 on: server,

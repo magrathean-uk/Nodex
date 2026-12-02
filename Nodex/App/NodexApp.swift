@@ -45,7 +45,6 @@ struct NodexApp: App {
             case .ready(let container):
                 ContentGate()
                     .environment(viewModel)
-                    .environmentObject(SubscriptionManager.shared)
                     .environment(HostKeyPromptCenter.shared)
                     .modelContainer(container)
             case .unavailable(let message):

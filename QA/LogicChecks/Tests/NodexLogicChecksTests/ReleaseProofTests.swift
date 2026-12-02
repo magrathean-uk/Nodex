@@ -13,7 +13,7 @@ struct ReleaseProofTests {
         #expect(checklist.contains("swift test --package-path Packages/NodexCore"))
         #expect(checklist.contains("swift test --package-path QA/LogicChecks"))
         #expect(checklist.contains("Nodex Dev"))
-        #expect(checklist.contains("Products.storekit"))
+        #expect(checklist.contains("every feature is available"))
     }
 
     @Test
@@ -25,7 +25,7 @@ struct ReleaseProofTests {
 
         #expect(script.contains("swift test -j 4 --package-path Packages/NodexCore"))
         #expect(script.contains("swift test -j 4 --package-path QA/LogicChecks"))
-        #expect(script.contains("StoreKit scheme guard"))
+        #expect(script.contains("Removed commerce references guard"))
         #expect(script.contains("Generated state and secret guard"))
     }
 
@@ -36,7 +36,6 @@ struct ReleaseProofTests {
             "-z",
             "--",
             ".",
-            ":(exclude)Nodex/App/Resources/Products.storekit",
         ])
         let tracked = output.split(separator: "\0").map(String.init)
         #expect(!tracked.isEmpty, "git ls-files returned nothing; the guard would be vacuous")
@@ -72,7 +71,6 @@ struct ReleaseProofTests {
     }
 
     @Test(arguments: [
-        "Nodex/App/Resources/Products.storekit",
         "Nodex/Models/Models.swift",
         "QA/fast-checks.sh",
         ".gitignore",

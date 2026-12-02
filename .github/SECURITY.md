@@ -13,7 +13,6 @@ The primary security-relevant areas are:
   and diagnostics under `Nodex/Services/SSH/`.
 - Credential handling and persisted host-trust state under `Nodex/Models/`.
 - The onboarding, known-host, and diagnostic interfaces under `Nodex/UI/`.
-- StoreKit entitlement handling under `Nodex/Services/Subscription/`.
 
 ## Boundaries and Intended Properties
 
@@ -60,7 +59,7 @@ No safe harbour covers phishing, credential stuffing, accessing private producti
 ## Scope Notes
 
 Potential weaknesses in host-key handling, credential storage, secret
-redaction, command construction, entitlement state, or unauthorised access to
+redaction, command construction, server access controls, or unauthorised access to
 user-configured hosts are in scope for review. The security posture of remote
 hosts, their installed software, their networks, and user-supplied endpoint
 configuration is outside the application code's control. A report that shows

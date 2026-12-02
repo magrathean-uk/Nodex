@@ -85,24 +85,9 @@ struct ActionConfirmationPolicyTests {
 
     // MARK: Routes (round 2)
 
-    @Test func freeUserGetsThePaywallForEveryRouteAndNoConfirmation() {
-        #expect(ActionConfirmationPolicy.powerRoute(entitled: false, action: "reboot", savedServer: "web-1") == .paywall)
-        #expect(
-            ActionConfirmationPolicy.serviceRoute(entitled: false, action: "stop", service: "nginx", server: "web-1")
-                == .paywall)
-        #expect(
-            ActionConfirmationPolicy.serviceRoute(entitled: false, action: "start", service: "nginx", server: "web-1")
-                == .paywall)
-        for action in DockerCommandAction.allCases {
-            #expect(
-                ActionConfirmationPolicy.containerRoute(entitled: false, action: action, container: "db", server: "web-1")
-                    == .paywall)
-        }
-    }
-
-    @Test func entitledPowerRouteConfirmsAndNamesTheSavedServer() {
+    @Test func powerRouteConfirmsAndNamesTheSavedServer() {
         // The caller passes the saved profile; an unsaved form edit never reaches the policy.
-        let route = ActionConfirmationPolicy.powerRoute(entitled: true, action: "poweroff", savedServer: "prod.example")
+        let route = ActionConfirmationPolicy.powerRoute(action: "poweroff", savedServer: "prod.example")
         #expect(route == .confirm(ActionConfirmationPolicy.power(action: "poweroff", server: "prod.example")))
         guard case .confirm(let confirmation) = route else {
             Issue.record("not a confirmation")
@@ -111,19 +96,19 @@ struct ActionConfirmationPolicyTests {
         #expect(confirmation.title.contains("prod.example"))
     }
 
-    @Test func entitledServiceAndContainerRoutesConfirmOnlyWhatThePolicyConfirms() {
+    @Test func serviceAndContainerRoutesConfirmOnlyDestructiveActions() {
         #expect(
-            ActionConfirmationPolicy.serviceRoute(entitled: true, action: "start", service: "nginx", server: "web-1")
+            ActionConfirmationPolicy.serviceRoute(action: "start", service: "nginx", server: "web-1")
                 == .run)
         if case .confirm = ActionConfirmationPolicy.serviceRoute(
-            entitled: true, action: "stop", service: "nginx", server: "web-1")
+            action: "stop", service: "nginx", server: "web-1")
         {} else { Issue.record("service stop must confirm") }
         #expect(
-            ActionConfirmationPolicy.containerRoute(entitled: true, action: .start, container: "db", server: "web-1")
+            ActionConfirmationPolicy.containerRoute(action: .start, container: "db", server: "web-1")
                 == .run)
         for action in [DockerCommandAction.stop, .restart, .removeForce] {
             if case .confirm = ActionConfirmationPolicy.containerRoute(
-                entitled: true, action: action, container: "db", server: "web-1")
+                action: action, container: "db", server: "web-1")
             {} else { Issue.record("container \(action) must confirm") }
         }
     }
@@ -138,21 +123,18 @@ struct ActionConfirmationPolicyTests {
         #expect(!pending.isCurrent(shownServerID: b))
     }
 
-    @Test func pendingPowerActionNeverConfirmsOnAnotherServerAndReroutesAnExpiredEntitlement() {
+    @Test func pendingPowerActionNeverConfirmsOnAnotherServer() {
         let a = UUID()
         let b = UUID()
         guard case .confirm(let confirmation) = ActionConfirmationPolicy.powerRoute(
-            entitled: true, action: "reboot", savedServer: "server-a")
-        else { Issue.record("entitled power tap must confirm"); return }
+            action: "reboot", savedServer: "server-a")
+        else { Issue.record("power tap must confirm"); return }
         let pending = PendingPowerAction(serverID: a, action: "reboot", confirmation: confirmation)
         #expect(pending.confirmation.title.contains("server-a"))
         #expect(pending.isCurrent(shownServerID: a))
         #expect(!pending.isCurrent(shownServerID: b))
-        #expect(pending.confirmOutcome(activeServerID: a, entitled: true) == .proceed)
-        // Another server is active (Open Server Shortcut): dismiss, even when entitled.
-        #expect(pending.confirmOutcome(activeServerID: b, entitled: true) == .dismiss)
-        #expect(pending.confirmOutcome(activeServerID: b, entitled: false) == .dismiss)
-        // The trial expired while the dialog was open: paywall, not the password path.
-        #expect(pending.confirmOutcome(activeServerID: a, entitled: false) == .paywall)
+        #expect(pending.confirmOutcome(activeServerID: a) == .proceed)
+        // Another server is active (Open Server Shortcut): dismiss.
+        #expect(pending.confirmOutcome(activeServerID: b) == .dismiss)
     }
 }

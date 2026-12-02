@@ -2,9 +2,8 @@ import LocalAuthentication
 import NodexCore
 import SwiftUI
 
-/// Root-level view that bootstraps subscription state without blocking core diagnostics.
+/// Root-level onboarding and device-lock gate for the app.
 struct ContentGate: View {
-    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
@@ -15,12 +14,6 @@ struct ContentGate: View {
     @State private var isAuthenticating = false
     @State private var appLockError: String?
 
-    private var shouldBootstrapSubscription: Bool {
-        hasCompletedOnboarding
-            && viewModel.hasAnyServers
-            && !viewModel.isDemoMode
-            && !BuildGate.isDevUnlocked
-    }
 
     var body: some View {
         Group {
@@ -51,10 +44,7 @@ struct ContentGate: View {
             }
         }
         .animation(DS.springSnappy, value: isAppLocked)
-        .task(id: shouldBootstrapSubscription) {
-            if shouldBootstrapSubscription {
-                await subscriptionManager.bootstrap()
-            }
+        .task {
             runPendingConnectIfNeeded()
         }
         .onChange(of: viewModel.isDemoMode) { _, _ in
@@ -116,9 +106,6 @@ struct ContentGate: View {
                     viewModel.shouldNavigateToSettings = true
                 }
 
-                if shouldBootstrapSubscription {
-                    Task { await subscriptionManager.bootstrap() }
-                }
                 runPendingConnectIfNeeded()
             },
             hasExistingServers: viewModel.hasAnyServers
@@ -270,122 +257,5 @@ struct StoreUnavailableView: View {
             .padding(AppSpacing.xxl)
         }
         .ignoresSafeArea()
-    }
-}
-
-enum PremiumFeature: String, CaseIterable {
-    case dockerOverview
-    case dockerActions
-    case serviceActions
-    case historyExport
-
-    var title: String {
-        switch self {
-        case .dockerOverview:
-            return "Docker & Podman"
-        case .dockerActions:
-            return "Container actions"
-        case .serviceActions:
-            return "Service control"
-        case .historyExport:
-            return "History export"
-        }
-    }
-
-    var lockedMessage: String {
-        switch self {
-        case .dockerOverview:
-            return "Container inventory, stats, and logs stay available. Premium unlocks faster control surfaces and future container power tools."
-        case .dockerActions:
-            return "Premium is required to start, stop, restart, or remove containers from Nodex."
-        case .serviceActions:
-            return "Premium is required to run remote service actions. Status and diagnostics remain available."
-        case .historyExport:
-            return "Premium is required to export captured history as CSV. Trend charts remain available."
-        }
-    }
-}
-
-enum PremiumFeatureAccessPolicy {
-    static func evaluate(
-        _ feature: PremiumFeature,
-        status: SubscriptionManager.Status,
-        isDemoMode: Bool,
-        isDevUnlocked: Bool
-    ) -> PremiumFeatureGateResult {
-        let coreResult = PremiumGatePolicy.evaluate(
-            feature.coreFeature,
-            status: status.coreAccessStatus,
-            isDemoMode: isDemoMode,
-            isDevUnlocked: isDevUnlocked
-        )
-        return PremiumFeatureGateResult(feature: feature, coreResult: coreResult)
-    }
-
-    static func isUnlocked(
-        _ feature: PremiumFeature,
-        status: SubscriptionManager.Status,
-        isDemoMode: Bool,
-        isDevUnlocked: Bool
-    ) -> Bool {
-        evaluate(
-            feature,
-            status: status,
-            isDemoMode: isDemoMode,
-            isDevUnlocked: isDevUnlocked
-        ).isUnlocked
-    }
-}
-
-struct PremiumFeatureGateResult: Equatable {
-    let feature: PremiumFeature
-    private let coreResult: NodexCore.PremiumGateResult
-
-    init(feature: PremiumFeature, coreResult: NodexCore.PremiumGateResult) {
-        self.feature = feature
-        self.coreResult = coreResult
-    }
-
-    var isUnlocked: Bool {
-        coreResult.isUnlocked
-    }
-
-    var paywallAction: PremiumFeaturePaywallAction? {
-        guard case .presentPaywall = coreResult.paywallAction else { return nil }
-        return .presentPaywall(feature: feature)
-    }
-}
-
-enum PremiumFeaturePaywallAction: Equatable {
-    case presentPaywall(feature: PremiumFeature)
-}
-
-private extension PremiumFeature {
-    var coreFeature: NodexCore.PremiumFeature {
-        switch self {
-        case .dockerOverview:
-            return .dockerOverview
-        case .dockerActions:
-            return .dockerActions
-        case .serviceActions:
-            return .serviceActions
-        case .historyExport:
-            return .historyExport
-        }
-    }
-}
-
-private extension SubscriptionManager.Status {
-    var coreAccessStatus: PremiumAccessStatus {
-        switch self {
-        case .unknown:
-            return .unknown
-        case .active(let renewalDate):
-            return (renewalDate.map { $0 > Date() } ?? true) ? .active : .inactive
-        case .trial(let endDate):
-            return endDate > Date() ? .trial : .inactive
-        case .inactive:
-            return .inactive
-        }
     }
 }

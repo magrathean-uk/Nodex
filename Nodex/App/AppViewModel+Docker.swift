@@ -119,12 +119,6 @@ extension AppViewModel {
             await refreshDockerNow()
             return .success("Simulated \(action.rawValue)")
         }
-        do {
-            try requireAuthorizedRemoteAction(.dockerMutate)
-        } catch {
-            triggerHaptic(.warning)
-            return .failure(error.localizedDescription)
-        }
         let host = hostConfig
         let startedAt = Date()
         do {

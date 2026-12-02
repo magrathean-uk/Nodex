@@ -31,8 +31,6 @@ struct ServerDetailView: View {
     /// The confirmed action the password sheet will run, with the server ID its confirmation captured.
     @State private var selectedPowerAction: PendingPowerConfirmation?
     @State private var pendingPowerConfirmation: PendingPowerConfirmation?
-    @State private var showPowerPaywall = false
-    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @State private var sudoPassword = ""
     @State private var savedSudoPassword: String = ""  // For persisting to Keychain
     @State private var shouldClearSavedSudoPassword = false
@@ -515,10 +513,6 @@ struct ServerDetailView: View {
                 sudoPassword = ""
             }
         }
-        .sheet(isPresented: $showPowerPaywall) {
-            PaywallView(onSubscribed: { showPowerPaywall = false })
-                .environmentObject(subscriptionManager)
-        }
         .sheet(isPresented: $showPowerActionAlert) {
             PasswordPromptSheet(
                 title: selectedPowerAction?.action.displayName ?? "Confirm Action",
@@ -717,14 +711,12 @@ struct ServerDetailView: View {
         }
     }
 
-    /// A tap checks the entitlement, then only asks. Nothing runs, and the saved sudo password is not read,
-    /// until the user confirms. The dialog names the saved profile the command runs on, not unsaved form edits.
+    /// A tap asks for confirmation before the saved sudo password is read. The dialog names the saved profile
+    /// the command runs on, not unsaved form edits.
     private func handlePowerActionTap(_ action: ServerPowerAction) {
         switch ActionConfirmationPolicy.powerRoute(
-            entitled: settings.canRunServerPowerActions, action: action.rawValue, savedServer: settings.powerTargetName)
+            action: action.rawValue, savedServer: settings.powerTargetName)
         {
-        case .paywall:
-            showPowerPaywall = true
         case .confirm(let confirmation):
             pendingPowerConfirmation = PendingPowerConfirmation(
                 action: action,
@@ -735,17 +727,14 @@ struct ServerDetailView: View {
         }
     }
 
-    /// Confirming re-checks the server the prompt named and the entitlement before the saved sudo password is
-    /// read or the password sheet opens. A saved password skips only the password entry.
+    /// Confirming re-checks the server the prompt named before the saved sudo password is read or the password
+    /// sheet opens. A saved password skips only the password entry.
     private func confirmPowerAction(_ confirmed: PendingPowerConfirmation) {
         switch confirmed.pending.confirmOutcome(
-            activeServerID: settings.powerTargetID, entitled: settings.canRunServerPowerActions)
+            activeServerID: settings.powerTargetID)
         {
         case .dismiss:
             pendingPowerConfirmation = nil
-            return
-        case .paywall:
-            showPowerPaywall = true
             return
         case .proceed:
             break

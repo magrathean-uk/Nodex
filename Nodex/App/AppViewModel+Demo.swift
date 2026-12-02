@@ -120,7 +120,6 @@ extension AppViewModel {
         UserDefaults.standard.removeObject(forKey: userDefaultsFavoriteServersKey)
         UserDefaults.standard.removeObject(forKey: userDefaultsSavedLogSearchesKey)
         UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
-        UserDefaults.standard.removeObject(forKey: BuildGate.devUnlockKey)
         UserDefaults.standard.removeObject(forKey: "isDemoMode")
         UserDefaults.standard.synchronize()
 

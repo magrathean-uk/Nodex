@@ -7,12 +7,10 @@ import NodexCore
 
 struct DockerView: View {
     @Environment(AppViewModel.self) private var viewModel
-    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedContainer: DockerContainer? = nil
     @State private var searchText = ""
     @State private var filter: DockerContainerFilter = .all
-    @State private var showPaywall = false
 
     private var runtimeName: String {
         viewModel.hostConfig.capabilities?.isPodman == true ? "Podman" : "Docker"
@@ -77,9 +75,6 @@ struct DockerView: View {
             viewModel.dockerTabActive = false
             viewModel.stopDockerPolling()
         }
-        .onChange(of: subscriptionManager.status) { _, _ in
-            updateDockerPollingAccess()
-        }
         .onChange(of: viewModel.isDemoMode) { _, _ in
             updateDockerPollingAccess()
         }
@@ -94,10 +89,6 @@ struct DockerView: View {
         }
         .sheet(item: $selectedContainer) { container in
             DockerContainerDetailView(container: container)
-        }
-        .sheet(isPresented: $showPaywall) {
-            PaywallView(onSubscribed: { showPaywall = false })
-                .environmentObject(subscriptionManager)
         }
     }
 
@@ -162,9 +153,6 @@ struct DockerView: View {
                     errorBanner(error)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-                if !isPremiumUnlocked {
-                    premiumUpsellCard
-                }
                 if !viewModel.dockerContainers.isEmpty {
                     filterSection
                 }
@@ -180,41 +168,6 @@ struct DockerView: View {
             .padding(.bottom, DS.screenPadding + 44)
             .animation(DS.springSnappy, value: filter)
             .animation(DS.springSnappy, value: viewModel.dockerError)
-        }
-    }
-
-    private var isPremiumUnlocked: Bool {
-        subscriptionManager.isSubscribed || viewModel.isDemoMode || BuildGate.isDevUnlocked
-    }
-
-    private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
-        guard action != nil else { return }
-        showPaywall = true
-    }
-
-    private var premiumUpsellCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: AppSpacing.m) {
-                HStack(alignment: .top, spacing: AppSpacing.s) {
-                    VStack(alignment: .leading, spacing: AppSpacing.xs) {
-                        Text("Container reads stay free")
-                            .font(DS.sectionFont)
-                            .foregroundStyle(DS.textPrimary)
-                        Text("Inventory, one-shot stats, and logs stay open. Premium unlocks start, stop, restart, and remove.")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: AppSpacing.s)
-                    DSChip(text: "Premium", style: .tagAccent, icon: "lock.fill")
-                }
-
-                Button("Unlock Container Actions") {
-                    presentPaywall(.presentPaywall(feature: .dockerActions))
-                }
-                .buttonStyle(DSPrimaryButtonStyle())
-            }
-            .padding(DS.cardPadding)
         }
     }
 
@@ -540,7 +493,6 @@ struct StatusPulseDot: View {
 
 struct DockerContainerDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
-    @EnvironmentObject private var subscriptionManager: SubscriptionManager
     @Environment(\.horizontalSizeClass) private var sizeClass
     let container: DockerContainer
     @State private var showingLogs = false
@@ -552,26 +504,12 @@ struct DockerContainerDetailView: View {
     @State private var eventWindowEnd: Date?
     @State private var isLoadingEvents = true
     @State private var isLoadingTimeline = true
-    @State private var showPaywall = false
     @State private var shortcutActionConfirmation: DockerCommandAction?
     @State private var actionFailure: String?
     @Environment(\.dismiss) private var dismiss
 
-    private var dockerActionGate: PremiumFeatureGateResult {
-        PremiumFeatureAccessPolicy.evaluate(
-            .dockerActions,
-            status: subscriptionManager.status,
-            isDemoMode: viewModel.isDemoMode,
-            isDevUnlocked: BuildGate.isDevUnlocked
-        )
-    }
-
     var stats: DockerContainerStats? {
         viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID]
-    }
-
-    private var canManageContainers: Bool {
-        dockerActionGate.isUnlocked
     }
 
     var body: some View {
@@ -601,10 +539,6 @@ struct DockerContainerDetailView: View {
             }
             .sheet(isPresented: $showingLogs) {
                 DockerLogsView(container: container)
-            }
-            .sheet(isPresented: $showPaywall) {
-                PaywallView(onSubscribed: { showPaywall = false })
-                    .environmentObject(subscriptionManager)
             }
             .task(id: container.id) {
                 await loadActivity()
@@ -864,7 +798,6 @@ struct DockerContainerDetailView: View {
             DSSectionHeader(title: "Actions")
             Card {
                 VStack(spacing: 0) {
-                    if canManageContainers {
                         if container.isRunning {
                             actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: .stop)
                             CardDivider()
@@ -874,22 +807,6 @@ struct DockerContainerDetailView: View {
                             CardDivider()
                             actionRow(title: "Remove", icon: "trash.fill", color: DS.destructive, action: .removeForce)
                         }
-                    } else {
-                        CardRow(
-                            title: PremiumFeature.dockerActions.title,
-                            subtitle: PremiumFeature.dockerActions.lockedMessage,
-                            leadingIcon: "lock.fill",
-                            leadingIconColor: DS.warning,
-                            action: {
-                                presentPaywall(dockerActionGate.paywallAction)
-                            },
-                            accessory: {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                    .foregroundStyle(DS.textTertiary)
-                            }
-                        )
-                    }
                     CardDivider()
                     CardRow(
                         title: "View Logs",
@@ -923,11 +840,9 @@ struct DockerContainerDetailView: View {
         )
     }
 
-    /// Stop, restart and remove only ask here; start runs at once. The Shortcut route uses the same gate.
+    /// Stop, restart and remove require confirmation; start runs at once.
     private func requestAction(_ action: DockerCommandAction) {
         switch containerRoute(for: action) {
-        case .paywall:
-            presentPaywall(dockerActionGate.paywallAction)
         case .confirm(let confirmation):
             pendingDestructiveAction = DestructiveDockerAction(confirmation: confirmation, action: action)
         case .run:
@@ -937,7 +852,7 @@ struct DockerContainerDetailView: View {
 
     private func containerRoute(for action: DockerCommandAction) -> ActionConfirmationPolicy.Route {
         ActionConfirmationPolicy.containerRoute(
-            entitled: canManageContainers, action: action, container: container.name,
+            action: action, container: container.name,
             server: viewModel.hostConfig.displayName)
     }
 
@@ -968,11 +883,6 @@ struct DockerContainerDetailView: View {
         case .failure(let message):
             actionFailure = message
         }
-    }
-
-    private func presentPaywall(_ action: PremiumFeaturePaywallAction?) {
-        guard action != nil else { return }
-        showPaywall = true
     }
 
     private var shortcutActionConfirmationTitle: String {
@@ -1071,8 +981,6 @@ struct DockerContainerDetailView: View {
         }
         viewModel.pendingContainerRoute = nil
         switch containerRoute(for: action) {
-        case .paywall:
-            presentPaywall(dockerActionGate.paywallAction)
         case .confirm:
             requestAction(action)  // the same confirmation gate as a tap
         case .run:

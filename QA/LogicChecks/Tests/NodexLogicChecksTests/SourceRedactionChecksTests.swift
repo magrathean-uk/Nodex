@@ -143,30 +143,6 @@ struct SourceRedactionChecksTests {
     }
 
     @Test
-    func subscriptionManagerUsesFakeableStoreKitFacade() throws {
-        let manager = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/Subscription/SubscriptionManager.swift"),
-            encoding: .utf8
-        )
-        let facade = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/Subscription/SubscriptionStoreKitFacade.swift"),
-            encoding: .utf8
-        )
-        let productIDs = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/Subscription/SubscriptionProductIDSource.swift"),
-            encoding: .utf8
-        )
-
-        #expect(manager.contains("init(\n        productIDs"))
-        #expect(manager.contains("any SubscriptionProductResolving"))
-        #expect(manager.contains("any SubscriptionEntitlementResolving"))
-        #expect(manager.contains("any SubscriptionStoreSyncing"))
-        #expect(facade.contains("protocol SubscriptionProductResolving"))
-        #expect(facade.contains("struct StoreKitSubscriptionEntitlementResolver"))
-        #expect(productIDs.contains("NODEX_SUBSCRIPTION_PRODUCT_IDS"))
-    }
-
-    @Test
     func knownHostsAuditUsesSwiftDataPersistence() throws {
         let persistentModels = try String(
             contentsOf: SourceHarness.repoFile("Nodex/Models/Data/PersistentModels.swift"),
@@ -188,30 +164,4 @@ struct SourceRedactionChecksTests {
         #expect(trustStore.contains("context.insert(record)"))
     }
 
-    @Test
-    func premiumSurfacesRouteThroughFeatureGates() throws {
-        let contentGate = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/ContentGate.swift"),
-            encoding: .utf8
-        )
-        let docker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),
-            encoding: .utf8
-        )
-        let services = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Services/ServicesView.swift"),
-            encoding: .utf8
-        )
-        let history = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/History/HistoryView.swift"),
-            encoding: .utf8
-        )
-
-        #expect(contentGate.contains("enum PremiumFeature"))
-        #expect(contentGate.contains("enum PremiumFeatureAccessPolicy"))
-        #expect(docker.contains("Container reads stay free"))
-        #expect(docker.contains(".dockerActions"))
-        #expect(services.contains(".serviceActions"))
-        #expect(history.contains(".historyExport"))
-    }
 }

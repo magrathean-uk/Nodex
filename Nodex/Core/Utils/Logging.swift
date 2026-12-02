@@ -34,8 +34,6 @@ extension Logger {
     /// UI-related logging (key import, export, etc.)
     static let ui = Logger(subsystem: subsystem, category: "ui")
 
-    /// Subscription and paywall
-    static let subscription = Logger(subsystem: subsystem, category: "subscription")
 }
 
 func redactedSSHLogMessage(_ message: String) -> String {

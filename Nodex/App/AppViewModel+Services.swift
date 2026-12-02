@@ -432,14 +432,6 @@ extension AppViewModel {
             )
             return .success("simulated success")
         }
-        if action != .status {
-            do {
-                try requireAuthorizedRemoteAction(.serviceMutate)
-            } catch {
-                triggerHaptic(.warning)
-                return .failure(error.localizedDescription)
-            }
-        }
         guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
@@ -524,12 +516,6 @@ extension AppViewModel {
              )
              return .success("Killed \(pid)")
         }
-        do {
-            try requireAuthorizedRemoteAction(.processKill)
-        } catch {
-            triggerHaptic(.warning)
-            return .failure(error.localizedDescription)
-        }
         guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
@@ -610,12 +596,6 @@ extension AppViewModel {
             )
             return .success("\(action.displayName) initiated")
         }
-        do {
-            try requireAuthorizedRemoteAction(.serverPower)
-        } catch {
-            triggerHaptic(.warning)
-            return .failure(error.localizedDescription)
-        }
         guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
@@ -681,16 +661,4 @@ extension AppViewModel {
         }
     }
 
-}
-
-extension AppViewModel {
-    var premiumActionEntitlement: EntitlementSnapshot {
-        let premiumUnlocked = isDemoMode || BuildGate.isDevUnlocked || SubscriptionManager.shared.isSubscribed
-        return EntitlementSnapshot(premiumUnlocked: premiumUnlocked)
-    }
-
-    func requireAuthorizedRemoteAction(_ action: RemoteAction) throws {
-        let guardPolicy = ActionAuthorizationGuard(entitlement: premiumActionEntitlement)
-        try guardPolicy.require(action)
-    }
 }

@@ -99,34 +99,32 @@ struct DestructiveActionConfirmationSourceTests {
     // MARK: Power (ServerDetailView)
 
     @Test
-    func powerTapChecksEntitlementThenConfirmsBeforeUsingASavedSudoPassword() throws {
+    func powerTapConfirmsBeforeUsingASavedSudoPassword() throws {
         let code = try Self.code("Nodex/UI/Screens/Settings/ServerDetailView.swift")
         let tap = Self.functionBody(code, "handlePowerActionTap")
         #expect(!tap.isEmpty)
         #expect(tap.contains("ActionConfirmationPolicy.powerRoute("))
-        #expect(tap.contains("entitled: settings.canRunServerPowerActions"))
+        #expect(!tap.contains("entitled") && !tap.contains("paywall"))
         // Names the saved profile the command runs on, never the unsaved form.
         #expect(tap.contains("savedServer: settings.powerTargetName"))
         #expect(!tap.contains("workingServer"))
-        #expect(Self.arm(tap, "case .paywall:").contains("showPowerPaywall = true"))
         #expect(Self.arm(tap, "case .confirm(").contains("pendingPowerConfirmation = "))
         #expect(!tap.contains("performPowerAction("))
         #expect(!tap.contains("getSudoPassword"))
-        // The tap row reaches the gate, and the saved password is read and the action run only after confirming.
+        // The tap asks first, and the saved password is read and the action run only after confirming.
         #expect(Self.callers(of: "handlePowerActionTap", in: code) == 1)
         let confirmed = Self.functionBody(code, "confirmPowerAction")
         #expect(confirmed.contains("getSudoPassword"))
         #expect(confirmed.contains("performPowerAction("))
         #expect(Self.callers(of: "confirmPowerAction", in: code) == 1)
-        // The prompt captures the server ID with the name; confirming re-checks ID and entitlement first.
+        // The prompt captures the server ID with the name; confirming re-checks the ID first.
         #expect(Self.arm(tap, "case .confirm(").contains("PendingPowerAction("))
         #expect(Self.arm(tap, "case .confirm(").contains("serverID: settings.powerTargetID"))
         let gate = confirmed.range(of: "confirmOutcome(")
         #expect(gate != nil)
         #expect(confirmed.contains("activeServerID: settings.powerTargetID"))
-        #expect(confirmed.contains("entitled: settings.canRunServerPowerActions"))
+        #expect(!confirmed.contains("entitled") && !confirmed.contains("paywall"))
         #expect(Self.arm(confirmed, "case .dismiss:").contains("pendingPowerConfirmation = nil"))
-        #expect(Self.arm(confirmed, "case .paywall:").contains("showPowerPaywall = true"))
         if let gate, let read = confirmed.range(of: "getSudoPassword"), let sheet = confirmed.range(of: "showPowerActionAlert = true") {
             #expect(gate.lowerBound < read.lowerBound)
             #expect(gate.lowerBound < sheet.lowerBound)
@@ -137,7 +135,7 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.callers(of: "performPowerAction", in: code) == 2)
         #expect(code.contains(".confirmationDialog("))
         #expect(code.contains("role: .destructive"))
-        #expect(code.contains("PaywallView("))
+        #expect(!code.contains("PaywallView") && !code.contains("SubscriptionManager"))
     }
 
     /// D55: the captured server ID reaches serverPowerAction on every path, the sheet holds the confirmation (not just
@@ -229,14 +227,13 @@ struct DestructiveActionConfirmationSourceTests {
     // MARK: Services (ServiceDetailView)
 
     @Test
-    func serviceTapAndShortcutShareOneGate() throws {
+    func serviceActionsRemainAvailableAndDestructiveOnesConfirm() throws {
         let code = try Self.code("Nodex/UI/Screens/Services/ServicesView.swift")
         let route = Self.functionBody(code, "serviceRoute")
         #expect(route.contains("ActionConfirmationPolicy.serviceRoute("))
-        #expect(route.contains("entitled: canRunServiceActions"))
+        #expect(!route.contains("entitled") && !route.contains("paywall"))
         let tap = Self.functionBody(code, "handleActionTap")
         #expect(tap.contains("serviceRoute(for: action)"))
-        #expect(Self.arm(tap, "case .paywall:").contains("presentPaywall("))
         #expect(Self.arm(tap, "case .confirm(").contains("pendingActionConfirmation = "))
         #expect(!Self.arm(tap, "case .confirm(").contains("beginAction("))
         #expect(Self.arm(tap, "case .run:").contains("beginAction("))
@@ -269,10 +266,9 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(!row.contains("runAction("))
         let route = Self.functionBody(code, "containerRoute")
         #expect(route.contains("ActionConfirmationPolicy.containerRoute("))
-        #expect(route.contains("entitled: canManageContainers"))
+        #expect(!route.contains("entitled") && !route.contains("paywall"))
         let request = Self.functionBody(code, "requestAction")
         #expect(request.contains("containerRoute(for: action)"))
-        #expect(Self.arm(request, "case .paywall:").contains("presentPaywall("))
         #expect(Self.arm(request, "case .confirm(").contains("pendingDestructiveAction = "))
         #expect(!Self.arm(request, "case .confirm(").contains("runAction("))
         #expect(Self.arm(request, "case .run:").contains("runAction("))
