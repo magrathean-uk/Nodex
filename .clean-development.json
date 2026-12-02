@@ -4,5 +4,37 @@
   "enabled": true,
   "heavy": false,
   "buildDirs": [],
-  "depDirs": []
+  "depDirs": [],
+  "lanes": {
+    "guards": {
+      "host": "linux",
+      "cmd": "QA/fast-checks.sh --guards-only",
+      "reason": "POSIX sh grep and git guards; verify on Hostman"
+    },
+    "nodexcore-tests": {
+      "host": "linux",
+      "cmd": "swift test -j 4 --package-path Packages/NodexCore",
+      "reason": "Foundation-only SwiftPM package; verify on Hostman"
+    },
+    "logic-checks": {
+      "host": "linux",
+      "cmd": "swift test -j 4 --package-path QA/LogicChecks",
+      "reason": "Swift Testing on NodexCore; SwiftData tests guarded by canImport; verify on Hostman"
+    },
+    "ssh-runtime-checks": {
+      "host": "linux",
+      "cmd": "swift test -j 4 --package-path QA/SSHRuntimeChecks",
+      "reason": "swift-nio-ssh and swift-crypto only; verify on Hostman"
+    },
+    "ios-sim-build": {
+      "host": "mac",
+      "cmd": "xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' -jobs 4 -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build",
+      "reason": "Xcode and iOS Simulator SDK; SwiftUI app"
+    },
+    "ui-tests": {
+      "host": "mac",
+      "cmd": "xcodebuild test -project Nodex.xcodeproj -scheme 'Nodex Dev' -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO",
+      "reason": "XCUITest needs iOS Simulator"
+    }
+  }
 }
