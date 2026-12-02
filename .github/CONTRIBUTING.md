@@ -1,6 +1,6 @@
 # Working on Nodex
 
-Nodex is proprietary. Read [LICENSE](../LICENSE) before using or proposing changes to the source. This guide describes the development workflow and does not grant additional rights.
+Nodex source is available under the [MIT License](../LICENSE). See [NOTICE](../NOTICE) for third-party licences.
 
 ## Before changing code
 
