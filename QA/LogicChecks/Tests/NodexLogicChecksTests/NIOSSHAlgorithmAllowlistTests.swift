@@ -10,7 +10,7 @@ import Testing
 /// NIOSSH 2.x ships a deliberately tight default set:
 ///   - **Transport protection**: AES-GCM 256 + AES-GCM 128 (AEAD ciphers
 ///     only — no CBC, no RC4, no separate HMAC needed).
-///   - **Key exchange**: Curve25519 + NIST P-256 / P-384 / P-521 elliptic
+///   - **Key exchange**: ML-KEM hybrid when available, plus Curve25519 and NIST P-256 / P-384 / P-521 elliptic
 ///     curves (no `diffie-hellman-group1-sha1`, no `dhgroup14-sha1`).
 ///
 /// These tests pin two contracts:
@@ -73,19 +73,18 @@ struct NIOSSHAlgorithmAllowlistTests {
         }
     }
 
-    /// `bundledKeyExchangeImplementations` is elliptic-curve only.
+    /// The classical fallback retains its existing elliptic curves.
     /// All four curves NIOSSH ships are modern; legacy DH groups must
     /// stay absent.
     @Test
-    func nioshhBundledKeyExchangeIsEllipticCurveOnly() throws {
+    func nioshhBundledKeyExchangeKeepsModernFallback() throws {
         let text = try String(
             contentsOf: SourceHarness.repoFile(Self.keyExchangeStateMachinePath),
             encoding: .utf8
         )
 
         guard
-            let nameRange = text.range(of: "static let supportedKeyExchangeImplementations")
-                ?? text.range(of: "static let bundledKeyExchangeImplementations"),
+            let nameRange = text.range(of: "static let classicalKeyExchangeImplementations"),
             let equalsRange = text.range(of: "=", range: nameRange.upperBound..<text.endIndex),
             let openBracket = text.range(of: "[", range: equalsRange.upperBound..<text.endIndex),
             let closeBracket = text.range(of: "]", range: openBracket.upperBound..<text.endIndex)
@@ -95,6 +94,7 @@ struct NIOSSHAlgorithmAllowlistTests {
         }
         let listBody = String(text[openBracket.upperBound..<closeBracket.lowerBound])
 
+        #expect(text.contains("[NIOSSHMLKEM768X25519.self] + classicalKeyExchangeImplementations"))
         // Modern KEX MUST be present (Curve25519 + NIST P-256/384/521).
         #expect(listBody.contains("Curve25519"))
         #expect(listBody.contains("P256"))

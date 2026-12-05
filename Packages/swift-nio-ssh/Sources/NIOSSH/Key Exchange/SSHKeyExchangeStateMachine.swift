@@ -510,13 +510,26 @@ struct SSHKeyExchangeStateMachine {
 }
 
 extension SSHKeyExchangeStateMachine {
-    // For now this is a static list.
-    static let bundledKeyExchangeImplementations: [NIOSSHKeyExchangeAlgorithmProtocol.Type] = [
+    // Preserve Nodex’s existing classical preference for older peers.
+    static let classicalKeyExchangeImplementations: [NIOSSHKeyExchangeAlgorithmProtocol.Type] = [
         EllipticCurveKeyExchange<P384.KeyAgreement.PrivateKey>.self,
         EllipticCurveKeyExchange<P256.KeyAgreement.PrivateKey>.self,
         EllipticCurveKeyExchange<P521.KeyAgreement.PrivateKey>.self,
         EllipticCurveKeyExchange<Curve25519.KeyAgreement.PrivateKey>.self,
     ]
+
+    static var bundledKeyExchangeImplementations: [NIOSSHKeyExchangeAlgorithmProtocol.Type] {
+        keyExchangeImplementations(hybridEnabled: true)
+    }
+
+    static func keyExchangeImplementations(hybridEnabled: Bool) -> [NIOSSHKeyExchangeAlgorithmProtocol.Type] {
+        #if canImport(CryptoKit) && compiler(>=6.2)
+        if hybridEnabled, #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
+            return [NIOSSHMLKEM768X25519.self] + classicalKeyExchangeImplementations
+        }
+        #endif
+        return classicalKeyExchangeImplementations
+    }
 
     /// All known host key algorithms.
     static let bundledServerHostKeyAlgorithms: [Substring] = ["ssh-ed25519", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp521"]

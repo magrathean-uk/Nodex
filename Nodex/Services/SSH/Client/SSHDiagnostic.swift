@@ -179,7 +179,7 @@ struct SSHDiagnostic: Sendable {
                 title: "Algorithm Mismatch",
                 summary: "No common cipher or key exchange algorithm.",
                 detail: "The server and app could not agree on a shared encryption algorithm.",
-                suggestion: "Ensure your server's sshd_config supports modern algorithms (e.g. curve25519-sha256, aes256-gcm).",
+                suggestion: "Ensure your server's sshd_config supports modern algorithms (e.g. mlkem768x25519-sha256 or curve25519-sha256, and aes256-gcm).",
                 rawMessage: desc
             )
         }
