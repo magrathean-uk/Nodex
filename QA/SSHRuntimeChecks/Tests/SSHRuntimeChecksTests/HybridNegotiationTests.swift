@@ -1,0 +1,70 @@
+#if canImport(CryptoKit) && compiler(>=6.2)
+import Crypto
+import NIOCore
+import NIOEmbedded
+@preconcurrency import NIOSSH
+import Testing
+
+struct DenyHybridAuth: NIOSSHServerUserAuthenticationDelegate {
+    var supportedAuthenticationMethods: NIOSSHAvailableUserAuthenticationMethods { .all }
+    func requestReceived(request: NIOSSHUserAuthenticationRequest, responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>) { responsePromise.succeed(.failure) }
+}
+
+struct HybridNegotiationTests {
+    @Test func explicitExchangePreservesSessionAndDirectionalKeys() throws {
+        guard #available(macOS 26, iOS 26, tvOS 26, watchOS 26, *) else { return }
+        let allocator = ByteBufferAllocator()
+        let host = NIOSSHPrivateKey(ed25519Key: .init())
+        let clientConfig = SSHClientConfiguration(userAuthDelegate: SimplePasswordDelegate(username: "test", password: "test"), serverAuthDelegate: AcceptAnyHostKey())
+        let serverConfig = SSHServerConfiguration(hostKeys: [host], userAuthDelegate: DenyHybridAuth())
+        let session = allocator.buffer(bytes: [UInt8](repeating: 42, count: 32))
+        var client = try NIOSSHMLKEM768X25519(ourRole: .client(clientConfig), previousSessionIdentifier: session)
+        var server = try NIOSSHMLKEM768X25519(ourRole: .server(serverConfig), previousSessionIdentifier: session)
+        let sizes = ExpectedKeySizes(ivSize: 16, encryptionKeySize: 32, macKeySize: 64)
+        var clientTranscript = allocator.buffer(string: "exchange transcript")
+        var serverTranscript = clientTranscript
+        let (serverResult, reply) = try server.completeKeyExchangeServerSide(clientKeyExchangeMessage: client.initiateKeyExchangeClientSide(allocator: allocator), serverHostKey: host, initialExchangeBytes: &serverTranscript, allocator: allocator, expectedKeySizes: sizes)
+        let clientResult = try client.receiveServerKeyExchangePayload(serverKeyExchangeMessage: reply, initialExchangeBytes: &clientTranscript, allocator: allocator, expectedKeySizes: sizes)
+        #expect(clientResult.sessionID == session)
+        #expect(serverResult.sessionID == session)
+        #expect(clientResult.keys.outboundEncryptionKey == serverResult.keys.inboundEncryptionKey)
+        #expect(clientResult.keys.inboundMACKey == serverResult.keys.outboundMACKey)
+        #expect(clientResult.keys.inboundMACKey.bitCount == 512)
+    }
+    @Test func explicitHybridNegotiatesThroughHandlers() throws {
+        guard #available(macOS 26, iOS 26, tvOS 26, watchOS 26, *) else { return }
+        var cc = SSHClientConfiguration(userAuthDelegate: SimplePasswordDelegate(username: "test", password: "test"), serverAuthDelegate: AcceptAnyHostKey())
+        let host = NIOSSHPrivateKey(ed25519Key: .init())
+        var sc = SSHServerConfiguration(hostKeys: [host], userAuthDelegate: DenyHybridAuth())
+        cc.keyExchangeAlgorithms = [NIOSSHMLKEM768X25519.self]
+        sc.keyExchangeAlgorithms = [NIOSSHMLKEM768X25519.self]
+        let client = EmbeddedChannel()
+        let server = EmbeddedChannel()
+        try client.pipeline.syncOperations.addHandler(NIOSSHHandler(role: .client(cc), allocator: client.allocator, inboundChildChannelInitializer: nil))
+        try server.pipeline.syncOperations.addHandler(NIOSSHHandler(role: .server(sc), allocator: server.allocator, inboundChildChannelInitializer: nil))
+        try client.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 22001)).wait()
+        try server.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 22002)).wait()
+        var sawHybridInit = false
+        var sawHybridReply = false
+        for _ in 0..<100 {
+            client.embeddedEventLoop.run()
+            server.embeddedEventLoop.run()
+            while let data = try client.readOutbound(as: IOData.self) {
+                guard case .byteBuffer(let packet) = data else { continue }
+                if packet.getInteger(at: packet.readerIndex + 5, as: UInt8.self) == 30 { sawHybridInit = true }
+                _ = try server.writeInbound(packet)
+            }
+            while let data = try server.readOutbound(as: IOData.self) {
+                guard case .byteBuffer(let packet) = data else { continue }
+                if packet.getInteger(at: packet.readerIndex + 5, as: UInt8.self) == 31 { sawHybridReply = true }
+                _ = try client.writeInbound(packet)
+            }
+            if sawHybridInit && sawHybridReply { break }
+        }
+        #expect(sawHybridInit && sawHybridReply)
+        _ = try? client.finish()
+        _ = try? server.finish()
+    }
+
+}
+#endif

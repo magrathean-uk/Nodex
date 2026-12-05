@@ -28,6 +28,8 @@ xcuserdata/
 Packages/
 !Packages/
 Packages/*
+!Packages/SSHHybridKEX/
+!Packages/SSHHybridKEX/**
 !Packages/NodexCore/
 !Packages/NodexCore/**
 !Packages/swift-nio-ssh/

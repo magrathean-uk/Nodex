@@ -46,6 +46,7 @@ let package = Package(
         .library(name: "NIOSSH", targets: ["NIOSSH"])
     ],
     dependencies: [
+        .package(path: "../SSHHybridKEX"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.103.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "1.0.0"..<"4.0.0"),
         .package(url: "https://github.com/apple/swift-atomics.git", from: "1.0.2"),
@@ -55,6 +56,7 @@ let package = Package(
         .target(
             name: "NIOSSH",
             dependencies: [
+                .product(name: "SSHHybridKEX", package: "SSHHybridKEX"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOFoundationCompat", package: "swift-nio"),
