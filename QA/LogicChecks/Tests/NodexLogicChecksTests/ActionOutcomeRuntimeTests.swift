@@ -213,6 +213,29 @@ struct ActionOutcomeRuntimeTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(5)))
+    func servicesSurviveShellIntegrationControls() throws {
+        let scenarios = #"""
+            struct Unit: Decodable { let unit: String; let active: String }
+            let json = "[{\"unit\":\"nodex-smoke.service\",\"active\":\"active\"}]"
+            for terminator in ["\u{1B}\\", "\u{07}"] {
+                let shell = FakeShell { _ in
+                    let control = "\u{1B}]3008;start=test" + terminator
+                    return .exit(0, "\(control)[SERVICES]\n\(control)\(json)\n[SERVICES_FAILED]\n[]")
+                }
+                let runner = PTYCommandRunner { PTYShellSession(shell: shell) }
+                let output = try await runner.run(command: "systemctl list-units", timeout: 5)
+                let sections = SectionedOutputParser.split(output)
+                let data = (sections["SERVICES"] ?? "").data(using: .utf8)!
+                let units = (try? JSONDecoder().decode([Unit].self, from: data)) ?? []
+                print("fixture=\(units.contains { $0.unit == "nodex-smoke.service" && $0.active == "active" })")
+                await runner.close()
+            }
+            """#
+        let output = try Self.run(scenarios: scenarios)
+        #expect(output == ["fixture=true", "fixture=true"])
+    }
+
     /// One command is in flight on the shell (written, no answer yet) and a second waits in the runner's queue
     /// behind it when the shell closes.
     static let queueScenarios = #"""
