@@ -1,24 +1,9 @@
-# Nodex agent context
+# Nodex
 
-<!-- clean-development-policy:v6 -->
-Purpose: SwiftUI iOS SSH client (swift-nio-ssh transport, `Packages/NodexCore` pure policies). App Store app 6759264620; no server deployment.
+Nodex is an iOS monitoring client. Keep it agentless. No server installation or remote configuration change belongs in a client verification task.
 
-## Commands
-- Fast checks (local only, no hosted CI): `QA/fast-checks.sh`, or `swift test --package-path` with `Packages/NodexCore`, `QA/LogicChecks` and `QA/SSHRuntimeChecks` (real key parser and auth handler against vendored swift-nio-ssh; one test: add `--filter <regex>`).
-- Xcode builds: `NODEX_BUILD_ENV` or sibling `../build-env.sh`; see `.github/CONTRIBUTING.md`. UI tests run on the `Nodex Dev` scheme.
-- No lint or formatter gate.
+Start with a synthetic host and an expected display state. Distinguish a fresh measurement, an unavailable sample and a stale cached result. Keep personal hostnames, terminal output and connection material out of tests, screenshots and reports.
 
-## Constraints
-- Host-key verification distinguishes trusted, unknown and changed keys. Credentials use the device-only unlocked Keychain tier. Diagnostics stay local.
-- `Packages/swift-nio-ssh/` is vendored with its licences and notices; do not edit it casually.
-- App Store monetisation was removed for the free 6.1.1 source line.
-- Keep archives, IPAs, xcresult bundles, logs, screenshots and VM disks outside the repo (`docs/development/release.md`).
-- Approved targets follow `~/AGENTS.md`; production N/A (App Store submission is G's decision).
+For policy changes use `swift test --package-path Packages/NodexCore`. For application logic use `swift test --package-path QA/LogicChecks`. The migration test reads models from the original `v6.1.0` tag. Check that the tag and its history are present before running the logic suite. Inspect `QA/fast-checks.sh` before a broader local run. The UI test scheme is `Nodex Dev`. Use the current build configuration described in `.github/CONTRIBUTING.md`.
 
-## Done when
-- The fast-check commands pass; release work also follows `QA/ReleaseSmokeChecklist.md`. Simulator, source and live-device results are different evidence; say which you have.
-
-## Pointers
-- Passover `docs/PASSOVER.md`, decisions `docs/DECISIONS.md`.
-- `docs/architecture/overview.md`, `ssh-command-pipeline.md`, `background-alerting.md`; `docs/development/release.md`.
-- Site and legal pages: https://magrathean.uk/solutions/nodex/ ; support `contact+nodex@magrathean.uk`.
+Keep vendored packages and licences intact. Store build archives, screenshots, simulator results and VM disks outside the repository. Separate package, simulator and device evidence. Store submission is a distinct release decision.
