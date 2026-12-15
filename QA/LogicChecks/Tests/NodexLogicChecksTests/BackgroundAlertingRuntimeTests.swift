@@ -52,14 +52,16 @@ struct BackgroundAlertingRuntimeTests {
                     })
                 return outcome
             }
-            /// What AppViewModel.reconcileBackgroundAlerts does with the store (no posting).
-            func foreground(_ server: UUID, _ findings: [HealthFinding]) {
-                let (stamp, state) = BackgroundAlertStore.beginEvaluation()
-                let seen = state.overrides[server] ?? [:]
-                let decision = AlertDeliveryPolicy.decide(
-                    findings: findings, previouslyFiring: state.firing[server] ?? [:], overrides: seen, now: Date())
-                BackgroundAlertStore.applyEvaluation(
-                    serverID: server, decision: decision, seenOverrides: seen, checkedAt: nil, stamp: stamp)
+            /// The real foreground catch-up (no posting); returns the finding IDs whose delivered
+            /// notification it cleared.
+            @discardableResult func foreground(
+                _ server: UUID, _ findings: [HealthFinding], rules: [HealthRule] = [], hasServiceListing: Bool = true
+            ) -> [String] {
+                var cleared: [String] = []
+                BackgroundAlertStore.reconcileForeground(
+                    serverID: server, rules: rules, findings: findings, hasServiceListing: hasServiceListing,
+                    clearDelivered: { cleared += $0 })
+                return cleared
             }
             func firingTitles(_ server: UUID) -> [String] {
                 (BackgroundAlertStore.loadState().firing[server] ?? [:]).values.map { $0.title }.sorted()
@@ -235,6 +237,43 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("eNotFiring true"), "\(output)")
     }
 
+    /// F1d (D112): a firing service alert survives a foreground catch-up that has no service
+    /// listing (empty in-memory list before the first fetch, or after a failed one): not
+    /// recovered, its delivered notification not cleared. With a listing it recovers normally.
+    @Test func foregroundCatchUpKeepsAFiringServiceAlertWithoutAServiceListing() throws {
+        let output = try runStore("""
+            let server = UUID(), rule = UUID(), other = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let service = HealthRule.serviceFailed(id: rule, serviceName: "nginx.service", severity: .critical, enabled: true)
+            let disk = HealthRule.threshold(id: other, metric: .disk, warning: 80, critical: 90, enabled: true)
+            _ = await cycle(server, [finding(rule, "nginx")])
+            print("before", firingTitles(server))
+            print("skipped", BackgroundAlertStore.foregroundSkippedRuleIDs(rules: [service, disk], hasServiceListing: false) == [rule])
+            let blind = foreground(server, [], rules: [service, disk], hasServiceListing: false)
+            print("blind cleared", blind, "firing", firingTitles(server))
+            let read = foreground(server, [], rules: [service, disk], hasServiceListing: true)
+            print("read cleared", read.count, "firing", firingTitles(server))
+            """)
+        #expect(output.contains("before [\"nginx\"]"), "\(output)")
+        #expect(output.contains("skipped true"), "\(output)")
+        #expect(output.contains("blind cleared [] firing [\"nginx\"]"), "\(output)")
+        #expect(output.contains("read cleared 1 firing []"), "\(output)")
+    }
+
+    /// The app feeds the catch-up from `hasServiceListing`, set only by a successful listing.
+    @Test func catchUpIsFedFromTheSuccessfulListingFlag() throws {
+        let alerts = try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift")
+        let reconcile = try body(of: "reconcileBackgroundAlerts(for", in: alerts)
+        let args = try arguments(of: "BackgroundAlertStore.reconcileForeground(", in: reconcile)
+        #expect(args.contains("hasServiceListing: hasServiceListing") && args.contains("rules: rules"), "\(args)")
+        let services = try stripped("Nodex/App/AppViewModel+Services.swift")
+        let refresh = try body(of: "refreshServices()", in: services)
+        #expect(try position(of: "hasServiceListing = true", in: refresh) < (try position(of: "catch", in: refresh)))
+        #expect(try position(of: "hasServiceListing = false", in: refresh) > (try position(of: "catch", in: refresh)))
+        let helpers = try stripped("Nodex/App/AppViewModel+Helpers.swift")
+        #expect(try body(of: "resetLiveData()", in: helpers).contains("hasServiceListing = false"))
+    }
+
     /// D84: the background check is suspended in the post of an escalation (a warning
     /// was delivered earlier); foreground reconciliation records the rule healthy in
     /// the meantime. The post completing must not write the stale critical entry back,
@@ -281,14 +320,16 @@ struct BackgroundAlertingRuntimeTests {
         let source = SourceScan.stripCommentsAndStrings(raw)
         #expect(source.contains("BackgroundAlertStore.deliver("))
         #expect(source.contains("BackgroundAlertStore.removeServers("))
-        #expect(source.components(separatedBy: "BackgroundAlertStore.beginEvaluation()").count == 3,
-                "both the check and the foreground reconciliation must stamp their evaluation")
-        #expect(source.contains("stamp: stamp,") && source.contains("checkedAt: nil, stamp: stamp"))
+        #expect(source.components(separatedBy: "BackgroundAlertStore.beginEvaluation()").count == 2,
+                "the check stamps its evaluation; the foreground reconciliation stamps its own inside the store")
+        #expect(source.contains("stamp: stamp,") && source.contains("BackgroundAlertStore.reconcileForeground("))
         #expect(!source.contains("saveState("), "callers must go through BackgroundAlertStore.update")
         #expect(!source.contains("saveConfig("), "callers must not write a configuration copy")
 
         let store = SourceScan.stripCommentsAndStrings(
             try String(contentsOf: SourceHarness.repoFile("Nodex/App/BackgroundAlertStore.swift"), encoding: .utf8))
+        let foreground = try body(of: "reconcileForeground(", in: store)
+        #expect(foreground.contains("beginEvaluation()") && foreground.contains("checkedAt: nil, stamp: stamp"))
         #expect(store.contains("private static func saveState("))
         #expect(store.contains("private static func saveConfig("))
     }

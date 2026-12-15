@@ -300,6 +300,7 @@ extension AppViewModel {
                 await MainActor.run {
                     guard self.mayApplyResult(for: config.id) else { return }
                     self.services = result
+                    self.hasServiceListing = true
                     self.servicesError = nil
                     self.lastServicesUpdated = Date()
                     self.featurePollCoordinator.recordSuccess(.services, at: self.lastServicesUpdated ?? .now)
@@ -308,6 +309,7 @@ extension AppViewModel {
                 await MainActor.run {
                     guard self.mayApplyResult(for: config.id) else { return }
                     self.servicesError = error.localizedDescription
+                    self.hasServiceListing = false
                     self.lastServicesUpdated = Date()
                     self.featurePollCoordinator.recordError(
                         .services,

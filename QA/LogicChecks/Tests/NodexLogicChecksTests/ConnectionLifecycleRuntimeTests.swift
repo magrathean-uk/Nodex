@@ -847,6 +847,7 @@ struct ConnectionLifecycleRuntimeTests {
         var processes: [ProcessInfo] = []
         var servicesError: String?
         var lastServicesUpdated: Date?
+        var hasServiceListing = false
         var lastUpdated: Date? = Date()
         var publicIP: String?
         var autoConnect = true

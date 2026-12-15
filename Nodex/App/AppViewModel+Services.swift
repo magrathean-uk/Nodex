@@ -357,6 +357,7 @@ extension AppViewModel {
             let fetchedServices = try await monitoringService.fetchServices(host: host)
             guard mayApplyResult(for: host.id) else { return .skipped }
             services = fetchedServices
+            hasServiceListing = true
             updateServiceShortcutCatalog(for: host.id, services: services)
             servicesError = nil
             lastServicesUpdated = Date()
@@ -371,6 +372,7 @@ extension AppViewModel {
             // with everything else instead of alerting again every interval.
             if stopForHostKeyFailure(error, serverID: host.id) { return .skipped }
             servicesError = error.localizedDescription
+            hasServiceListing = false
             lastServicesUpdated = Date()
             featurePollCoordinator.recordError(.services, message: error.localizedDescription, at: lastServicesUpdated ?? .now)
             return .failure(error.localizedDescription, lastServicesUpdated ?? .now)

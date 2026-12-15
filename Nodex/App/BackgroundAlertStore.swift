@@ -174,6 +174,37 @@ enum BackgroundAlertStore {
         }
     }
 
+    /// Rules a foreground catch-up cannot judge: service rules without a successful service
+    /// listing for the host (the in-memory list is empty before the first fetch, and an empty
+    /// list is not a reading). They keep their firing state instead of "recovering".
+    static func foregroundSkippedRuleIDs(rules: [HealthRule], hasServiceListing: Bool) -> Set<UUID> {
+        guard !hasServiceListing else { return [] }
+        return Set(rules.compactMap { rule -> UUID? in
+            if case .serviceFailed = rule { return rule.id }
+            return nil
+        })
+    }
+
+    /// The foreground catch-up: decides from the findings the app can see, clears the delivered
+    /// notifications of recovered findings and persists the result. Posts nothing.
+    static func reconcileForeground(
+        serverID: UUID, rules: [HealthRule], findings: [HealthFinding], hasServiceListing: Bool,
+        now: Date = .now, clearDelivered: ([String]) -> Void
+    ) {
+        let (stamp, seenState) = beginEvaluation()
+        let seenOverrides = seenState.overrides[serverID] ?? [:]
+        let decision = AlertDeliveryPolicy.decide(
+            findings: findings,
+            previouslyFiring: seenState.firing[serverID] ?? [:],
+            overrides: seenOverrides,
+            skippedRuleIDs: foregroundSkippedRuleIDs(rules: rules, hasServiceListing: hasServiceListing),
+            now: now
+        )
+        if !decision.recovered.isEmpty { clearDelivered(Array(decision.recovered.keys)) }
+        applyEvaluation(
+            serverID: serverID, decision: decision, seenOverrides: seenOverrides, checkedAt: nil, stamp: stamp)
+    }
+
     // MARK: - Delivery (one notification at a time)
 
     /// Re-reads the current configuration and overrides right before a post: false

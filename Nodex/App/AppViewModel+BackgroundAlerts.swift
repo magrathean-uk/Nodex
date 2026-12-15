@@ -280,19 +280,10 @@ extension AppViewModel {
 
         let findings = await evaluateHealthRules(rules)
         guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
-        let (stamp, seenState) = BackgroundAlertStore.beginEvaluation()
-        let seenOverrides = seenState.overrides[serverID] ?? [:]
-        let decision = AlertDeliveryPolicy.decide(
-            findings: findings,
-            previouslyFiring: seenState.firing[serverID] ?? [:],
-            overrides: seenOverrides,
-            now: .now
-        )
-        if !decision.recovered.isEmpty {
-            NotificationService.shared.clearDelivered(
-                serverID: serverID, findingIDs: Array(decision.recovered.keys))
-        }
-        BackgroundAlertStore.applyEvaluation(
-            serverID: serverID, decision: decision, seenOverrides: seenOverrides, checkedAt: nil, stamp: stamp)
+        // A service rule is only judged from a successful service listing; without one it stays
+        // as it was (the list is empty before the first fetch and after a failed one).
+        BackgroundAlertStore.reconcileForeground(
+            serverID: serverID, rules: rules, findings: findings, hasServiceListing: hasServiceListing,
+            clearDelivered: { NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: $0) })
     }
 }
