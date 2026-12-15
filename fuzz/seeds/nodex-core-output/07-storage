@@ -1,0 +1,7 @@
+[DF]
+Filesystem Type 1B-blocks Used Available Use% Mounted
+/dev/sda1 ext4 107374182400 96636764160 10737418240 90% /
+[SMART]
+PASSED
+[INODES]
+/dev/sda1 1000 990 10 99% /

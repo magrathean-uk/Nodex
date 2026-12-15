@@ -1,0 +1,15 @@
+Host web
+  HostName 203.0.113.5
+  User deploy
+  Port 2222
+  IdentityFile ~/.ssh/id_ed25519
+  ProxyJump bastion
+  LocalForward 8080 localhost:80
+  LocalForward 127.0.0.1:5432 db.internal:5432
+
+Host *
+  ServerAliveInterval 30
+
+Host db app-*
+  HostName db.example.com
+  Port 99999

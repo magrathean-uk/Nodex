@@ -1,0 +1,1 @@
+[{"unit":"nginx.service","load":"loaded","active":"active","sub":"running","description":"A high performance web server"},{"unit":"ssh.service","load":"loaded","active":"failed","sub":"failed","description":"OpenBSD Secure Shell server"}]

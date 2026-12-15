@@ -1,0 +1,4 @@
+  nginx.service     loaded active   running A high performance web server
+  cron.service      loaded active   running Regular background program processing daemon
+  ssh.service       loaded failed   failed  OpenBSD Secure Shell server
+● apport.service    loaded inactive dead    LSB: automatic crash report generation

@@ -1,0 +1,13 @@
+([DF]
+Filesystem     Type 1B-blocks Used Available Use% Mounted on
+/dev/sda1      ext4 107374182400 53687091200 53687091200 50% /
+tmpfs          tmpfs 8589934592 0 8589934592 0% /dev/shm
+/dev/sdb1      xfs  1099511627776 549755813888 549755813888 50% /data
+[CPU]
+cpu  4705 150 1120 16250 520 0 17 0 0 0
+cpu0 1170 40 280 4050 130 0 5 0 0 0
+cpu1 1180 35 290 4000 125 0 4 0 0 0
+intr 123456
+MemTotal: 1 kB
+{"ID":"abc123def456","Names":"web","Image":"nginx:1.27","State":"running","Status":"Up 3 hours","Ports":"0.0.0.0:80->80/tcp","Command":"\"nginx -g 'daemon off;'\"","CreatedAt":"2026-12-01 10:00:00 +0000 UTC","Labels":"com.docker.compose.project=shop,com.docker.compose.service=web"}
+{"ID":"fff000","Names":"db","Image":"postgres:16","State":"exited","Status":"Exited (0) 2 days ago","Ports":"","Command":"\"postgres\"","CreatedAt":"2026-11-20 08:00:00 +0000 UTC"}

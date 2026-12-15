@@ -1,0 +1,10 @@
+
+[HTTP]
+https://example.com 200 0.123
+http://bad.example 000 5.0
+[TCP]
+example.com:443 ok
+[DNS]
+example.com ok
+[PING]
+10.0.0.1 ok 0.4

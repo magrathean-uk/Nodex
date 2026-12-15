@@ -1,0 +1,5 @@
+
+{"MESSAGE":"Failed password for root from 10.0.0.9","PRIORITY":"4","_SYSTEMD_UNIT":"ssh.service","SYSLOG_IDENTIFIER":"sshd","__REALTIME_TIMESTAMP":"1764000000000000"}
+{"MESSAGE":"Out of memory: Killed process 4242","PRIORITY":"2","SYSLOG_IDENTIFIER":"kernel","__REALTIME_TIMESTAMP":"1764000100000000"}
+{"PRIORITY":"6"}
+not json

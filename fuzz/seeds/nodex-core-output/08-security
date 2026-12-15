@@ -1,0 +1,9 @@
+[UPDATES]
+12
+[REBOOT]
+/var/run/reboot-required
+[PORTS]
+0.0.0.0:22
+0.0.0.0:3306
+[FAILED_LOGINS]
+347

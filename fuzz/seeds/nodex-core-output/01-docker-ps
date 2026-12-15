@@ -1,0 +1,2 @@
+{"ID":"abc123def456","Names":"web","Image":"nginx:1.27","State":"running","Status":"Up 3 hours","Ports":"0.0.0.0:80->80/tcp","Command":"\"nginx -g 'daemon off;'\"","CreatedAt":"2026-12-01 10:00:00 +0000 UTC","Labels":"com.docker.compose.project=shop,com.docker.compose.service=web"}
+{"ID":"fff000","Names":"db","Image":"postgres:16","State":"exited","Status":"Exited (0) 2 days ago","Ports":"","Command":"\"postgres\"","CreatedAt":"2026-11-20 08:00:00 +0000 UTC"}

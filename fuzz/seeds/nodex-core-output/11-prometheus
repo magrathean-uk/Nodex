@@ -1,0 +1,8 @@
+# HELP node_load1 1m load
+# TYPE node_load1 gauge
+node_load1 0.52
+node_memory_MemTotal_bytes 1.6e+10
+http_requests_total{code="200"} 1027
+bad line
+x NaN
+y +Inf

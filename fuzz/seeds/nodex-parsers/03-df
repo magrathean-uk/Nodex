@@ -1,0 +1,4 @@
+Filesystem     Type 1B-blocks Used Available Use% Mounted on
+/dev/sda1      ext4 107374182400 53687091200 53687091200 50% /
+tmpfs          tmpfs 8589934592 0 8589934592 0% /dev/shm
+/dev/sdb1      xfs  1099511627776 549755813888 549755813888 50% /data

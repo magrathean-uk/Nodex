@@ -1,0 +1,18 @@
+[DF]
+Filesystem     Type 1B-blocks Used Available Use% Mounted on
+/dev/sda1      ext4 107374182400 53687091200 53687091200 50% /
+tmpfs          tmpfs 8589934592 0 8589934592 0% /dev/shm
+/dev/sdb1      xfs  1099511627776 549755813888 549755813888 50% /data
+[IP_ADDR]
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536
+    inet 127.0.0.1/8 scope host lo
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 192.168.1.10/24 brd 192.168.1.255 scope global eth0
+    inet6 fe80::1/64 scope link
+[NET_SPEED]
+eth0 1000
+[IP_ROUTE]
+default via 192.168.1.1 dev eth0 proto dhcp src 192.168.1.10 metric 100
+192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.10
+[THERMAL]
+45000

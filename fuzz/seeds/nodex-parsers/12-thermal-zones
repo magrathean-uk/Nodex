@@ -1,0 +1,3 @@
+thermal_zone0: 45000
+thermal_zone1: 51500
+cpu_thermal: 62000

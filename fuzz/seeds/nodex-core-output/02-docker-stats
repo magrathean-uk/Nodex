@@ -1,0 +1,2 @@
+{"ID":"abc123def456","Name":"web","CPUPerc":"1.25%","MemUsage":"15.2MiB / 1.9GiB","MemPerc":"0.78%","NetIO":"1.2kB / 3.4MB","BlockIO":"0B / 4.1kB","PIDs":"5"}
+{"ID":"fff000","Name":"db","CPUPerc":"--","MemUsage":"--","MemPerc":"--","NetIO":"--","BlockIO":"--","PIDs":"0"}

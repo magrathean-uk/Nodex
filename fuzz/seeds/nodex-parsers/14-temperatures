@@ -1,0 +1,6 @@
+[THERMAL_ZONES]
+thermal_zone0: 45000
+thermal_zone1: 51500
+cpu_thermal: 62000
+[SENSORS]
+{"coretemp-isa-0000":{"Adapter":"ISA adapter","Package id 0":{"temp1_input":52.0,"temp1_max":100.0,"temp1_crit":100.0},"Core 0":{"temp2_input":48.0,"temp2_max":100.0}}}

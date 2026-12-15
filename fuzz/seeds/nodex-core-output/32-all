@@ -1,0 +1,26 @@
+ [DF]
+Filesystem     Type 1B-blocks Used Available Use% Mounted on
+/dev/sda1      ext4 107374182400 53687091200 53687091200 50% /
+tmpfs          tmpfs 8589934592 0 8589934592 0% /dev/shm
+/dev/sdb1      xfs  1099511627776 549755813888 549755813888 50% /data
+coretemp-isa-0000
+Adapter: ISA adapter
+Package id 0:  +52.0°C  (high = +100.0°C, crit = +100.0°C)
+Core 0:        +48.0°C  (high = +100.0°C, crit = +100.0°C)
+
+nvme-pci-0100
+Adapter: PCI adapter
+Composite:    +38.9°C  (low  = -273.1°C, high = +84.8°C)
+KERNEL=Linux 6.8.0
+HAS_LSBLK
+HAS_LSBLK_JSON
+HAS_IP_JSON
+HAS_SYSTEMCTL
+HAS_JOURNALCTL
+HAS_SUDO
+PASSWORDLESS_SUDO
+PACKAGE_MANAGER=apt
+HAS_DOCKER
+DOCKER_NEEDS_SUDO
+HAS_TMUX
+TMUX_WORKS
