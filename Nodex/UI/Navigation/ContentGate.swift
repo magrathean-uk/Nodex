@@ -171,46 +171,31 @@ private struct AppLockOverlay: View {
     let onUnlock: () -> Void
 
     var body: some View {
-        ZStack {
-            AppBackground()
-            VStack(spacing: AppSpacing.l) {
-                Image(systemName: "lock.shield")
-                    .font(.system(size: 42, weight: .semibold))
-                    .foregroundStyle(DS.accentPrimary)
-                    .symbolEffect(.pulse, options: .repeating, value: isAuthenticating)
-
-                Text("Nodex Locked")
-                    .font(DS.titleFont)
-                    .foregroundStyle(DS.textPrimary)
-
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.destructive)
-                        .multilineTextAlignment(.center)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-
-                Button {
-                    onUnlock()
-                } label: {
-                    if isAuthenticating {
-                        ProgressView()
-                            .tint(DS.textPrimary)
-                    } else {
-                        Label("Unlock", systemImage: "faceid")
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(DS.accentPrimary)
-                .controlSize(.large)
-                .disabled(isAuthenticating)
+        ContentUnavailableView {
+            Label("Nodex Locked", systemImage: "lock.shield")
+                .symbolEffect(.pulse, options: .repeating, value: isAuthenticating)
+        } description: {
+            if let errorMessage {
+                Text(errorMessage)
+                    .foregroundStyle(DS.destructive)
             }
-            .padding(AppSpacing.xxl)
-            .animation(DS.springSnappy, value: isAuthenticating)
-            .animation(DS.microFade, value: errorMessage)
+        } actions: {
+            Button {
+                onUnlock()
+            } label: {
+                if isAuthenticating {
+                    ProgressView()
+                } else {
+                    Label("Unlock", systemImage: "faceid")
+                }
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .disabled(isAuthenticating)
         }
-        .ignoresSafeArea()
+        .background(AppBackground())
+        .animation(DS.springSnappy, value: isAuthenticating)
+        .animation(DS.microFade, value: errorMessage)
     }
 }
 
@@ -222,40 +207,28 @@ struct StoreUnavailableView: View {
     let onRetry: () -> Void
 
     var body: some View {
-        ZStack {
-            AppBackground()
-            VStack(spacing: AppSpacing.l) {
-                Image(systemName: "externaldrive.badge.exclamationmark")
-                    .font(.system(size: 42, weight: .semibold))
-                    .foregroundStyle(DS.destructive)
-
+        ContentUnavailableView {
+            Label {
                 Text("Saved Data Unavailable")
-                    .font(DS.titleFont)
-                    .foregroundStyle(DS.textPrimary)
-
-                Text("Nodex could not open its saved servers and trusted host keys. Nothing has been deleted, and Nodex will not connect to any server until they load.")
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
-                    .multilineTextAlignment(.center)
-
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(DS.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-
-                Button {
-                    onRetry()
-                } label: {
-                    Label("Retry", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(DS.accentPrimary)
-                .controlSize(.large)
-                .accessibilityIdentifier("storeUnavailable.retry")
+            } icon: {
+                Image(systemName: "externaldrive.badge.exclamationmark")
+                    .foregroundStyle(DS.destructive)
             }
-            .padding(AppSpacing.xxl)
+        } description: {
+            Text("Nodex could not open its saved servers and trusted host keys. Nothing has been deleted, and Nodex will not connect to any server until they load.")
+            Text(message)
+                .font(.footnote)
+                .textSelection(.enabled)
+        } actions: {
+            Button {
+                onRetry()
+            } label: {
+                Label("Retry", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .accessibilityIdentifier("storeUnavailable.retry")
         }
-        .ignoresSafeArea()
+        .background(AppBackground())
     }
 }

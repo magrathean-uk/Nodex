@@ -48,6 +48,28 @@ The source review found native SwiftUI tab and navigation bars, and the build em
 - Paywall `3bfddc3` uses a flat brand tint for the purchase button and a simpler price row. Before (local capture `ios27-screens/paywall-light-before.png`, not kept in the repo) · After (local capture `ios27-screens/paywall-light-after.png`, not kept in the repo)
 - Overview and Settings `d2e7319` show one connection card with **Connect** beside the explanation and place the Settings status on the server row. Overview before (local capture `ios27-screens/server-home-light-before.png`, not kept in the repo) · Overview after (local capture `ios27-screens/server-home-light-after.png`, not kept in the repo) · Settings before (local capture `ios27-screens/settings-light-before.png`, not kept in the repo) · Settings after (local capture `ios27-screens/settings-light-after.png`, not kept in the repo)
 
+## Native design pass (16 Dec 2026, ships as 2027.1.0)
+
+Branch `design-ios27` moves the whole interface onto system components, following the iOS 26/27 Human Interface Guidelines. It changes no features or behaviour.
+
+- **Screens** are inset grouped `List`s: `Card` is a `Section` with a system header and footer, `CardRow` is `LabeledContent` with a `Label`, and the hand-drawn card, divider, header, chip and stroke styles are gone. Titles and subtitles live in the navigation bar, and toolbar items are grouped by the system.
+- **Controls**: main actions use `.glassProminent`/`.glass`, row actions are list buttons or `.bordered`/`.borderless`, and filters use the segmented `Picker`. The poll interval uses `Stepper`, appearance and distribution use menu `Picker`s, settings switches are `Toggle` rows, expanders are `DisclosureGroup`s, progress is `ProgressView`/`Gauge`, and charts use Swift Charts.
+- **Search** in Services, Docker and Alerts uses `.searchable` in the navigation bar drawer.
+- **Sheets** use `Button(role: .close/.cancel/.confirm)` in the toolbar. The sudo prompt and host-key prompt are `Form`/`List` sheets.
+- **Empty and blocking states** use `ContentUnavailableView`, including App Lock and the store-unavailable screen.
+- **Colours and type**: system grouped backgrounds, label and separator colours, system green/orange/red, and Dynamic Type text styles. Only the brand accent stays an asset, and fifteen unused colour sets were removed.
+
+Custom looks kept, each because no system component covers it:
+
+- The launch sync overlay (app icon, progress and step list). It is a full-screen connection splash built from system controls.
+- `AppIconView` masks the bundle icon to the icon shape, since the app icon has no SwiftUI view.
+- The onboarding toolbar back button. The steps are state-driven so the draft survives moving between them, and the button is an icon-only system toolbar item.
+- Status words (`Chip`) are tinted `Label`s, because iOS has no tag component.
+- The Fleet Board three-up averages and the interface traffic row are row layouts using system text styles.
+- Window paging (**Older**, **Latest**, **Newer**) keeps three `.bordered` buttons in one row.
+
+Tests: `NodexCore` 169, `LogicChecks` 439 and `SSHRuntimeChecks` 49 passed. Four source-shape checks were updated for the new structure. `NodexUITests` passed on iOS 27.2 simulators. The demo tests ran on an iPhone 17 Pro, the screenshot tour on an iPhone 17 Pro Max and an iPad Pro 13-inch, and the live-SSH tests were skipped. The test helpers now handle list collection views and the search field in the navigation bar. App Store screenshots for 2027.1.0 are in [artifacts/appstore-screens-2027.1.0](../artifacts/appstore-screens-2027.1.0).
+
 ## Follow-ups
 
 - The build reported 41 distinct warnings in vendored `swift-nio-ssh`, mainly around sendability and deprecated `fireChannelRead`. Review the vendored dependency before moving it to Swift 6 language mode.

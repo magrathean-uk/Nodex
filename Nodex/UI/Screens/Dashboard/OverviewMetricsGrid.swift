@@ -8,210 +8,137 @@ import SwiftUI
 
 extension OverviewView {
     var metricsGrid: some View {
-        let columns = Array(
-            repeating: GridItem(.flexible(), spacing: DS.cardSpacing),
-            count: horizontalSizeClass == .regular ? 4 : 2
-        )
+        let overview = viewModel.overview
+        let memory = percentage(used: overview.memUsedBytes, total: overview.memTotalBytes)
+        let disk = percentage(used: overview.rootUsedBytes, total: overview.rootTotalBytes)
+        let hasSwap = overview.swapTotalBytes > 0
+        let swap = percentage(used: overview.swapUsedBytes, total: overview.swapTotalBytes)
 
-        return LazyVGrid(columns: columns, spacing: DS.cardSpacing) {
+        return Card(title: "Metrics") {
             NavigationLink {
                 CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
             } label: {
-                metricTileCPU
+                metricRow("CPU", systemImage: "cpu", percent: overview.cpuUsagePercent)
             }
-            .buttonStyle(.plain)
-            .staggeredReveal(index: 0, trigger: viewModel.connectionState == .connected)
-
             NavigationLink {
                 MemoryDetailView(snapshot: viewModel.overview)
             } label: {
-                metricTileMemory
+                metricRow("Memory", systemImage: "memorychip", percent: memory)
             }
-            .buttonStyle(.plain)
-            .staggeredReveal(index: 1, trigger: viewModel.connectionState == .connected)
-
             NavigationLink {
                 DiskDetailView(snapshot: viewModel.overview)
             } label: {
-                metricTileDisk
+                metricRow("Disk", systemImage: "internaldrive", percent: disk)
             }
-            .buttonStyle(.plain)
-            .staggeredReveal(index: 2, trigger: viewModel.connectionState == .connected)
-
-            metricTileSwap
-                .staggeredReveal(index: 3, trigger: viewModel.connectionState == .connected)
+            metricRow("Swap", systemImage: "arrow.left.arrow.right", percent: hasSwap ? swap : nil)
         }
     }
 
-    fileprivate var metricTileCPU: some View {
-        let cpu = viewModel.overview
-        let value = String(format: "%.0f%%", cpu.cpuUsagePercent)
-        return MetricTile(title: "CPU", value: value, accent: DS.accentPrimary)
-            .contentTransition(.numericText())
-            .animation(DS.valueChange, value: cpu.cpuUsagePercent)
-    }
-
-    fileprivate var metricTileMemory: some View {
-        let overview = viewModel.overview
-        let used = overview.memUsedBytes
-        let total = overview.memTotalBytes
-        let percent = percentage(used: used, total: total)
-        return MetricTile(
-            title: "Memory",
-            value: "\(String(format: "%.0f", percent))%",
-            accent: DS.accentPrimary
-        )
-        .contentTransition(.numericText())
-        .animation(DS.valueChange, value: percent)
-    }
-
-    fileprivate var metricTileDisk: some View {
-        let overview = viewModel.overview
-        let used = overview.rootUsedBytes
-        let total = overview.rootTotalBytes
-        let percent = percentage(used: used, total: total)
-        return MetricTile(
-            title: "Disk",
-            value: "\(String(format: "%.0f", percent))%",
-            accent: DS.accentPrimary
-        )
-        .contentTransition(.numericText())
-        .animation(DS.valueChange, value: percent)
-    }
-
-    fileprivate var metricTileSwap: some View {
-        let used = viewModel.overview.swapUsedBytes
-        let total = viewModel.overview.swapTotalBytes
-        let percent = percentage(used: used, total: total)
-        let hasSwap = total > 0
-        return MetricTile(
-            title: "Swap",
-            value: hasSwap ? "\(String(format: "%.0f", percent))%" : "None",
-            accent: hasSwap ? DS.accentPrimary : DS.textSecondary
-        )
-        .contentTransition(.numericText())
-        .animation(DS.valueChange, value: percent)
+    /// One metric: the system label, its percentage and a capacity gauge; `nil` shows "None".
+    private func metricRow(_ title: String, systemImage: String, percent: Double?) -> some View {
+        LabeledContent {
+            HStack(spacing: AppSpacing.m) {
+                if let percent {
+                    Gauge(value: min(max(percent, 0), 100), in: 0...100) {
+                        EmptyView()
+                    }
+                    .gaugeStyle(.accessoryLinearCapacity)
+                    .tint(DS.accentPrimary)
+                    .frame(width: 72)
+                    .accessibilityHidden(true)
+                }
+                Text(percent.map { String(format: "%.0f%%", $0) } ?? "None")
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: percent)
+            }
+        } label: {
+            Label(title, systemImage: systemImage)
+        }
     }
 }
 
 // MARK: - Metrics Instructions
 
 extension OverviewView {
+    @ViewBuilder
     var metricsInstructionsSection: some View {
-        if viewModel.connectionState != .connected {
-            let subtitle: String
-            switch viewModel.connectionState {
-            case .connecting:
-                subtitle = "Checking once connected"
-            case .error(let message):
-                subtitle = message
-            default:
-                subtitle = "Connect to detect installed utilities"
-            }
-            return AnyView(
-                Card {
-                    CardRow(
-                        title: "Enhanced tools",
-                        subtitle: subtitle,
-                        leadingIcon: "bolt.horizontal",
-                        leadingIconColor: DS.textSecondary
-                    )
-                }
-            )
-        }
-
         let missing = missingPackages()
-        // When all tools are installed (or not yet detected), hide the banner entirely.
-        if viewModel.capabilitiesReady && missing.isEmpty {
-            return AnyView(EmptyView())
-        }
-
-        // Show the server tools needed to enable additional metrics.
-        return AnyView(
+        if viewModel.connectionState != .connected {
             Card {
-                VStack(alignment: .leading, spacing: 0) {
-                    Button(action: { showInstructions.toggle() }) {
-                        HStack(spacing: AppSpacing.l) {
-                            Image(systemName: "lock.open.fill")
-                                .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.accentPrimary)
-                                .frame(width: 28)
-
-                            VStack(alignment: .leading, spacing: AppSpacing.xxs + 1) {
-                                Text("More Metrics Available")
-                                    .font(DS.sectionFont)
-                                    .foregroundStyle(DS.textPrimary)
-                                Text("Install server utilities for thermal, NUMA, and advanced disk metrics")
-                                    .font(DS.rowSubtitleFont)
-                                    .foregroundStyle(DS.textSecondary)
-                                    .lineLimit(2)
-                            }
-
-                            Spacer(minLength: AppSpacing.s)
-
-                            Image(systemName: showInstructions ? "chevron.up" : "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                        .padding(.horizontal, DS.cardPadding)
-                        .padding(.vertical, DS.rowVerticalPadding + 2)
-                        .frame(maxWidth: .infinity, minHeight: DS.rowMinHeight, alignment: .leading)
-                        .contentShape(Rectangle())
+                CardRow(
+                    title: "Enhanced tools",
+                    subtitle: enhancedToolsSubtitle,
+                    leadingIcon: "bolt.horizontal",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+        } else if viewModel.capabilitiesReady && missing.isEmpty {
+            // When all tools are installed, hide the section entirely.
+            EmptyView()
+        } else {
+            // Show the server tools needed to enable additional metrics.
+            Card {
+                DisclosureGroup(isExpanded: $showInstructions) {
+                    ToolsChecklistView(capabilities: viewModel.capabilities)
+                    VStack(alignment: .leading, spacing: AppSpacing.s) {
+                        Text("Run on your server to install missing:")
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textSecondary)
+                        Text(installCommand(for: missing))
+                            .font(DS.codeFont)
+                            .textSelection(.enabled)
                     }
-                    .buttonStyle(CardRowButtonStyle())
-
-                    if showInstructions {
-                        CardDivider()
-                        ToolsChecklistView(capabilities: viewModel.capabilities)
-                        CardDivider()
-                        VStack(alignment: .leading, spacing: AppSpacing.s) {
-                            Text("Run on your server to install missing:")
-                                .font(DS.rowSubtitleFont.weight(.semibold))
-                                .foregroundStyle(DS.textSecondary)
-                            HStack {
-                                Text(installCommand(for: missing))
-                                    .font(DS.codeFont)
-                                    .lineLimit(1)
-                                    .foregroundStyle(DS.textSecondary)
-                                    .textSelection(.enabled)
-                                Spacer()
-                                ShareLink(item: installCommand(for: missing)) {
-                                    Image(systemName: "square.and.arrow.up")
-                                        .font(.system(size: 12, weight: .semibold))
-                                }
-                                .simultaneousGesture(
-                                    TapGesture().onEnded {
-                                        viewModel.triggerHaptic(.selection)
-                                    })
-                            }
-                            .padding(AppSpacing.s + 2)
-                            .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: AppCornerRadius.small))
-
-                            Button {
-                                capabilitiesRefreshInProgress = true
-                                Task {
-                                    await viewModel.refreshCapabilities()
-                                    capabilitiesRefreshInProgress = false
-                                }
-                            } label: {
-                                if capabilitiesRefreshInProgress {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Label("Refresh detection", systemImage: "arrow.clockwise")
-                                        .font(DS.rowSubtitleFont.weight(.semibold))
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                    ShareLink(item: installCommand(for: missing)) {
+                        Label("Share command", systemImage: "square.and.arrow.up")
+                    }
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            viewModel.triggerHaptic(.selection)
+                        })
+                    Button {
+                        capabilitiesRefreshInProgress = true
+                        Task {
+                            await viewModel.refreshCapabilities()
+                            capabilitiesRefreshInProgress = false
                         }
-                        .padding(.horizontal, DS.cardPadding)
-                        .padding(.bottom, DS.cardPadding)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    } label: {
+                        LabeledContent {
+                            if capabilitiesRefreshInProgress {
+                                ProgressView()
+                            }
+                        } label: {
+                            Label("Refresh detection", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(capabilitiesRefreshInProgress)
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                            Text("More Metrics Available")
+                                .foregroundStyle(DS.textPrimary)
+                            Text("Install server utilities for thermal, NUMA, and advanced disk metrics")
+                                .font(.subheadline)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                    } icon: {
+                        Image(systemName: "lock.open.fill")
+                            .foregroundStyle(DS.accentPrimary)
                     }
                 }
-                .animation(DS.springSnappy, value: showInstructions)
             }
-        )
+        }
+    }
+
+    private var enhancedToolsSubtitle: String {
+        switch viewModel.connectionState {
+        case .connecting:
+            return "Checking once connected"
+        case .error(let message):
+            return message
+        default:
+            return "Connect to detect installed utilities"
+        }
     }
 
     fileprivate func installCommand(for packages: [String]) -> String {
@@ -234,40 +161,24 @@ private struct ToolsChecklistView: View {
     let capabilities: ServerCapabilities?
 
     var body: some View {
-        VStack(spacing: 0) {
-            toolRow(name: "systemctl", isInstalled: capabilities?.hasSystemctl == true)
-            CardDivider()
-            toolRow(name: "journalctl", isInstalled: capabilities?.hasJournalctl == true)
-            CardDivider()
-            toolRow(name: "sudo", isInstalled: capabilities?.hasSudo == true)
-            CardDivider()
-            toolRow(name: "sysstat", isInstalled: capabilities?.hasSysstat == true)
-            CardDivider()
-            toolRow(name: "lm-sensors", isInstalled: capabilities?.hasSensors == true)
-            CardDivider()
-            toolRow(name: "ethtool", isInstalled: capabilities?.hasEthtool == true)
-            CardDivider()
-            toolRow(name: "tmux", isInstalled: capabilities?.tmuxWorks == true)
-        }
+        toolRow(name: "systemctl", isInstalled: capabilities?.hasSystemctl == true)
+        toolRow(name: "journalctl", isInstalled: capabilities?.hasJournalctl == true)
+        toolRow(name: "sudo", isInstalled: capabilities?.hasSudo == true)
+        toolRow(name: "sysstat", isInstalled: capabilities?.hasSysstat == true)
+        toolRow(name: "lm-sensors", isInstalled: capabilities?.hasSensors == true)
+        toolRow(name: "ethtool", isInstalled: capabilities?.hasEthtool == true)
+        toolRow(name: "tmux", isInstalled: capabilities?.tmuxWorks == true)
     }
 
     private func toolRow(name: String, isInstalled: Bool) -> some View {
-        HStack {
-            Text(name)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textPrimary)
-            Spacer()
+        LabeledContent(name) {
             if isInstalled {
                 Label("Installed", systemImage: "checkmark.circle.fill")
-                    .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.success)
             } else {
                 Label("Missing", systemImage: "xmark.circle.fill")
-                    .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.destructive)
             }
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, AppSpacing.s)
     }
 }

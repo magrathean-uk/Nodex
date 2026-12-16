@@ -51,9 +51,6 @@ struct OnboardingFlow: View {
             stepContent
                 .transition(stepTransition)
                 .animation(stepAnimation, value: step)
-#if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-#endif
                 .toolbar {
                     toolbarContent
                 }
@@ -217,10 +214,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
         Button(action: {
             withAnimation(stepAnimation) { step = destination }
         }) {
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.backward")
-                Text("Back")
-            }
+            Label("Back", systemImage: "chevron.backward")
         }
         .accessibilityIdentifier("onboarding.back")
     }

@@ -17,17 +17,13 @@ struct InitialSyncOverlay: View {
         ZStack {
             AppBackground()
             VStack(spacing: AppSpacing.xl) {
-                AppIconView(
-                    size: 88,
-                    cornerRadius: AppCornerRadius.card + 2,
-                    shadowRadius: 10,
-                    shadowOffset: CGSize(width: 0, height: 6)
-                )
+                AppIconView(size: 88, cornerRadius: 20)
                 .transition(.scale.combined(with: .opacity))
 
                 VStack(spacing: AppSpacing.m) {
-                    FancyProgressBar(style: .determinate(progress))
-                        .frame(height: 10)
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .animation(DS.valueChange, value: progress)
                         .animation(DS.springResponsive, value: progress)
 
                     Text(displayedStatus)
@@ -53,14 +49,13 @@ struct InitialSyncOverlay: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .animation(DS.springSnappy, value: syncSteps.map(\.isDone))
                 }
-                .glassCard(padding: AppSpacing.l + 2)
 
                 if hasError {
                     Button("Retry") {
                         resetForRetry()
                         onRetry()
                     }
-                    .buttonStyle(DSPrimaryButtonStyle())
+                    .primaryActionButton()
                     .frame(maxWidth: 220)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
@@ -233,17 +228,17 @@ private struct SyncStepRow: View {
     let step: SyncStep
 
     var body: some View {
-        HStack(spacing: AppSpacing.s + 2) {
+        Label {
+            Text(step.title)
+                .foregroundStyle(step.isDone ? DS.textPrimary : DS.textSecondary)
+        } icon: {
             Image(systemName: step.isDone ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(step.isDone ? DS.success : DS.textTertiary)
-                .font(.system(size: 14, weight: .semibold))
                 .symbolEffect(.bounce, value: step.isDone)
                 .animation(DS.springBouncy, value: step.isDone)
-            Text(step.title)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(step.isDone ? DS.textPrimary : DS.textSecondary)
-            Spacer()
         }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .animation(DS.springSnappy, value: step.isDone)
     }
 }

@@ -413,7 +413,7 @@ struct FeatureExpansionSourceTests {
             encoding: .utf8
         )
 
-        #expect(docker.contains("DSSectionHeader(title: \"Events\")"))
+        #expect(docker.contains("Card(title: \"Events\""))
         #expect(docker.contains("fetchDockerEvents"))
         #expect(docker.contains("Older"))
         #expect(docker.contains("Latest"))

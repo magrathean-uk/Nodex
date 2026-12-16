@@ -83,7 +83,7 @@ final class MarketingScreenshotTests: XCTestCase {
             in: app,
             identifier: "settings.metricsHistory",
             fallbackLabel: "Metrics History",
-            timeout: 10
+            timeout: 30
         )
         tap(metricsHistory)
         settleAfterTabTransition()
@@ -219,7 +219,7 @@ final class MarketingScreenshotTests: XCTestCase {
             app.tables.firstMatch,
             app.collectionViews.firstMatch,
             app.scrollViews.firstMatch
-        ].filter { $0.exists }
+        ].filter { $0.exists && $0.isHittable }
 
         for _ in 0..<10 {
             if element.isHittable {
@@ -261,7 +261,7 @@ final class MarketingScreenshotTests: XCTestCase {
                 return labeled
             }
 
-            if let scrollable = scrollables.first(where: { $0.exists }) {
+            if let scrollable = scrollables.first(where: { $0.exists && $0.isHittable }) {
                 scrollable.swipeUp()
             } else {
                 app.swipeUp()
@@ -269,6 +269,17 @@ final class MarketingScreenshotTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         } while Date() < deadline
 
+        // The last swipe can land the element on screen after the deadline; look once more before failing.
+        let settled = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        if settled.exists, settled.isHittable {
+            return settled
+        }
+
+        XCTContext.runActivity(named: "App hierarchy") { activity in
+            let attachment = XCTAttachment(string: app.debugDescription)
+            attachment.lifetime = .keepAlways
+            activity.add(attachment)
+        }
         XCTFail("Missing visible UI element \(identifier)")
         return app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }

@@ -1,89 +1,77 @@
 import SwiftUI
 
 extension SettingsView {
+    /// One list section per server group; Add Server closes the last one.
+    @ViewBuilder
     var serverSection: some View {
         let serverSections = settings.serverSectionsForSwitcher
-        return VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            sectionHeader("Servers")
-            Card {
-                if serverSections.isEmpty {
-                    CardRow(
-                        title: "No servers yet",
-                        leadingIcon: "server.rack",
-                        leadingIconColor: DS.textSecondary
-                    )
-                } else {
-                    if selectedServer == nil {
+        if serverSections.isEmpty {
+            Card(title: "Servers") {
+                CardRow(
+                    title: "No servers yet",
+                    leadingIcon: "server.rack",
+                    leadingIconColor: DS.textSecondary
+                )
+                addServerRow
+            }
+        } else {
+            ForEach(Array(serverSections.enumerated()), id: \.element.title) { index, section in
+                Card(title: section.title.isEmpty ? "Servers" : section.title) {
+                    if index == 0, selectedServer == nil {
                         CardRow(title: "No server selected")
-                        CardDivider()
                     }
-
-                    ForEach(Array(serverSections.enumerated()), id: \.offset) { sectionIndex, section in
-                        if sectionIndex > 0 {
-                            CardDivider()
-                        }
-
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(section.title)
-                                .font(DS.eyebrowFont)
-                                .tracking(AppTracking.eyebrow)
-                                .textCase(.uppercase)
-                                .foregroundStyle(DS.textTertiary)
-                                .padding(.horizontal, DS.rowHorizontalPadding)
-                                .padding(.top, AppSpacing.m)
-                                .padding(.bottom, AppSpacing.xs)
-
-                            ForEach(Array(section.servers.enumerated()), id: \.element.id) { index, server in
-                                let isSelected = server.id == settings.selectedServerID
-                                CardRow(
-                                    title: server.displayName,
-                                    subtitle: serverListSubtitle(for: server),
-                                    leadingIcon: "server.rack",
-                                    leadingIconColor: isSelected ? DS.accentPrimary : DS.textSecondary,
-                                    action: { editingServer = server },
-                                    accessory: {
-                                        if settings.isFavoriteServer(server.id) {
-                                            Image(systemName: "star.fill")
-                                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                                .foregroundStyle(DS.warning)
-                                        }
-                                        statusPill(isSelected: isSelected)
-                                            .animation(DS.springSnappy, value: settings.connectionState)
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                            .foregroundStyle(DS.textTertiary)
-                                    }
-                                )
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                                if index != section.servers.count - 1 {
-                                    CardDivider()
-                                }
-                            }
-                        }
+                    ForEach(section.servers) { server in
+                        serverRow(server)
                     }
-                }
-
-                CardDivider()
-
-                if settings.isDemoMode {
-                    CardRow(
-                        title: "Add Server",
-                        subtitle: "Disabled in demo mode.",
-                        leadingIcon: "lock.fill",
-                        leadingIconColor: DS.warning,
-                        action: { showDemoModeAlert = true }
-                    )
-                    .accessibilityIdentifier("settings.addServer")
-                } else {
-                    CardRow(
-                        title: "Add Server",
-                        leadingIcon: "plus.circle.fill",
-                        leadingIconColor: DS.textSecondary,
-                        action: { showingOnboarding = true }
-                    )
-                    .accessibilityIdentifier("settings.addServer")
+                    if index == serverSections.count - 1 {
+                        addServerRow
+                    }
                 }
             }
+        }
+    }
+
+    private func serverRow(_ server: HostConfig) -> some View {
+        let isSelected = server.id == settings.selectedServerID
+        return NavigationLink(value: ServerDetailRoute(serverID: server.id)) {
+            CardRow(
+                title: server.displayName,
+                subtitle: serverListSubtitle(for: server),
+                leadingIcon: "server.rack",
+                leadingIconColor: isSelected ? DS.accentPrimary : DS.textSecondary,
+                accessory: {
+                    if settings.isFavoriteServer(server.id) {
+                        Image(systemName: "star.fill")
+                            .foregroundStyle(DS.warning)
+                            .accessibilityLabel("Favourite")
+                    }
+                    statusPill(isSelected: isSelected)
+                        .animation(DS.springSnappy, value: settings.connectionState)
+                }
+            )
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var addServerRow: some View {
+        if settings.isDemoMode {
+            CardRow(
+                title: "Add Server",
+                subtitle: "Disabled in demo mode.",
+                leadingIcon: "lock.fill",
+                leadingIconColor: DS.warning,
+                action: { showDemoModeAlert = true }
+            )
+            .accessibilityIdentifier("settings.addServer")
+        } else {
+            CardRow(
+                title: "Add Server",
+                leadingIcon: "plus.circle.fill",
+                leadingIconColor: DS.accentPrimary,
+                action: { showingOnboarding = true }
+            )
+            .accessibilityIdentifier("settings.addServer")
         }
     }
 

@@ -56,46 +56,34 @@ extension OverviewView {
             let records = metricsStore.latestRecords(for: scopedServers.map(\.id))
             let groups = fleetSnapshotGroups(servers: scopedServers, records: records)
 
-            VStack(alignment: .leading, spacing: AppSpacing.s) {
-                DSSectionHeader(title: "Fleet Board")
+            fleetSummaryCard(
+                filter: filter,
+                servers: scopedServers,
+                records: records
+            )
 
-                if fleetFilterOptions.count > 1 {
-                    fleetFilterBar
-                }
-
-                fleetSummaryCard(
-                    filter: filter,
-                    servers: scopedServers,
-                    records: records
-                )
-
-                ForEach(groups) { group in
-                    fleetGroupCard(group)
-                }
+            ForEach(groups) { group in
+                fleetGroupCard(group)
             }
         }
     }
 
-    private var fleetFilterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: AppSpacing.xs) {
-                ForEach(fleetFilterOptions, id: \.self) { option in
-                    Button {
-                        withAnimation(DS.springSnappy) {
-                            fleetFilterSelection = option
-                        }
-                    } label: {
-                        DSChip(
-                            text: option.label,
-                            style: activeFleetFilter == option ? .tagAccent : .tagSecondary,
-                            icon: option.icon
-                        )
-                    }
-                    .buttonStyle(.plain)
+    private var fleetFilterPicker: some View {
+        Picker(selection: Binding(
+            get: { activeFleetFilter },
+            set: { option in
+                withAnimation(DS.springSnappy) {
+                    fleetFilterSelection = option
                 }
             }
-            .padding(.vertical, AppSpacing.xxs)
+        )) {
+            ForEach(fleetFilterOptions, id: \.self) { option in
+                Label(option.label, systemImage: option.icon).tag(option)
+            }
+        } label: {
+            Label("Show", systemImage: "line.3.horizontal.decrease.circle")
         }
+        .pickerStyle(.menu)
     }
 
     @ViewBuilder
@@ -104,7 +92,10 @@ extension OverviewView {
         servers: [HostConfig],
         records: [MetricRecord]
     ) -> some View {
-        Card {
+        Card(title: "Fleet Board") {
+            if fleetFilterOptions.count > 1 {
+                fleetFilterPicker
+            }
             if servers.isEmpty {
                 CardRow(
                     title: "No matching servers",
@@ -120,45 +111,39 @@ extension OverviewView {
                     leadingIconColor: DS.textSecondary
                 )
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    CardRow(
-                        title: fleetSummaryTitle(for: filter),
-                        subtitle: "\(records.count) of \(servers.count) reporting",
-                        leadingIcon: "server.rack",
-                        leadingIconColor: DS.accentPrimary
+                CardRow(
+                    title: fleetSummaryTitle(for: filter),
+                    subtitle: "\(records.count) of \(servers.count) reporting",
+                    leadingIcon: "server.rack",
+                    leadingIconColor: DS.accentPrimary
+                )
+                HStack(spacing: AppSpacing.s) {
+                    FleetMetricChip(
+                        title: "CPU",
+                        value: String(format: "%.0f%%", average(records.map(\.cpuUsage))),
+                        tint: cpuTint(average(records.map(\.cpuUsage)))
                     )
-                    CardDivider()
-                    HStack(spacing: AppSpacing.s) {
-                        FleetMetricChip(
-                            title: "CPU",
-                            value: String(format: "%.0f%%", average(records.map(\.cpuUsage))),
-                            tint: cpuTint(average(records.map(\.cpuUsage)))
-                        )
-                        FleetMetricChip(
-                            title: "Memory",
-                            value: String(format: "%.0f%%", average(records.map(\.memoryUsage))),
-                            tint: tint(for: average(records.map(\.memoryUsage)))
-                        )
-                        FleetMetricChip(
-                            title: "Disk",
-                            value: String(format: "%.0f%%", average(records.map(\.diskUsage))),
-                            tint: tint(for: average(records.map(\.diskUsage)))
-                        )
-                    }
-                    .padding(.horizontal, DS.cardPadding)
-                    .padding(.vertical, AppSpacing.m)
-                    if let hottest = records.max(by: { $0.cpuUsage < $1.cpuUsage }) {
-                        CardDivider()
-                        CardRow(
-                            title: "Highest CPU",
-                            subtitle: viewModel.servers.first(where: { $0.id == hottest.serverId })?.displayName
-                                ?? "Unknown Server",
-                            value: String(format: "%.0f%%", hottest.cpuUsage),
-                            leadingIcon: "flame.fill",
-                            leadingIconColor: DS.warning,
-                            isMonospaced: true
-                        )
-                    }
+                    FleetMetricChip(
+                        title: "Memory",
+                        value: String(format: "%.0f%%", average(records.map(\.memoryUsage))),
+                        tint: tint(for: average(records.map(\.memoryUsage)))
+                    )
+                    FleetMetricChip(
+                        title: "Disk",
+                        value: String(format: "%.0f%%", average(records.map(\.diskUsage))),
+                        tint: tint(for: average(records.map(\.diskUsage)))
+                    )
+                }
+                if let hottest = records.max(by: { $0.cpuUsage < $1.cpuUsage }) {
+                    CardRow(
+                        title: "Highest CPU",
+                        subtitle: viewModel.servers.first(where: { $0.id == hottest.serverId })?.displayName
+                            ?? "Unknown Server",
+                        value: String(format: "%.0f%%", hottest.cpuUsage),
+                        leadingIcon: "flame.fill",
+                        leadingIconColor: DS.warning,
+                        isMonospaced: true
+                    )
                 }
             }
         }
@@ -174,45 +159,39 @@ extension OverviewView {
                     leadingIconColor: DS.textSecondary
                 )
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    CardRow(
-                        title: group.title,
-                        subtitle: "\(group.records.count) of \(group.servers.count) reporting",
-                        leadingIcon: "folder.fill",
-                        leadingIconColor: DS.textSecondary
+                CardRow(
+                    title: group.title,
+                    subtitle: "\(group.records.count) of \(group.servers.count) reporting",
+                    leadingIcon: "folder.fill",
+                    leadingIconColor: DS.textSecondary
+                )
+                HStack(spacing: AppSpacing.s) {
+                    FleetMetricChip(
+                        title: "CPU",
+                        value: String(format: "%.0f%%", average(group.records.map(\.cpuUsage))),
+                        tint: cpuTint(average(group.records.map(\.cpuUsage)))
                     )
-                    CardDivider()
-                    HStack(spacing: AppSpacing.s) {
-                        FleetMetricChip(
-                            title: "CPU",
-                            value: String(format: "%.0f%%", average(group.records.map(\.cpuUsage))),
-                            tint: cpuTint(average(group.records.map(\.cpuUsage)))
-                        )
-                        FleetMetricChip(
-                            title: "Memory",
-                            value: String(format: "%.0f%%", average(group.records.map(\.memoryUsage))),
-                            tint: tint(for: average(group.records.map(\.memoryUsage)))
-                        )
-                        FleetMetricChip(
-                            title: "Disk",
-                            value: String(format: "%.0f%%", average(group.records.map(\.diskUsage))),
-                            tint: tint(for: average(group.records.map(\.diskUsage)))
-                        )
-                    }
-                    .padding(.horizontal, DS.cardPadding)
-                    .padding(.vertical, AppSpacing.m)
-                    if let hottest = group.records.max(by: { $0.cpuUsage < $1.cpuUsage }) {
-                        CardDivider()
-                        CardRow(
-                            title: "Highest CPU in \(group.title)",
-                            subtitle: viewModel.servers.first(where: { $0.id == hottest.serverId })?.displayName
-                                ?? "Unknown Server",
-                            value: String(format: "%.0f%%", hottest.cpuUsage),
-                            leadingIcon: "bolt.fill",
-                            leadingIconColor: cpuTint(hottest.cpuUsage),
-                            isMonospaced: true
-                        )
-                    }
+                    FleetMetricChip(
+                        title: "Memory",
+                        value: String(format: "%.0f%%", average(group.records.map(\.memoryUsage))),
+                        tint: tint(for: average(group.records.map(\.memoryUsage)))
+                    )
+                    FleetMetricChip(
+                        title: "Disk",
+                        value: String(format: "%.0f%%", average(group.records.map(\.diskUsage))),
+                        tint: tint(for: average(group.records.map(\.diskUsage)))
+                    )
+                }
+                if let hottest = group.records.max(by: { $0.cpuUsage < $1.cpuUsage }) {
+                    CardRow(
+                        title: "Highest CPU in \(group.title)",
+                        subtitle: viewModel.servers.first(where: { $0.id == hottest.serverId })?.displayName
+                            ?? "Unknown Server",
+                        value: String(format: "%.0f%%", hottest.cpuUsage),
+                        leadingIcon: "bolt.fill",
+                        leadingIconColor: cpuTint(hottest.cpuUsage),
+                        isMonospaced: true
+                    )
                 }
             }
         }
@@ -305,7 +284,5 @@ private struct FleetMetricChip: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, AppSpacing.s)
-        .padding(.horizontal, AppSpacing.xs + 2)
-        .background(DS.cardFillElevated, in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous))
     }
 }

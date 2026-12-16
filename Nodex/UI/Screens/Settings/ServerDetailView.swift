@@ -68,393 +68,253 @@ struct ServerDetailView: View {
         _storedAuth = State(initialValue: form.storedAuth)
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(DS.eyebrowFont)
-            .tracking(AppTracking.eyebrow)
-            .textCase(.uppercase)
-            .foregroundStyle(DS.textTertiary)
-            .padding(.horizontal, DS.screenPadding)
-            .padding(.top, AppSpacing.s)
-            .padding(.bottom, AppSpacing.xxs)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     var body: some View {
         ScreenScaffold {
-            if isDemoServer {
-                Card {
-                    Text("The demo server can't be edited. Exit demo mode to add your own servers.")
+            Card(
+                title: "Host",
+                footer: isDemoServer ? "The demo server can't be edited. Exit demo mode to add your own servers." : nil
+            ) {
+                LabeledContent("Display name") {
+                    TextField("", text: $workingServer.displayName)
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Host") {
+                    TextField("", text: $workingServer.hostname)
+#if os(iOS)
+                        .textInputAutocapitalization(.never)
+#endif
+                        .textContentType(.none)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(DS.textSecondary)
+                        .multilineTextAlignment(.trailing)
+                        .onChange(of: workingServer.hostname) { oldValue, newValue in
+                            let normalizedHost = ServerInputNormalizer.host(newValue)
+                            if normalizedHost != newValue {
+                                workingServer.hostname = normalizedHost
+                            }
+                            let previousHost = ServerInputNormalizer.host(oldValue)
+                            if workingServer.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || workingServer.displayName == oldValue
+                                || workingServer.displayName == previousHost
+                            {
+                                workingServer.displayName = normalizedHost
+                            }
+                        }
+                }
+                LabeledContent("Port") {
+                    TextField("", text: $portText)
+                        .focused($focusedField, equals: .port)
+                        .keyboardType(.numberPad)
+                        .textContentType(.none)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(DS.textSecondary)
+                        .multilineTextAlignment(.trailing)
+                        .onChange(of: portText) { _, newValue in
+                            let sanitized = ServerInputNormalizer.sanitizedPort(
+                                from: newValue,
+                                fallback: workingServer.port
+                            )
+                            workingServer.port = sanitized.port
+                            if portText != sanitized.text {
+                                portText = sanitized.text
+                            }
+                        }
+                }
+                LabeledContent("Group") {
+                    TextField("", text: $groupText)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(DS.textSecondary)
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Tags") {
+                    TextField("", text: $tagsText)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(DS.textSecondary)
+                        .multilineTextAlignment(.trailing)
+                }
+                Picker("Distribution", selection: $workingServer.distro) {
+                    ForEach(DistroFamily.allCases) { distro in
+                        Text(distro.displayName).tag(distro)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+            .disabled(isDemoServer)
+
+            Card(title: "Authentication") {
+                LabeledContent("Username") {
+                    Group {
+#if os(iOS)
+                        NoAutofillTextField(
+                            text: $workingServer.username,
+                            placeholder: "",
+                            keyboardType: .asciiCapable
+                        )
+#else
+                        NoAutofillTextField(
+                            text: $workingServer.username,
+                            placeholder: ""
+                        )
+#endif
+                    }
+                    .multilineTextAlignment(.trailing)
+                    .onChange(of: workingServer.username) { _, newValue in
+                        let normalized = ServerInputNormalizer.username(newValue)
+                        if normalized != newValue {
+                            workingServer.username = normalized
+                        }
+                    }
+                }
+                DSSegmentedControl(
+                    selection: $authChoice,
+                    options: ServerDraft.AuthChoice.allCases,
+                    label: {
+                        switch $0 {
+                        case .password: return "Password"
+                        case .sshKey: return "Key"
+                        case .none: return "Later"
+                        }
+                    }
+                )
+                switch authChoice {
+                case .password:
+                    LabeledContent("Password") {
+                        NoAutofillSecureField(
+                            text: $password,
+                            placeholder: hasSavedPassword ? "Unchanged" : "Required"
+                        )
+                        .multilineTextAlignment(.trailing)
+                    }
+                case .sshKey:
+                    Label {
+                        Text(keyData != nil ? "Key loaded" : "No key selected")
+                            .foregroundStyle(keyData != nil ? DS.textPrimary : DS.textSecondary)
+                    } icon: {
+                        Image(systemName: keyData != nil ? "checkmark.circle.fill" : "key.fill")
+                            .foregroundStyle(keyData != nil ? DS.success : DS.textTertiary)
+                    }
+                    CardRow(title: "Import Private Key", leadingIcon: "square.and.arrow.down", leadingIconColor: DS.accentPrimary, action: { showingPicker = true })
+                    CardRow(title: "Choose from Library", leadingIcon: "key.horizontal", leadingIconColor: DS.accentPrimary, action: { showKeyLibraryPicker = true })
+                    LabeledContent("Key Passphrase") {
+                        NoAutofillSecureField(
+                            text: passphraseFieldBinding,
+                            placeholder: "Only for encrypted keys"
+                        )
+                        .multilineTextAlignment(.trailing)
+                    }
+                    if let keyImportError {
+                        Text(keyImportError)
+                            .font(.subheadline)
+                            .foregroundStyle(DS.destructive)
+                    }
+                case .none:
+                    Text("Credentials can be added later in settings.")
+                        .font(.subheadline)
+                        .foregroundStyle(DS.textSecondary)
+                }
+            }
+            .disabled(isDemoServer)
+
+            Card(title: "Sudo Password") {
+                Toggle("Passwordless sudo", isOn: $passwordlessSudo)
+                    .onChange(of: passwordlessSudo) { _, enabled in
+                        if enabled {
+                            savedSudoPassword = ""
+                            shouldClearSavedSudoPassword = true
+                            hasSavedSudoPassword = false
+                        }
+                    }
+                if !passwordlessSudo {
+                    LabeledContent("Password") {
+                        NoAutofillSecureField(
+                            text: $savedSudoPassword,
+                            placeholder: hasSavedSudoPassword ? "Saved" : "Optional"
+                        )
+                        .multilineTextAlignment(.trailing)
+                    }
+                }
+                if hasSavedSudoPassword && !passwordlessSudo {
+                    CardRow(
+                        title: "Clear saved password",
+                        leadingIcon: "trash",
+                        leadingIconColor: DS.destructive,
+                        role: .destructive,
+                        action: {
+                            shouldClearSavedSudoPassword = true
+                            savedSudoPassword = ""
+                            hasSavedSudoPassword = false
+                        }
+                    )
+                }
+            }
+            .disabled(isDemoServer)
+
+            Card(title: "Connection") {
+                Toggle("Connected", isOn: connectionBinding)
+                CardRow(title: "Status", value: statusText)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: statusText)
+                Toggle("Favorite", isOn: favoriteBinding)
+                    .disabled(isDemoServer)
+                if workingServer.id != settings.selectedServerID {
+                    CardRow(
+                        title: "Mark as active",
+                        action: {
+                            settings.selectServer(workingServer.id)
+                            if settings.autoConnect {
+                                Task { await settings.connect() }
+                            }
+                        })
+                }
+            }
+
+            Card(title: "Power Actions") {
+                if settings.selectedServerID == workingServer.id
+                    && settings.connectionState == .connected
+                {
+                    ForEach(ServerPowerAction.allCases, id: \.self) { action in
+                        CardRow(
+                            title: action.displayName,
+                            leadingIcon: action.icon,
+                            leadingIconColor: powerActionIconColor(action),
+                            role: action.isDestructive ? .destructive : nil,
+                            action: {
+                                handlePowerActionTap(action)
+                            }
+                        )
+                        .disabled(isPowerActionInProgress)
+                    }
+                    if let result = powerActionResult {
+                        Text(result)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(
+                                result.hasPrefix("✓") ? DS.success : DS.destructive
+                            )
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                } else {
+                    Text("Connect to this server to use power actions.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
-                        .padding(.horizontal, DS.rowHorizontalPadding)
-                        .padding(.vertical, AppSpacing.s + 2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
-            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                sectionHeader("Host")
-                Card {
+            Card {
+                if isDemoServer {
                     CardRow(
-                        title: "Display name",
-                        action: nil
+                        title: "Delete Server",
+                        subtitle: "Disabled in demo mode."
                     )
-                    .overlay(alignment: .trailing) {
-                        TextField("", text: $workingServer.displayName)
-                            .textFieldStyle(.plain)
-                            .foregroundStyle(DS.textSecondary)
-                            .multilineTextAlignment(.trailing)
-                            .padding(.trailing, DS.rowHorizontalPadding)
-                    }
-                    CardDivider()
-                    CardRow(title: "Host")
-                        .overlay(alignment: .trailing) {
-                            TextField("", text: $workingServer.hostname)
-#if os(iOS)
-                                .textInputAutocapitalization(.never)
-#endif
-                                .textContentType(.none)
-                                .textFieldStyle(.plain)
-                                .foregroundStyle(DS.textSecondary)
-                                .multilineTextAlignment(.trailing)
-                                .padding(.trailing, DS.rowHorizontalPadding)
-                                .onChange(of: workingServer.hostname) { oldValue, newValue in
-                                    let normalizedHost = ServerInputNormalizer.host(newValue)
-                                    if normalizedHost != newValue {
-                                        workingServer.hostname = normalizedHost
-                                    }
-                                    let previousHost = ServerInputNormalizer.host(oldValue)
-                                    if workingServer.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                        || workingServer.displayName == oldValue
-                                        || workingServer.displayName == previousHost
-                                    {
-                                        workingServer.displayName = normalizedHost
-                                    }
-                                }
-                        }
-                    CardDivider()
-                    CardRow(title: "Port")
-                        .overlay(alignment: .trailing) {
-                            TextField("", text: $portText)
-                                .focused($focusedField, equals: .port)
-                                .keyboardType(.numberPad)
-                                .textContentType(.none)
-                                .textFieldStyle(.plain)
-                                .foregroundStyle(DS.textSecondary)
-                                .multilineTextAlignment(.trailing)
-                                .padding(.trailing, DS.rowHorizontalPadding)
-                                .onChange(of: portText) { _, newValue in
-                                    let sanitized = ServerInputNormalizer.sanitizedPort(
-                                        from: newValue,
-                                        fallback: workingServer.port
-                                    )
-                                    workingServer.port = sanitized.port
-                                    if portText != sanitized.text {
-                                        portText = sanitized.text
-                                    }
-                                }
-                        }
-                    CardDivider()
-                    CardRow(title: "Group")
-                        .overlay(alignment: .trailing) {
-                            TextField("", text: $groupText)
-                                .textFieldStyle(.plain)
-                                .foregroundStyle(DS.textSecondary)
-                                .multilineTextAlignment(.trailing)
-                                .padding(.trailing, DS.rowHorizontalPadding)
-                        }
-                    CardDivider()
-                    CardRow(title: "Tags")
-                        .overlay(alignment: .trailing) {
-                            TextField("", text: $tagsText)
-                                .textFieldStyle(.plain)
-                                .foregroundStyle(DS.textSecondary)
-                                .multilineTextAlignment(.trailing)
-                                .padding(.trailing, DS.rowHorizontalPadding)
-                        }
-                    CardDivider()
-                    Menu {
-                        Picker("Distribution", selection: $workingServer.distro) {
-                            ForEach(DistroFamily.allCases) { distro in
-                                Text(distro.displayName).tag(distro)
-                            }
-                        }
-                    } label: {
-                        CardRow(
-                            title: "Distribution",
-                            value: workingServer.distro.displayName,
-                            accessory: {
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(DS.eyebrowFont)
-                                    .foregroundStyle(DS.textSecondary)
-                            }
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Distribution")
-                    .accessibilityValue(workingServer.distro.displayName)
-                }
-                .disabled(isDemoServer)
-            }
-
-            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                sectionHeader("Authentication")
-                Card {
-                    CardRow(title: "Username")
-                        .overlay(alignment: .trailing) {
-                            Group {
-#if os(iOS)
-                            NoAutofillTextField(
-                                text: $workingServer.username,
-                                placeholder: "",
-                                keyboardType: .asciiCapable
-                            )
-#else
-                            NoAutofillTextField(
-                                text: $workingServer.username,
-                                placeholder: ""
-                            )
-#endif
-                            }
-                            .multilineTextAlignment(.trailing)
-                            .padding(.trailing, DS.rowHorizontalPadding)
-                            .onChange(of: workingServer.username) { _, newValue in
-                                let normalized = ServerInputNormalizer.username(newValue)
-                                if normalized != newValue {
-                                    workingServer.username = normalized
-                                }
-                            }
-                        }
-                    CardDivider()
-                    DSSegmentedControl(
-                        selection: $authChoice,
-                        options: ServerDraft.AuthChoice.allCases,
-                        label: {
-                            switch $0 {
-                            case .password: return "Password"
-                            case .sshKey: return "Key"
-                            case .none: return "Later"
-                            }
-                        }
-                    )
-                    .padding(.horizontal, DS.rowHorizontalPadding)
-                    .padding(.vertical, AppSpacing.s + 2)
-                    CardDivider()
-                    switch authChoice {
-                    case .password:
-                        CardRow(title: "Password")
-                            .overlay(alignment: .trailing) {
-                                NoAutofillSecureField(
-                                    text: $password,
-                                    placeholder: hasSavedPassword ? "Unchanged" : "Required"
-                                )
-                                .multilineTextAlignment(.trailing)
-                                .padding(.trailing, DS.rowHorizontalPadding)
-                            }
-                    case .sshKey:
-                        VStack(alignment: .leading, spacing: AppSpacing.xs) {
-                            HStack {
-                                Image(systemName: keyData != nil ? "checkmark.circle.fill" : "key.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(keyData != nil ? DS.success : DS.textTertiary)
-                                Text(keyData != nil ? "Key loaded" : "No key selected")
-                                    .font(DS.rowSubtitleFont)
-                                    .foregroundStyle(keyData != nil ? DS.textPrimary : DS.textSecondary)
-                            }
-                            .padding(.horizontal, DS.rowHorizontalPadding)
-                            .padding(.top, AppSpacing.m)
-                            CardDivider()
-                            CardRow(title: "Import Private Key", leadingIcon: "square.and.arrow.down", action: { showingPicker = true })
-                            CardDivider()
-                            CardRow(title: "Choose from Library", leadingIcon: "key.horizontal", leadingIconColor: DS.textSecondary, action: { showKeyLibraryPicker = true })
-                            CardDivider()
-                            CardRow(title: "Key Passphrase")
-                                .overlay(alignment: .trailing) {
-                                    NoAutofillSecureField(
-                                        text: passphraseFieldBinding,
-                                        placeholder: "Only for encrypted keys"
-                                    )
-                                    .multilineTextAlignment(.trailing)
-                                    .padding(.trailing, DS.rowHorizontalPadding)
-                                }
-                            if let keyImportError {
-                                CardDivider()
-                                Text(keyImportError)
-                                    .font(DS.rowSubtitleFont)
-                                    .foregroundStyle(DS.destructive)
-                                    .padding(.horizontal, DS.rowHorizontalPadding)
-                                    .padding(.vertical, AppSpacing.s + 2)
-                            }
-                        }
-                        .padding(.bottom, AppSpacing.xs)
-                    case .none:
-                        Text("Credentials can be added later in settings.")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .padding(.horizontal, DS.rowHorizontalPadding)
-                            .padding(.vertical, AppSpacing.s + 2)
-                    }
-                }
-                .disabled(isDemoServer)
-            }
-
-            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                sectionHeader("Sudo Password")
-                Card {
-                    CardRow(title: "Passwordless sudo") {
-                        // trailing toggle
-                    }
-                    .overlay(alignment: .trailing) {
-                        Toggle("", isOn: $passwordlessSudo)
-                            .labelsHidden()
-                            .accessibilityLabel("Passwordless sudo")
-                            .padding(.trailing, DS.rowHorizontalPadding)
-                            .onChange(of: passwordlessSudo) { _, enabled in
-                                if enabled {
-                                    savedSudoPassword = ""
-                                    shouldClearSavedSudoPassword = true
-                                    hasSavedSudoPassword = false
-                                }
-                            }
-                    }
-                    if !passwordlessSudo {
-                        CardDivider()
-                        CardRow(title: "Password")
-                            .overlay(alignment: .trailing) {
-                                NoAutofillSecureField(
-                                    text: $savedSudoPassword,
-                                    placeholder: hasSavedSudoPassword ? "Saved" : "Optional"
-                                )
-                                .multilineTextAlignment(.trailing)
-                                .padding(.trailing, DS.rowHorizontalPadding)
-                            }
-                    }
-                    if hasSavedSudoPassword && !passwordlessSudo {
-                        CardDivider()
-                        CardRow(
-                            title: "Clear saved password",
-                            leadingIcon: "trash",
-                            leadingIconColor: DS.destructive,
-                            action: {
-                                shouldClearSavedSudoPassword = true
-                                savedSudoPassword = ""
-                                hasSavedSudoPassword = false
-                            }
-                        )
-                    }
-                }
-                .disabled(isDemoServer)
-            }
-
-            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                sectionHeader("Connection")
-                Card {
+                } else {
                     CardRow(
-                        title: "Connected",
-                        accessory: {
-                            Toggle("", isOn: connectionBinding).labelsHidden()
-                                .accessibilityLabel("Connected")
-                                .tint(DS.accentPrimary)
-                        }
+                        title: "Delete Server",
+                        subtitle: "This removes the server and all its saved credentials.",
+                        leadingIcon: "trash.fill",
+                        leadingIconColor: DS.destructive,
+                        role: .destructive,
+                        action: { showDeleteConfirmation = true }
                     )
-                    CardDivider()
-                    CardRow(title: "Status", value: statusText)
-                        .contentTransition(.numericText())
-                        .animation(DS.valueChange, value: statusText)
-                    CardDivider()
-                    CardRow(
-                        title: "Favorite",
-                        accessory: {
-                            Toggle("", isOn: favoriteBinding)
-                                .labelsHidden()
-                                .accessibilityLabel("Favorite")
-                                .disabled(isDemoServer)
-                                .tint(DS.accentPrimary)
-                        }
-                    )
-                    if workingServer.id != settings.selectedServerID {
-                        CardDivider()
-                        CardRow(
-                            title: "Mark as active",
-                            action: {
-                                settings.selectServer(workingServer.id)
-                                if settings.autoConnect {
-                                    Task { await settings.connect() }
-                                }
-                            })
-                    }
                 }
-            }
-
-            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                sectionHeader("Power Actions")
-                Card {
-                    if settings.selectedServerID == workingServer.id
-                        && settings.connectionState == .connected
-                    {
-                        VStack(spacing: 0) {
-                            ForEach(ServerPowerAction.allCases, id: \.self) { action in
-                                CardRow(
-                                    title: action.displayName,
-                                    leadingIcon: action.icon,
-                                    leadingIconColor: powerActionIconColor(action),
-                                    action: {
-                                        handlePowerActionTap(action)
-                                    }
-                                )
-                                .foregroundStyle(
-                                    action.isDestructive ? DS.destructive : DS.textPrimary
-                                )
-                                .disabled(isPowerActionInProgress)
-                                if action != ServerPowerAction.allCases.last {
-                                    CardDivider()
-                                }
-                            }
-                        }
-                        if let result = powerActionResult {
-                            Text(result)
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(
-                                    result.hasPrefix("✓") ? DS.success : DS.destructive
-                                )
-                                .padding(.horizontal, DS.rowHorizontalPadding)
-                                .padding(.vertical, AppSpacing.s)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                    } else {
-                        Text("Connect to this server to use power actions.")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .padding(.horizontal, DS.rowHorizontalPadding)
-                            .padding(.vertical, AppSpacing.s + 2)
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                Card {
-                    if isDemoServer {
-                        CardRow(
-                            title: "Delete Server",
-                            subtitle: "Disabled in demo mode."
-                        )
-                    } else {
-                        CardRow(
-                            title: "Delete Server",
-                            subtitle: "This removes the server and all its saved credentials.",
-                            leadingIcon: "trash.fill",
-                            leadingIconColor: DS.destructive,
-                            action: { showDeleteConfirmation = true }
-                        )
-                        .foregroundStyle(DS.destructive)
-                    }
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
-                        .stroke(DS.destructive.opacity(0.3), lineWidth: 1)
-                )
             }
         }
         .navigationTitle(workingServer.displayName)
@@ -531,7 +391,7 @@ struct ServerDetailView: View {
                     selectedPowerAction = nil
                 }
             )
-            .presentationDetents([.height(300)])
+            .presentationDetents([.medium])
         }
         .onChange(of: authChoice) { old, newValue in
             if newValue == .password { password = "" }
@@ -791,8 +651,8 @@ struct ServerDetailView: View {
 
     private func powerActionIconColor(_ action: ServerPowerAction) -> Color {
         switch action {
-        case .reboot: return DS.warning.opacity(0.8)
-        case .shutdown: return DS.destructive.opacity(0.7)
+        case .reboot: return DS.warning
+        case .shutdown: return DS.destructive
         case .poweroff: return DS.destructive
         }
     }

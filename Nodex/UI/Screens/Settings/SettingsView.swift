@@ -1,10 +1,8 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @Environment(\.openURL) var openURL
     @State var settings: SettingsState
     @State var showingOnboarding = false
-    @State var editingServer: HostConfig?
     @State var showDemoModeAlert = false
     @State var showResetConfirmation = false
     @State private var toolRoute: AppViewModel.SettingsToolRoute?
@@ -17,32 +15,18 @@ struct SettingsView: View {
 
     var body: some View {
         ScreenScaffold(title: "Settings") {
-            VStack(alignment: .leading, spacing: DS.cardSpacingOuter) {
-                if settings.isDemoMode {
-                    demoModeBanner
-                }
-
-                serverSection
-
-                monitoringSection
-
-                toolsSection
-
-                appearanceSection
-
-
-                aboutSection
-
-                resetSection
+            if settings.isDemoMode {
+                demoModeBanner
             }
+            serverSection
+            monitoringSection
+            toolsSection
+            appearanceSection
+            aboutSection
+            resetSection
         }
-        .navigationDestination(
-            isPresented: Binding(
-                get: { editingServer != nil },
-                set: { if !$0 { editingServer = nil } }
-            )
-        ) {
-            if let server = editingServer {
+        .navigationDestination(for: ServerDetailRoute.self) { route in
+            if let server = settings.servers.first(where: { $0.id == route.serverID }) {
                 ServerDetailView(server: server, settings: settings)
             }
         }
@@ -74,7 +58,6 @@ struct SettingsView: View {
                 settings.resetAppData()
                 hasCompletedOnboarding = false
                 showingOnboarding = false
-                editingServer = nil
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -105,14 +88,13 @@ extension SettingsView {
                 subtitle: "Showing simulated data. Adding servers is disabled.",
                 leadingIcon: "sparkles",
                 leadingIconColor: DS.warning,
-                action: nil,
                 accessory: {
-                    Button("Exit") {
+                    Button("Exit", role: .destructive) {
                         settings.disableDemoMode()
                         hasCompletedOnboarding = false
                     }
-                    .font(DS.rowTitleFont)
-                    .foregroundStyle(DS.destructive)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             )
         }
@@ -127,16 +109,7 @@ extension SettingsView {
 
 }
 
-// MARK: - Section Header
-
-extension SettingsView {
-    func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(DS.eyebrowFont)
-            .foregroundStyle(DS.textTertiary)
-            .tracking(AppTracking.eyebrow)
-            .padding(.horizontal, DS.screenPadding)
-            .padding(.bottom, AppSpacing.xxs)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
+/// A pushed server detail, resolved from the saved servers when the row is opened.
+struct ServerDetailRoute: Hashable {
+    let serverID: UUID
 }

@@ -303,7 +303,7 @@ struct DestructiveActionConfirmationSourceTests {
         let load = Self.functionBody(code, "loadLogs")
         #expect(Self.matches(load, #"loadGeneration \+= 1\s*let generation = loadGeneration"#))
         #expect(Self.matches(load, #"guard generation == loadGeneration else \{ return \}\s*logs = loaded\s*isLoading = false"#))
-        #expect(Self.matches(code, #"Task \{ await loadLogs\(\) \}\s*\} label: \{\s*Image\(systemName: "[^"]*"\)\s*\}\s*\.disabled\(isLoading\)"#))
+        #expect(Self.matches(code, #"Task \{ await loadLogs\(\) \}\s*\} label: \{\s*Label\("[^"]*", systemImage: "[^"]*"\)\s*\}\s*\.disabled\(isLoading\)"#))
         // 35: the Shortcut dialog's Remove button is destructive; the other actions are not.
         #expect(Self.matches(code, #"Button\(shortcutActionDisplayName\(action\), role: action == \.removeForce \? \.destructive : nil\)"#))
     }

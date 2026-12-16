@@ -6,224 +6,142 @@ import SwiftUI
 
 extension SettingsView {
     var toolsSection: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            sectionHeader("Tools")
-            Card {
+        Card(title: "Tools") {
+            NavigationLink {
+                HistoryView()
+            } label: {
+                CardRow(
+                    title: "Metrics History",
+                    leadingIcon: "chart.xyaxis.line",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+            .accessibilityIdentifier("settings.metricsHistory")
+
+
+            NavigationLink {
+                KnownHostsAuditView()
+            } label: {
+                CardRow(
+                    title: "Known Hosts",
+                    subtitle: "Trusted host keys and recent trust decisions.",
+                    leadingIcon: "checkmark.shield",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+            .accessibilityIdentifier("settings.knownHosts")
+
+
+            NavigationLink {
+                SSHKeyLibraryView()
+            } label: {
+                let count = SSHKeyStore.shared.keys.count
+                CardRow(
+                    title: "SSH Keys",
+                    value: count == 0 ? "None" : "\(count)",
+                    leadingIcon: "key.horizontal",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+
+
+            NavigationLink {
+                TmuxWorkspaceView(settings: settings)
+            } label: {
+                let server = selectedServer
+                CardRow(
+                    title: "tmux Workspace",
+                    subtitle: "Remote-only resumable shell session.",
+                    value: server?.tmuxEnabled == true ? "On" : "Off",
+                    leadingIcon: "terminal",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+            .accessibilityIdentifier("settings.tmuxWorkspace")
+
+
+            NavigationLink {
+                DiagnosticsToolView(settings: settings)
+            } label: {
+                CardRow(
+                    title: "Diagnostics",
+                    subtitle: "Local report with SSH logs and command timing.",
+                    leadingIcon: "stethoscope",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+
+
+            NavigationLink {
+                SSHConfigImportToolView(settings: settings)
+            } label: {
+                CardRow(
+                    title: "SSH Config Import",
+                    subtitle: "Parse aliases, identity files, ProxyJump, and local forwards.",
+                    leadingIcon: "square.and.arrow.down",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+
+
+            NavigationLink {
+                HealthRulesToolView(settings: settings)
+            } label: {
+                CardRow(
+                    title: "Health Rules",
+                    subtitle: "Thresholds for CPU, disk, services, ports, HTTP, and GPU.",
+                    leadingIcon: "heart.text.square",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+
+
+            NavigationLink {
+                AppLockSettingsToolView()
+            } label: {
+                CardRow(
+                    title: "App Lock",
+                    subtitle: "Require Face ID, Touch ID, or passcode after backgrounding.",
+                    leadingIcon: "lock.shield",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+
+
+            NavigationLink {
+                SupportBundleToolView(settings: settings)
+            } label: {
+                CardRow(
+                    title: "Support Bundle",
+                    subtitle: "Download a bounded server support archive.",
+                    leadingIcon: "shippingbox",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+
+
+            NavigationLink {
+                SnippetsToolView(settings: settings)
+            } label: {
+                CardRow(
+                    title: "Snippets",
+                    subtitle: "Saved safe commands for the tmux workspace.",
+                    leadingIcon: "text.badge.plus",
+                    leadingIconColor: DS.textSecondary
+                )
+            }
+
+
+            ForEach(Array(MonitorToolKind.allCases.enumerated()), id: \.element) { index, kind in
                 NavigationLink {
-                    HistoryView()
+                    MonitorToolView(kind: kind, settings: settings)
                 } label: {
                     CardRow(
-                        title: "Metrics History",
-                        leadingIcon: "chart.xyaxis.line",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
+                        title: kind.title,
+                        subtitle: kind.subtitle,
+                        leadingIcon: kind.icon,
+                        leadingIconColor: DS.textSecondary
                     )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("settings.metricsHistory")
-
-                CardDivider()
-
-                NavigationLink {
-                    KnownHostsAuditView()
-                } label: {
-                    CardRow(
-                        title: "Known Hosts",
-                        subtitle: "Trusted host keys and recent trust decisions.",
-                        leadingIcon: "checkmark.shield",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("settings.knownHosts")
-
-                CardDivider()
-
-                NavigationLink {
-                    SSHKeyLibraryView()
-                } label: {
-                    let count = SSHKeyStore.shared.keys.count
-                    CardRow(
-                        title: "SSH Keys",
-                        value: count == 0 ? "None" : "\(count)",
-                        leadingIcon: "key.horizontal",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-
-                CardDivider()
-
-                NavigationLink {
-                    TmuxWorkspaceView(settings: settings)
-                } label: {
-                    let server = selectedServer
-                    CardRow(
-                        title: "tmux Workspace",
-                        subtitle: "Remote-only resumable shell session.",
-                        value: server?.tmuxEnabled == true ? "On" : "Off",
-                        leadingIcon: "terminal",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("settings.tmuxWorkspace")
-
-                CardDivider()
-
-                NavigationLink {
-                    DiagnosticsToolView(settings: settings)
-                } label: {
-                    CardRow(
-                        title: "Diagnostics",
-                        subtitle: "Local report with SSH logs and command timing.",
-                        leadingIcon: "stethoscope",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-
-                CardDivider()
-
-                NavigationLink {
-                    SSHConfigImportToolView(settings: settings)
-                } label: {
-                    CardRow(
-                        title: "SSH Config Import",
-                        subtitle: "Parse aliases, identity files, ProxyJump, and local forwards.",
-                        leadingIcon: "square.and.arrow.down",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-
-                CardDivider()
-
-                NavigationLink {
-                    HealthRulesToolView(settings: settings)
-                } label: {
-                    CardRow(
-                        title: "Health Rules",
-                        subtitle: "Thresholds for CPU, disk, services, ports, HTTP, and GPU.",
-                        leadingIcon: "heart.text.square",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-
-                CardDivider()
-
-                NavigationLink {
-                    AppLockSettingsToolView()
-                } label: {
-                    CardRow(
-                        title: "App Lock",
-                        subtitle: "Require Face ID, Touch ID, or passcode after backgrounding.",
-                        leadingIcon: "lock.shield",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-
-                CardDivider()
-
-                NavigationLink {
-                    SupportBundleToolView(settings: settings)
-                } label: {
-                    CardRow(
-                        title: "Support Bundle",
-                        subtitle: "Download a bounded server support archive.",
-                        leadingIcon: "shippingbox",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-
-                CardDivider()
-
-                NavigationLink {
-                    SnippetsToolView(settings: settings)
-                } label: {
-                    CardRow(
-                        title: "Snippets",
-                        subtitle: "Saved safe commands for the tmux workspace.",
-                        leadingIcon: "text.badge.plus",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                .foregroundStyle(DS.textTertiary)
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
-
-                CardDivider()
-
-                ForEach(Array(MonitorToolKind.allCases.enumerated()), id: \.element) { index, kind in
-                    NavigationLink {
-                        MonitorToolView(kind: kind, settings: settings)
-                    } label: {
-                        CardRow(
-                            title: kind.title,
-                            subtitle: kind.subtitle,
-                            leadingIcon: kind.icon,
-                            leadingIconColor: DS.textSecondary,
-                            accessory: {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                    .foregroundStyle(DS.textTertiary)
-                            }
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    if index < MonitorToolKind.allCases.count - 1 {
-                        CardDivider()
-                    }
                 }
             }
         }
@@ -285,8 +203,7 @@ private struct TmuxWorkspaceView: View {
     var body: some View {
         ScreenScaffold(
             title: "tmux Workspace",
-            subtitle: "Resume an app-owned remote shell session after reconnect.",
-            eyebrow: "Tools"
+            subtitle: "Resume an app-owned remote shell session after reconnect."
         ) {
             statusSection
             commandSection
@@ -320,88 +237,67 @@ private struct TmuxWorkspaceView: View {
     }
 
     private var statusSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Status")
-            Card {
-                if let server = selectedServer {
-                    VStack(spacing: 0) {
-                        CardRow(
-                            title: "Workspace",
-                            subtitle: "Session \(settings.tmuxSessionName(for: server))",
-                            value: server.tmuxEnabled ? "Enabled" : "Disabled",
-                            leadingIcon: "terminal",
-                            leadingIconColor: server.tmuxEnabled ? DS.success : DS.textSecondary,
-                            accessory: {
-                                Button(server.tmuxEnabled ? "Disable" : "Enable") {
-                                    Task { await toggleWorkspace(enabled: !server.tmuxEnabled) }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .disabled(isWorking || (!settings.isDemoMode && settings.connectionState != .connected))
-                            }
-                        )
-                        if let statusMessage {
-                            CardDivider()
-                            Text(statusMessage)
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(statusMessage.lowercased().contains("fail") || statusMessage.lowercased().contains("not available") ? DS.destructive : DS.textSecondary)
-                                .padding(.horizontal, DS.rowHorizontalPadding)
-                                .padding(.vertical, AppSpacing.s + 2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
+        Card(title: "Status") {
+            if let server = selectedServer {
+                CardRow(
+                    title: "Workspace",
+                    subtitle: "Session \(settings.tmuxSessionName(for: server))",
+                    value: server.tmuxEnabled ? "Enabled" : "Disabled",
+                    leadingIcon: "terminal",
+                    leadingIconColor: server.tmuxEnabled ? DS.success : DS.textSecondary,
+                    accessory: {
+                        Button(server.tmuxEnabled ? "Disable" : "Enable") {
+                            Task { await toggleWorkspace(enabled: !server.tmuxEnabled) }
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isWorking || (!settings.isDemoMode && settings.connectionState != .connected))
                     }
-                } else {
-                    CardRow(title: "No server selected", leadingIcon: "server.rack", leadingIconColor: DS.textSecondary)
+                )
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(statusMessage.lowercased().contains("fail") || statusMessage.lowercased().contains("not available") ? DS.destructive : DS.textSecondary)
                 }
+            } else {
+                CardRow(title: "No server selected", leadingIcon: "server.rack", leadingIconColor: DS.textSecondary)
             }
         }
     }
 
     private var commandSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Send")
-            Card {
-                VStack(alignment: .leading, spacing: AppSpacing.m) {
-                    TextField("Command", text: $commandText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(DS.codeFont)
-                        .textFieldStyle(.plain)
-                        .padding(AppSpacing.m)
-                        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
+        Card(title: "Send") {
+            TextField("Command", text: $commandText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(DS.codeFont)
 
-                    HStack {
-                        Button("Send") {
-                            Task { await sendCommand() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isWorking || selectedServer?.tmuxEnabled != true || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                        Button("Interrupt") {
-                            Task { await runAction { await settings.interruptTmuxWorkspace() } }
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isWorking || selectedServer?.tmuxEnabled != true)
-
-                        Spacer()
-
-                        Button("Kill", role: .destructive) {
-                            showKillConfirmation = true
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.red)
-                        .disabled(isWorking || selectedServer?.tmuxEnabled != true)
-                    }
+            HStack {
+                Button("Send") {
+                    Task { await sendCommand() }
                 }
-                .padding(DS.cardPadding)
+                .buttonStyle(.borderedProminent)
+                .disabled(isWorking || selectedServer?.tmuxEnabled != true || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Button("Interrupt") {
+                    Task { await runAction { await settings.interruptTmuxWorkspace() } }
+                }
+                .buttonStyle(.bordered)
+                .disabled(isWorking || selectedServer?.tmuxEnabled != true)
+
+                Spacer()
+
+                Button("Kill", role: .destructive) {
+                    showKillConfirmation = true
+                }
+                .buttonStyle(.bordered)
+                .disabled(isWorking || selectedServer?.tmuxEnabled != true)
             }
         }
     }
 
     private var outputSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Remote Scrollback")
+        Card(title: "Remote Scrollback") {
             if output.isEmpty {
                 EmptyStateCard(
                     icon: "terminal",
@@ -409,16 +305,10 @@ private struct TmuxWorkspaceView: View {
                     subtitle: selectedServer?.tmuxEnabled == true ? "Refresh or send a command." : "Enable tmux workspace first."
                 )
             } else {
-                ScrollView {
-                    Text(output)
-                        .font(DS.codeFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(DS.cardPadding)
-                }
-                .frame(minHeight: 220)
-                .background(DS.cardFill, in: RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+                Text(output)
+                    .font(DS.codeFont)
+                    .foregroundStyle(DS.textSecondary)
+                    .textSelection(.enabled)
             }
         }
     }
@@ -479,8 +369,7 @@ private struct DiagnosticsToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "Diagnostics",
-            subtitle: "Local-only report. No external telemetry.",
-            eyebrow: "Tools"
+            subtitle: "Local-only report. No external telemetry."
         ) {
             Card {
                 CardRow(
@@ -494,7 +383,6 @@ private struct DiagnosticsToolView: View {
                     }
                 )
                 if let reportURL {
-                    CardDivider()
                     ShareLink(item: reportURL) {
                         CardRow(
                             title: "Share Diagnostics",
@@ -503,21 +391,15 @@ private struct DiagnosticsToolView: View {
                             leadingIconColor: DS.textSecondary
                         )
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
             if !report.isEmpty {
                 Card {
-                    ScrollView {
-                        Text(report)
-                            .font(DS.codeFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(DS.cardPadding)
-                    }
-                    .frame(minHeight: 260)
+                    Text(report)
+                        .font(DS.codeFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .textSelection(.enabled)
                 }
             }
         }
@@ -548,40 +430,34 @@ private struct SSHConfigImportToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "SSH Config Import",
-            subtitle: "Paste host blocks from ssh_config.",
-            eyebrow: "Tools"
+            subtitle: "Paste host blocks from ssh_config."
         ) {
             Card {
-                VStack(alignment: .leading, spacing: AppSpacing.m) {
-                    TextEditor(text: $rawConfig)
-                        .font(DS.codeFont)
-                        .frame(minHeight: 180)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(AppSpacing.s)
-                        .background(DS.surfaceSecondary, in: RoundedRectangle(cornerRadius: DS.cardRadiusSmall, style: .continuous))
+                TextEditor(text: $rawConfig)
+                    .font(DS.codeFont)
+                    .frame(minHeight: 180)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
 
-                    HStack {
-                        Button("Parse") {
-                            parse()
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button("Import") {
-                            let imported = settings.importSSHConfigHosts(candidates)
-                            statusMessage = "Imported \(imported) host\(imported == 1 ? "" : "s")."
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(candidates.isEmpty)
+                HStack {
+                    Button("Parse") {
+                        parse()
                     }
+                    .buttonStyle(.bordered)
 
-                    if let statusMessage {
-                        Text(statusMessage)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
+                    Button("Import") {
+                        let imported = settings.importSSHConfigHosts(candidates)
+                        statusMessage = "Imported \(imported) host\(imported == 1 ? "" : "s")."
                     }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(candidates.isEmpty)
                 }
-                .padding(DS.cardPadding)
+
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                }
             }
 
             if !candidates.isEmpty {
@@ -594,7 +470,6 @@ private struct SSHConfigImportToolView: View {
                             leadingIcon: "server.rack",
                             leadingIconColor: DS.textSecondary
                         )
-                        if index < candidates.count - 1 { CardDivider() }
                     }
                 }
             }
@@ -641,8 +516,7 @@ private struct HealthRulesToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "Health Rules",
-            subtitle: "Local thresholds plus optional remote probes.",
-            eyebrow: "Tools"
+            subtitle: "Local thresholds plus optional remote probes."
         ) {
             if !suggestedPacks.isEmpty {
                 suggestedPacksSection
@@ -657,7 +531,6 @@ private struct HealthRulesToolView: View {
                     action: { Task { await evaluate() } },
                     accessory: { if isEvaluating { ProgressView().controlSize(.small) } }
                 )
-                CardDivider()
                 CardRow(
                     title: "Add Probe Defaults",
                     subtitle: "Adds HTTPS port, HTTP health, and GPU rules.",
@@ -665,7 +538,6 @@ private struct HealthRulesToolView: View {
                     leadingIconColor: DS.textSecondary,
                     action: addProbeDefaults
                 )
-                CardDivider()
                 CardRow(
                     title: "Reset Rules",
                     leadingIcon: "arrow.counterclockwise",
@@ -686,7 +558,6 @@ private struct HealthRulesToolView: View {
                     }
                 )
                 if backgroundAlertsEnabled {
-                    CardDivider()
                     CardRow(
                         title: "Server reachability",
                         subtitle: "Checked from this device — works even while it is locked.",
@@ -699,7 +570,10 @@ private struct HealthRulesToolView: View {
                 }
             }
 
-            Card {
+            Card(footer: backgroundAlertsEnabled && hasOnHostRule
+                ? "Rules marked “While unlocked” need an unlocked device and are skipped during a background check when this iPhone is locked."
+                : nil
+            ) {
                 ForEach(Array(rules.enumerated()), id: \.element.id) { index, rule in
                     CardRow(
                         title: title(for: rule),
@@ -713,15 +587,7 @@ private struct HealthRulesToolView: View {
                             }
                         }
                     )
-                    if index < rules.count - 1 { CardDivider() }
                 }
-            }
-
-            if backgroundAlertsEnabled, hasOnHostRule {
-                Text("Rules marked “While unlocked” need an unlocked device and are skipped during a background check when this iPhone is locked.")
-                    .font(DS.metricLabelFont)
-                    .foregroundStyle(DS.textTertiary)
-                    .padding(.horizontal, DS.rowHorizontalPadding)
             }
 
             if !findings.isEmpty {
@@ -734,7 +600,6 @@ private struct HealthRulesToolView: View {
                             leadingIcon: "exclamationmark.triangle",
                             leadingIconColor: color(for: finding.severity)
                         )
-                        if index < findings.count - 1 { CardDivider() }
                     }
                 }
             }
@@ -801,32 +666,18 @@ private struct HealthRulesToolView: View {
     }
 
     private var suggestedPacksSection: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Suggested Packs")
-                    .font(DS.eyebrowFont)
-                    .tracking(AppTracking.eyebrow)
-                    .textCase(.uppercase)
-                    .foregroundStyle(DS.textTertiary)
-                    .padding(.horizontal, DS.rowHorizontalPadding)
-                    .padding(.top, AppSpacing.m)
-                    .padding(.bottom, AppSpacing.xs)
-
-                ForEach(Array(suggestedPacks.enumerated()), id: \.element.id) { index, pack in
-                    CardRow(
-                        title: pack.title,
-                        subtitle: pack.subtitle,
-                        leadingIcon: "heart.text.square",
-                        leadingIconColor: DS.textSecondary,
-                        action: { presentApplyTargets(for: pack) },
-                        accessory: {
-                            DSChip(text: bulkTargets.count > 1 ? "Apply Pack" : "This Server", style: .tagAccent)
-                        }
-                    )
-                    if index < suggestedPacks.count - 1 {
-                        CardDivider()
+        Card(title: "Suggested Packs") {
+            ForEach(Array(suggestedPacks.enumerated()), id: \.element.id) { index, pack in
+                CardRow(
+                    title: pack.title,
+                    subtitle: pack.subtitle,
+                    leadingIcon: "heart.text.square",
+                    leadingIconColor: DS.textSecondary,
+                    action: { presentApplyTargets(for: pack) },
+                    accessory: {
+                        DSChip(text: bulkTargets.count > 1 ? "Apply Pack" : "This Server", style: .tagAccent)
                     }
-                }
+                )
             }
         }
     }
@@ -1033,8 +884,7 @@ private struct AppLockSettingsToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "App Lock",
-            subtitle: "Protect hosts, keys, logs, and screenshots on return.",
-            eyebrow: "Security"
+            subtitle: "Protect hosts, keys, logs, and screenshots on return."
         ) {
             Card {
                 CardRow(
@@ -1046,7 +896,6 @@ private struct AppLockSettingsToolView: View {
                         Toggle("", isOn: $enabled)
                             .labelsHidden()
                             .accessibilityLabel("Require device authentication")
-                            .tint(DS.accentPrimary)
                     }
                 )
             }
@@ -1075,8 +924,7 @@ private struct SupportBundleToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "Support Bundle",
-            subtitle: "Bounded remote archive plus local diagnostics and action evidence.",
-            eyebrow: "Tools"
+            subtitle: "Bounded remote archive plus local diagnostics and action evidence."
         ) {
             Card {
                 CardRow(
@@ -1090,7 +938,6 @@ private struct SupportBundleToolView: View {
                             .accessibilityLabel("Include Docker or Podman")
                     }
                 )
-                CardDivider()
                 CardRow(
                     title: "Create Bundle",
                     subtitle: "Downloads a compressed archive over the existing SSH session.",
@@ -1100,7 +947,6 @@ private struct SupportBundleToolView: View {
                     accessory: { if isWorking { ProgressView().controlSize(.small) } }
                 )
                 if let bundleURL {
-                    CardDivider()
                     ShareLink(item: bundleURL) {
                         CardRow(
                             title: "Share Bundle",
@@ -1109,15 +955,11 @@ private struct SupportBundleToolView: View {
                             leadingIconColor: DS.textSecondary
                         )
                     }
-                    .buttonStyle(.plain)
                 }
                 if let statusMessage {
-                    CardDivider()
                     Text(statusMessage)
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(statusMessage.lowercased().contains("fail") ? DS.destructive : DS.textSecondary)
-                        .padding(.horizontal, DS.rowHorizontalPadding)
-                        .padding(.vertical, AppSpacing.s + 2)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -1152,33 +994,27 @@ private struct SnippetsToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "Snippets",
-            subtitle: "Reusable commands for the app-owned tmux workspace.",
-            eyebrow: "Tools"
+            subtitle: "Reusable commands for the app-owned tmux workspace."
         ) {
-            Card {
-                VStack(alignment: .leading, spacing: AppSpacing.m) {
-                    TextField("Title", text: $title)
-                        .dsInputField()
-                    TextField("Command", text: $command)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .dsInputField()
-                    HStack(spacing: AppSpacing.s) {
-                        Button("Add") { addSnippet() }
-                            .buttonStyle(DSPrimaryButtonStyle())
-                            .disabled(title.isEmpty || command.isEmpty)
-                        Button("Defaults") { resetDefaults() }
-                            .buttonStyle(DSSecondaryButtonStyle())
-                    }
-                    if let statusMessage {
-                        Text(statusMessage)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(statusMessage.lowercased().contains("fail") ? DS.destructive : DS.success)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
+            Card(title: "New Snippet") {
+                TextField("Title", text: $title)
+                    .dsInputField()
+                TextField("Command", text: $command)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .dsInputField()
+                HStack(spacing: AppSpacing.s) {
+                    Button("Add") { addSnippet() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(title.isEmpty || command.isEmpty)
+                    Button("Defaults") { resetDefaults() }
+                        .buttonStyle(.bordered)
                 }
-                .padding(DS.cardPadding)
-                .animation(DS.springSnappy, value: statusMessage)
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(statusMessage.lowercased().contains("fail") ? DS.destructive : DS.success)
+                }
             }
 
             Card {
@@ -1192,7 +1028,6 @@ private struct SnippetsToolView: View {
                         action: { tap(snippet) },
                         accessory: { if isRunning { ProgressView().controlSize(.small) } }
                     )
-                    if index < snippets.count - 1 { CardDivider() }
                 }
             }
         }
@@ -1408,22 +1243,17 @@ private struct MonitorToolView: View {
     }
 
     var body: some View {
-        ScreenScaffold(title: kind.title, subtitle: kind.subtitle, eyebrow: "Monitor") {
+        ScreenScaffold(title: kind.title, subtitle: kind.subtitle) {
             controls
             if showsSavedSearches {
                 savedSearchesSection
             }
             if !output.isEmpty {
                 Card {
-                    ScrollView {
-                        Text(output)
-                            .font(DS.codeFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(DS.cardPadding)
-                    }
-                    .frame(minHeight: 280)
+                    Text(output)
+                        .font(DS.codeFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .textSelection(.enabled)
                 }
             }
         }
@@ -1454,95 +1284,86 @@ private struct MonitorToolView: View {
         switch kind {
         case .logs:
             Card {
-                VStack(alignment: .leading, spacing: AppSpacing.m) {
-                    TextField("Service", text: $service)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .dsInputField()
-                    TextField("Search", text: $search)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .dsInputField()
-                    AppSegmentedControl(
-                        selection: $logSeverity,
-                        options: LogSeverityFilter.allCases
-                    ) { $0.label }
-                    Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
-                        .contentTransition(.numericText())
-                        .animation(DS.valueChange, value: logWindowMinutes)
-                    HStack(spacing: AppSpacing.s) {
-                        Button("Older") {
-                            shiftLogWindowOlder()
-                            Task { await run() }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(isWorking)
-
-                        Button("Latest") {
-                            logWindowEnd = nil
-                            Task { await run() }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(isWorking || logWindowEnd == nil)
-
-                        Button("Newer") {
-                            shiftLogWindowNewer()
-                            Task { await run() }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(isWorking || logWindowEnd == nil)
-
-                        Spacer()
-
-                        Text(logWindowSummary)
-                            .font(DS.captionWeakFont)
-                            .foregroundStyle(DS.textTertiary)
+                TextField("Service", text: $service)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .dsInputField()
+                TextField("Search", text: $search)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .dsInputField()
+                AppSegmentedControl(
+                    selection: $logSeverity,
+                    options: LogSeverityFilter.allCases
+                ) { $0.label }
+                Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: logWindowMinutes)
+                HStack(spacing: AppSpacing.s) {
+                    Button("Older") {
+                        shiftLogWindowOlder()
+                        Task { await run() }
                     }
-                    runButton
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isWorking)
+
+                    Button("Latest") {
+                        logWindowEnd = nil
+                        Task { await run() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isWorking || logWindowEnd == nil)
+
+                    Button("Newer") {
+                        shiftLogWindowNewer()
+                        Task { await run() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isWorking || logWindowEnd == nil)
+
+                    Spacer()
+
+                    Text(logWindowSummary)
+                        .font(DS.captionWeakFont)
+                        .foregroundStyle(DS.textTertiary)
                 }
-                .padding(DS.cardPadding)
+                runButton
             }
         case .processes:
             Card {
-                VStack(alignment: .leading, spacing: AppSpacing.m) {
-                    AppSegmentedControl(
-                        selection: $processSort,
-                        options: [.cpu, .memory, .pid]
-                    ) { option in
-                        switch option {
-                        case .cpu:    return "CPU"
-                        case .memory: return "Memory"
-                        case .pid:    return "PID"
-                        }
+                AppSegmentedControl(
+                    selection: $processSort,
+                    options: [.cpu, .memory, .pid]
+                ) { option in
+                    switch option {
+                    case .cpu:    return "CPU"
+                    case .memory: return "Memory"
+                    case .pid:    return "PID"
                     }
-                    Stepper("Limit \(Int(limit))", value: $limit, in: 10...120, step: 10)
-                        .contentTransition(.numericText())
-                        .animation(DS.valueChange, value: limit)
-                    runButton
                 }
-                .padding(DS.cardPadding)
+                Stepper("Limit \(Int(limit))", value: $limit, in: 10...120, step: 10)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: limit)
+                runButton
             }
         case .dockerLogs:
             Card {
-                VStack(alignment: .leading, spacing: AppSpacing.m) {
-                    TextField("Container", text: $containerID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .dsInputField()
-                    TextField("Search", text: $search)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .dsInputField()
-                    Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
-                        .contentTransition(.numericText())
-                        .animation(DS.valueChange, value: logWindowMinutes)
-                    runButton
-                        .disabled(containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .padding(DS.cardPadding)
+                TextField("Container", text: $containerID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .dsInputField()
+                TextField("Search", text: $search)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .dsInputField()
+                Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: logWindowMinutes)
+                runButton
+                    .disabled(containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         default:
             Card {
@@ -1574,43 +1395,33 @@ private struct MonitorToolView: View {
     }
 
     private var savedSearchesSection: some View {
-        Card {
-            VStack(alignment: .leading, spacing: AppSpacing.m) {
-                HStack(spacing: AppSpacing.s) {
-                    DSSectionHeader(title: "Saved Searches")
-                    Spacer()
-                    Button("Save Current") {
-                        saveCurrentSearch()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!canSaveCurrentSearch)
+        Card(
+            title: "Saved Searches",
+            footer: savedLogSearches.isEmpty ? "Save repeat log hunts and rerun them in one tap." : nil
+        ) {
+            ForEach(savedLogSearches) { savedSearch in
+                Button {
+                    apply(savedSearch)
+                } label: {
+                    Label(savedSearch.name, systemImage: "magnifyingglass")
                 }
-
-                if savedLogSearches.isEmpty {
-                    Text("Save repeat log hunts and rerun them in one tap.")
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: AppSpacing.s) {
-                            ForEach(savedLogSearches) { savedSearch in
-                                Button(savedSearch.name) {
-                                    apply(savedSearch)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .contextMenu {
-                                    Button("Delete", role: .destructive) {
-                                        settings.deleteLogSearch(savedSearch.id)
-                                    }
-                                }
-                            }
-                        }
+                .swipeActions {
+                    Button("Delete", role: .destructive) {
+                        settings.deleteLogSearch(savedSearch.id)
+                    }
+                }
+                .contextMenu {
+                    Button("Delete", role: .destructive) {
+                        settings.deleteLogSearch(savedSearch.id)
                     }
                 }
             }
-            .padding(DS.cardPadding)
+            Button {
+                saveCurrentSearch()
+            } label: {
+                Label("Save Current Search", systemImage: "plus.circle")
+            }
+            .disabled(!canSaveCurrentSearch)
         }
     }
 
@@ -1618,19 +1429,15 @@ private struct MonitorToolView: View {
         Button {
             Task { await run() }
         } label: {
-            HStack(spacing: AppSpacing.s) {
+            LabeledContent {
                 if isWorking {
                     ProgressView()
-                        .progressViewStyle(.circular)
-                        .tint(.white)
-                        .scaleEffect(0.85)
                 }
-                Text(isWorking ? "Running…" : "Run")
+            } label: {
+                Label(isWorking ? "Running…" : "Run", systemImage: "play.fill")
             }
         }
-        .buttonStyle(DSPrimaryButtonStyle())
         .disabled(isWorking)
-        .animation(DS.microFade, value: isWorking)
     }
 
     private func run() async {
@@ -1769,8 +1576,7 @@ private struct KnownHostsAuditView: View {
     var body: some View {
         ScreenScaffold(
             title: "Known Hosts",
-            subtitle: "Review trusted host keys and recent trust decisions.",
-            eyebrow: "Security"
+            subtitle: "Review trusted host keys and recent trust decisions."
         ) {
             trustedHostsSection
             auditEventsSection
@@ -1811,8 +1617,7 @@ private struct KnownHostsAuditView: View {
     }
 
     private var trustedHostsSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Trusted host keys")
+        Card(title: "Trusted host keys") {
             if trustedHosts.isEmpty {
                 EmptyStateCard(
                     icon: "checkmark.shield",
@@ -1820,23 +1625,15 @@ private struct KnownHostsAuditView: View {
                     subtitle: "Nodex will prompt before saving a new SSH host key."
                 )
             } else {
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(Array(trustedHosts.enumerated()), id: \.element.id) { index, host in
-                            trustedHostRow(host)
-                            if index < trustedHosts.count - 1 {
-                                CardDivider()
-                            }
-                        }
-                    }
+                ForEach(trustedHosts) { host in
+                    trustedHostRow(host)
                 }
             }
         }
     }
 
     private var auditEventsSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Recent trust decisions")
+        Card(title: "Recent trust decisions") {
             if auditEvents.isEmpty {
                 EmptyStateCard(
                     icon: "clock.arrow.circlepath",
@@ -1844,15 +1641,8 @@ private struct KnownHostsAuditView: View {
                     subtitle: "When Nodex asks you to trust or reject a host key, the decision appears here."
                 )
             } else {
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(Array(auditEvents.enumerated()), id: \.element.id) { index, event in
-                            auditEventRow(event)
-                            if index < auditEvents.count - 1 {
-                                CardDivider()
-                            }
-                        }
-                    }
+                ForEach(auditEvents) { event in
+                    auditEventRow(event)
                 }
             }
         }
@@ -1861,10 +1651,7 @@ private struct KnownHostsAuditView: View {
     private func trustedHostRow(_ host: KnownHostTrustedRecordSnapshot) -> some View {
         HStack(alignment: .top, spacing: AppSpacing.m) {
             Image(systemName: "server.rack")
-                .font(.system(size: DS.leadingIconSize, weight: .semibold))
                 .foregroundStyle(DS.accentPrimary)
-                .frame(width: DS.iconChipSize, height: DS.iconChipSize)
-                .background(DS.accentPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
 
             VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
                 Text("\(host.host):\(host.port)")
@@ -1885,14 +1672,16 @@ private struct KnownHostsAuditView: View {
 
             Spacer(minLength: AppSpacing.s)
 
-            Button("Remove") {
+            Button("Remove", role: .destructive) {
                 pendingForgetHost = host
             }
-            .font(DS.rowTitleFont)
-            .foregroundStyle(DS.destructive)
+            .buttonStyle(.borderless)
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
+        .swipeActions {
+            Button("Remove", role: .destructive) {
+                pendingForgetHost = host
+            }
+        }
     }
 
     private func auditEventRow(_ event: HostKeyTrustAuditEvent) -> some View {
@@ -1927,8 +1716,6 @@ private struct KnownHostsAuditView: View {
                 .foregroundStyle(DS.textTertiary)
                 .multilineTextAlignment(.trailing)
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
     }
 
     private func chipStyle(for action: HostKeyTrustAuditAction) -> DSChipStyle {

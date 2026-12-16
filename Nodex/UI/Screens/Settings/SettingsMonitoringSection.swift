@@ -4,85 +4,45 @@ import SwiftUI
 
 extension SettingsView {
     var monitoringSection: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            sectionHeader("Monitoring")
-            Card {
-                CardRow(
-                    title: "Auto-connect",
-                    leadingIcon: "bolt.circle",
-                    leadingIconColor: DS.textSecondary,
-                    accessory: {
-                        Toggle(
-                            "",
-                            isOn: Binding(
-                                get: { settings.autoConnect },
-                                set: { settings.setAutoConnect($0) }
-                            )
-                        )
-                        .labelsHidden()
-                        .accessibilityLabel("Auto-connect")
-                        .tint(DS.accentPrimary)
-                    }
-                )
+        Card(title: "Monitoring") {
+            Toggle(isOn: Binding(
+                get: { settings.autoConnect },
+                set: { settings.setAutoConnect($0) }
+            )) {
+                Label("Auto-connect", systemImage: "bolt.circle")
+            }
 
-                if let active = activeServer {
-                    CardDivider()
-                    CardRow(
-                        title: "Poll interval",
-                        leadingIcon: "timer",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            StepperControl(
-                                value: monitoringField(of: active, \.pollIntervalSeconds, ServerFieldChange.pollIntervalSeconds),
-                                range: 2...120,
-                                step: 1,
-                                unitSuffix: "s",
-                                accessibilityLabel: "poll interval"
-                            )
-                        }
-                    )
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: active.pollIntervalSeconds)
-                    CardDivider()
-                    Menu {
-                        Picker("", selection: monitoringField(of: active, \.alertLookbackMinutes, ServerFieldChange.alertLookbackMinutes)) {
-                            Text("15 min").tag(15)
-                            Text("30 min").tag(30)
-                            Text("60 min").tag(60)
-                            Text("120 min").tag(120)
-                        }
-                        .accessibilityLabel("Alert window")
-                    } label: {
-                        CardRow(
-                            title: "Alert window",
-                            value: "\(active.alertLookbackMinutes) min",
-                            leadingIcon: "clock.arrow.circlepath",
-                            leadingIconColor: DS.textSecondary,
-                            isMonospaced: true,
-                            accessory: {
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(DS.textSecondary)
-                                    .padding(.leading, AppSpacing.s)
-                                    .padding(.vertical, AppSpacing.s)
-                            }
-                        )
+            if let active = activeServer {
+                Stepper(
+                    value: monitoringField(of: active, \.pollIntervalSeconds, ServerFieldChange.pollIntervalSeconds),
+                    in: 2...120,
+                    step: 1
+                ) {
+                    HStack {
+                        Label("Poll interval", systemImage: "timer")
+                        Spacer(minLength: AppSpacing.s)
+                        Text("\(active.pollIntervalSeconds)s")
+                            .monospacedDigit()
+                            .foregroundStyle(DS.textSecondary)
+                            .contentTransition(.numericText())
+                            .animation(DS.valueChange, value: active.pollIntervalSeconds)
                     }
-                    .buttonStyle(.plain)
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: active.alertLookbackMinutes)
-                    CardDivider()
-                    CardRow(
-                        title: "Public IP lookup",
-                        leadingIcon: "network",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            Toggle("", isOn: monitoringField(of: active, \.publicIPEnabled, ServerFieldChange.publicIPEnabled))
-                                .labelsHidden()
-                                .accessibilityLabel("Public IP lookup")
-                                .tint(DS.accentPrimary)
-                        }
-                    )
+                }
+                .accessibilityValue("\(active.pollIntervalSeconds) seconds")
+                .accessibilityIdentifier("settings.pollInterval")
+
+                Picker(selection: monitoringField(of: active, \.alertLookbackMinutes, ServerFieldChange.alertLookbackMinutes)) {
+                    Text("15 min").tag(15)
+                    Text("30 min").tag(30)
+                    Text("60 min").tag(60)
+                    Text("120 min").tag(120)
+                } label: {
+                    Label("Alert window", systemImage: "clock.arrow.circlepath")
+                }
+                .pickerStyle(.menu)
+
+                Toggle(isOn: monitoringField(of: active, \.publicIPEnabled, ServerFieldChange.publicIPEnabled)) {
+                    Label("Public IP lookup", systemImage: "network")
                 }
             }
         }

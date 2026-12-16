@@ -8,7 +8,6 @@ import SwiftUI
 
 struct ServicesView: View {
     @Environment(AppViewModel.self) private var viewModel
-    var onScroll: (CGFloat) -> Void = { _ in }
     @State private var filter: Filter = .running
     @State private var searchText = ""
     @State private var isRefreshing = false
@@ -42,29 +41,25 @@ struct ServicesView: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: DS.sectionSpacing) {
-                servicesHero
-                sudoSuggestionBanner
-                connectionBanner
-                filterControls
-                errorBanner
-                serviceList
-            }
-            .contentColumn()
-            .padding(.horizontal, DS.screenPadding)
-            .padding(.top, DS.screenPadding)
-            .padding(.bottom, DS.screenPadding)
+        List {
+            filterControls
+            servicesHero
+            sudoSuggestionBanner
+            connectionBanner
+            errorBanner
+            serviceList
         }
-        .background(AppBackground().ignoresSafeArea())
+        .listStyle(.insetGrouped)
+        .animation(DS.springSnappy, value: filter)
+        .animation(DS.springSnappy, value: viewModel.connectionState)
+        .screenTitle("Services", subtitle: "Inspect systemd units, failures, and quick status.")
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search services")
         .task {
             if viewModel.services.isEmpty && !isRefreshing {
                 await refresh()
             }
             consumePendingServiceRoute()
         }
-        .coordinateSpace(name: "servicesScroll")
-        .onScrollOffset(in: "servicesScroll", perform: onScroll)
         .onAppear { viewModel.startServicesPolling() }
         .onDisappear { viewModel.stopServicesPolling() }
         .onChange(of: viewModel.services) { _, _ in
@@ -72,6 +67,11 @@ struct ServicesView: View {
         }
         .onChange(of: viewModel.pendingServiceRoute) { _, _ in
             consumePendingServiceRoute()
+        }
+        .navigationDestination(for: ServiceDetailRoute.self) { route in
+            if let service = viewModel.services.first(where: { $0.id == route.serviceID }) {
+                ServiceDetailView(service: service)
+            }
         }
         .navigationDestination(
             isPresented: Binding(
@@ -97,36 +97,27 @@ struct ServicesView: View {
             SudoSuggestionBanner {
                 viewModel.shouldNavigateToSettings = true
             }
-            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
     // MARK: - Title Row
 
     private var servicesHero: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            ScreenHeroHeader(
-                title: "Services",
-                subtitle: "Inspect systemd units, failures, and quick status."
-            ) {
+        Card {
+            LabeledContent {
+                Text("\(viewModel.services.count) total, \(runningCount) running, \(failedCount) failed")
+                    .monospacedDigit()
+                    .foregroundStyle(failedCount == 0 ? DS.textSecondary : DS.destructive)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: viewModel.services.count)
+                    .animation(DS.valueChange, value: runningCount)
+                    .animation(DS.valueChange, value: failedCount)
+            } label: {
                 DSChip(
                     text: serviceStatusChipText,
                     style: serviceStatusChipStyle,
                     icon: serviceStatusChipIcon
                 )
-            }
-
-            Card {
-                HStack(spacing: AppSpacing.s) {
-                    Chip(text: "\(viewModel.services.count) total", color: DS.textSecondary)
-                    Chip(text: "\(runningCount) running", color: DS.success)
-                    Chip(text: "\(failedCount) failed", color: failedCount == 0 ? DS.textSecondary : DS.destructive)
-                }
-                .padding(DS.cardPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(DS.valueChange, value: viewModel.services.count)
-                .animation(DS.valueChange, value: runningCount)
-                .animation(DS.valueChange, value: failedCount)
             }
         }
     }
@@ -134,13 +125,10 @@ struct ServicesView: View {
     // MARK: - Filter
 
     private var filterControls: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            SearchField(placeholder: "Search services", text: $searchText)
-
-            AppSegmentedControl(selection: $filter, options: Filter.allCases) { option in
-                option.rawValue.capitalized
-            }
+        AppSegmentedControl(selection: $filter, options: Filter.allCases) { option in
+            option.rawValue.capitalized
         }
+        .plainListRow()
     }
 
     // MARK: - Error Banner
@@ -148,54 +136,44 @@ struct ServicesView: View {
     @ViewBuilder
     private var errorBanner: some View {
         if let error = viewModel.servicesError {
-            VStack(spacing: AppSpacing.s) {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(DS.rowTitleFont)
-                    .foregroundStyle(DS.warning)
-                    .multilineTextAlignment(.center)
-                Button {
-                    Task { await refresh() }
-                } label: {
+            Card {
+                LabeledContent {
                     if isRefreshing {
                         ProgressView()
                     } else {
-                        Text("Retry")
+                        Button("Retry") {
+                            Task { await refresh() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                } label: {
+                    Label {
+                        Text(error)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(DS.warning)
                     }
                 }
-                .buttonStyle(.borderedProminent)
             }
-            .padding(DS.cardPadding)
-            .glassCard(padding: 0)
-            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
     // MARK: - Service List
 
+    @ViewBuilder
     private var serviceList: some View {
-        Group {
-            if filteredServices.isEmpty {
-                emptyStateView
-            } else {
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(filteredServices) { service in
-                            Button {
-                                selectedServiceID = service.id
-                            } label: {
-                                ServiceRow(service: service)
-                            }
-                            .buttonStyle(.plain)
-
-                            if service.id != filteredServices.last?.id {
-                                CardDivider()
-                            }
-                        }
+        if filteredServices.isEmpty {
+            emptyStateView
+        } else {
+            Card {
+                ForEach(filteredServices) { service in
+                    NavigationLink(value: ServiceDetailRoute(serviceID: service.id)) {
+                        ServiceRow(service: service)
                     }
                 }
             }
         }
-        .animation(DS.springSnappy, value: filter)
     }
 
     // MARK: - Connection Banner
@@ -238,8 +216,6 @@ struct ServicesView: View {
                 }
             }
         }
-        .transition(.opacity.combined(with: .move(edge: .top)))
-        .animation(DS.springSnappy, value: viewModel.connectionState)
     }
 
     // MARK: - Empty State
@@ -358,21 +334,7 @@ struct ServicesView: View {
     }
 
     private func servicesEmptyContent(icon: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: AppSpacing.m) {
-            Image(systemName: icon)
-                .font(.system(size: 40))
-                .foregroundStyle(DS.textTertiary)
-            Text(title)
-                .font(DS.rowTitleFont)
-                .foregroundStyle(DS.textSecondary)
-            Text(subtitle)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textTertiary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, AppSpacing.xxxl)
-        .padding(.horizontal, DS.cardPadding)
+        EmptyStateCard(icon: icon, title: title, subtitle: subtitle)
     }
 
     // MARK: - Helpers
@@ -395,6 +357,11 @@ struct ServicesView: View {
             viewModel.pendingServiceRoute = nil
         }
     }
+}
+
+/// A pushed service detail, resolved from the live service list on every update.
+private struct ServiceDetailRoute: Hashable {
+    let serviceID: String
 }
 
 private struct ServiceActionLogEntry: Identifiable {
@@ -436,9 +403,6 @@ private struct ServiceRow: View {
             subtitle: service.description,
             accessory: {
                 statusChip
-                Image(systemName: "chevron.right")
-                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                    .foregroundStyle(DS.textTertiary)
             }
         )
     }
@@ -530,7 +494,7 @@ private struct ServiceDetailView: View {
                     selectedAction = nil
                 }
             )
-            .presentationDetents([.height(280)])
+            .presentationDetents([.medium])
         }
         .confirmationDialog(
             shortcutActionConfirmationTitle,
@@ -571,69 +535,40 @@ private struct ServiceDetailView: View {
     }
 
     private var statusSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Status")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(title: "Name", value: service.name)
-                    CardDivider()
-                    CardRow(title: "Load", accessory: {
-                        DSChip(text: effectiveDetails?.loadState ?? service.loadState, style: stateChipStyle(effectiveDetails?.loadState ?? service.loadState))
-                    })
-                    CardDivider()
-                    CardRow(title: "Active", accessory: {
-                        DSChip(text: effectiveDetails?.activeState ?? service.activeState, style: stateChipStyle(effectiveDetails?.activeState ?? service.activeState))
-                    })
-                    CardDivider()
-                    CardRow(title: "Sub", accessory: {
-                        DSChip(text: effectiveDetails?.subState ?? service.subState, style: stateChipStyle(effectiveDetails?.subState ?? service.subState))
-                    })
-                    CardDivider()
-                    CardRow(
-                        title: "Description",
-                        subtitle: effectiveDescription
-                    )
-                }
-            }
+        Card(title: "Status") {
+            CardRow(title: "Name", value: service.name)
+            CardRow(title: "Load", accessory: {
+                DSChip(text: effectiveDetails?.loadState ?? service.loadState, style: stateChipStyle(effectiveDetails?.loadState ?? service.loadState))
+            })
+            CardRow(title: "Active", accessory: {
+                DSChip(text: effectiveDetails?.activeState ?? service.activeState, style: stateChipStyle(effectiveDetails?.activeState ?? service.activeState))
+            })
+            CardRow(title: "Sub", accessory: {
+                DSChip(text: effectiveDetails?.subState ?? service.subState, style: stateChipStyle(effectiveDetails?.subState ?? service.subState))
+            })
+            CardRow(
+                title: "Description",
+                subtitle: effectiveDescription
+            )
         }
     }
 
     private var detailFactsSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Unit Facts")
+        Card(title: "Unit Facts") {
             if isLoadingDetails && details == nil {
-                Card {
-                    HStack(spacing: AppSpacing.s) {
-                        ProgressView().controlSize(.small)
-                        Text("Loading systemd facts…")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                        Spacer()
-                    }
-                    .padding(AppSpacing.l)
+                LabeledContent("Loading systemd facts…") {
+                    ProgressView()
                 }
             } else if let details {
-                Card {
-                    VStack(spacing: 0) {
-                        detailRow("Unit File", value: details.unitFileState)
-                        detailDivider(after: details.unitFileState, or: details.result)
-                        detailRow("Result", value: details.result)
-                        detailDivider(after: details.result, or: details.mainPID.map(String.init))
-                        detailRow("Main PID", value: details.mainPID.map(String.init))
-                        detailDivider(after: details.mainPID.map(String.init), or: execStatusSummary)
-                        detailRow("Exit", value: execStatusSummary)
-                        detailDivider(after: execStatusSummary, or: details.user)
-                        detailRow("User", value: details.user)
-                        detailDivider(after: details.user, or: details.fragmentPath)
-                        detailRow("Unit Path", value: details.fragmentPath, multiline: true)
-                        detailDivider(after: details.fragmentPath, or: details.activeEnterTimestamp)
-                        detailRow("Active Since", value: details.activeEnterTimestamp, multiline: true)
-                        detailDivider(after: details.activeEnterTimestamp, or: details.execMainStartTimestamp)
-                        detailRow("Last Start", value: details.execMainStartTimestamp, multiline: true)
-                        detailDivider(after: details.execMainStartTimestamp, or: details.execMainExitTimestamp)
-                        detailRow("Last Exit", value: details.execMainExitTimestamp, multiline: true)
-                    }
-                }
+                detailRow("Unit File", value: details.unitFileState)
+                detailRow("Result", value: details.result)
+                detailRow("Main PID", value: details.mainPID.map(String.init))
+                detailRow("Exit", value: execStatusSummary)
+                detailRow("User", value: details.user)
+                detailRow("Unit Path", value: details.fragmentPath, multiline: true)
+                detailRow("Active Since", value: details.activeEnterTimestamp, multiline: true)
+                detailRow("Last Start", value: details.execMainStartTimestamp, multiline: true)
+                detailRow("Last Exit", value: details.execMainExitTimestamp, multiline: true)
             } else if let detailsError {
                 EmptyStateCard(
                     icon: "exclamationmark.triangle.fill",
@@ -654,106 +589,78 @@ private struct ServiceDetailView: View {
     }
     
     private var quickActionsSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Quick Actions")
-            Card {
-                quickActionsGrid
-                    .padding(DS.cardPadding)
-            }
+        Card(title: "Quick Actions") {
+            quickActionsGrid
         }
     }
 
     private var activityTimelineSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            HStack {
-                DSSectionHeader(title: "Activity Timeline")
-                Spacer()
-                if isLoadingTimeline {
-                    ProgressView().controlSize(.small)
-                }
-            }
-            Card {
-                VStack(spacing: 0) {
-                    timelineControls
-                    if activityTimeline.isEmpty && !isLoadingTimeline {
-                        CardDivider()
-                        CardRow(
-                            title: "No recent activity",
-                            subtitle: timelineWindowSummary,
-                            leadingIcon: "clock.arrow.circlepath",
-                            leadingIconColor: DS.textSecondary
-                        )
-                    } else if !activityTimeline.isEmpty {
-                        CardDivider()
-                        ForEach(Array(activityTimeline.enumerated()), id: \.element.id) { index, entry in
-                            CardRow(
-                                title: entry.title,
-                                subtitle: entry.detail,
-                                leadingIcon: timelineIcon(entry.kind),
-                                leadingIconColor: timelineColor(entry.kind)
-                            )
-                            if index < activityTimeline.count - 1 { CardDivider() }
-                        }
-                    }
+        Card(title: "Activity Timeline", footer: timelineWindowSummary) {
+            timelineControls
+            if activityTimeline.isEmpty && !isLoadingTimeline {
+                CardRow(
+                    title: "No recent activity",
+                    subtitle: timelineWindowSummary,
+                    leadingIcon: "clock.arrow.circlepath",
+                    leadingIconColor: DS.textSecondary
+                )
+            } else if !activityTimeline.isEmpty {
+                ForEach(activityTimeline) { entry in
+                    CardRow(
+                        title: entry.title,
+                        subtitle: entry.detail,
+                        leadingIcon: timelineIcon(entry.kind),
+                        leadingIconColor: timelineColor(entry.kind)
+                    )
                 }
             }
         }
     }
 
+    @ViewBuilder
     private var timelineControls: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            HStack(spacing: AppSpacing.s) {
-                Button("Older") {
-                    shiftTimelineOlder()
-                    Task { await loadTimeline() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isLoadingTimeline)
+        HStack(spacing: AppSpacing.s) {
+            Button("Older") {
+                shiftTimelineOlder()
+                Task { await loadTimeline() }
+            }
+            .disabled(isLoadingTimeline)
 
-                Button("Latest") {
-                    timelineWindowEnd = nil
-                    Task { await loadTimeline() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isLoadingTimeline || timelineWindowEnd == nil)
+            Button("Latest") {
+                timelineWindowEnd = nil
+                Task { await loadTimeline() }
+            }
+            .disabled(isLoadingTimeline || timelineWindowEnd == nil)
 
-                Button("Newer") {
-                    shiftTimelineNewer()
-                    Task { await loadTimeline() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isLoadingTimeline || timelineWindowEnd == nil)
+            Button("Newer") {
+                shiftTimelineNewer()
+                Task { await loadTimeline() }
+            }
+            .disabled(isLoadingTimeline || timelineWindowEnd == nil)
 
-                Spacer()
+            Spacer()
 
+            if isLoadingTimeline {
+                ProgressView()
+            } else {
                 Button {
                     Task { await loadTimeline() }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label("Refresh service timeline", systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Refresh service timeline")
-                .disabled(isLoadingTimeline)
             }
-
-            Stepper("Window \(timelineWindowMinutes) minutes", value: $timelineWindowMinutes, in: 30...720, step: 30)
-                .contentTransition(.numericText())
-                .animation(DS.valueChange, value: timelineWindowMinutes)
-
-            Text(timelineWindowSummary)
-                .font(DS.captionWeakFont)
-                .foregroundStyle(DS.textTertiary)
         }
-        .padding(DS.cardPadding)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+
+        Stepper("Window \(timelineWindowMinutes) minutes", value: $timelineWindowMinutes, in: 30...720, step: 30)
+            .contentTransition(.numericText())
+            .animation(DS.valueChange, value: timelineWindowMinutes)
     }
     
     private var commandOutputSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Command Output")
+        Card(title: "Command Output") {
             if actionHistory.isEmpty && recordedEvidence.isEmpty {
                 EmptyStateCard(
                     icon: "terminal",
@@ -761,69 +668,34 @@ private struct ServiceDetailView: View {
                     subtitle: "Run a quick action to see the command output here."
                 )
             } else {
-                if !actionHistory.isEmpty {
-                    Card {
-                        VStack(spacing: 0) {
-                            ForEach(actionHistory) { entry in
-                                actionHistoryRow(entry)
-                                if entry.id != actionHistory.last?.id {
-                                    CardDivider()
-                                }
-                            }
-                        }
-                    }
+                ForEach(actionHistory) { entry in
+                    actionHistoryRow(entry)
                 }
-                if !recordedEvidence.isEmpty {
-                    Card {
-                        VStack(spacing: 0) {
-                            ForEach(recordedEvidence) { entry in
-                                recordedEvidenceRow(entry)
-                                if entry.id != recordedEvidence.last?.id {
-                                    CardDivider()
-                                }
-                            }
-                        }
-                    }
+                ForEach(recordedEvidence) { entry in
+                    recordedEvidenceRow(entry)
                 }
             }
         }
     }
-    
+
     private var quickActionsGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: AppSpacing.s + 2) {
-            ForEach([ServiceAction.start, .stop, .restart, .enable, .disable, .status], id: \.self) { action in
-                actionButton(for: action)
-            }
+        ForEach([ServiceAction.start, .stop, .restart, .enable, .disable, .status], id: \.self) { action in
+            actionButton(for: action)
         }
     }
-    
-    @ViewBuilder
+
     private func actionButton(for action: ServiceAction) -> some View {
-        Button {
+        Button(role: action.isDestructive ? .destructive : nil) {
             handleActionTap(action)
         } label: {
-            VStack(spacing: AppSpacing.xs + 2) {
+            LabeledContent {
                 if isPerformingAction && selectedAction == action {
                     ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: action.icon)
-                        .font(.system(size: 16, weight: .semibold))
                 }
-                Text(action.displayName)
-                    .font(DS.rowSubtitleFont)
+            } label: {
+                Label(action.displayName, systemImage: action.icon)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, AppSpacing.s + 2)
-            .background(action.isDestructive ? DS.destructive.opacity(0.1) : DS.cardFillElevated)
-            .foregroundStyle(action.isDestructive ? DS.destructive : DS.textPrimary)
-            .clipShape(RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous)
-                    .strokeBorder(action.isDestructive ? DS.destructive.opacity(0.3) : Color.clear, lineWidth: 1)
-            )
         }
-        .buttonStyle(.plain)
         .disabled(isPerformingAction || viewModel.connectionState != .connected)
     }
     
@@ -851,8 +723,6 @@ private struct ServiceDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(DS.microFade, value: entry.status)
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
     }
 
     @ViewBuilder
@@ -914,8 +784,6 @@ private struct ServiceDetailView: View {
                 .font(DS.captionWeakFont)
                 .foregroundStyle(DS.textTertiary)
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
     }
     
     /// Stop and disable only ask here; every other action starts at once. The Shortcut route uses the same gate.
@@ -1038,13 +906,6 @@ private struct ServiceDetailView: View {
             } else {
                 CardRow(title: title, value: value)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func detailDivider(after current: String?, or next: String?) -> some View {
-        if current != nil, next != nil {
-            CardDivider()
         }
     }
 

@@ -7,28 +7,18 @@ import SwiftUI
 
 struct NetworkView: View {
     @Environment(AppViewModel.self) private var viewModel
-    var onScroll: (CGFloat) -> Void = { _ in }
-    @State private var showAdvanced = false
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: DS.sectionSpacing) {
-                networkHero
-
-                sudoSuggestionBanner
-                statusBanner
-                streamingCard
-                publicIPCard
-                interfacesSection
-            }
-            .contentColumn()
-            .padding(.horizontal, DS.screenPadding)
-            .padding(.top, DS.screenPadding)
-            .padding(.bottom, DS.sectionSpacing)
+        List {
+            sudoSuggestionBanner
+            statusBanner
+            streamingCard
+            publicIPCard
+            interfacesSection
         }
-        .background(AppBackground().ignoresSafeArea())
-        .coordinateSpace(name: "networkScroll")
-        .onScrollOffset(in: "networkScroll", perform: onScroll)
+        .listStyle(.insetGrouped)
+        .screenTitle("Network", subtitle: "Live interfaces, public IP, and streaming traffic insight.")
+        .animation(DS.springSnappy, value: viewModel.connectionState)
         .hapticRefreshable {
             if viewModel.connectionState == .connected {
                 await viewModel.refreshMetricsNow()
@@ -40,19 +30,6 @@ struct NetworkView: View {
 }
 
 private extension NetworkView {
-    var networkHero: some View {
-        ScreenHeroHeader(
-            title: "Network",
-            subtitle: "Live interfaces, public IP, and streaming traffic insight."
-        ) {
-            DSChip(
-                text: viewModel.isNetworkStreaming ? "Streaming" : "Snapshot",
-                style: viewModel.isNetworkStreaming ? .statusSuccess : .statusNeutral,
-                icon: viewModel.isNetworkStreaming ? "waveform.path.ecg" : "network"
-            )
-        }
-    }
-
     // MARK: - Sudo Suggestion Banner
 
     @ViewBuilder
@@ -64,7 +41,6 @@ private extension NetworkView {
             SudoSuggestionBanner {
                 viewModel.shouldNavigateToSettings = true
             }
-            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
@@ -102,32 +78,27 @@ private extension NetworkView {
                 EmptyView()
             }
         }
-        .transition(.opacity.combined(with: .move(edge: .top)))
-        .animation(DS.springSnappy, value: viewModel.connectionState)
     }
 
     func connectionBanner(title: String, subtitle: String, color: Color, icon: String, showRetry: Bool = false, showProgress: Bool = false) -> some View {
         Card {
-            VStack(spacing: 0) {
-                CardRow(
-                    title: title,
-                    subtitle: subtitle,
-                    leadingIcon: icon,
-                    leadingIconColor: color,
-                    accessory: {
-                        if showProgress {
-                            ProgressView().controlSize(.small)
-                        } else if showRetry {
-                            Button("Retry") {
-                                Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .tint(color)
+            CardRow(
+                title: title,
+                subtitle: subtitle,
+                leadingIcon: icon,
+                leadingIconColor: color,
+                accessory: {
+                    if showProgress {
+                        ProgressView().controlSize(.small)
+                    } else if showRetry {
+                        Button("Retry") {
+                            Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) }
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                )
-            }
+                }
+            )
         }
     }
 
@@ -135,45 +106,28 @@ private extension NetworkView {
 
     var streamingCard: some View {
         Card {
-            HStack(spacing: AppSpacing.m) {
-                if viewModel.isNetworkStreaming {
-                    LiveIndicator()
-                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                        Text("Streaming")
-                            .font(DS.rowTitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                        Text("Live network data")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                    }
-                    Spacer()
-                    Button("Stop") {
+            Toggle(isOn: Binding(
+                get: { viewModel.isNetworkStreaming },
+                set: { start in
+                    if start {
+                        viewModel.startNetworkStreaming()
+                    } else {
                         Task { await viewModel.stopNetworkStreaming() }
                     }
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
-                } else {
-                    Image(systemName: "play.circle")
-                        .font(.system(size: DS.leadingIconSize, weight: .medium))
-                        .foregroundStyle(DS.textSecondary)
+                }
+            )) {
+                Label {
                     VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                        Text("Start streaming")
-                            .font(DS.rowTitleFont)
+                        Text("Live streaming")
+                        Text(viewModel.isNetworkStreaming ? "Live network data" : "Showing the last snapshot")
+                            .font(.subheadline)
                             .foregroundStyle(DS.textSecondary)
-                        Text("Tap to stream live interface data")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textTertiary)
                     }
-                    Spacer()
-                    Button("Start") {
-                        viewModel.startNetworkStreaming()
-                    }
-                    .font(DS.rowTitleFont)
-                    .foregroundStyle(DS.textSecondary)
+                } icon: {
+                    Image(systemName: viewModel.isNetworkStreaming ? "waveform.path.ecg" : "play.circle")
+                        .symbolEffect(.pulse, isActive: viewModel.isNetworkStreaming)
                 }
             }
-            .padding(.horizontal, DS.cardPadding)
-            .padding(.vertical, AppSpacing.l)
             .animation(DS.springSnappy, value: viewModel.isNetworkStreaming)
         }
     }
@@ -208,9 +162,7 @@ private extension NetworkView {
     // MARK: - Interfaces section
 
     var interfacesSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Interfaces")
-
+        Card(title: "Interfaces") {
             if viewModel.network.isEmpty {
                 EmptyStateCard(
                     icon: "network.slash",
@@ -218,20 +170,11 @@ private extension NetworkView {
                     subtitle: "Waiting for network data"
                 )
             } else {
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(displayInterfaces) { iface in
-                            NavigationLink {
-                                InterfaceDetail(interface: iface)
-                            } label: {
-                                NetworkInterfaceRow(interface: iface)
-                            }
-                            .buttonStyle(.plain)
-
-                            if iface.id != displayInterfaces.last?.id {
-                                CardDivider()
-                            }
-                        }
+                ForEach(displayInterfaces) { iface in
+                    NavigationLink {
+                        InterfaceDetail(interface: iface)
+                    } label: {
+                        NetworkInterfaceRow(interface: iface)
                     }
                 }
             }
@@ -260,66 +203,40 @@ private struct InterfaceDetail: View {
     }
 
     private var linkStatusSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Link Status")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(title: "Name", value: interface.name)
-                    CardDivider()
-                    CardRow(
-                        title: "Status",
-                        accessory: {
-                            DSChip(
-                                text: interface.isUp ? "Up" : "Down",
-                                style: interface.isUp ? .statusSuccess : .statusDanger
-                            )
-                        }
+        Card(title: "Link Status") {
+            CardRow(title: "Name", value: interface.name)
+            CardRow(
+                title: "Status",
+                accessory: {
+                    DSChip(
+                        text: interface.isUp ? "Up" : "Down",
+                        style: interface.isUp ? .statusSuccess : .statusDanger
                     )
-                    CardDivider()
-                    CardRow(title: "Default Route", value: interface.isDefaultRoute ? "Yes" : "No")
-                    CardDivider()
-                    CardRow(title: "Max Speed", value: interface.displaySpeed)
                 }
-            }
+            )
+            CardRow(title: "Default Route", value: interface.isDefaultRoute ? "Yes" : "No")
+            CardRow(title: "Max Speed", value: interface.displaySpeed)
         }
     }
 
     private var addressSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Addresses")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(title: "IPv4", value: interface.ipv4Address ?? "—", isMonospaced: true)
-                    CardDivider()
-                    CardRow(title: "IPv6", value: interface.ipv6Address ?? "—", isMonospaced: true)
-                }
-            }
+        Card(title: "Addresses") {
+            CardRow(title: "IPv4", value: interface.ipv4Address ?? "—", isMonospaced: true)
+            CardRow(title: "IPv6", value: interface.ipv6Address ?? "—", isMonospaced: true)
         }
     }
 
     private var currentTrafficSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Current Traffic")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(title: "RX Rate", value: formatBytesPerSecond(Int64(interface.rxRate)), isMonospaced: true)
-                    CardDivider()
-                    CardRow(title: "TX Rate", value: formatBytesPerSecond(Int64(interface.txRate)), isMonospaced: true)
-                }
-            }
+        Card(title: "Current Traffic") {
+            CardRow(title: "RX Rate", value: formatBytesPerSecond(Int64(interface.rxRate)), isMonospaced: true)
+            CardRow(title: "TX Rate", value: formatBytesPerSecond(Int64(interface.txRate)), isMonospaced: true)
         }
     }
 
     private var totalTrafficSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Total Traffic")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(title: "Total RX", value: ByteFormatter.bytes(interface.rxBytes), isMonospaced: true)
-                    CardDivider()
-                    CardRow(title: "Total TX", value: ByteFormatter.bytes(interface.txBytes), isMonospaced: true)
-                }
-            }
+        Card(title: "Total Traffic") {
+            CardRow(title: "Total RX", value: ByteFormatter.bytes(interface.rxBytes), isMonospaced: true)
+            CardRow(title: "Total TX", value: ByteFormatter.bytes(interface.txBytes), isMonospaced: true)
         }
     }
 }
@@ -371,7 +288,7 @@ private struct NetworkInterfaceRow: View {
             VStack(alignment: .trailing, spacing: AppSpacing.xxs + 1) {
                 HStack(spacing: AppSpacing.xs) {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 9, weight: .bold))
+                        .imageScale(.small)
                     Text(ByteFormatter.bitRate(interface.txRate))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -382,7 +299,7 @@ private struct NetworkInterfaceRow: View {
 
                 HStack(spacing: AppSpacing.xs) {
                     Image(systemName: "arrow.down")
-                        .font(.system(size: 9, weight: .bold))
+                        .imageScale(.small)
                     Text(ByteFormatter.bitRate(interface.rxRate))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -392,10 +309,6 @@ private struct NetworkInterfaceRow: View {
                 .foregroundStyle(DS.textSecondary)
             }
         }
-        .padding(.horizontal, DS.cardPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
-        .frame(minHeight: DS.rowMinHeight)
-        .contentShape(Rectangle())
     }
 }
 

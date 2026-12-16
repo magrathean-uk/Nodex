@@ -7,7 +7,6 @@ import NodexCore
 
 struct DockerView: View {
     @Environment(AppViewModel.self) private var viewModel
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedContainer: DockerContainer? = nil
     @State private var searchText = ""
     @State private var filter: DockerContainerFilter = .all
@@ -58,16 +57,14 @@ struct DockerView: View {
     }
 
     var body: some View {
-        ZStack {
-            AppBackground()
+        Group {
             if !viewModel.hasDockerAccess {
                 noDockerView
             } else {
                 contentView
             }
         }
-        .navigationTitle(runtimeName)
-        .navigationBarTitleDisplayMode(.inline)
+        .screenTitle(runtimeName, subtitle: "Containers, stack health, and quick runtime status.")
         .onAppear {
             updateDockerPollingAccess()
         }
@@ -127,187 +124,127 @@ struct DockerView: View {
     }
 
     private var noDockerView: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            ScreenHeroHeader(
-                title: runtimeName,
-                subtitle: "Containers, stack health, and quick runtime status."
-            ) {
-                DSChip(text: "Unavailable", style: .statusNeutral, icon: "shippingbox")
-            }
-            EmptyStateCard(
-                icon: "shippingbox",
-                title: "Container runtime not detected",
-                subtitle: "Docker or Podman is not running on this server."
-            )
-        }
-        .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
-        .padding(.horizontal, DS.screenPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, AppLayout.topPadding)
+        EmptyStateCard(
+            icon: "shippingbox",
+            title: "Container runtime not detected",
+            subtitle: "Docker or Podman is not running on this server."
+        )
     }
 
     private var contentView: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                if let error = viewModel.dockerError {
-                    errorBanner(error)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-                if !viewModel.dockerContainers.isEmpty {
-                    filterSection
-                }
-                if filteredContainers.isEmpty && !viewModel.isRefreshingDocker {
-                    emptyState
-                } else {
-                    containerSections
-                }
+        List {
+            if !viewModel.dockerContainers.isEmpty {
+                filterSection
             }
-            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
-            .padding(.horizontal, DS.screenPadding)
-            .padding(.top, DS.screenPadding)
-            .padding(.bottom, DS.screenPadding + 44)
-            .animation(DS.springSnappy, value: filter)
-            .animation(DS.springSnappy, value: viewModel.dockerError)
+            if let error = viewModel.dockerError {
+                errorBanner(error)
+            }
+            if filteredContainers.isEmpty && !viewModel.isRefreshingDocker {
+                emptyState
+            } else {
+                containerSections
+            }
         }
+        .listStyle(.insetGrouped)
+        .animation(DS.springSnappy, value: filter)
+        .animation(DS.springSnappy, value: viewModel.dockerError)
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search containers")
     }
 
     private var filterSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "View")
-            VStack(spacing: DS.cardSpacing) {
-                SearchField(placeholder: "Search containers", text: $searchText)
-                DSSegmentedControl(
-                    selection: $filter,
-                    options: DockerContainerFilter.allCases,
-                    label: { $0.title }
-                )
-            }
-        }
+        DSSegmentedControl(
+            selection: $filter,
+            options: DockerContainerFilter.allCases,
+            label: { $0.title }
+        )
+        .plainListRow()
     }
 
     private var containerSections: some View {
         let containersByID = Dictionary(uniqueKeysWithValues: filteredContainers.map { ($0.id, $0) })
 
-        return Group {
-            ForEach(Array(containerGroups.enumerated()), id: \.element.id) { index, group in
-                let containers = group.memberIDs.compactMap { containersByID[$0] }
-                containerGroupSection(group, containers: containers)
-                    .staggeredReveal(index: index, trigger: filteredContainers.count)
-            }
+        return ForEach(containerGroups) { group in
+            let containers = group.memberIDs.compactMap { containersByID[$0] }
+            containerGroupSection(group, containers: containers)
         }
     }
 
     private func containerGroupSection(_ group: ContainerGroupSummary, containers: [DockerContainer]) -> some View {
         let stateColor = groupHealthColor(group.health)
 
-        return VStack(alignment: .leading, spacing: AppSpacing.s) {
-            HStack {
-                DSSectionHeader(title: group.title)
-                Spacer()
-                DSChip(text: groupBadgeText(group.kind), style: .statusNeutral, icon: groupBadgeIcon(group.kind))
-                Chip(
-                    text: "\(group.runningCount)/\(group.totalCount)",
-                    color: stateColor
-                )
-                .contentTransition(.numericText())
-                .animation(DS.valueChange, value: group.runningCount)
-            }
-            Text(group.subtitle)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
-            groupSummaryChips(group)
-            Card {
-                VStack(spacing: 0) {
-                    ForEach(Array(containers.enumerated()), id: \.element.id) { index, container in
-                        containerRow(container)
-                        if index < containers.count - 1 { CardDivider() }
+        return Section {
+            LabeledContent {
+                Text("\(group.runningCount)/\(group.totalCount) running")
+                    .monospacedDigit()
+                    .foregroundStyle(stateColor)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: group.runningCount)
+            } label: {
+                HStack(spacing: AppSpacing.m) {
+                    DSChip(
+                        text: groupHealthText(group.health),
+                        style: groupHealthStyle(group.health),
+                        icon: groupHealthIcon(group.health)
+                    )
+                    if group.attentionCount > 0 {
+                        DSChip(
+                            text: "\(group.attentionCount) need look",
+                            style: .statusWarning,
+                            icon: "exclamationmark.triangle"
+                        )
                     }
                 }
             }
+            ForEach(containers) { container in
+                containerRow(container)
+            }
+        } header: {
+            Label(group.title, systemImage: groupBadgeIcon(group.kind))
+        } footer: {
+            Text(groupFooter(group))
         }
     }
 
-    private func groupSummaryChips(_ group: ContainerGroupSummary) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: AppSpacing.xs + 2) {
-                DSChip(
-                    text: groupHealthText(group.health),
-                    style: groupHealthStyle(group.health),
-                    icon: groupHealthIcon(group.health)
-                )
-                if group.attentionCount > 0 {
-                    DSChip(
-                        text: "\(group.attentionCount) need look",
-                        style: .statusWarning,
-                        icon: "exclamationmark.triangle"
-                    )
-                }
-                DSChip(
-                    text: "\(group.distinctImages) images",
-                    style: .tagSecondary,
-                    icon: "square.stack.3d.up"
-                )
-                if group.kind == .compose {
-                    DSChip(
-                        text: "\(group.totalCount) containers",
-                        style: .tagSecondary,
-                        icon: "shippingbox"
-                    )
-                } else if group.kind == .pod {
-                    DSChip(
-                        text: "\(group.totalCount) containers",
-                        style: .tagSecondary,
-                        icon: "shippingbox.circle"
-                    )
-                }
-            }
-            .padding(.vertical, 1)
+    private func groupFooter(_ group: ContainerGroupSummary) -> String {
+        var parts = [groupBadgeText(group.kind), group.subtitle, "\(group.distinctImages) images"]
+        if group.kind != .standalone {
+            parts.append("\(group.totalCount) containers")
         }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func containerRow(_ container: DockerContainer) -> some View {
         Button {
             selectedContainer = container
         } label: {
-            HStack(spacing: AppSpacing.m) {
-                StatusPulseDot(isRunning: container.isRunning, status: container.status)
-
-                VStack(alignment: .leading, spacing: AppSpacing.xxs + 1) {
-                    Text(container.name)
-                        .font(DS.rowTitleFont)
-                        .foregroundStyle(DS.textPrimary)
-                    Text(containerSubtitle(for: container))
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: AppSpacing.xxs + 1) {
+            LabeledContent {
+                VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
                     if let stats = viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID] {
                         Text(String(format: "%.1f%%", stats.cpuPercent))
-                            .font(DS.metricCompactFont)
-                            .foregroundStyle(DS.textSecondary)
+                            .monospacedDigit()
                             .contentTransition(.numericText())
                             .animation(DS.valueChange, value: stats.cpuPercent)
                     }
                     Text(container.status.displayName)
-                        .font(DS.rowSubtitleFont)
+                        .font(.footnote)
                         .foregroundStyle(statusColor(container.status))
                         .animation(DS.microFade, value: container.status)
                 }
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                    .foregroundStyle(DS.textTertiary)
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                        Text(container.name)
+                            .foregroundStyle(DS.textPrimary)
+                        Text(containerSubtitle(for: container))
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textSecondary)
+                            .lineLimit(1)
+                    }
+                } icon: {
+                    StatusPulseDot(isRunning: container.isRunning, status: container.status)
+                }
             }
-            .padding(.horizontal, DS.cardPadding)
-            .padding(.vertical, DS.rowVerticalPadding + 2)
-            .frame(minHeight: DS.rowMinHeight)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
 
     private func containerSubtitle(for container: DockerContainer) -> String {
@@ -447,8 +384,6 @@ private enum DockerContainerFilter: CaseIterable, Hashable {
 struct StatusPulseDot: View {
     let isRunning: Bool
     let status: DockerContainerStatus
-    @State private var pulse = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var dotColor: Color {
         switch status {
@@ -460,32 +395,11 @@ struct StatusPulseDot: View {
     }
 
     var body: some View {
-        ZStack {
-            if isRunning {
-                Circle()
-                    .fill(dotColor.opacity(pulse && !reduceMotion ? 0 : 0.3))
-                    .frame(width: 14, height: 14)
-                    .scaleEffect(pulse && !reduceMotion ? 1.8 : 1.0)
-            }
-            Circle()
-                .fill(dotColor)
-                .frame(width: 8, height: 8)
-        }
-        .frame(width: 16, height: 16)
-        .onAppear {
-            guard isRunning, !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
-        }
-        .onChange(of: isRunning) { _, running in
-            pulse = false
-            if running && !reduceMotion {
-                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
-                    pulse = true
-                }
-            }
-        }
+        Image(systemName: "circle.fill")
+            .imageScale(.small)
+            .foregroundStyle(dotColor)
+            .symbolEffect(.pulse, isActive: isRunning)
+            .accessibilityHidden(true)
     }
 }
 
@@ -493,7 +407,6 @@ struct StatusPulseDot: View {
 
 struct DockerContainerDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
-    @Environment(\.horizontalSizeClass) private var sizeClass
     let container: DockerContainer
     @State private var showingLogs = false
     @State private var actionInProgress: DockerCommandAction? = nil
@@ -514,27 +427,19 @@ struct DockerContainerDetailView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                AppBackground()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                        statusCard
-                        if let s = stats { statsCard(s) }
-                        if !container.ports.isEmpty { portsCard }
-                        eventsCard
-                        activityTimelineCard
-                        actionsCard
-                    }
-                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
-                    .padding(.horizontal, DS.screenPadding)
-                    .padding(.vertical, DS.screenPadding)
-                }
+            ScreenScaffold {
+                statusCard
+                if let s = stats { statsCard(s) }
+                if !container.ports.isEmpty { portsCard }
+                actionsCard
+                eventsCard
+                activityTimelineCard
             }
             .navigationTitle(container.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
             .sheet(isPresented: $showingLogs) {
@@ -593,231 +498,167 @@ struct DockerContainerDetailView: View {
     }
 
     private var statusCard: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Status")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(
-                        title: "State",
-                        value: container.status.displayName,
-                        leadingIcon: "circle.fill",
-                        leadingIconColor: container.isRunning ? DS.success : DS.textSecondary
-                    )
-                    CardDivider()
-                    CardRow(title: "Image", subtitle: container.image)
-                    CardDivider()
-                    CardRow(title: "Uptime", subtitle: container.statusString)
-                    CardDivider()
-                    CardRow(title: "ID", value: container.shortID)
-                    if let project = container.composeProject {
-                        CardDivider()
-                        CardRow(title: "Compose", subtitle: project)
-                    }
-                    if let service = normalizedContainerLabel(container.composeService) {
-                        CardDivider()
-                        CardRow(title: "Service", subtitle: service)
-                    }
-                    if let pod = normalizedContainerLabel(container.podName) {
-                        CardDivider()
-                        CardRow(title: "Pod", subtitle: pod)
-                    }
-                }
+        Card(title: "Status") {
+            CardRow(
+                title: "State",
+                value: container.status.displayName,
+                leadingIcon: "circle.fill",
+                leadingIconColor: container.isRunning ? DS.success : DS.textSecondary
+            )
+            CardRow(title: "Image", subtitle: container.image)
+            CardRow(title: "Uptime", subtitle: container.statusString)
+            CardRow(title: "ID", value: container.shortID)
+            if let project = container.composeProject {
+                CardRow(title: "Compose", subtitle: project)
+            }
+            if let service = normalizedContainerLabel(container.composeService) {
+                CardRow(title: "Service", subtitle: service)
+            }
+            if let pod = normalizedContainerLabel(container.podName) {
+                CardRow(title: "Pod", subtitle: pod)
             }
         }
     }
 
     private func statsCard(_ s: DockerContainerStats) -> some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Resources")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(
-                        title: "CPU",
-                        value: String(format: "%.2f%%", s.cpuPercent),
-                        isMonospaced: true
-                    )
-                    CardDivider()
-                    CardRow(
-                        title: "Memory",
-                        value: String(format: "%.1f%%", s.memPercent0to100),
-                        isMonospaced: true
-                    )
-                    CardDivider()
-                    CardRow(
-                        title: "Net I/O",
-                        value: "\(formatBytes(s.netRxBytes)) / \(formatBytes(s.netTxBytes))",
-                        isMonospaced: true
-                    )
-                    CardDivider()
-                    CardRow(title: "PIDs", value: "\(s.pids)", isMonospaced: true)
-                }
-            }
-            .animation(DS.valueChange, value: s.cpuPercent)
-            .animation(DS.valueChange, value: s.memPercent0to100)
+        Card(title: "Resources") {
+            CardRow(
+                title: "CPU",
+                value: String(format: "%.2f%%", s.cpuPercent),
+                isMonospaced: true
+            )
+            CardRow(
+                title: "Memory",
+                value: String(format: "%.1f%%", s.memPercent0to100),
+                isMonospaced: true
+            )
+            CardRow(
+                title: "Net I/O",
+                value: "\(formatBytes(s.netRxBytes)) / \(formatBytes(s.netTxBytes))",
+                isMonospaced: true
+            )
+            CardRow(title: "PIDs", value: "\(s.pids)", isMonospaced: true)
         }
+        .animation(DS.valueChange, value: s.cpuPercent)
+        .animation(DS.valueChange, value: s.memPercent0to100)
     }
 
     private var portsCard: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Ports")
-            Card {
-                VStack(spacing: 0) {
-                    ForEach(Array(container.ports.enumerated()), id: \.offset) { index, port in
-                        CardRow(title: port, leadingIcon: "network", leadingIconColor: DS.textSecondary)
-                        if index < container.ports.count - 1 { CardDivider() }
-                    }
-                }
+        Card(title: "Ports") {
+            ForEach(Array(container.ports.enumerated()), id: \.offset) { index, port in
+                CardRow(title: port, leadingIcon: "network", leadingIconColor: DS.textSecondary)
             }
         }
     }
 
     private var eventsCard: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            HStack {
-                DSSectionHeader(title: "Events")
-                Spacer()
-                if isLoadingEvents {
-                    ProgressView().controlSize(.small)
-                }
-            }
-            Card {
-                VStack(spacing: 0) {
-                    eventsControls
-                    if recentEvents.isEmpty && !isLoadingEvents {
-                        CardDivider()
-                        CardRow(
-                            title: "No recent events",
-                            subtitle: eventWindowSummary,
-                            leadingIcon: "clock.arrow.circlepath",
-                            leadingIconColor: DS.textSecondary
-                        )
-                    } else if !recentEvents.isEmpty {
-                        CardDivider()
-                        ForEach(Array(recentEvents.enumerated()), id: \.element.id) { index, event in
-                            CardRow(
-                                title: event.action.capitalized,
-                                subtitle: eventSubtitle(event),
-                                leadingIcon: eventIcon(event.action),
-                                leadingIconColor: eventColor(event.action)
-                            )
-                            if index < recentEvents.count - 1 { CardDivider() }
-                        }
-                    }
+        Card(title: "Events", footer: eventWindowSummary) {
+            eventsControls
+            if recentEvents.isEmpty && !isLoadingEvents {
+                CardRow(
+                    title: "No recent events",
+                    subtitle: eventWindowSummary,
+                    leadingIcon: "clock.arrow.circlepath",
+                    leadingIconColor: DS.textSecondary
+                )
+            } else if !recentEvents.isEmpty {
+                ForEach(recentEvents) { event in
+                    CardRow(
+                        title: event.action.capitalized,
+                        subtitle: eventSubtitle(event),
+                        leadingIcon: eventIcon(event.action),
+                        leadingIconColor: eventColor(event.action)
+                    )
                 }
             }
         }
     }
 
+    @ViewBuilder
     private var eventsControls: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            HStack(spacing: AppSpacing.s) {
-                Button("Older") {
-                    shiftEventsOlder()
-                    Task { await loadActivity() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isLoadingEvents)
+        HStack(spacing: AppSpacing.s) {
+            Button("Older") {
+                shiftEventsOlder()
+                Task { await loadActivity() }
+            }
+            .disabled(isLoadingEvents)
 
-                Button("Latest") {
-                    eventWindowEnd = nil
-                    Task { await loadActivity() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isLoadingEvents || eventWindowEnd == nil)
+            Button("Latest") {
+                eventWindowEnd = nil
+                Task { await loadActivity() }
+            }
+            .disabled(isLoadingEvents || eventWindowEnd == nil)
 
-                Button("Newer") {
-                    shiftEventsNewer()
-                    Task { await loadActivity() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isLoadingEvents || eventWindowEnd == nil)
+            Button("Newer") {
+                shiftEventsNewer()
+                Task { await loadActivity() }
+            }
+            .disabled(isLoadingEvents || eventWindowEnd == nil)
 
-                Spacer()
+            Spacer()
 
+            if isLoadingEvents {
+                ProgressView()
+            } else {
                 Button {
                     Task { await loadActivity() }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label("Refresh container activity", systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Refresh container activity")
-                .disabled(isLoadingEvents)
             }
-
-            Stepper("Window \(eventWindowMinutes) minutes", value: $eventWindowMinutes, in: 30...720, step: 30)
-                .contentTransition(.numericText())
-                .animation(DS.valueChange, value: eventWindowMinutes)
-
-            Text(eventWindowSummary)
-                .font(DS.captionWeakFont)
-                .foregroundStyle(DS.textTertiary)
         }
-        .padding(DS.cardPadding)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+
+        Stepper("Window \(eventWindowMinutes) minutes", value: $eventWindowMinutes, in: 30...720, step: 30)
+            .contentTransition(.numericText())
+            .animation(DS.valueChange, value: eventWindowMinutes)
     }
 
     private var activityTimelineCard: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            HStack {
-                DSSectionHeader(title: "Activity Timeline")
-                Spacer()
-                if isLoadingTimeline {
-                    ProgressView().controlSize(.small)
+        Card(title: "Activity Timeline") {
+            if isLoadingTimeline && activityTimeline.isEmpty {
+                LabeledContent("Loading activity…") {
+                    ProgressView()
                 }
-            }
-            Card {
-                if activityTimeline.isEmpty && !isLoadingTimeline {
+            } else if activityTimeline.isEmpty {
+                CardRow(
+                    title: "No recent activity",
+                    subtitle: eventWindowSummary,
+                    leadingIcon: "clock.arrow.circlepath",
+                    leadingIconColor: DS.textSecondary
+                )
+            } else {
+                ForEach(activityTimeline) { entry in
                     CardRow(
-                        title: "No recent activity",
-                        subtitle: eventWindowSummary,
-                        leadingIcon: "clock.arrow.circlepath",
-                        leadingIconColor: DS.textSecondary
+                        title: entry.title,
+                        subtitle: entry.detail,
+                        leadingIcon: timelineIcon(entry.kind),
+                        leadingIconColor: timelineColor(entry.kind, title: entry.title)
                     )
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(Array(activityTimeline.enumerated()), id: \.element.id) { index, entry in
-                            CardRow(
-                                title: entry.title,
-                                subtitle: entry.detail,
-                                leadingIcon: timelineIcon(entry.kind),
-                                leadingIconColor: timelineColor(entry.kind, title: entry.title)
-                            )
-                            if index < activityTimeline.count - 1 { CardDivider() }
-                        }
-                    }
                 }
             }
         }
     }
 
     private var actionsCard: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Actions")
-            Card {
-                VStack(spacing: 0) {
-                        if container.isRunning {
-                            actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: .stop)
-                            CardDivider()
-                            actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.textSecondary, action: .restart)
-                        } else {
-                            actionRow(title: "Start", icon: "play.fill", color: DS.success, action: .start)
-                            CardDivider()
-                            actionRow(title: "Remove", icon: "trash.fill", color: DS.destructive, action: .removeForce)
-                        }
-                    CardDivider()
-                    CardRow(
-                        title: "View Logs",
-                        leadingIcon: "doc.text",
-                        leadingIconColor: DS.textSecondary,
-                        action: {
-                            showingLogs = true
-                        }
-                    )
-                }
+        Card(title: "Actions") {
+            if container.isRunning {
+                actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: .stop)
+                actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.accentPrimary, action: .restart)
+            } else {
+                actionRow(title: "Start", icon: "play.fill", color: DS.success, action: .start)
+                actionRow(title: "Remove", icon: "trash.fill", color: DS.destructive, action: .removeForce)
             }
+            CardRow(
+                title: "View Logs",
+                leadingIcon: "doc.text",
+                leadingIconColor: DS.textSecondary,
+                action: {
+                    showingLogs = true
+                }
+            )
         }
     }
 
@@ -831,6 +672,7 @@ struct DockerContainerDetailView: View {
             title: actionInProgress == action ? progressTitle(for: action, fallback: title) : title,
             leadingIcon: icon,
             leadingIconColor: color,
+            role: action == .removeForce ? .destructive : nil,
             action: actionInProgress == nil ? { requestAction(action) } : nil,
             accessory: {
                 if actionInProgress == action {
@@ -1047,7 +889,6 @@ private struct DestructiveDockerAction: Identifiable {
 
 struct DockerLogsView: View {
     @Environment(AppViewModel.self) private var viewModel
-    @Environment(\.horizontalSizeClass) private var sizeClass
     let container: DockerContainer
     @State private var logs: String = ""
     @State private var search = ""
@@ -1059,44 +900,36 @@ struct DockerLogsView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                AppBackground()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                        controlsCard
-                        savedSearchesCard
-                        if isLoading {
-                            Card {
-                                CardRow(
-                                    title: "Fetching logs...",
-                                    subtitle: logWindowSummary,
-                                    leadingIcon: "arrow.triangle.2.circlepath",
-                                    leadingIconColor: DS.textSecondary
-                                )
-                            }
-                        } else {
-                            logsCard
-                        }
+            ScreenScaffold {
+                controlsCard
+                savedSearchesCard
+                if isLoading {
+                    Card {
+                        CardRow(
+                            title: "Fetching logs…",
+                            subtitle: logWindowSummary,
+                            leadingIcon: "arrow.triangle.2.circlepath",
+                            leadingIconColor: DS.textSecondary,
+                            accessory: { ProgressView() }
+                        )
                     }
-                    .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
-                    .padding(.horizontal, DS.screenPadding)
-                    .padding(.vertical, DS.screenPadding)
+                } else {
+                    logsCard
                 }
             }
             .navigationTitle("\(container.name) Logs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Task { await loadLogs() }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Label("Refresh container logs", systemImage: "arrow.clockwise")
                     }
                     .disabled(isLoading)
-                    .accessibilityLabel("Refresh container logs")
                 }
             }
             .task {
@@ -1128,106 +961,80 @@ struct DockerLogsView: View {
     }
 
     private var controlsCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: AppSpacing.m) {
-                TextField("Search", text: $search)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .dsInputField()
+        Card(footer: logWindowSummary) {
+            TextField("Search", text: $search)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .dsInputField()
 
-                Stepper("Window \(windowMinutes) minutes", value: $windowMinutes, in: 30...720, step: 30)
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: windowMinutes)
+            Stepper("Window \(windowMinutes) minutes", value: $windowMinutes, in: 30...720, step: 30)
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: windowMinutes)
 
-                HStack(spacing: AppSpacing.s) {
-                    Button("Older") {
-                        shiftOlder()
-                        Task { await loadLogs() }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isLoading)
-
-                    Button("Latest") {
-                        windowEnd = nil
-                        Task { await loadLogs() }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isLoading || windowEnd == nil)
-
-                    Button("Newer") {
-                        shiftNewer()
-                        Task { await loadLogs() }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isLoading || windowEnd == nil)
-
-                    Spacer()
-
-                    Text(logWindowSummary)
-                        .font(DS.captionWeakFont)
-                        .foregroundStyle(DS.textTertiary)
-                }
-
-                Button {
+            HStack(spacing: AppSpacing.s) {
+                Button("Older") {
+                    shiftOlder()
                     Task { await loadLogs() }
-                } label: {
-                    HStack(spacing: AppSpacing.s) {
-                        if isLoading {
-                            ProgressView()
-                                .progressViewStyle(.circular)
-                                .tint(.white)
-                                .scaleEffect(0.85)
-                        }
-                        Text(isLoading ? "Loading…" : "Refresh")
-                    }
                 }
-                .buttonStyle(DSPrimaryButtonStyle())
                 .disabled(isLoading)
+
+                Button("Latest") {
+                    windowEnd = nil
+                    Task { await loadLogs() }
+                }
+                .disabled(isLoading || windowEnd == nil)
+
+                Button("Newer") {
+                    shiftNewer()
+                    Task { await loadLogs() }
+                }
+                .disabled(isLoading || windowEnd == nil)
             }
-            .padding(DS.cardPadding)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                Task { await loadLogs() }
+            } label: {
+                LabeledContent {
+                    if isLoading {
+                        ProgressView()
+                    }
+                } label: {
+                    Label(isLoading ? "Loading…" : "Refresh", systemImage: "arrow.clockwise")
+                }
+            }
+            .disabled(isLoading)
         }
     }
 
     private var savedSearchesCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: AppSpacing.m) {
-                HStack(spacing: AppSpacing.s) {
-                    DSSectionHeader(title: "Saved Searches")
-                    Spacer()
-                    Button("Save Current") {
-                        saveCurrentSearch()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+        Card(
+            title: "Saved Searches",
+            footer: savedSearches.isEmpty ? "Save common hunts for this container and rerun them fast." : nil
+        ) {
+            ForEach(savedSearches) { savedSearch in
+                Button {
+                    apply(savedSearch)
+                } label: {
+                    Label(savedSearch.name, systemImage: "magnifyingglass")
                 }
-
-                if savedSearches.isEmpty {
-                    Text("Save common hunts for this container and rerun them fast.")
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: AppSpacing.s) {
-                            ForEach(savedSearches) { savedSearch in
-                                Button(savedSearch.name) {
-                                    apply(savedSearch)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .contextMenu {
-                                    Button("Delete", role: .destructive) {
-                                        viewModel.deleteLogSearch(savedSearch.id)
-                                    }
-                                }
-                            }
-                        }
+                .swipeActions {
+                    Button("Delete", role: .destructive) {
+                        viewModel.deleteLogSearch(savedSearch.id)
+                    }
+                }
+                .contextMenu {
+                    Button("Delete", role: .destructive) {
+                        viewModel.deleteLogSearch(savedSearch.id)
                     }
                 }
             }
-            .padding(DS.cardPadding)
+            Button {
+                saveCurrentSearch()
+            } label: {
+                Label("Save Current Search", systemImage: "plus.circle")
+            }
         }
     }
 
@@ -1244,8 +1051,7 @@ struct DockerLogsView: View {
                 Text(logs)
                     .font(DS.codeFont)
                     .foregroundStyle(DS.textSecondary)
-                    .padding(DS.cardPadding)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
             }
         }
     }

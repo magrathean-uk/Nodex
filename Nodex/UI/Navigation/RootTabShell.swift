@@ -48,22 +48,21 @@ struct RootTabShell: View {
         NavigationStack {
             content()
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        RootTabToolbar(tab: tab, isRefreshing: $isToolbarRefreshing)
-                    }
+                    RootTabToolbar(tab: tab, isRefreshing: $isToolbarRefreshing)
                 }
         }
     }
 }
 
-private struct RootTabToolbar: View {
+/// Refresh and the server switcher share one glass group at the trailing end of every tab's navigation bar.
+private struct RootTabToolbar: ToolbarContent {
     @Environment(AppViewModel.self) private var viewModel
     private let ungroupedTitle = "Ungrouped"
     let tab: RootTab
     @Binding var isRefreshing: Bool
 
-    var body: some View {
-        HStack(spacing: AppSpacing.s) {
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
             refreshToolbarButton
             serverSwitcherMenu
         }
@@ -87,7 +86,7 @@ private struct RootTabToolbar: View {
                 ProgressView()
                     .controlSize(.small)
             } else {
-                Image(systemName: "arrow.clockwise")
+                Label("Refresh", systemImage: "arrow.clockwise")
             }
         }
         .disabled(isRefreshing)
@@ -125,10 +124,8 @@ private struct RootTabToolbar: View {
                 }
             }
         } label: {
-            Image(systemName: "server.rack")
+            Label("Switch Server", systemImage: "server.rack")
         }
-        .labelStyle(.iconOnly)
-        .frame(width: 36, height: 36)
         .accessibilityLabel("Switch Server")
     }
 

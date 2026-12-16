@@ -21,22 +21,25 @@ struct SSHKeyLibraryView: View {
     var body: some View {
         ScreenScaffold(
             title: "SSH Key Library",
-            subtitle: "Private keys saved securely for reuse across servers.",
-            eyebrow: "Security"
+            subtitle: "Private keys saved securely for reuse across servers."
         ) {
             if keyStore.keys.isEmpty {
                 emptyState
             } else {
                 keyListSection
             }
-            importButton
-            if let error = importError {
-                OnboardingInlineNotice(text: error, kind: .error, isVerbatim: true)
+            importSection
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    importError = nil
+                    isImporting = true
+                } label: {
+                    Label("Import Private Key", systemImage: "plus")
+                }
             }
         }
-#if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-#endif
         .fileImporter(
             isPresented: $isImporting,
             allowedContentTypes: [.data, .text, .item],
@@ -65,58 +68,50 @@ struct SSHKeyLibraryView: View {
     // MARK: - Key List
 
     private var keyListSection: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            localSectionHeader(title: "Saved Keys", subtitle: "Tap delete to remove a key from the secure store.", icon: "key.horizontal")
-            Card {
-                ForEach(Array(keyStore.keys.enumerated()), id: \.element.id) { idx, record in
-                    if idx > 0 { CardDivider() }
-                    HStack(spacing: AppSpacing.m) {
-                        Image(systemName: keyTypeIcon(record.keyType))
-                            .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                            .foregroundStyle(DS.accentPrimary)
-                            .frame(width: DS.iconChipSize, height: DS.iconChipSize)
-                            .background(DS.accentPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
-                        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                            Text(record.name)
-                                .font(DS.rowTitleFont)
-                                .foregroundStyle(DS.textPrimary)
-                            Text(record.fingerprint)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(DS.textTertiary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer()
-                        Button(role: .destructive) {
-                            deleteConfirmID = record.id
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 14))
-                                .foregroundStyle(DS.destructive)
-                        }
-                        .buttonStyle(.plain)
+        Card(title: "Saved Keys", footer: "Swipe left on a key to remove it from the secure store.") {
+            ForEach(keyStore.keys) { record in
+                Label {
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                        Text(record.name)
+                            .foregroundStyle(DS.textPrimary)
+                        Text(record.fingerprint)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(DS.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-                    .padding(.horizontal, DS.rowHorizontalPadding)
-                    .padding(.vertical, AppSpacing.m)
-                    .confirmationDialog(
-                        "Delete \"\(record.name)\"?",
-                        isPresented: Binding(
-                            get: { deleteConfirmID == record.id },
-                            set: { if !$0 { deleteConfirmID = nil } }
-                        ),
-                        titleVisibility: .visible
-                    ) {
-                        Button("Delete Key", role: .destructive) {
-                            do {
-                                try keyStore.delete(record)
-                            } catch {
-                                importError = "Failed to delete key: \(error.localizedDescription)"
-                            }
-                        }
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text("This removes the key from the library and cannot be undone. Servers that already use it keep their own copy.")
+                } icon: {
+                    Image(systemName: keyTypeIcon(record.keyType))
+                        .foregroundStyle(DS.accentPrimary)
+                }
+                .swipeActions {
+                    Button("Delete", role: .destructive) {
+                        deleteConfirmID = record.id
                     }
+                }
+                .contextMenu {
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        deleteConfirmID = record.id
+                    }
+                }
+                .confirmationDialog(
+                    "Delete \"\(record.name)\"?",
+                    isPresented: Binding(
+                        get: { deleteConfirmID == record.id },
+                        set: { if !$0 { deleteConfirmID = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button("Delete Key", role: .destructive) {
+                        do {
+                            try keyStore.delete(record)
+                        } catch {
+                            importError = "Failed to delete key: \(error.localizedDescription)"
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This removes the key from the library and cannot be undone. Servers that already use it keep their own copy.")
                 }
             }
         }
@@ -130,39 +125,14 @@ struct SSHKeyLibraryView: View {
         )
     }
 
-    private var importButton: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            localSectionHeader(title: "Import", subtitle: "Load a private key file into the secure key store.", icon: "square.and.arrow.down")
+    private var importSection: some View {
+        Card(footer: importError ?? "Load a private key file into the secure key store.") {
             Button {
                 importError = nil
                 isImporting = true
             } label: {
                 Label("Import Private Key", systemImage: "key.badge.plus")
-                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(DSSecondaryButtonStyle())
-        }
-    }
-
-    private func localSectionHeader(title: String, subtitle: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: AppSpacing.xs + 2) {
-            HStack(spacing: AppSpacing.s) {
-                Image(systemName: icon)
-                    .font(DS.eyebrowFont)
-                    .foregroundStyle(DS.accentPrimary)
-                    .frame(width: 18)
-
-                Text(title)
-                    .font(DS.eyebrowFont)
-                    .tracking(AppTracking.eyebrow)
-                    .textCase(.uppercase)
-                    .foregroundStyle(DS.textTertiary)
-            }
-
-            Text(subtitle)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -232,72 +202,39 @@ struct SSHKeyLibraryView: View {
 
 struct KeyLibraryPickerSheet: View {
     let onSelect: (SSHKeyRecord) -> Void
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var keyStore = SSHKeyStore.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                AppBackground()
-                Group {
-                    if keyStore.keys.isEmpty {
-                        VStack(spacing: AppSpacing.l) {
-                            Image(systemName: "key.slash")
-                                .font(.system(size: 40))
-                                .foregroundStyle(DS.textTertiary)
-                            Text("No saved keys")
-                                .font(DS.sectionFont)
-                                .foregroundStyle(DS.textPrimary)
-                            Text("Go to SSH Key Library in Settings to import keys.")
-                                .font(DS.rowSubtitleFont)
-                                .foregroundStyle(DS.textSecondary)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, AppSpacing.xxxl)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: DS.sectionSpacing) {
-                                Card {
-                                    ForEach(Array(keyStore.keys.enumerated()), id: \.element.id) { idx, record in
-                                        if idx > 0 { CardDivider() }
-                                        Button {
-                                            onSelect(record)
-                                        } label: {
-                                            HStack(spacing: AppSpacing.m) {
-                                                Image(systemName: "key.fill")
-                                                    .font(.system(size: DS.leadingIconSize, weight: .semibold))
-                                                    .foregroundStyle(DS.accentPrimary)
-                                                    .frame(width: DS.iconChipSize, height: DS.iconChipSize)
-                                                    .background(DS.accentPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: AppCornerRadius.compactCard, style: .continuous))
-                                                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                                                    Text(record.name)
-                                                        .font(DS.rowTitleFont)
-                                                        .foregroundStyle(DS.textPrimary)
-                                                    Text(record.fingerprint)
-                                                        .font(.system(size: 11, design: .monospaced))
-                                                        .foregroundStyle(DS.textTertiary)
-                                                        .lineLimit(1)
-                                                        .truncationMode(.middle)
-                                                }
-                                                Spacer()
-                                                Image(systemName: "chevron.right")
-                                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                                    .foregroundStyle(DS.textTertiary)
-                                            }
-                                            .padding(.horizontal, DS.rowHorizontalPadding)
-                                            .padding(.vertical, AppSpacing.m)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
+            Group {
+                if keyStore.keys.isEmpty {
+                    ContentUnavailableView(
+                        "No saved keys",
+                        systemImage: "key.slash",
+                        description: Text("Go to SSH Key Library in Settings to import keys.")
+                    )
+                } else {
+                    List(keyStore.keys) { record in
+                        Button {
+                            onSelect(record)
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                                    Text(record.name)
+                                        .foregroundStyle(DS.textPrimary)
+                                    Text(record.fingerprint)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(DS.textSecondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
-                                .padding(.horizontal, DS.screenPadding)
+                            } icon: {
+                                Image(systemName: "key.fill")
                             }
-                            .padding(.top, DS.screenPadding)
-                            .contentColumn(maxWidth: sizeClass == .regular ? DS.contentMaxWidth : .infinity)
                         }
                     }
+                    .listStyle(.insetGrouped)
                 }
             }
             .navigationTitle("Choose a Key")
@@ -306,7 +243,7 @@ struct KeyLibraryPickerSheet: View {
 #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(role: .cancel) { dismiss() }
                 }
             }
         }

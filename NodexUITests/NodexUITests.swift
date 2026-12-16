@@ -26,9 +26,9 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(waitForRootTab("Settings", in: app, timeout: 2).exists)
 
         XCTAssertTrue(app.staticTexts["Live"].waitForExistence(timeout: 10))
-        app.scrollViews.firstMatch.swipeDown()
+        app.swipeDown()
         openRootTab("Network", in: app)
-        app.scrollViews.firstMatch.swipeDown()
+        app.swipeDown()
         openRootTab("Docker", in: app)
         XCTAssertTrue(app.staticTexts["nginx-proxy"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["redis-cache"].exists)
@@ -85,16 +85,22 @@ final class NodexUITests: XCTestCase {
 
         for (tab, placeholder) in [("Services", "Search services"), ("Docker", "Search containers")] {
             openRootTab(tab, in: app)
-            let search = app.textFields[placeholder]
+            let search = app.searchFields[placeholder]
             XCTAssertTrue(search.waitForExistence(timeout: 10))
             tap(search)
             search.typeText("no-matching-nodex-item")
-            let clear = app.buttons["Clear search"]
+            let clear = search.buttons["Clear text"]
             XCTAssertTrue(clear.waitForExistence(timeout: 5))
             tap(clear)
             XCTAssertTrue((search.value as? String) == placeholder || (search.value as? String) == "")
-            XCTAssertFalse(clear.exists)
-            dismissKeyboardIfPresent(in: app)
+            XCTAssertTrue(clear.waitForNonExistence(timeout: 3))
+            // End the search session so the tab bar comes back before the next tab.
+            let closeSearch = app.navigationBars.buttons["Close"]
+            if closeSearch.exists {
+                tap(closeSearch)
+            } else {
+                dismissKeyboardIfPresent(in: app)
+            }
         }
     }
 
@@ -103,20 +109,36 @@ final class NodexUITests: XCTestCase {
         let app = configuredApp(directImport: false)
         launchIntoDemoMode(app)
         openRootTab("Settings", in: app)
-        let increase = scrollToElement(
+        _ = scrollToElement(
             in: app,
-            identifier: "Increase poll interval",
-            fallbackLabel: "Increase poll interval",
+            identifier: "settings.pollInterval",
+            fallbackLabel: "Poll interval",
             timeout: 15
         )
-        let decrease = app.buttons["Decrease poll interval"]
+        // The system stepper: its value carries the interval; its two buttons step it.
+        let stepper = app.steppers.firstMatch
+        let increase = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] 'Increment' OR identifier CONTAINS[c] 'Increment'")
+        ).firstMatch
+        let decrease = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] 'Decrement' OR identifier CONTAINS[c] 'Decrement'")
+        ).firstMatch
+        if !increase.exists || !decrease.exists || !stepper.exists {
+            XCTContext.runActivity(named: "Stepper hierarchy") { activity in
+                let attachment = XCTAttachment(string: app.debugDescription)
+                attachment.lifetime = .keepAlways
+                activity.add(attachment)
+            }
+        }
+        XCTAssertTrue(stepper.exists)
+        XCTAssertTrue(increase.exists)
         XCTAssertTrue(decrease.exists)
-        let initialValue = increase.value as? String
+        let initialValue = stepper.value as? String
         XCTAssertNotNil(initialValue)
         tap(increase)
-        XCTAssertNotEqual(increase.value as? String, initialValue)
+        XCTAssertNotEqual(stepper.value as? String, initialValue)
         tap(decrease)
-        XCTAssertEqual(increase.value as? String, initialValue)
+        XCTAssertEqual(stepper.value as? String, initialValue)
     }
 
     @MainActor
@@ -232,7 +254,7 @@ final class NodexUITests: XCTestCase {
 
         let importedKey = app.descendants(matching: .any).matching(identifier: "onboarding.importedKey").firstMatch
         let removeKeyButton = app.buttons["onboarding.removeKey"]
-        let importStatus = app.otherElements["onboarding.authStatus"]
+        let importStatus = app.descendants(matching: .any)["onboarding.authStatus"]
         let importReady =
             importedKey.waitForExistence(timeout: 5)
                 || removeKeyButton.waitForExistence(timeout: 5)
@@ -427,7 +449,7 @@ final class NodexUITests: XCTestCase {
         openRootTab("Services", in: app)
         settleConnectedScreen(in: app, seconds: 12)
 
-        let search = app.textFields["Search services"]
+        let search = app.searchFields["Search services"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         tap(search)
         search.typeText(service)
@@ -664,7 +686,7 @@ final class NodexUITests: XCTestCase {
             }
 
             guard scrollCount < maximumScrolls else { break }
-            if let scrollable = scrollCandidates.first(where: { $0.exists }) {
+            if let scrollable = scrollCandidates.first(where: { $0.exists && $0.isHittable }) {
                 let target = identifiedExists ? identified : (labeledExists ? labeled : nil)
                 if let target, target.frame.midY < scrollable.frame.midY {
                     scrollable.swipeDown()
@@ -731,7 +753,7 @@ final class NodexUITests: XCTestCase {
         let titled = app.buttons["Continue"]
         let trustButton = app.buttons["knownHostsPrompt.trust"]
         let trustButtonByTitle = app.buttons["Trust"]
-        let status = app.otherElements["onboarding.authStatus"]
+        let status = app.descendants(matching: .any)["onboarding.authStatus"]
 
         repeat {
             if trustButton.exists {
@@ -922,7 +944,7 @@ final class NodexUITests: XCTestCase {
         ]
 
         for _ in 0..<14 {
-            if let scrollable = scrollCandidates.first(where: { $0.exists }) {
+            if let scrollable = scrollCandidates.first(where: { $0.exists && $0.isHittable }) {
                 scrollable.swipeUp()
             } else {
                 app.swipeUp()

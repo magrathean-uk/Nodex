@@ -7,8 +7,6 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(AppViewModel.self) var viewModel
-    @Environment(\.horizontalSizeClass) var horizontalSizeClass
-    var onScroll: (CGFloat) -> Void = { _ in }
     @State var capabilitiesRefreshInProgress = false
     @State var overviewRefreshInProgress = false
     @State var showInstructions = false
@@ -16,44 +14,33 @@ struct OverviewView: View {
     @State var fleetFilterSelection: FleetSnapshotFilter = .all
 
     var body: some View {
-        ZStack {
-            AppBackground()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                    serverIdentityHeader
-                    connectionHealthStrip
-                    sudoSuggestionBanner
-                    metricsInstructionsSection
-                    fleetSnapshotSection
-                    metricsGrid
-                    storageSection
-                    AlertsExpandableSection()
-                    lastUpdatedFooter
+        List {
+            connectionHealthStrip
+            sudoSuggestionBanner
+            metricsInstructionsSection
+            fleetSnapshotSection
+            metricsGrid
+            storageSection
+            AlertsExpandableSection()
+            lastUpdatedFooter
+        }
+        .listStyle(.insetGrouped)
+        .animation(DS.springSnappy, value: viewModel.connectionState)
+        .animation(DS.springSnappy, value: viewModel.hasSudoAccess)
+        .hapticRefreshable {
+            if viewModel.connectionState == .connected {
+                await viewModel.refreshMetricsNow()
+                if !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
+                    capabilitiesRefreshInProgress = true
+                    await viewModel.refreshCapabilities()
+                    capabilitiesRefreshInProgress = false
                 }
-                .padding(.horizontal, DS.screenPadding)
-                .padding(.top, DS.screenPadding)
-                .padding(.bottom, DS.bottomContentInset + DS.screenPadding)
-                .contentColumn()
-                .animation(DS.springSnappy, value: viewModel.connectionState)
-                .animation(DS.springSnappy, value: viewModel.hasSudoAccess)
-            }
-            .coordinateSpace(name: "overviewScroll")
-            .onScrollOffset(in: "overviewScroll", perform: onScroll)
-            .hapticRefreshable {
-                if viewModel.connectionState == .connected {
-                    await viewModel.refreshMetricsNow()
-                    if !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
-                        capabilitiesRefreshInProgress = true
-                        await viewModel.refreshCapabilities()
-                        capabilitiesRefreshInProgress = false
-                    }
-                } else {
-                    await viewModel.connect()
-                }
+            } else {
+                await viewModel.connect()
             }
         }
-        .navigationTitle("")
-        .navigationTitleDisplayMode(.inline)
+        .navigationTitle(viewModel.hostConfig.displayName)
+        .navigationSubtitle(viewModel.hostConfig.distro.displayName)
         .task {
             await refreshOverviewIfNeeded()
             await refreshCapabilitiesIfNeeded()
@@ -95,51 +82,47 @@ extension OverviewView {
 
         return Card {
             HStack(spacing: AppSpacing.m) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: AppSpacing.xxl, height: AppSpacing.xxl)
-                    .background(tint.opacity(0.12), in: Circle())
-
-                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                    Text(summary.title)
-                        .font(DS.rowTitleFont)
-                        .foregroundStyle(DS.textPrimary)
-                        .contentTransition(.opacity)
-                        .animation(DS.valueChange, value: summary.title)
-                    Text(summary.subtitle)
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if viewModel.connectionState == .connected, viewModel.isReconnecting {
-                        Text("Reconnecting…")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.warning)
+                Label {
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                        Text(summary.title)
+                            .foregroundStyle(DS.textPrimary)
+                            .contentTransition(.opacity)
+                            .animation(DS.valueChange, value: summary.title)
+                        Text(summary.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textSecondary)
+                        if viewModel.connectionState == .connected, viewModel.isReconnecting {
+                            Text("Reconnecting…")
+                                .font(.subheadline)
+                                .foregroundStyle(DS.warning)
+                        }
                     }
+                } icon: {
+                    Image(systemName: icon)
+                        .foregroundStyle(tint)
                 }
 
                 Spacer(minLength: AppSpacing.s)
 
-                VStack(alignment: .trailing, spacing: AppSpacing.xs) {
+                VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
                     if let latencyText {
                         Text(latencyText)
-                            .font(DS.monoFont)
+                            .monospacedDigit()
                             .foregroundStyle(DS.textSecondary)
                             .contentTransition(.numericText())
                             .animation(DS.valueChange, value: latencyText)
                     }
                     if let updatedText {
                         Text(updatedText)
-                            .font(DS.captionFont)
-                            .foregroundStyle(DS.textTertiary)
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(DS.textSecondary)
                     }
                     connectionControl
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(DS.cardPadding)
         }
-        .animation(DS.springSnappy, value: viewModel.connectionState)
     }
 
     private var connectionSummaryText: (title: String, subtitle: String) {
@@ -190,21 +173,6 @@ extension OverviewView {
             SudoSuggestionBanner {
                 viewModel.shouldNavigateToSettings = true
             }
-            .transition(.opacity.combined(with: .scale(scale: 0.95)))
-        }
-    }
-
-    fileprivate var serverIdentityHeader: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            Text(viewModel.hostConfig.displayName)
-                .font(DS.titleFont)
-                .foregroundStyle(DS.textPrimary)
-
-            Chip(
-                text: viewModel.hostConfig.distro.displayName,
-                color: DS.textSecondary,
-                icon: "desktopcomputer"
-            )
         }
     }
 
@@ -218,7 +186,7 @@ extension OverviewView {
         case .connecting:
             ProgressView().tint(DS.warning)
         case .disconnected:
-            connectButton(tint: .secondary) { Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) } }
+            connectButton(tint: DS.accentPrimary) { Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) } }
         case .error:
             if viewModel.isReconnecting {
                 ProgressView().tint(DS.destructive)
@@ -230,7 +198,7 @@ extension OverviewView {
 
     private func connectButton(tint: Color, action: @escaping () -> Void) -> some View {
         Button("Connect", action: action)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .controlSize(.small)
             .tint(tint)
     }
@@ -241,16 +209,13 @@ extension OverviewView {
 extension OverviewView {
     fileprivate var lastUpdatedFooter: some View {
         let freshness = viewModel.overviewFreshnessPresentation()
-        return HStack(spacing: AppSpacing.xs + 2) {
-            Image(systemName: freshnessIcon(for: freshness.state))
-                .font(.system(size: 11, weight: .semibold))
-            Text("\(freshness.title) · \(freshness.detail)")
-                .font(DS.rowSubtitleFont)
+        return Section {
+        } footer: {
+            Label("\(freshness.title) · \(freshness.detail)", systemImage: freshnessIcon(for: freshness.state))
+                .foregroundStyle(freshnessColor(for: freshness.state))
                 .contentTransition(.numericText())
                 .animation(DS.valueChange, value: freshness.detail)
-            Spacer()
         }
-        .foregroundStyle(freshnessColor(for: freshness.state))
     }
 
     fileprivate func freshnessIcon(for state: PollingFreshnessState) -> String {

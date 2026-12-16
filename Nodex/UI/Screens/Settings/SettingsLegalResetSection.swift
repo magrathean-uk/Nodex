@@ -2,59 +2,22 @@ import SwiftUI
 
 extension SettingsView {
     var aboutSection: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            sectionHeader("About")
-            Card {
-                CardRow(
-                    title: "Privacy Policy",
-                    leadingIcon: "hand.raised.fill",
-                    leadingIconColor: DS.textSecondary,
-                    action: {
-                        if let url = URL(string: "https://magrathean.uk/solutions/nodex/privacy/") {
-                            openURL(url)
-                        }
-                    },
-                    accessory: {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                            .foregroundStyle(DS.textTertiary)
-                    }
-                )
-                CardDivider()
-                CardRow(
-                    title: "Terms of Service",
-                    leadingIcon: "doc.text.fill",
-                    leadingIconColor: DS.textSecondary,
-                    action: {
-                        if let url = URL(string: "https://magrathean.uk/solutions/nodex/terms/") {
-                            openURL(url)
-                        }
-                    },
-                    accessory: {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                            .foregroundStyle(DS.textTertiary)
-                    }
-                )
-                CardDivider()
-                CardRow(
-                    title: "Contact",
-                    leadingIcon: "envelope.fill",
-                    leadingIconColor: DS.textSecondary,
-                    action: {
-                        if let url = URL(string: "mailto:contact+nodex@magrathean.uk") {
-                            openURL(url)
-                        }
-                    },
-                    accessory: {
-                        Image(systemName: "envelope")
-                            .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                            .foregroundStyle(DS.textTertiary)
-                    }
-                )
+        Card(title: "About") {
+            Link(destination: Self.privacyURL) {
+                Label("Privacy Policy", systemImage: "hand.raised.fill")
+            }
+            Link(destination: Self.termsURL) {
+                Label("Terms of Service", systemImage: "doc.text.fill")
+            }
+            Link(destination: Self.contactURL) {
+                Label("Contact", systemImage: "envelope.fill")
             }
         }
     }
+
+    private static let privacyURL = URL(string: "https://magrathean.uk/solutions/nodex/privacy/")!
+    private static let termsURL = URL(string: "https://magrathean.uk/solutions/nodex/terms/")!
+    private static let contactURL = URL(string: "mailto:contact+nodex@magrathean.uk")!
 
     var resetSection: some View {
         Card {
@@ -62,6 +25,7 @@ extension SettingsView {
                 title: "Reset App",
                 leadingIcon: "trash.fill",
                 leadingIconColor: DS.destructive,
+                role: .destructive,
                 action: { showResetConfirmation = true }
             )
         }

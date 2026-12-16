@@ -1305,7 +1305,7 @@ struct ServerDetailPersistenceTests {
     @Test
     func detailViewLeavesThroughTheTestedDecisionWithTheRealKeyCheck() throws {
         let text = try Self.viewSource()
-        let initBody = Self.section(text, from: "init(server: HostConfig, settings: SettingsState)", to: "private func sectionHeader")
+        let initBody = Self.section(text, from: "init(server: HostConfig, settings: SettingsState)", to: "var body: some View")
         #expect(initBody.contains("ServerDetailFormState(loading: server"))
         #expect(initBody.contains("_storedAuth = State(initialValue: form.storedAuth)"))
 
@@ -1345,6 +1345,6 @@ struct ServerDetailPersistenceTests {
     func demoServerDetailIsLockedIncludingFavourite() throws {
         let text = try Self.viewSource()
         #expect(text.components(separatedBy: ".disabled(isDemoServer)").count - 1 >= 4)
-        #expect(text.range(of: #"accessibilityLabel\("Favorite"\)\s*\.disabled\(isDemoServer\)"#, options: .regularExpression) != nil)
+        #expect(text.range(of: #"Toggle\("Favorite", isOn: favoriteBinding\)\s*\.disabled\(isDemoServer\)"#, options: .regularExpression) != nil)
     }
 }

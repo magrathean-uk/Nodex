@@ -106,9 +106,6 @@ struct ProcessRow: View {
                     .animation(DS.valueChange, value: process.memPercent)
             }
         }
-        .padding(.horizontal, DS.cardPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
-        .frame(minHeight: AppLayout.rowMinHeight + AppSpacing.xs)
     }
 }
 

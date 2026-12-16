@@ -3,6 +3,7 @@
 //  Nodex
 //
 
+import Charts
 import Observation
 import SwiftUI
 
@@ -26,92 +27,62 @@ struct CpuDetailView: View {
     }
 
     private var summarySection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Summary")
-            Card {
-                VStack(alignment: .leading, spacing: AppSpacing.m) {
-                    Text("Total Usage")
-                        .font(DS.eyebrowFont)
-                        .tracking(AppTracking.eyebrow)
-                        .textCase(.uppercase)
-                        .foregroundStyle(DS.textSecondary)
-                    HStack(alignment: .center, spacing: AppSpacing.m) {
-                        Text(String(format: "%.1f%%", snapshot.cpuUsagePercent))
-                            .font(DS.heroMetricFont)
-                            .foregroundStyle(tint(for: snapshot.cpuUsagePercent))
-                            .contentTransition(.numericText())
-                            .animation(DS.valueChange, value: snapshot.cpuUsagePercent)
-                        Spacer()
-                        if !history.isEmpty {
-                            Sparkline(data: history, color: tint(for: snapshot.cpuUsagePercent))
-                                .frame(width: 120, height: 40)
-                        }
-                    }
-                    CardDivider()
-                    HStack(spacing: AppSpacing.xxl) {
-                        loadStat(label: "1m", value: snapshot.load1)
-                        loadStat(label: "5m", value: snapshot.load5)
-                        loadStat(label: "15m", value: snapshot.load15)
-                    }
-                }
-                .padding(DS.cardPadding)
+        Card(title: "Summary") {
+            LabeledContent {
+                Text(String(format: "%.1f%%", snapshot.cpuUsagePercent))
+                    .font(DS.metricValueFont)
+                    .foregroundStyle(tint(for: snapshot.cpuUsagePercent))
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: snapshot.cpuUsagePercent)
+            } label: {
+                Text("Total Usage")
             }
+            if !history.isEmpty {
+                Sparkline(data: history, color: tint(for: snapshot.cpuUsagePercent))
+                    .frame(height: 60)
+            }
+            loadStat(label: "Load 1m", value: snapshot.load1)
+            loadStat(label: "Load 5m", value: snapshot.load5)
+            loadStat(label: "Load 15m", value: snapshot.load15)
         }
     }
 
     private var temperatureSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Temperature")
-            Card {
-                let temp = snapshot.cpuTemperature
-                let current = temp?.currentCelsius
-                CardRow(
-                    title: "CPU Temperature",
-                    leadingIcon: "thermometer.medium",
-                    leadingIconColor: current.map(tempColor) ?? DS.accentPrimary,
-                    accessory: {
-                        Text(current.map { String(format: "%.1f°C", $0) } ?? "—")
-                            .font(DS.metricValueFont)
-                            .foregroundStyle(current.map(tempColor) ?? DS.textSecondary)
-                            .contentTransition(.numericText())
-                            .animation(DS.valueChange, value: current ?? 0)
-                    }
-                )
-            }
+        Card(title: "Temperature") {
+            let temp = snapshot.cpuTemperature
+            let current = temp?.currentCelsius
+            CardRow(
+                title: "CPU Temperature",
+                leadingIcon: "thermometer.medium",
+                leadingIconColor: current.map(tempColor) ?? DS.accentPrimary,
+                accessory: {
+                    Text(current.map { String(format: "%.1f°C", $0) } ?? "—")
+                        .monospacedDigit()
+                        .foregroundStyle(current.map(tempColor) ?? DS.textSecondary)
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: current ?? 0)
+                }
+            )
         }
     }
 
     private var coreSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Per Core")
-            Card {
-                VStack(spacing: 0) {
-                    if snapshot.cpuCores.isEmpty {
-                        Text("Per-core data not reported")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .padding(DS.cardPadding)
-                    } else {
-                        ForEach(snapshot.cpuCores) { core in
-                            CoreUsageRow(core: core)
-                            if core.id != snapshot.cpuCores.last?.id {
-                                CardDivider()
-                            }
-                        }
-                    }
+        Card(title: "Per Core") {
+            if snapshot.cpuCores.isEmpty {
+                Text("Per-core data not reported")
+                    .foregroundStyle(DS.textSecondary)
+            } else {
+                ForEach(snapshot.cpuCores) { core in
+                    CoreUsageRow(core: core)
                 }
             }
         }
     }
 
     private func loadStat(label: String, value: Double) -> some View {
-        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-            Text(label)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(DS.textSecondary)
+        LabeledContent(label) {
             Text(String(format: "%.2f", value))
-                .font(DS.metricValueFont)
-                .foregroundStyle(DS.textPrimary)
+                .monospacedDigit()
                 .contentTransition(.numericText())
                 .animation(DS.valueChange, value: value)
         }
@@ -136,35 +107,24 @@ private struct CoreUsageRow: View {
     let core: CpuCoreLoad
 
     var body: some View {
-        HStack(spacing: AppSpacing.m) {
-            Text("Core \(core.id)")
-                .font(DS.rowSubtitleFont.monospacedDigit())
-                .foregroundStyle(DS.textSecondary)
-                .frame(width: 52, alignment: .leading)
-
-            GeometryReader { geo in
-                let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
-                ZStack(alignment: .leading) {
-                    shape
-                        .fill(DS.cardFillElevated)
-                    shape
-                        .fill(color(for: fraction))
-                        .frame(width: max(0, min(geo.size.width * fraction, geo.size.width)))
-                        .animation(DS.valueChange, value: fraction)
+        LabeledContent {
+            HStack(spacing: AppSpacing.m) {
+                Gauge(value: fraction) {
+                    EmptyView()
                 }
+                .gaugeStyle(.accessoryLinearCapacity)
+                .tint(color(for: fraction))
+                .accessibilityHidden(true)
+                Text(String(format: "%.0f%%", core.usagePercent))
+                    .monospacedDigit()
+                    .frame(minWidth: 44, alignment: .trailing)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: core.usagePercent)
             }
-            .frame(height: 6)
-
-            Text(String(format: "%.0f%%", core.usagePercent))
-                .font(DS.rowSubtitleFont.monospacedDigit())
-                .foregroundStyle(DS.textSecondary)
-                .frame(width: 48, alignment: .trailing)
-                .contentTransition(.numericText())
-                .animation(DS.valueChange, value: core.usagePercent)
+        } label: {
+            Text("Core \(core.id)")
+                .monospacedDigit()
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
-        .contentShape(Rectangle())
     }
 
     private var fraction: Double {
@@ -207,50 +167,60 @@ struct MemoryDetailView: View {
     }
 
     private var memorySection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Memory Usage")
-            Card {
-                VStack(alignment: .leading, spacing: AppSpacing.l) {
-                    HStack {
-                        ChartRing(
-                            value: Double(realUsed), total: Double(snapshot.memTotalBytes),
-                            color: DS.accentPrimary
-                        )
-                        .frame(width: 120, height: 120)
-
-                        Spacer()
-
-                        VStack(alignment: .trailing, spacing: AppSpacing.s) {
-                            statRow(
-                                label: "Total", value: ByteFormatter.bytes(snapshot.memTotalBytes),
-                                color: DS.textPrimary)
-                            statRow(
-                                label: "Used", value: ByteFormatter.bytes(realUsed),
-                                color: DS.textSecondary)
-                            statRow(
-                                label: "Cache", value: ByteFormatter.bytes(cacheBytes),
-                                color: DS.warning)
-                            statRow(
-                                label: "Free", value: ByteFormatter.bytes(freeComponent),
-                                color: DS.success)
-                        }
-                    }
-                }
-                .padding(DS.cardPadding)
+        Card(title: "Memory Usage") {
+            Chart(memorySlices, id: \.label) { slice in
+                SectorMark(
+                    angle: .value("Bytes", slice.bytes),
+                    innerRadius: .ratio(0.62),
+                    angularInset: 1.5
+                )
+                .foregroundStyle(slice.color)
+                .cornerRadius(3)
             }
+            .chartLegend(.hidden)
+            .chartBackground { _ in
+                Text(String(format: "%.0f%%", usedPercent))
+                    .font(DS.metricValueFont)
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: usedPercent)
+            }
+            .frame(height: 160)
+            .accessibilityLabel("Memory \(String(format: "%.0f", usedPercent)) percent used")
+
+            statRow(label: "Total", value: ByteFormatter.bytes(snapshot.memTotalBytes), color: DS.textSecondary)
+            statRow(label: "Used", value: ByteFormatter.bytes(realUsed), color: DS.accentPrimary)
+            statRow(label: "Cache", value: ByteFormatter.bytes(cacheBytes), color: DS.warning)
+            statRow(label: "Free", value: ByteFormatter.bytes(freeComponent), color: DS.success)
         }
     }
 
+    private var usedPercent: Double {
+        guard snapshot.memTotalBytes > 0 else { return 0 }
+        return min(max(Double(realUsed) / Double(snapshot.memTotalBytes) * 100, 0), 100)
+    }
+
+    private var memorySlices: [(label: String, bytes: Double, color: Color)] {
+        [
+            ("Used", Double(realUsed), DS.accentPrimary),
+            ("Cache", Double(cacheBytes), DS.warning),
+            ("Free", Double(freeComponent), DS.success),
+        ]
+    }
+
     private func statRow(label: String, value: String, color: Color) -> some View {
-        VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
-            Text(label)
-                .font(DS.rowSubtitleFont)
-                .foregroundStyle(color.opacity(0.8))
+        LabeledContent {
             Text(value)
-                .font(DS.metricValueFont)
-                .foregroundStyle(color)
+                .monospacedDigit()
                 .contentTransition(.numericText())
                 .animation(DS.valueChange, value: value)
+        } label: {
+            Label {
+                Text(label)
+            } icon: {
+                Image(systemName: "circle.fill")
+                    .foregroundStyle(color)
+                    .imageScale(.small)
+            }
         }
     }
 }
@@ -272,17 +242,9 @@ struct DiskDetailView: View {
 
     @ViewBuilder
     private var volumesSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Volumes")
-            Card {
-                VStack(spacing: 0) {
-                    ForEach(volumesSorted) { volume in
-                        VolumeRow(volume: volume)
-                        if volume.id != volumesSorted.last?.id {
-                            CardDivider()
-                        }
-                    }
-                }
+        Card(title: "Volumes") {
+            ForEach(volumesSorted) { volume in
+                VolumeRow(volume: volume)
             }
         }
     }
@@ -295,33 +257,21 @@ private struct VolumeRow: View {
         VStack(alignment: .leading, spacing: AppSpacing.s) {
             HStack {
                 Text(volume.mountPoint)
-                    .font(DS.rowTitleFont.weight(.semibold))
+                    .font(.headline)
                 if volume.mountPoint == "/" {
                     DSChip(text: "root", style: .tagAccent)
                 }
                 Spacer()
                 Text(String(format: "%.0f%%", volume.usagePercent))
-                    .font(DS.metricValueFont)
+                    .monospacedDigit()
                     .foregroundStyle(tint)
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: volume.usagePercent)
             }
 
-            GeometryReader { geo in
-                let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
-                ZStack(alignment: .leading) {
-                    shape
-                        .fill(DS.cardFillElevated)
-                    shape
-                        .fill(tint)
-                        .frame(
-                            width: max(
-                                0, min(geo.size.width * (volume.usagePercent / 100), geo.size.width)
-                            ))
-                        .animation(DS.valueChange, value: volume.usagePercent)
-                }
-            }
-            .frame(height: 6)
+            ProgressView(value: min(max(volume.usagePercent / 100, 0), 1))
+                .tint(tint)
+                .animation(DS.valueChange, value: volume.usagePercent)
 
             HStack {
                 Text(volume.fsType ?? "unknown")
@@ -337,8 +287,6 @@ private struct VolumeRow: View {
                 .animation(DS.valueChange, value: volume.usedBytes)
             }
         }
-        .padding(.horizontal, DS.rowHorizontalPadding)
-        .padding(.vertical, DS.rowVerticalPadding)
     }
 
     private var tint: Color {
@@ -350,67 +298,21 @@ private struct VolumeRow: View {
     }
 }
 
-struct ChartRing: View {
-    let value: Double
-    let total: Double
-    let color: Color
-
-    private var fraction: Double {
-        guard total > 0, value.isFinite, total.isFinite else { return 0 }
-        return min(max(value / total, 0), 1)
-    }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(lineWidth: 12)
-                .opacity(0.1)
-                .foregroundColor(color)
-
-            Circle()
-                .trim(from: 0.0, to: CGFloat(fraction))
-                .stroke(style: StrokeStyle(lineWidth: 12, lineCap: .round, lineJoin: .round))
-                .foregroundColor(color)
-                .rotationEffect(Angle(degrees: 270.0))
-                .animation(DS.valueChange, value: value)
-
-            VStack {
-                Text(String(format: "%.0f%%", fraction * 100))
-                    .font(DS.metricValueFont)
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: fraction)
-            }
-        }
-    }
-}
-
+/// A compact trend line drawn with Swift Charts, axes hidden.
 struct Sparkline: View {
     let data: [Double]
     let color: Color
 
     var body: some View {
-        Canvas { context, size in
-            let width = size.width.isFinite ? max(0, size.width) : 0
-            let height = size.height.isFinite ? max(0, size.height) : 0
-            let finiteData = data.filter(\.isFinite)
-            guard width > 0, height > 0, finiteData.count > 1 else { return }
-            let maxValue = max(finiteData.max() ?? 1, 1)
-            var path = Path()
-            for (index, value) in finiteData.enumerated() {
-                let x = width * CGFloat(index) / CGFloat(max(finiteData.count - 1, 1))
-                let y = height - CGFloat(value / maxValue) * height
-                if index == 0 {
-                    path.move(to: CGPoint(x: x, y: y))
-                } else {
-                    path.addLine(to: CGPoint(x: x, y: y))
-                }
-            }
-            context.stroke(path, with: .color(color), lineWidth: 2)
-            var fill = path
-            fill.addLine(to: CGPoint(x: width, y: height))
-            fill.addLine(to: CGPoint(x: 0, y: height))
-            fill.closeSubpath()
-            context.fill(fill, with: .color(color.opacity(0.12)))
+        let points = Array(data.filter(\.isFinite).enumerated())
+        Chart(points, id: \.offset) { point in
+            AreaMark(x: .value("Sample", point.offset), y: .value("Usage", point.element))
+                .foregroundStyle(color.opacity(0.15))
+            LineMark(x: .value("Sample", point.offset), y: .value("Usage", point.element))
+                .foregroundStyle(color)
         }
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .accessibilityHidden(true)
     }
 }

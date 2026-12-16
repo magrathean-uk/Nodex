@@ -2,40 +2,15 @@ import SwiftUI
 
 extension SettingsView {
     var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: DS.cardSpacing) {
-            sectionHeader("Appearance")
-            Card {
-                VStack(alignment: .leading, spacing: DS.contentSpacing) {
-                    CardRow(
-                        title: "Theme",
-                        value: themeLabel,
-                        leadingIcon: "paintpalette",
-                        leadingIconColor: DS.textSecondary
-                    )
-                    AppSegmentedControl(
-                        selection: themeBinding,
-                        options: [0, 1, 2],
-                        label: { option in
-                            switch option {
-                            case 0: return "System"
-                            case 1: return "Light"
-                            case 2: return "Dark"
-                            default: return "System"
-                            }
-                        }
-                    )
-                }
-                .padding(.horizontal, DS.cardPadding)
-                .padding(.vertical, AppSpacing.l)
+        Card(title: "Appearance") {
+            Picker(selection: themeBinding) {
+                Text("System").tag(0)
+                Text("Light").tag(1)
+                Text("Dark").tag(2)
+            } label: {
+                Label("Theme", systemImage: "paintpalette")
             }
-        }
-    }
-
-    var themeLabel: String {
-        switch themeSelection {
-        case 1: return "Light"
-        case 2: return "Dark"
-        default: return "System"
+            .pickerStyle(.menu)
         }
     }
 

@@ -14,46 +14,25 @@ struct AlertsView: View {
     @State private var isEnablingRoot = false
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: AppSpacing.sectionSpacing) {
-                // 1. Title row
-                titleRow
-
-                // Connection banner (when not connected)
-                if viewModel.connectionState != .connected {
-                    connectionBanner
-                }
-
-                // 2. Alerts filter
-                AppSegmentedControl(selection: $alertFilter, options: AlertFilter.allCases) { $0.label }
-
-                // 3. Alerts card (or empty state)
-                alertsSection
-
-                // 4. Journal section header
-                DSSectionHeader(title: "Journal")
-
-                // 5. Journal access banner
-                journalAccessCard
-
-                // 6. Journal search
-                journalSearchField
-
-                // 7. Journal entries
-                serviceJournalSection
+        List {
+            if viewModel.connectionState != .connected {
+                connectionBanner
             }
-            .contentColumn()
-            .padding(.horizontal, AppSpacing.screenPadding)
-            .padding(.top, AppSpacing.screenPadding)
-            .padding(.bottom, AppSpacing.screenPadding)
-            .animation(DS.springSnappy, value: viewModel.connectionState)
-            .animation(DS.springSnappy, value: alertFilter)
+
+            AppSegmentedControl(selection: $alertFilter, options: AlertFilter.allCases) { $0.label }
+                .plainListRow()
+
+            alertsSection
+
+            journalAccessCard
+
+            serviceJournalSection
         }
-        .background(AppBackground().ignoresSafeArea())
+        .listStyle(.insetGrouped)
+        .animation(DS.springSnappy, value: viewModel.connectionState)
+        .animation(DS.springSnappy, value: alertFilter)
         .navigationTitle("Alerts")
-#if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-#endif
+        .searchable(text: $searchText, prompt: "Search services")
         .sheet(item: $selectedAlert) { alert in
             AlertDetailView(alert: alert)
         }
@@ -86,7 +65,7 @@ struct AlertsView: View {
                     isEnablingRoot = false
                 }
             )
-            .presentationDetents([.height(280)])
+            .presentationDetents([.medium])
         }
         .alert("Sudo Error", isPresented: $showRootError) {
             Button("OK", role: .cancel) {}
@@ -107,14 +86,6 @@ struct AlertsView: View {
         }
     }
 
-    // MARK: - Title Row
-
-    private var titleRow: some View {
-        Text("Alerts")
-            .font(DS.titleFont)
-            .foregroundStyle(DS.textPrimary)
-    }
-
     // MARK: - Connection Banner
 
     @ViewBuilder
@@ -128,7 +99,6 @@ struct AlertsView: View {
                 action: viewModel.isReconnecting
                     ? nil : { Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) } }
             )
-            .transition(.opacity.combined(with: .move(edge: .top)))
         } else if viewModel.connectionState == .disconnected {
             banner(
                 title: "Not connected",
@@ -137,7 +107,6 @@ struct AlertsView: View {
                 icon: "wifi.slash",
                 action: { Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) } }
             )
-            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
@@ -153,9 +122,8 @@ struct AlertsView: View {
                 accessory: {
                     if let action {
                         Button("Retry", action: action)
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .tint(color)
                     }
                 }
             )
@@ -165,46 +133,30 @@ struct AlertsView: View {
     // MARK: - Alerts Section
 
     private var alertsSection: some View {
-        Group {
+        Card(title: "Alerts") {
             if filteredAlerts.isEmpty {
-                Card {
-                    VStack(spacing: AppSpacing.m) {
-                        Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 40, weight: .semibold))
-                            .foregroundStyle(DS.success)
+                ContentUnavailableView {
+                    Label {
                         Text("No Active Alerts")
-                            .font(DS.titleFont)
-                            .foregroundStyle(DS.textPrimary)
-                        Text(emptyAlertsSubtitle)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .multilineTextAlignment(.center)
+                    } icon: {
+                        Image(systemName: "checkmark.shield.fill")
+                            .foregroundStyle(DS.success)
                     }
-                    .padding(AppSpacing.l)
-                    .frame(maxWidth: .infinity)
+                } description: {
+                    Text(emptyAlertsSubtitle)
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else {
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(filteredAlerts) { alert in
-                            AlertCard(alert: alert) { selectedAlert = alert }
-                            if alert.id != filteredAlerts.last?.id {
-                                CardDivider()
-                            }
-                        }
-                    }
+                ForEach(filteredAlerts) { alert in
+                    AlertCard(alert: alert) { selectedAlert = alert }
                 }
-                .transition(.opacity)
             }
         }
-        .animation(DS.springSnappy, value: filteredAlerts.map(\.id))
     }
 
     // MARK: - Journal Access Card
 
     private var journalAccessCard: some View {
-        Card {
+        Card(title: "Journal") {
             CardRow(
                 title: "Journal Access",
                 subtitle: rootAccessSubtitle,
@@ -219,61 +171,30 @@ struct AlertsView: View {
                             viewModel.disableJournalRoot()
                             Task { await viewModel.refreshAlertsNow() }
                         }
-                        .font(DS.rowSubtitleFont.weight(.medium))
-                        .foregroundStyle(DS.textTertiary)
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     } else if !isRootUser {
                         Button("Enable") {
                             attemptEnableRootAccess()
                         }
-                        .font(DS.rowSubtitleFont.weight(.semibold))
-                        .foregroundStyle(DS.textSecondary)
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                 }
             )
         }
     }
 
-    // MARK: - Journal Search
-
-    private var journalSearchField: some View {
-        HStack(spacing: AppSpacing.s + 2) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(DS.textTertiary)
-                .font(.system(size: 16, weight: .semibold))
-            TextField("Search services...", text: $searchText)
-                .font(DS.inputFont)
-                .foregroundStyle(DS.textPrimary)
-            if !searchText.isEmpty {
-                Button {
-                    withAnimation(DS.springSnappy) { searchText = "" }
-                } label: {
-                    Label("Clear search", systemImage: "xmark.circle.fill")
-                        .foregroundStyle(DS.textTertiary)
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
-                }
-                .transition(.opacity.combined(with: .scale))
-            }
-        }
-        .padding(.horizontal, AppSpacing.l - 2)
-        .frame(height: 48)
-        .background(
-            DS.surfaceSecondary,
-            in: RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AppCornerRadius.control, style: .continuous)
-                .stroke(DS.strokeSubtle, lineWidth: 1)
-        )
-        .animation(DS.springSnappy, value: searchText.isEmpty)
-    }
-
     // MARK: - Service Journal Section
 
-    @ViewBuilder
     private var serviceJournalSection: some View {
+        Card(title: "Service Journals") {
+            serviceJournalContent
+        }
+    }
+
+    @ViewBuilder
+    private var serviceJournalContent: some View {
         if viewModel.connectionState == .disconnected {
             EmptyStateCard(
                 icon: "wifi.slash",
@@ -300,16 +221,9 @@ struct AlertsView: View {
                     ? "No systemd services detected." : "Try a different search."
             )
         } else {
-            Card {
-                VStack(spacing: 0) {
-                    ForEach(filteredServiceUnits) { service in
-                        ServiceJournalRow(service: service) {
-                            selectedService = service
-                        }
-                        if service.id != filteredServiceUnits.last?.id {
-                            CardDivider()
-                        }
-                    }
+            ForEach(filteredServiceUnits) { service in
+                ServiceJournalRow(service: service) {
+                    selectedService = service
                 }
             }
         }
@@ -423,7 +337,6 @@ private struct AlertCard: View {
                 DSChip(text: alert.statusLabel, style: statusChipStyle)
             }
         )
-        .frame(minHeight: DS.rowMinHeight)
     }
 
     private var subtitle: String {
@@ -506,7 +419,7 @@ private struct AlertDetailView: View {
 #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
         }
@@ -517,181 +430,92 @@ private struct AlertDetailView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.m) {
-            Text(alert.title)
-                .font(DS.titleFont)
-                .foregroundStyle(DS.textPrimary)
-                .multilineTextAlignment(.leading)
-
-            HStack(spacing: AppSpacing.s) {
-                DSChip(text: alert.severity.rawValue.capitalized, style: severityStyle)
-                DSChip(text: alert.categoryText, style: .tagAccent)
+        Card {
+            VStack(alignment: .leading, spacing: AppSpacing.s) {
+                Text(alert.title)
+                    .font(.headline)
+                    .foregroundStyle(DS.textPrimary)
+                HStack(spacing: AppSpacing.m) {
+                    DSChip(text: alert.severity.rawValue.capitalized, style: severityStyle)
+                    DSChip(text: alert.categoryText, style: .tagAccent)
+                }
             }
         }
     }
 
     private var statusSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Status")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(
-                        title: "Current Status",
-                        accessory: { DSChip(text: alert.statusLabel, style: statusStyle) }
-                    )
-                    CardDivider()
-                    CardRow(title: "Service", value: alert.serviceName ?? "System")
-                    CardDivider()
-                    CardRow(title: "State", value: alert.currentServiceStateText)
-                    CardDivider()
-                    CardRow(
-                        title: "First Seen",
-                        value: alert.firstSeen.formatted(date: .abbreviated, time: .shortened))
-                    CardDivider()
-                    CardRow(
-                        title: "Last Seen",
-                        value: alert.lastSeen.formatted(date: .abbreviated, time: .shortened))
-                    CardDivider()
-                    CardRow(
-                        title: "Occurrences", value: "\(alert.occurrenceCount)", isMonospaced: true)
-                }
-            }
+        Card(title: "Status") {
+            CardRow(
+                title: "Current Status",
+                accessory: { DSChip(text: alert.statusLabel, style: statusStyle) }
+            )
+            CardRow(title: "Service", value: alert.serviceName ?? "System")
+            CardRow(title: "State", value: alert.currentServiceStateText)
+            CardRow(
+                title: "First Seen",
+                value: alert.firstSeen.formatted(date: .abbreviated, time: .shortened))
+            CardRow(
+                title: "Last Seen",
+                value: alert.lastSeen.formatted(date: .abbreviated, time: .shortened))
+            CardRow(
+                title: "Occurrences", value: "\(alert.occurrenceCount)", isMonospaced: true)
         }
     }
 
     private var localStateSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Local actions")
-            Card {
-                VStack(spacing: 0) {
-                    CardRow(title: "State", value: localStateSummary)
-                    CardDivider()
-                    CardRow(
-                        title: "Acknowledge",
-                        subtitle: "Keep visible, stop shouting.",
-                        action: localActionsAvailable ? { acknowledgeAlert() } : nil,
-                        accessory: {
-                            if localActionsAvailable {
-                                Image(systemName: "hand.thumbsup")
-                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                    .foregroundStyle(DS.accentPrimary)
-                            }
-                        }
-                    )
-                    CardDivider()
-                    CardRow(
-                        title: "Snooze 1h",
-                        subtitle: "Hide for one hour on this phone.",
-                        action: localActionsAvailable ? { snoozeAlert(for: 3600) } : nil,
-                        accessory: {
-                            if localActionsAvailable {
-                                Image(systemName: "moon.zzz")
-                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                    .foregroundStyle(DS.accentPrimary)
-                            }
-                        }
-                    )
-                    CardDivider()
-                    CardRow(
-                        title: "Snooze 24h",
-                        subtitle: "Hide for one day on this phone.",
-                        action: localActionsAvailable ? { snoozeAlert(for: 86_400) } : nil,
-                        accessory: {
-                            if localActionsAvailable {
-                                Image(systemName: "moon.zzz")
-                                    .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                    .foregroundStyle(DS.accentPrimary)
-                            }
-                        }
-                    )
-                    if alert.localState != nil {
-                        CardDivider()
-                        CardRow(
-                            title: "Clear",
-                            subtitle: "Remove local ack or snooze.",
-                            action: localActionsAvailable ? { clearAlertOverride() } : nil,
-                            accessory: {
-                                if localActionsAvailable {
-                                    Image(systemName: "arrow.counterclockwise")
-                                        .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                                        .foregroundStyle(DS.textSecondary)
-                                }
-                            }
-                        )
-                    }
+        Card(title: "Local actions") {
+            CardRow(title: "State", value: localStateSummary)
+            localActionRow(title: "Acknowledge", subtitle: "Keep visible, stop shouting.", icon: "hand.thumbsup") {
+                acknowledgeAlert()
+            }
+            localActionRow(title: "Snooze 1h", subtitle: "Hide for one hour on this phone.", icon: "moon.zzz") {
+                snoozeAlert(for: 3600)
+            }
+            localActionRow(title: "Snooze 24h", subtitle: "Hide for one day on this phone.", icon: "moon.zzz") {
+                snoozeAlert(for: 86_400)
+            }
+            if alert.localState != nil {
+                localActionRow(title: "Clear", subtitle: "Remove local ack or snooze.", icon: "arrow.counterclockwise") {
+                    clearAlertOverride()
                 }
             }
         }
     }
 
+    private func localActionRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+        CardRow(
+            title: title,
+            subtitle: subtitle,
+            leadingIcon: icon,
+            leadingIconColor: localActionsAvailable ? DS.accentPrimary : DS.textTertiary,
+            action: action
+        )
+        .disabled(!localActionsAvailable)
+    }
+
     private var timelineSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Recent log lines")
-            Card {
-                VStack(alignment: .leading, spacing: AppSpacing.s) {
-                    if alert.relatedLogs.isEmpty {
-                        Text("No related lines.")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                            .padding(AppSpacing.l)
-                    } else {
-                        ForEach(alert.relatedLogs, id: \.self) { line in
-                            Text(line)
-                                .font(DS.codeFont)
-                                .foregroundStyle(DS.textSecondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(AppSpacing.s + 2)
-                                .background(
-                                    DS.cardFillElevated,
-                                    in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
-                                )
-                        }
-                        .padding(AppSpacing.l)
-                    }
+        Card(title: "Recent log lines") {
+            if alert.relatedLogs.isEmpty {
+                Text("No related lines.")
+                    .foregroundStyle(DS.textSecondary)
+            } else {
+                ForEach(Array(alert.relatedLogs.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(DS.codeFont)
+                        .foregroundStyle(DS.textSecondary)
+                        .textSelection(.enabled)
                 }
             }
         }
     }
 
     private var rawLogSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Raw log")
-            Card {
-                VStack(alignment: .leading, spacing: AppSpacing.m) {
-                    CardRow(
-                        title: "Raw log output",
-                        accessory: {
-                            Button(showRawLog ? "Hide" : "Show") {
-                                withAnimation(DS.springSnappy) {
-                                    showRawLog.toggle()
-                                }
-                            }
-                            .font(DS.rowSubtitleFont.weight(.semibold))
-                            .foregroundStyle(DS.accentPrimary)
-                        }
-                    )
-                    if showRawLog {
-                        CardDivider()
-                            .transition(.opacity)
-                    }
-
-                    if showRawLog {
-                        Text(alert.rawLog.isEmpty ? "(empty)" : alert.rawLog)
-                            .font(DS.codeFont)
-                            .textSelection(.enabled)
-                            .foregroundStyle(DS.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(AppSpacing.m)
-                            .background(
-                                DS.cardFillElevated,
-                                in: RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
-                            )
-                            .padding(.horizontal, AppSpacing.l)
-                            .padding(.bottom, AppSpacing.l)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                }
-                .animation(DS.springSnappy, value: showRawLog)
+        Card(title: "Raw log") {
+            DisclosureGroup("Raw log output", isExpanded: $showRawLog) {
+                Text(alert.rawLog.isEmpty ? "(empty)" : alert.rawLog)
+                    .font(DS.codeFont)
+                    .textSelection(.enabled)
+                    .foregroundStyle(DS.textSecondary)
             }
         }
     }
@@ -783,15 +607,9 @@ private struct ServiceJournalRow: View {
             subtitle: service.description.isEmpty ? nil : service.description,
             action: onSelect,
             accessory: {
-                HStack(spacing: 6) {
-                    DSChip(text: statusLabel, style: statusStyle)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: DS.trailingIconSize, weight: .semibold))
-                        .foregroundStyle(DS.textTertiary)
-                }
+                DSChip(text: statusLabel, style: statusStyle)
             }
         )
-        .frame(minHeight: DS.rowMinHeight)
     }
 
     private var statusLabel: String {
@@ -822,10 +640,7 @@ private struct JournalLineRow: View {
         Text(line)
             .font(DS.codeFont)
             .foregroundStyle(DS.textSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DS.rowHorizontalPadding)
-            .padding(.vertical, DS.rowVerticalPadding)
-            .contentShape(Rectangle())
+            .textSelection(.enabled)
     }
 }
 
@@ -854,7 +669,7 @@ private struct ServiceJournalView: View {
 #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
             .task(id: service.name) {
@@ -867,67 +682,41 @@ private struct ServiceJournalView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            if !service.description.isEmpty {
-                Text(service.description)
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
-            }
-            HStack(spacing: AppSpacing.s) {
+        Card(footer: service.description.isEmpty ? nil : service.description) {
+            LabeledContent {
                 DSChip(text: statusLabel, style: statusStyle)
+            } label: {
                 Text(windowSummary)
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
+                    .monospacedDigit()
             }
         }
     }
 
     private var journalSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Journal")
+        Card(title: "Journal") {
             pagingControls
             if isLoading {
-                Card {
-                    HStack(spacing: AppSpacing.s) {
-                        ProgressView().controlSize(.small)
-                        Text("Loading logs…")
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(DS.textSecondary)
-                        Spacer()
-                    }
-                    .padding(AppSpacing.l)
+                LabeledContent("Loading logs…") {
+                    ProgressView()
                 }
-                .transition(.opacity)
             } else if let errorMessage {
                 EmptyStateCard(
                     icon: "exclamationmark.triangle.fill",
                     title: "Unable to load logs",
                     subtitle: errorMessage
                 )
-                .transition(.opacity)
             } else if logs.isEmpty {
                 EmptyStateCard(
                     icon: "doc.text.magnifyingglass",
                     title: "No recent logs",
                     subtitle: "No journal entries found for this service."
                 )
-                .transition(.opacity)
             } else {
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(logs.indices, id: \.self) { index in
-                            JournalLineRow(line: logs[index])
-                            if index != logs.indices.last {
-                                CardDivider()
-                            }
-                        }
-                    }
+                ForEach(logs.indices, id: \.self) { index in
+                    JournalLineRow(line: logs[index])
                 }
-                .transition(.opacity)
             }
         }
-        .animation(DS.springSnappy, value: isLoading)
-        .animation(DS.springSnappy, value: logs.count)
     }
 
     private var pagingControls: some View {
@@ -935,30 +724,20 @@ private struct ServiceJournalView: View {
             Button("Older") {
                 Task { await loadOlder() }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
             .disabled(isLoading)
 
             Button("Latest") {
                 Task { await jumpToLatest() }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
             .disabled(isLoading || windowEnd == nil)
 
             Button("Newer") {
                 Task { await loadNewer() }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
             .disabled(isLoading || windowEnd == nil)
-
-            Spacer()
-
-            Text(windowSummary)
-                .font(DS.captionWeakFont)
-                .foregroundStyle(DS.textTertiary)
         }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 
     private var statusLabel: String {

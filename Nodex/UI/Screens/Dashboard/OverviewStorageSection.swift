@@ -8,21 +8,11 @@ import SwiftUI
 
 extension OverviewView {
     var storageSection: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            DSSectionHeader(title: "Storage")
-            Card {
-                VStack(spacing: 0) {
-                    let allVolumes = allStorageVolumes
-                    ForEach(Array(allVolumes.enumerated()), id: \.element.id) { index, volume in
-                        VolumeProgressRow(volume: volume)
-                        if index < allVolumes.count - 1 {
-                            CardDivider()
-                        }
-                    }
-                }
+        Card(title: "Storage") {
+            let allVolumes = allStorageVolumes
+            ForEach(allVolumes) { volume in
+                VolumeProgressRow(volume: volume)
             }
-            .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            .animation(DS.springSnappy, value: allStorageVolumes.count)
         }
     }
 
@@ -41,37 +31,23 @@ private struct VolumeProgressRow: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                     Text(volume.mountPoint)
-                        .font(DS.rowTitleFont)
                         .foregroundStyle(DS.textPrimary)
                     Text(volume.fsType ?? "unknown")
-                        .font(DS.captionFont)
+                        .font(.footnote)
                         .foregroundStyle(DS.textSecondary)
                 }
                 Spacer()
                 Text("\(ByteFormatter.bytes(volume.usedBytes)) / \(ByteFormatter.bytes(volume.totalBytes))")
-                    .font(DS.monoFont)
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(DS.textSecondary)
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: volume.usedBytes)
             }
 
-            GeometryReader { geo in
-                let width = geo.size.width.isFinite ? max(0, geo.size.width) : 0
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(DS.surfaceTertiary)
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(progressColor)
-                        .frame(
-                            width: width * usageFraction
-                        )
-                        .animation(DS.valueChange, value: usageFraction)
-                }
-            }
-            .frame(height: 4)
+            ProgressView(value: usageFraction)
+                .tint(progressColor)
+                .animation(DS.valueChange, value: usageFraction)
         }
-        .padding(.horizontal, DS.cardPadding)
-        .padding(.vertical, DS.rowVerticalPadding + 2)
     }
 
     private var usageFraction: CGFloat {
@@ -85,7 +61,7 @@ private struct VolumeProgressRow: View {
         let pct = volume.usagePercent
         if pct > 95 { return DS.destructive }
         if pct > 85 { return DS.warning }
-        return DS.textSecondary
+        return DS.accentPrimary
     }
 }
 
@@ -109,20 +85,9 @@ struct DiskChart: View {
                     .animation(DS.valueChange, value: used)
             }
 
-            GeometryReader { geo in
-                let width = geo.size.width.isFinite ? max(0, geo.size.width) : 0
-                let shape = RoundedRectangle(cornerRadius: AppCornerRadius.small, style: .continuous)
-                ZStack(alignment: .leading) {
-                    shape
-                        .fill(DS.cardFillElevated)
-
-                    shape
-                        .fill(tint)
-                        .frame(width: width * percent)
-                        .animation(DS.valueChange, value: percent)
-                }
-            }
-            .frame(height: 6)
+            ProgressView(value: percent)
+                .tint(tint)
+                .animation(DS.valueChange, value: percent)
         }
     }
 
