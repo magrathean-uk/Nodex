@@ -2,7 +2,7 @@
 
 Use [the release smoke checklist](../../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, screenshots, and result bundles on the approved development drive outside this repository. A passing simulator test does not establish physical-device or production-server behavior.
 
-For the current release candidate, use marketing version `6.1.1`, build number `3`, and [`marketing/app-store/6.1.1/metadata`](../../marketing/app-store/6.1.1/metadata). The “What’s New” text is in `metadata/version/6.1.1/en-GB.json`. The earlier metadata directories record their respective releases.
+The current release candidate is marketing version `2027.1.0`, build number `5`, the iOS 27 redesign. Its App Store metadata, including What’s New and keywords, waits for the maintainer’s approval before a `marketing/app-store/2027.1.0/metadata` directory is added. Its screenshots are in [`artifacts/appstore-screens-2027.1.0`](../../artifacts/appstore-screens-2027.1.0). The earlier metadata directories record their respective releases.
 
 Nodex is free, and every feature is available without a subscription or in-app purchase.
 
