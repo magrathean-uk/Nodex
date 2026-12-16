@@ -1,0 +1,8 @@
+{
+  "source": "raw",
+  "output_root": "asc_out",
+  "kind": "all-latest",
+  "template": "plain",
+  "background": "#FCFCFC,#F4F8FE,#EEF4FF",
+  "validate": true
+}

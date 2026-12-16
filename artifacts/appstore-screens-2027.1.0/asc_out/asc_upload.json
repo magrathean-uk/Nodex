@@ -1,0 +1,106 @@
+{
+  "locales": {
+    "default": {
+      "ipad": [
+        {
+          "slot": 1,
+          "filename": "01-overview.png",
+          "path": "asc_out/ipad/01-overview.png",
+          "sha256": "b1603ad88e18feeb34f64714648a32d62ad67cf4ee27f65240c1ced78cb929d4"
+        },
+        {
+          "slot": 2,
+          "filename": "02-history.png",
+          "path": "asc_out/ipad/02-history.png",
+          "sha256": "28a27123d23880cea90b7d40ec665e93263998bc8d0a597b91ecdb229f243ea2"
+        },
+        {
+          "slot": 3,
+          "filename": "03-docker.png",
+          "path": "asc_out/ipad/03-docker.png",
+          "sha256": "35b4f77f9fa095fd631a36299bbeb6161e51dd44a9c86587cb0fb555f3c40773"
+        },
+        {
+          "slot": 4,
+          "filename": "04-services.png",
+          "path": "asc_out/ipad/04-services.png",
+          "sha256": "5c675bd2c4a4bdfd4b862d577203455dbba948ee173f7345a8c3d3a96fb7d369"
+        },
+        {
+          "slot": 5,
+          "filename": "05-network.png",
+          "path": "asc_out/ipad/05-network.png",
+          "sha256": "44e2f9c7572c127bae1bdb8450644cddb1eaf980912f33e70af5f692c91d171c"
+        },
+        {
+          "slot": 6,
+          "filename": "06-settings.png",
+          "path": "asc_out/ipad/06-settings.png",
+          "sha256": "01714ac9115efd43b64d8a5dd3c2e46f3b10999afda5c96ee8245d8afbd0f6d8"
+        },
+        {
+          "slot": 7,
+          "filename": "07-onboarding-welcome.png",
+          "path": "asc_out/ipad/07-onboarding-welcome.png",
+          "sha256": "5e005a7da16bf5006daadc5c3dccb4234737f63e007d2c3491ff1528e89d9a05"
+        },
+        {
+          "slot": 8,
+          "filename": "08-onboarding-details.png",
+          "path": "asc_out/ipad/08-onboarding-details.png",
+          "sha256": "c7ce700357428ddec476f87986921d33729b9d8c5d8542f20101deff6f33670c"
+        }
+      ],
+      "iphone": [
+        {
+          "slot": 1,
+          "filename": "01-overview.png",
+          "path": "asc_out/iphone/01-overview.png",
+          "sha256": "8b923bff33be1c267f4983e7b09395ecf22efb68dbe6ea87f82a659c6db7b1ae"
+        },
+        {
+          "slot": 2,
+          "filename": "02-history.png",
+          "path": "asc_out/iphone/02-history.png",
+          "sha256": "587e86a87710865c12693783096a674b963d0214e0f0e343b03af4705f0477ac"
+        },
+        {
+          "slot": 3,
+          "filename": "03-docker.png",
+          "path": "asc_out/iphone/03-docker.png",
+          "sha256": "139fde364a06cf0519f070bfc39256c6367883826b08765c0ad15e3648b704e7"
+        },
+        {
+          "slot": 4,
+          "filename": "04-services.png",
+          "path": "asc_out/iphone/04-services.png",
+          "sha256": "43a94907a887bccddc280f70ac06ee11f066d93185aa6ce5e52183eb7dd7356e"
+        },
+        {
+          "slot": 5,
+          "filename": "05-network.png",
+          "path": "asc_out/iphone/05-network.png",
+          "sha256": "c037a67a6a39123459c34ecaf1c724751fbe238683bbabd4cc3cceae24800ffb"
+        },
+        {
+          "slot": 6,
+          "filename": "06-settings.png",
+          "path": "asc_out/iphone/06-settings.png",
+          "sha256": "9898b1d9472708f3ad5bbf791d7efb3401aa1b7d2b53e1e6b3feeb4d7be3c61b"
+        },
+        {
+          "slot": 7,
+          "filename": "07-onboarding-welcome.png",
+          "path": "asc_out/iphone/07-onboarding-welcome.png",
+          "sha256": "9511400d080b618b2965045f155ffcbc5bfb70e629e0c0fba75b7799612d4fa2"
+        },
+        {
+          "slot": 8,
+          "filename": "08-onboarding-auth.png",
+          "path": "asc_out/iphone/08-onboarding-auth.png",
+          "sha256": "ebe42afb4cd118ac9102cf360ba2bcf82f2c54c42f5542e1326b6883bcbdc612"
+        }
+      ]
+    }
+  }
+}

@@ -46,12 +46,12 @@ swift test --package-path QA/LogicChecks
 ## Screenshots
 
 <p>
-  <img src="artifacts/appstore-screens-v4/asc_out/_framed/iphone/04-overview_framed.png" width="200" alt="Server overview">
-  <img src="artifacts/appstore-screens-v4/asc_out/_framed/iphone/06-services_framed.png" width="200" alt="Services">
-  <img src="artifacts/appstore-screens-v4/asc_out/_framed/iphone/07-docker_framed.png" width="200" alt="Docker containers">
+  <img src="artifacts/appstore-screens-2027.1.0/asc_out/_framed/iphone/01-overview_framed.png" width="200" alt="Server overview">
+  <img src="artifacts/appstore-screens-2027.1.0/asc_out/_framed/iphone/04-services_framed.png" width="200" alt="Services">
+  <img src="artifacts/appstore-screens-2027.1.0/asc_out/_framed/iphone/03-docker_framed.png" width="200" alt="Docker containers">
 </p>
 
-More are in [artifacts/appstore-screens-v4](artifacts/appstore-screens-v4/asc_out/_framed).
+More are in [artifacts/appstore-screens-2027.1.0](artifacts/appstore-screens-2027.1.0/asc_out/_framed).
 
 ## Security
 
