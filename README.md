@@ -1,93 +1,69 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/magrathean-uk/magrathean-uk/main/assets/icons/nodex.png" width="96" height="96" alt="">
+  <img src=".github/icon.png" width="96" height="96" alt="">
 </p>
 
 <h1 align="center">Nodex</h1>
 
-<p align="center">Agentless Linux server monitoring over direct SSH, for iPhone and iPad.</p>
+<p align="center">Monitor Linux servers from an iPhone or iPad over direct SSH, with nothing installed on the host.</p>
 
 <p align="center">
   <a href="https://magrathean.uk/solutions/nodex/">Website</a> ·
-  <a href="docs/index.md">Documentation</a> ·
+  <a href="https://github.com/magrathean-uk/Nodex/tree/main/docs">Documentation</a> ·
   <a href="https://magrathean.uk/solutions/nodex/privacy/">Privacy</a>
 </p>
 
-## Overview
+- Native **iOS** app in Swift and SwiftUI.
+- **Agentless**: it reads metrics, services, logs and container state by running SSH commands on the host.
+- Server settings and credentials stay on the device; credentials sit in the Keychain.
+- Free, with every feature available and no subscription or in-app purchase.
 
-Nodex is a SwiftUI iOS app for monitoring Linux servers over SSH. It is agentless: the app
-reads host metrics, services, logs, and container state through SSH commands run on the
-target host. It does not install an agent on the host.
+## Documentation
 
-## Features
+The [documentation index](docs/index.md) links the architecture notes, release workflow
+and legal notices. [Repository layout and local checks](docs/repository-layout.md) covers
+the source map, remote host requirements and authorised use. Rules for contributors are in
+[AGENTS.md](AGENTS.md); the development workflow is in
+[.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) and support in
+[.github/SUPPORT.md](.github/SUPPORT.md).
 
-- Connects to a server with password or imported private-key authentication.
-- Verifies the SSH host key before authentication. Unknown keys require an explicit trust
-  decision and mismatches block the connection.
-- Shows overview metrics, network data, services, service logs, alerts, and metric history.
-- Detects Docker or Podman when available and exposes container status, images, logs,
-  events, and guarded container actions.
-- Supports sudo-backed operations through a separate PTY password step. Passwords are not
-  included in command text.
-- Provides background health checks and local notifications when enabled.
-- Includes container actions, service actions, and CSV history export at no cost; remote
-  operations retain their confirmation and server capability checks.
-
-The remote host needs SSH access. Optional features depend on commands available on that
-host, including `systemctl`, `journalctl`, Docker or Podman, `sudo`, and common Linux
-interfaces under `/proc` and `/sys`.
-
-## Pricing
-
-Nodex is free. Every feature is available without a subscription or in-app purchase.
-
-## Getting started
-
-Run the fast checks from the repository root:
+Getting started, from the repository root:
 
 ```sh
 swift test --package-path Packages/NodexCore
 swift test --package-path QA/LogicChecks
 ```
 
-On the maintainer's machine, use the routed Clean Development paths and wrap builds and
-tests with `~/.agents/skills/plan/scripts/hostload.sh run --label nodex -- <command>`.
+## Features
 
-For local build setup, the simulator build command, and UI tests, see
-[.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The current App Store release candidate
-is **Nodex 6.1.1 (3)**; its listing and "What's New" copy are in
-[`marketing/app-store/6.1.1/metadata`](marketing/app-store/6.1.1/metadata), and the
-[release workflow](docs/development/release.md) identifies the matching build and
-verification evidence. This update fixes host-key, credential, data-loss and command-guard
-issues found since 6.1.0.
+- Password or imported private-key authentication.
+- SSH host-key check before authentication; unknown keys need an explicit trust decision and a changed key blocks the connection.
+- Overview metrics, network data, services, service logs, alerts and metric history.
+- Docker and Podman detection, with container status, images, logs, events and guarded actions.
+- Service actions and CSV history export, each behind confirmation and server capability checks.
+- Sudo-backed operations through a separate PTY password step; passwords never appear in command text.
+- Background health checks and local notifications when enabled.
 
-## Repository layout
+## Screenshots
 
-- `Nodex/App/`: app entry, polling, background alerts, and resources
-- `Nodex/Models/`: persisted server state, credentials, known-host trust, and metric stores
-- `Nodex/Services/SSH/`: SSH transport, authentication, host-key verification, PTY sessions, commands, and parsers
-- `Nodex/UI/`: onboarding, navigation, dashboards, services, Docker, history, and settings
-- `Packages/NodexCore/`: pure Swift policies and logic
-- `QA/LogicChecks/`: SwiftPM logic checks for app behavior and source invariants
-- `NodexUITests/`: UI flow and marketing screenshot tests
-- `Packages/swift-nio-ssh/`: modified copy of SwiftNIO SSH (Apache-2.0; see `docs/legal/third-party-notices.md`); change it only for explicit dependency work
+<p>
+  <img src="artifacts/appstore-screens-v4/asc_out/_framed/iphone/04-overview_framed.png" width="200" alt="Server overview">
+  <img src="artifacts/appstore-screens-v4/asc_out/_framed/iphone/06-services_framed.png" width="200" alt="Services">
+  <img src="artifacts/appstore-screens-v4/asc_out/_framed/iphone/07-docker_framed.png" width="200" alt="Docker containers">
+</p>
 
-## Documentation
+More are in [artifacts/appstore-screens-v4](artifacts/appstore-screens-v4/asc_out/_framed).
 
-- [docs/index.md](docs/index.md) — documentation index.
-- [AGENTS.md](./AGENTS.md) — agent guide and ownership boundaries.
-- [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) — development and live-VM verification.
-- [.github/SECURITY.md](.github/SECURITY.md) — security policy.
-- [.github/SUPPORT.md](.github/SUPPORT.md) — support.
+## Security
 
-## Licensing and authorised use
-
-Only connect to systems you own or are explicitly authorised to access. Operational
-commands can affect services, containers, data, and availability. You are responsible for
-the systems you access and the commands you issue. See the
-[terms of use](https://magrathean.uk/solutions/nodex/terms/) for the full conditions.
+Report vulnerabilities privately; see [SECURITY.md](.github/SECURITY.md).
 
 ## Licence
 
-Nodex is licensed under the [MIT License](LICENSE). See [NOTICE](NOTICE) for third-party licences.
+[MIT](LICENSE). Third-party licences are listed in [NOTICE](NOTICE). Connect only to
+systems you own or are authorised to access; see the
+[terms of use](https://magrathean.uk/solutions/nodex/terms/).
 
-<sub>© 2026 MAGRATHEAN UK LTD · [Legal](https://github.com/magrathean-uk/.github/blob/main/LEGAL.md)</sub>
+## Credits
+
+Built by [Magrathean UK](https://magrathean.uk). SSH is built on a modified copy of
+[SwiftNIO SSH](https://github.com/apple/swift-nio-ssh) (Apache-2.0).

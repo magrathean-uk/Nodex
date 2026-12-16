@@ -1,5 +1,6 @@
 # Nodex documentation
 
+- [Repository layout and local checks](repository-layout.md)
 - [Architecture overview](architecture/overview.md)
 - [SSH command pipeline](architecture/ssh-command-pipeline.md)
 - [Background alerting](architecture/background-alerting.md)
