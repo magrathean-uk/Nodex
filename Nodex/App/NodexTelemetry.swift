@@ -2,8 +2,8 @@ import Foundation
 import MagratheanTelemetry
 import SwiftUI
 
-/// Nodex's crash reports and usage statistics (magrathean-telemetry). Nothing is sent unless "Share anonymous
-/// usage and crash data" is on in Settings and the remote kill switch allows it.
+/// Nodex's crash reports and usage statistics (magrathean-telemetry). Always on and anonymous; the only gate is
+/// Magrathean's remote kill switch (G, 17 December 2026). There is no in-app setting.
 enum NodexTelemetry {
     /// GlitchTip project `nodex` on crash.magrathean.uk. A DSN is a public client key: it only lets the app submit.
     static let crashDSN = "https://43c54eaabfb146288691c422a155901a@crash.magrathean.uk/1"

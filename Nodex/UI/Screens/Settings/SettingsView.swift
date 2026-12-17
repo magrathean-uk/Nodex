@@ -1,4 +1,3 @@
-import MagratheanTelemetry
 import SwiftUI
 
 struct SettingsView: View {
@@ -24,7 +23,6 @@ struct SettingsView: View {
             toolsSection
             appearanceSection
             aboutSection
-            TelemetrySettingsSection(appName: "Nodex")
             resetSection
         }
         .navigationDestination(for: ServerDetailRoute.self) { route in

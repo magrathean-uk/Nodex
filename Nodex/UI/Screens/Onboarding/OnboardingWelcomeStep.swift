@@ -38,7 +38,7 @@ struct WelcomeStep: View {
                     WelcomeFeatureRow(
                         icon: "lock.shield.fill",
                         title: "Private by Design",
-                        subtitle: "Direct SSH only. No cloud relay. No telemetry."
+                        subtitle: "Direct SSH only. No cloud relay. Anonymous usage counts only."
                     )
                 }
             },
