@@ -855,7 +855,7 @@
 			mainGroup = 506964F42ED891C9008B2E9A;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				84F40CF62ED37B32950C0724 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */,
+				84F40CF62ED37B32950C0724 /* XCLocalSwiftPackageReference "magrathean-telemetry" */,
 				50L001002F0F000000000001 /* XCLocalSwiftPackageReference "swift-nio-ssh" */,
 				4E5843010000000000000001 /* XCLocalSwiftPackageReference "NodexCore" */,
 				50C001002F0F000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */,
@@ -1685,6 +1685,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		84F40CF62ED37B32950C0724 /* XCLocalSwiftPackageReference "magrathean-telemetry" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/magrathean-telemetry;
+		};
 		4E5843010000000000000001 /* XCLocalSwiftPackageReference "NodexCore" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/NodexCore;
@@ -1702,14 +1706,6 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 3.0.0;
-			};
-		};
-		84F40CF62ED37B32950C0724 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/magrathean-uk/magrathean-telemetry.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.2.2;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -1742,7 +1738,7 @@
 		};
 		552C29257DC17CBCFE3C3DFD /* MagratheanTelemetry */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 84F40CF62ED37B32950C0724 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */;
+			package = 84F40CF62ED37B32950C0724 /* XCLocalSwiftPackageReference "magrathean-telemetry" */;
 			productName = MagratheanTelemetry;
 		};
 /* End XCSwiftPackageProductDependency section */
