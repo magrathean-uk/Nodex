@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		057E77AC6F3E7787F68B166A /* MagratheanTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = 552C29257DC17CBCFE3C3DFD /* MagratheanTelemetry */; };
 		376B734509246C67EBB0AA2C /* AppViewModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115893B6C2B4A84371332CE8 /* AppViewModel+Demo.swift */; };
 		48F069698FF5D79BC02B5A61 /* AppViewModel+Helpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7777F3D8A4AD3F585109C8 /* AppViewModel+Helpers.swift */; };
 		4A5393214A7043E18B814D60 /* ContentGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ECA3755CA4D4B57A307A439 /* ContentGate.swift */; };
@@ -25,6 +26,7 @@
 		506618262F0E6F5B00DFEB4C /* OpenSSHKeyParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506618152F0E6F5B00DFEB4C /* OpenSSHKeyParser.swift */; };
 		506618272F0E6F5B00DFEB4C /* SSHShellSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5066181A2F0E6F5B00DFEB4C /* SSHShellSession.swift */; };
 		50A0001B2F00000000000001 /* NodexApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000012F00000000000001 /* NodexApp.swift */; };
+		02744FECCF521412A22D8702 /* NodexTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCF58C102B02DECCE81E7A17 /* NodexTelemetry.swift */; };
 		50A0001C2F00000000000001 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000022F00000000000001 /* RootTabView.swift */; };
 		50A0001D2F00000000000001 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A000032F00000000000001 /* AppViewModel.swift */; };
 		C3D100022F93000000000001 /* NodexAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D100012F93000000000001 /* NodexAppIntents.swift */; };
@@ -78,7 +80,6 @@
 		B1C5000B2F92000000000001 /* SettingsConnectionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500032F92000000000001 /* SettingsConnectionSection.swift */; };
 		B1C5000C2F92000000000001 /* SettingsInsightsSecuritySection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */; };
 		B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500052F92000000000001 /* SettingsLegalResetSection.swift */; };
-		250F2C2B319BD3F3FC770AFE /* CrashDiagnosticsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F95DB12F4D7EAD08F0B723 /* CrashDiagnosticsSection.swift */; };
 		B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500062F92000000000001 /* SettingsPollingSection.swift */; };
 		B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500072F92000000000001 /* SettingsServerSection.swift */; };
 		B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500112F92000000000001 /* SettingsMonitoringSection.swift */; };
@@ -186,6 +187,7 @@
 		506618282F0E6F6E00DFEB4C /* Nodex-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Nodex/Core/Bridging/Nodex-Bridging-Header.h"; sourceTree = SOURCE_ROOT; };
 		506964FD2ED891C9008B2E9A /* Nodex.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nodex.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		50A000012F00000000000001 /* NodexApp.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/App/NodexApp.swift; sourceTree = SOURCE_ROOT; };
+		BCF58C102B02DECCE81E7A17 /* NodexTelemetry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/App/NodexTelemetry.swift; sourceTree = SOURCE_ROOT; };
 		50A000022F00000000000001 /* RootTabView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/RootTabView.swift; sourceTree = SOURCE_ROOT; };
 		50A000032F00000000000001 /* AppViewModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/App/AppViewModel.swift; sourceTree = SOURCE_ROOT; };
 		C3D100012F93000000000001 /* NodexAppIntents.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/App/NodexAppIntents.swift; sourceTree = SOURCE_ROOT; };
@@ -237,7 +239,6 @@
 		B1C500032F92000000000001 /* SettingsConnectionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsConnectionSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsInsightsSecuritySection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500052F92000000000001 /* SettingsLegalResetSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsLegalResetSection.swift; sourceTree = SOURCE_ROOT; };
-		47F95DB12F4D7EAD08F0B723 /* CrashDiagnosticsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/CrashDiagnosticsSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500062F92000000000001 /* SettingsPollingSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsPollingSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500072F92000000000001 /* SettingsServerSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsServerSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500112F92000000000001 /* SettingsMonitoringSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsMonitoringSection.swift; sourceTree = SOURCE_ROOT; };
@@ -303,6 +304,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				057E77AC6F3E7787F68B166A /* MagratheanTelemetry in Frameworks */,
 				50A001022F00000000000001 /* NIOSSH in Frameworks */,
 				4E5843020000000000000001 /* NodexCore in Frameworks */,
 				50C001022F0F000000000001 /* Crypto in Frameworks */,
@@ -352,6 +354,7 @@
 			isa = PBXGroup;
 			children = (
 				50A000012F00000000000001 /* NodexApp.swift */,
+				BCF58C102B02DECCE81E7A17 /* NodexTelemetry.swift */,
 				50A000032F00000000000001 /* AppViewModel.swift */,
 				C3D100012F93000000000001 /* NodexAppIntents.swift */,
 				C3D210012F93000000000001 /* NodexSystemSurfaceStore.swift */,
@@ -644,7 +647,6 @@
 				B1C500032F92000000000001 /* SettingsConnectionSection.swift */,
 				B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */,
 				B1C500052F92000000000001 /* SettingsLegalResetSection.swift */,
-				47F95DB12F4D7EAD08F0B723 /* CrashDiagnosticsSection.swift */,
 				B1C500062F92000000000001 /* SettingsPollingSection.swift */,
 				B1C500072F92000000000001 /* SettingsServerSection.swift */,
 				B1C500112F92000000000001 /* SettingsMonitoringSection.swift */,
@@ -770,6 +772,7 @@
 			);
 			name = Nodex;
 			packageProductDependencies = (
+				552C29257DC17CBCFE3C3DFD /* MagratheanTelemetry */,
 				50A001012F00000000000001 /* NIOSSH */,
 				4E5843030000000000000001 /* NodexCore */,
 				50C001012F0F000000000001 /* Crypto */,
@@ -852,6 +855,7 @@
 			mainGroup = 506964F42ED891C9008B2E9A;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				84F40CF62ED37B32950C0724 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */,
 				50L001002F0F000000000001 /* XCLocalSwiftPackageReference "swift-nio-ssh" */,
 				4E5843010000000000000001 /* XCLocalSwiftPackageReference "NodexCore" */,
 				50C001002F0F000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */,
@@ -902,6 +906,7 @@
 			files = (
 				5EBEDD67A37942FEEE06B1B8 /* DesignSystem.swift in Sources */,
 				50A0001B2F00000000000001 /* NodexApp.swift in Sources */,
+				02744FECCF521412A22D8702 /* NodexTelemetry.swift in Sources */,
 				50A0001C2F00000000000001 /* RootTabView.swift in Sources */,
 				50A0001D2F00000000000001 /* AppViewModel.swift in Sources */,
 				C3D100022F93000000000001 /* NodexAppIntents.swift in Sources */,
@@ -972,7 +977,6 @@
 				B1C5000B2F92000000000001 /* SettingsConnectionSection.swift in Sources */,
 				B1C5000C2F92000000000001 /* SettingsInsightsSecuritySection.swift in Sources */,
 				B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */,
-				250F2C2B319BD3F3FC770AFE /* CrashDiagnosticsSection.swift in Sources */,
 				B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */,
 				B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */,
 				B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */,
@@ -1700,6 +1704,14 @@
 				minimumVersion = 3.0.0;
 			};
 		};
+		84F40CF62ED37B32950C0724 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/magrathean-uk/magrathean-telemetry.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.2.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1727,6 +1739,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4E5843010000000000000001 /* XCLocalSwiftPackageReference "NodexCore" */;
 			productName = NodexCore;
+		};
+		552C29257DC17CBCFE3C3DFD /* MagratheanTelemetry */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 84F40CF62ED37B32950C0724 /* XCRemoteSwiftPackageReference "magrathean-telemetry" */;
+			productName = MagratheanTelemetry;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

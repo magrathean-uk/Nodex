@@ -832,6 +832,7 @@ private struct ServiceDetailView: View {
     ) {
         isPerformingAction = true
         let entryID = appendActionHistory(for: action, sudoPassword: sudoPassword)
+        if !viewModel.isDemoMode { NodexTelemetry.recordServiceAction(action) }
 
         Task {
             let result = await viewModel.manageService(

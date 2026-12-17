@@ -48,6 +48,7 @@ struct RootTabView: View {
         .onChange(of: selectedTab) { _, newValue in
             updateActiveTabSideEffects(for: newValue)
         }
+        .modifier(NodexTelemetryModifier(tab: selectedTab, viewModel: viewModel, theme: themeSelection))
         .onChange(of: viewModel.shouldNavigateToSettings) { _, shouldNav in
             guard shouldNav else { return }
             selectedTab = .settings
