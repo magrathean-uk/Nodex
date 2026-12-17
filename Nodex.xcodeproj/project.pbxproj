@@ -78,6 +78,7 @@
 		B1C5000B2F92000000000001 /* SettingsConnectionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500032F92000000000001 /* SettingsConnectionSection.swift */; };
 		B1C5000C2F92000000000001 /* SettingsInsightsSecuritySection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */; };
 		B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500052F92000000000001 /* SettingsLegalResetSection.swift */; };
+		250F2C2B319BD3F3FC770AFE /* CrashDiagnosticsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F95DB12F4D7EAD08F0B723 /* CrashDiagnosticsSection.swift */; };
 		B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500062F92000000000001 /* SettingsPollingSection.swift */; };
 		B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500072F92000000000001 /* SettingsServerSection.swift */; };
 		B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500112F92000000000001 /* SettingsMonitoringSection.swift */; };
@@ -236,6 +237,7 @@
 		B1C500032F92000000000001 /* SettingsConnectionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsConnectionSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsInsightsSecuritySection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500052F92000000000001 /* SettingsLegalResetSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsLegalResetSection.swift; sourceTree = SOURCE_ROOT; };
+		47F95DB12F4D7EAD08F0B723 /* CrashDiagnosticsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/CrashDiagnosticsSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500062F92000000000001 /* SettingsPollingSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsPollingSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500072F92000000000001 /* SettingsServerSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsServerSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500112F92000000000001 /* SettingsMonitoringSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsMonitoringSection.swift; sourceTree = SOURCE_ROOT; };
@@ -642,6 +644,7 @@
 				B1C500032F92000000000001 /* SettingsConnectionSection.swift */,
 				B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */,
 				B1C500052F92000000000001 /* SettingsLegalResetSection.swift */,
+				47F95DB12F4D7EAD08F0B723 /* CrashDiagnosticsSection.swift */,
 				B1C500062F92000000000001 /* SettingsPollingSection.swift */,
 				B1C500072F92000000000001 /* SettingsServerSection.swift */,
 				B1C500112F92000000000001 /* SettingsMonitoringSection.swift */,
@@ -969,6 +972,7 @@
 				B1C5000B2F92000000000001 /* SettingsConnectionSection.swift in Sources */,
 				B1C5000C2F92000000000001 /* SettingsInsightsSecuritySection.swift in Sources */,
 				B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */,
+				250F2C2B319BD3F3FC770AFE /* CrashDiagnosticsSection.swift in Sources */,
 				B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */,
 				B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */,
 				B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */,

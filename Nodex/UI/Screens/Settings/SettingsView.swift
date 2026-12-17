@@ -23,6 +23,7 @@ struct SettingsView: View {
             toolsSection
             appearanceSection
             aboutSection
+            CrashDiagnosticsSection(store: .shared)
             resetSection
         }
         .navigationDestination(for: ServerDetailRoute.self) { route in

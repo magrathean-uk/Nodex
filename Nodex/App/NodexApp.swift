@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftData
 import SwiftUI
 @main
@@ -8,6 +9,7 @@ struct NodexApp: App {
 
     init() {
         UITestBootstrap.prepareProcess()
+        CrashDiagnosticsStore.shared.start()
 
         let viewModel = AppViewModel()
         _viewModel = State(initialValue: viewModel)
