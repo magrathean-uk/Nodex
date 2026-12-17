@@ -17,16 +17,19 @@ extension OverviewView {
         return Card(title: "Metrics") {
             NavigationLink {
                 CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
+                    .onAppear { NodexTelemetry.recordMetricView("cpu") }
             } label: {
                 metricRow("CPU", systemImage: "cpu", percent: overview.cpuUsagePercent)
             }
             NavigationLink {
                 MemoryDetailView(snapshot: viewModel.overview)
+                    .onAppear { NodexTelemetry.recordMetricView("memory") }
             } label: {
                 metricRow("Memory", systemImage: "memorychip", percent: memory)
             }
             NavigationLink {
                 DiskDetailView(snapshot: viewModel.overview)
+                    .onAppear { NodexTelemetry.recordMetricView("disk") }
             } label: {
                 metricRow("Disk", systemImage: "internaldrive", percent: disk)
             }

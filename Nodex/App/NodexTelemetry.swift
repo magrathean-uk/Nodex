@@ -58,6 +58,16 @@ enum NodexTelemetry {
         Telemetry.count(.screen, name)
     }
 
+    /// Metric views opened this run, so each counts at most once per launch.
+    @MainActor private static var metricViewsSeen: Set<String> = []
+
+    /// A metric view by name (`cpu`, `memory`, `disk`, `history`), once per launch.
+    @MainActor
+    static func recordMetricView(_ name: String) {
+        guard metricViewsSeen.insert(name).inserted else { return }
+        Telemetry.event("metric_view", ["name": .string(name)])
+    }
+
     /// A service action by kind; enable and disable are not in the catalogue.
     @MainActor
     static func recordServiceAction(_ action: ServiceAction) {

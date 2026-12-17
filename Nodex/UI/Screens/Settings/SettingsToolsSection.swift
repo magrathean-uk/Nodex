@@ -9,6 +9,7 @@ extension SettingsView {
         Card(title: "Tools") {
             NavigationLink {
                 HistoryView()
+                    .onAppear { NodexTelemetry.recordMetricView("history") }
             } label: {
                 CardRow(
                     title: "Metrics History",

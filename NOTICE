@@ -27,3 +27,10 @@ disclaimer notices are retained in blf.c, blf.h, bcrypt.c and bcrypt-kdf.c.
 
 Nodex is independent. It is not affiliated with, endorsed by or supported by the Linux,
 Docker, Podman, systemd, OpenSSH or tmux projects, or by Apple Inc.
+
+sentry-cocoa (https://github.com/getsentry/sentry-cocoa), used for crash reports through
+Magrathean's magrathean-telemetry package - MIT License - Copyright (c) 2015 Sentry. It includes
+SentryCrash (a modified KSCrash, MIT, Copyright (c) 2012 Karl Stenerud), code derived from YANDEX LLC
+(MIT) and facebook/fishhook (BSD 3-Clause), and portions under the Apple Public Source License 2.0.
+The licence and notice texts are reproduced in docs/legal/third-party-notices.md. Source code for
+the Apple Public Source License portions is available at https://github.com/getsentry/sentry-cocoa.
