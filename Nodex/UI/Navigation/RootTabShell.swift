@@ -47,6 +47,8 @@ struct RootTabShell: View {
     ) -> some View {
         NavigationStack {
             content()
+                // The large title shares the bar row with the toolbar buttons instead of sitting under an empty row.
+                .toolbarTitleDisplayMode(.inlineLarge)
                 .toolbar {
                     RootTabToolbar(tab: tab, isRefreshing: $isToolbarRefreshing)
                 }
