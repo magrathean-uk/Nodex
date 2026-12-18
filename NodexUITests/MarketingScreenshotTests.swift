@@ -57,7 +57,10 @@ final class MarketingScreenshotTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         launchIntoDemoMode(app)
 
-        waitFor(app.staticTexts["Demo Server"], timeout: 15)
+        // iPad shows the compact title as the navigation bar itself, not as a static text.
+        let demoTitle = app.descendants(matching: .any).matching(identifier: "Demo Server").firstMatch
+        let demoLabel = app.staticTexts["Demo Server"]
+        XCTAssertTrue(demoTitle.waitForExistence(timeout: 15) || demoLabel.exists)
         XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
         waitFor(app.staticTexts["Live"], timeout: 10)
         saveScreenshot(named: "04-overview", into: &captures)
