@@ -346,19 +346,25 @@ public struct BackgroundAlertDecision: Equatable, Sendable {
     public var newOverrides: [UUID: AlertLocalOverrideState]
     /// Recently recovered findings to persist for the cooldown.
     public var newRecentlyRecovered: [String: RecoveredAlertMemory]
+    /// Recovered findings whose recovery was already announced for their last
+    /// notification (a re-breach inside the cooldown that never notified): they
+    /// clear silently, so a flapping rule cannot send a stream of recoveries.
+    public var silentRecoveryIDs: Set<String>
 
     public init(
         notify: [HealthFinding],
         recovered: [String: FiringAlert],
         newFiring: [String: FiringAlert],
         newOverrides: [UUID: AlertLocalOverrideState],
-        newRecentlyRecovered: [String: RecoveredAlertMemory] = [:]
+        newRecentlyRecovered: [String: RecoveredAlertMemory] = [:],
+        silentRecoveryIDs: Set<String> = []
     ) {
         self.notify = notify
         self.recovered = recovered
         self.newFiring = newFiring
         self.newOverrides = newOverrides
         self.newRecentlyRecovered = newRecentlyRecovered
+        self.silentRecoveryIDs = silentRecoveryIDs
     }
 }
 
@@ -464,14 +470,23 @@ public enum AlertDeliveryPolicy {
             !currentIDs.contains($0.key) && !skippedRuleIDs.contains($0.value.ruleID)
         }
 
-        // Remember recoveries for the cooldown; forget findings firing again and
-        // memories that outlived it.
+        // Remember recoveries for the cooldown, including while the finding fires
+        // again inside it (that run's recovery is then silent); forget memories
+        // that outlived it.
         var newRecentlyRecovered = recentlyRecovered.filter {
-            !currentIDs.contains($0.key)
-                && now.timeIntervalSince($0.value.recoveredAt) < AlertReNotificationPolicy.cooldown
+            now.timeIntervalSince($0.value.recoveredAt) < AlertReNotificationPolicy.cooldown
         }
+        var silentRecoveryIDs: Set<String> = []
         for (id, alert) in recovered {
             guard let notifiedAt = alert.lastNotifiedAt else { continue }
+            // This run never notified: its notification's recovery was already
+            // announced. Keep the original recovery time, so the cooldown runs
+            // from the first recovery and a flapping rule re-notifies at most
+            // once per cooldown instead of being suppressed indefinitely.
+            if let memory = newRecentlyRecovered[id], memory.lastNotifiedAt == notifiedAt {
+                silentRecoveryIDs.insert(id)
+                continue
+            }
             newRecentlyRecovered[id] = RecoveredAlertMemory(
                 notifiedSeverity: alert.notifiedSeverity ?? alert.severity,
                 lastNotifiedAt: notifiedAt, recoveredAt: now)
@@ -505,7 +520,8 @@ public enum AlertDeliveryPolicy {
             recovered: recovered,
             newFiring: newFiring,
             newOverrides: newOverrides,
-            newRecentlyRecovered: newRecentlyRecovered
+            newRecentlyRecovered: newRecentlyRecovered,
+            silentRecoveryIDs: silentRecoveryIDs
         )
     }
 }

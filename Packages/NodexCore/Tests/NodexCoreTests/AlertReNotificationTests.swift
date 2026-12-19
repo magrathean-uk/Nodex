@@ -16,6 +16,7 @@ struct AlertReNotificationTests {
         var memory: [String: RecoveredAlertMemory] = [:]
         var notified: [HealthRuleSeverity] = []
         var recoveries = 0
+        var announcedRecoveries = 0
     }
 
     private func step(_ run: inout Run, _ severity: HealthRuleSeverity?, at offset: TimeInterval) {
@@ -24,6 +25,7 @@ struct AlertReNotificationTests {
             recentlyRecovered: run.memory, now: t0.addingTimeInterval(offset))
         run.notified += decision.notify.map(\.severity)
         run.recoveries += decision.recovered.count
+        run.announcedRecoveries += decision.recovered.keys.filter { !decision.silentRecoveryIDs.contains($0) }.count
         run.firing = decision.newFiring
         run.memory = decision.newRecentlyRecovered
     }
@@ -52,13 +54,13 @@ struct AlertReNotificationTests {
         #expect(run.notified == [.warning, .warning])
     }
 
-    @Test func oscillationNotifiesOnce() {
+    @Test func oscillationNotifiesOncePerCooldown() {
         var run = Run()
         for i in 0..<6 {
             step(&run, .warning, at: Double(i) * 240)
             step(&run, nil, at: Double(i) * 240 + 120)
         }
-        #expect(run.notified == [.warning])
+        #expect(run.notified == [.warning, .warning])
     }
 
     @Test func criticalWarningCriticalWithinCooldownPostsOneCritical() {
@@ -122,5 +124,18 @@ struct AlertReNotificationTests {
         #expect(severity(94, held: .critical) == .critical)   // within 5% below 95 (90.25)
         #expect(severity(94, held: .warning) == .warning)
         #expect(severity(88, held: .critical) == .warning)
+    }
+
+    /// A rule flapping every few minutes announces one breach and one recovery per cooldown, not a
+    /// stream of recoveries, and is not suppressed forever.
+    @Test func flappingAnnouncesAtMostOncePerCooldown() {
+        var run = Run()
+        // 0..<1800 s, breach every 240 s and recovery 120 s later: three cooldown windows.
+        for i in 0..<8 {
+            step(&run, .warning, at: Double(i) * 240)
+            step(&run, nil, at: Double(i) * 240 + 120)
+        }
+        #expect(run.notified.count >= 2 && run.notified.count <= 3, "\(run.notified)")
+        #expect(run.announcedRecoveries == run.notified.count, "\(run.announcedRecoveries)")
     }
 }

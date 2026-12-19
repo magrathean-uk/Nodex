@@ -279,7 +279,8 @@ enum BackgroundAlertStore {
         }
         for (findingID, alert) in decision.recovered {
             clearDelivered([findingID])
-            if notifyRecoveries, alert.severity != .info, isEnabled(serverID: serverID) {
+            if notifyRecoveries, alert.severity != .info, !decision.silentRecoveryIDs.contains(findingID),
+                isEnabled(serverID: serverID) {
                 await postRecovery(alert)
             }
             markRecovered(serverID: serverID, findingID: findingID, stamp: stamp)
