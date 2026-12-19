@@ -79,6 +79,10 @@ final class AppViewModel {
     var isRefreshingDocker: Bool = false
     var dockerRefreshToken = UUID()
     var dockerError: String? = nil
+    /// True once a container list has been read for the selected server, so an empty list is not a first load.
+    var dockerContainersLoaded = false
+    /// When the retained `dockerStats` were read; shown dated if a later refresh fails.
+    var dockerStatsUpdatedAt: Date?
 
     var journalUseRoot: Bool = false
     var isNetworkStreaming: Bool = false
@@ -264,10 +268,21 @@ final class AppViewModel {
         hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || journalUseRoot
     }
 
+    /// False while capabilities are unknown: that is "still checking", never "no runtime".
+    var dockerCapabilitiesKnown: Bool {
+        isDemoMode || hostConfig.capabilities != nil
+    }
+
+    var hasDockerRuntime: Bool {
+        isDemoMode || hostConfig.capabilities?.hasDocker == true
+    }
+
+    /// True when polling may start: detection found a runtime the app can read.
     var hasDockerAccess: Bool {
-        if isDemoMode { return true }
-        guard let caps = hostConfig.capabilities else { return false }
-        return caps.hasDocker
+        ContainerScreenStatePolicy.canPoll(
+            capabilitiesKnown: dockerCapabilitiesKnown, hasRuntime: hasDockerRuntime,
+            runtimeNeedsSudo: !isDemoMode && hostConfig.capabilities?.dockerNeedsSudo == true,
+            sudoAvailable: hasSudoAccess)
     }
 
     func overviewFreshnessState(now: Date = .now) -> PollingFreshnessState {

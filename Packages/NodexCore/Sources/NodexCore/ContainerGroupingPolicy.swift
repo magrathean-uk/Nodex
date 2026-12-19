@@ -51,6 +51,12 @@ public struct ContainerGroupSummary: Identifiable, Equatable, Sendable {
     public var attentionCount: Int
     public var totalCount: Int
     public var distinctImages: Int
+    /// The members a search or filter leaves on screen. Health and counts above always use every member.
+    public var visibleMemberIDs: [String]
+
+    public var visibleCount: Int { visibleMemberIDs.count }
+    /// True when some members of the group are hidden by a search or filter.
+    public var isFiltered: Bool { visibleMemberIDs.count != memberIDs.count }
 
     public init(
         id: String,
@@ -62,7 +68,8 @@ public struct ContainerGroupSummary: Identifiable, Equatable, Sendable {
         runningCount: Int,
         attentionCount: Int,
         totalCount: Int,
-        distinctImages: Int
+        distinctImages: Int,
+        visibleMemberIDs: [String]? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -74,10 +81,24 @@ public struct ContainerGroupSummary: Identifiable, Equatable, Sendable {
         self.attentionCount = attentionCount
         self.totalCount = totalCount
         self.distinctImages = distinctImages
+        self.visibleMemberIDs = visibleMemberIDs ?? memberIDs
     }
 }
 
 public enum ContainerGroupingPolicy {
+    /// Groups every member and judges each group on its whole membership. `visibleIDs` (a search or filter
+    /// result) only chooses which rows show; groups with no visible row are left out. nil shows everything.
+    public static func summarize(
+        _ members: [ContainerGroupMember], visibleIDs: Set<String>?
+    ) -> [ContainerGroupSummary] {
+        guard let visibleIDs else { return summarize(members) }
+        return summarize(members).compactMap { group in
+            var group = group
+            group.visibleMemberIDs = group.memberIDs.filter { visibleIDs.contains($0) }
+            return group.visibleMemberIDs.isEmpty ? nil : group
+        }
+    }
+
     public static func summarize(_ members: [ContainerGroupMember]) -> [ContainerGroupSummary] {
         var composeBuckets: [String: [ContainerGroupMember]] = [:]
         var podBuckets: [String: [ContainerGroupMember]] = [:]

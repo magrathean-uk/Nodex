@@ -43,7 +43,9 @@ extension AppViewModel {
                     DockerContainer(id: "d3", shortID: "d3", name: "postgres-db", image: "postgres:14", imageID: "i3", status: .exited, statusString: "Exited (0) 10 minutes ago", ports: ["5432:5432"], composeProject: "db", composeService: "postgres", podName: nil, createdAt: "2023-01-01", command: "postgres")
                 ]
             }
+            dockerContainersLoaded = true
             if dockerTabActive {
+                dockerStatsUpdatedAt = .now
                 dockerStats = [
                     "d1": DockerContainerStats(id: "d1", name: "nginx-proxy", cpuPercent: 0.5, memUsageBytes: 45 * 1024 * 1024, memLimitBytes: 512 * 1024 * 1024, memPercent: 8.7, netRxBytes: 1024 * 100, netTxBytes: 1024 * 50, blockReadBytes: 0, blockWriteBytes: 0, pids: 3),
                     "d2": DockerContainerStats(id: "d2", name: "redis-cache", cpuPercent: 0.1, memUsageBytes: 12 * 1024 * 1024, memLimitBytes: 256 * 1024 * 1024, memPercent: 4.6, netRxBytes: 1024 * 10, netTxBytes: 1024 * 20, blockReadBytes: 0, blockWriteBytes: 0, pids: 1)
@@ -69,6 +71,7 @@ extension AppViewModel {
             let containers = try await monitoringService.fetchDockerContainers(host: host)
             guard mayApplyResult(for: host.id) else { return .skipped }
             self.dockerContainers = containers
+            self.dockerContainersLoaded = true
             updateContainerShortcutCatalog(for: host.id, containers: containers)
             self.dockerError = nil
             // Only fetch stats when tab is active (avoids extra load), and not once the scene went inactive
@@ -83,6 +86,7 @@ extension AppViewModel {
                     statsMap[String(stat.id.prefix(12))] = stat
                 }
                 self.dockerStats = statsMap
+                self.dockerStatsUpdatedAt = .now
             }
             featurePollCoordinator.recordSuccess(.docker)
             return .success()

@@ -12,7 +12,21 @@ struct DockerView: View {
     @State private var filter: DockerContainerFilter = .all
 
     private var runtimeName: String {
-        viewModel.hostConfig.capabilities?.isPodman == true ? "Podman" : "Docker"
+        ContainerScreenStatePolicy.runtimeName(
+            isPodman: viewModel.isDemoMode ? false : viewModel.hostConfig.capabilities?.isPodman)
+    }
+
+    private var screenState: ContainerScreenState {
+        let caps = viewModel.hostConfig.capabilities
+        return ContainerScreenStatePolicy.state(
+            capabilitiesKnown: viewModel.dockerCapabilitiesKnown,
+            hasRuntime: viewModel.hasDockerRuntime,
+            runtimeNeedsSudo: !viewModel.isDemoMode && caps?.dockerNeedsSudo == true,
+            sudoAvailable: viewModel.hasSudoAccess,
+            hasLoadedContainers: viewModel.dockerContainersLoaded,
+            totalCount: viewModel.dockerContainers.count,
+            visibleCount: filteredContainers.count,
+            refreshError: viewModel.dockerError)
     }
 
     private var filteredContainers: [DockerContainer] {
@@ -40,9 +54,10 @@ struct DockerView: View {
         viewModel.dockerContainers.count - runningCount
     }
 
+    /// Groups are judged on every container; the search and filter only choose which rows show.
     private var containerGroups: [ContainerGroupSummary] {
         ContainerGroupingPolicy.summarize(
-            filteredContainers.map {
+            viewModel.dockerContainers.map {
                 ContainerGroupMember(
                     id: $0.id,
                     name: $0.name,
@@ -52,15 +67,27 @@ struct DockerView: View {
                     podName: $0.podName,
                     isRunning: $0.isRunning
                 )
-            }
+            },
+            visibleIDs: Set(filteredContainers.map(\.id))
         )
     }
 
     var body: some View {
         Group {
-            if !viewModel.hasDockerAccess {
-                noDockerView
-            } else {
+            switch screenState {
+            case .checking:
+                checkingView
+            case .runtimeAbsent:
+                EmptyStateCard(
+                    icon: "shippingbox",
+                    title: "\(runtimeName) not found",
+                    subtitle: "Neither Docker nor Podman was found on this server.")
+            case .permissionUnavailable:
+                EmptyStateCard(
+                    icon: "lock",
+                    title: "Permission needed",
+                    subtitle: "\(runtimeName) on this server needs sudo to list containers. Enable sudo access for this server to see them.")
+            default:
                 contentView
             }
         }
@@ -73,6 +100,10 @@ struct DockerView: View {
             viewModel.stopDockerPolling()
         }
         .onChange(of: viewModel.isDemoMode) { _, _ in
+            updateDockerPollingAccess()
+        }
+        // Detection finishing (or sudo access changing) starts or stops polling in place.
+        .onChange(of: viewModel.hasDockerAccess) { _, _ in
             updateDockerPollingAccess()
         }
         .onChange(of: viewModel.dockerContainers) { _, _ in
@@ -123,12 +154,12 @@ struct DockerView: View {
         }
     }
 
-    private var noDockerView: some View {
+    private var checkingView: some View {
         EmptyStateCard(
             icon: "shippingbox",
-            title: "Container runtime not detected",
-            subtitle: "Docker or Podman is not running on this server."
-        )
+            title: "Checking for a container runtime",
+            subtitle: viewModel.capabilityDetectionError
+                ?? "Looking for Docker or Podman on this server.")
     }
 
     private var contentView: some View {
@@ -139,9 +170,16 @@ struct DockerView: View {
             if let error = viewModel.dockerError {
                 errorBanner(error)
             }
-            if filteredContainers.isEmpty && !viewModel.isRefreshingDocker {
-                emptyState
-            } else {
+            switch screenState {
+            case .firstLoad:
+                firstLoadRow
+            case .firstLoadFailed, .noContainersAfterError:
+                EmptyView()
+            case .noContainers:
+                emptyState(title: "No containers", subtitle: "No \(runtimeName) containers found on this server.")
+            case .noMatches:
+                emptyState(title: "No matching containers", subtitle: "Try a different search or filter.")
+            default:
                 containerSections
             }
         }
@@ -161,10 +199,10 @@ struct DockerView: View {
     }
 
     private var containerSections: some View {
-        let containersByID = Dictionary(uniqueKeysWithValues: filteredContainers.map { ($0.id, $0) })
+        let containersByID = Dictionary(uniqueKeysWithValues: viewModel.dockerContainers.map { ($0.id, $0) })
 
         return ForEach(containerGroups) { group in
-            let containers = group.memberIDs.compactMap { containersByID[$0] }
+            let containers = group.visibleMemberIDs.compactMap { containersByID[$0] }
             containerGroupSection(group, containers: containers)
         }
     }
@@ -205,10 +243,11 @@ struct DockerView: View {
         }
     }
 
+    /// The group's description once, plus how many of its containers the search or filter shows.
     private func groupFooter(_ group: ContainerGroupSummary) -> String {
-        var parts = [groupBadgeText(group.kind), group.subtitle, "\(group.distinctImages) images"]
-        if group.kind != .standalone {
-            parts.append("\(group.totalCount) containers")
+        var parts = [group.subtitle]
+        if group.isFiltered {
+            parts.append("Showing \(group.visibleCount) of \(group.totalCount) containers")
         }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -330,13 +369,17 @@ struct DockerView: View {
         }
     }
 
-    private var emptyState: some View {
+    private var firstLoadRow: some View {
+        LabeledContent("Loading containers…") {
+            ProgressView()
+        }
+    }
+
+    private func emptyState(title: String, subtitle: String) -> some View {
         Card {
             CardRow(
-                title: searchText.isEmpty ? "No containers" : "No matching containers",
-                subtitle: searchText.isEmpty
-                    ? "No \(runtimeName) containers found on this server."
-                    : "Try a different search or filter.",
+                title: title,
+                subtitle: subtitle,
                 leadingIcon: "shippingbox",
                 leadingIconColor: DS.textSecondary
             )
@@ -346,12 +389,18 @@ struct DockerView: View {
     private func errorBanner(_ message: String) -> some View {
         Card {
             CardRow(
-                title: "\(runtimeName) error",
-                subtitle: message,
+                title: "\(runtimeName) refresh failed",
+                subtitle: errorSubtitle(message),
                 leadingIcon: "exclamationmark.triangle",
                 leadingIconColor: DS.destructive
             )
         }
+    }
+
+    /// A failed refresh keeps the last list and statistics, so say how old they are.
+    private func errorSubtitle(_ message: String) -> String {
+        guard let updated = viewModel.dockerStatsUpdatedAt, !viewModel.dockerStats.isEmpty else { return message }
+        return "\(message)\nStatistics shown are from \(updated.formatted(date: .omitted, time: .standard))."
     }
 
     private func statusColor(_ status: DockerContainerStatus) -> Color {

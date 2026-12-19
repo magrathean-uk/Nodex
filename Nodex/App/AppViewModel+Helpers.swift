@@ -1095,6 +1095,8 @@ extension AppViewModel {
         dockerContainers = []
         dockerStats = [:]
         dockerError = nil
+        dockerContainersLoaded = false
+        dockerStatsUpdatedAt = nil
     }
 
     func stopNetworkStreaming() async {
