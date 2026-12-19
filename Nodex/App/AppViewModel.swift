@@ -281,8 +281,9 @@ final class AppViewModel {
     var hasDockerAccess: Bool {
         ContainerScreenStatePolicy.canPoll(
             capabilitiesKnown: dockerCapabilitiesKnown, hasRuntime: hasDockerRuntime,
-            runtimeNeedsSudo: !isDemoMode && hostConfig.capabilities?.dockerNeedsSudo == true,
-            sudoAvailable: hasSudoAccess)
+            // Polling is not gated on saved sudo access: the executor handles sudo as before.
+            runtimeNeedsSudo: false,
+            sudoAvailable: true)
     }
 
     func overviewFreshnessState(now: Date = .now) -> PollingFreshnessState {

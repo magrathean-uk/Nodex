@@ -22,7 +22,8 @@ struct DockerView: View {
             capabilitiesKnown: viewModel.dockerCapabilitiesKnown,
             hasRuntime: viewModel.hasDockerRuntime,
             runtimeNeedsSudo: !viewModel.isDemoMode && caps?.dockerNeedsSudo == true,
-            sudoAvailable: viewModel.hasSudoAccess,
+            // Only a failed first load on a sudo-only runtime with no saved sudo access is called a permission gap.
+            sudoAvailable: viewModel.hasSudoAccess || viewModel.dockerContainersLoaded || viewModel.dockerError == nil,
             hasLoadedContainers: viewModel.dockerContainersLoaded,
             totalCount: viewModel.dockerContainers.count,
             visibleCount: filteredContainers.count,
