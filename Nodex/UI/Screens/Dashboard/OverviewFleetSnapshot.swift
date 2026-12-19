@@ -212,9 +212,9 @@ private struct FleetBoardSection: View {
     /// Each average says how many servers it covers and how old its oldest reading is.
     private func chips(_ summary: FleetSummary) -> some View {
         HStack(spacing: AppSpacing.s) {
-            FleetMetricChip(title: "CPU", average: summary.cpu, of: summary.serverCount)
-            FleetMetricChip(title: "Memory", average: summary.memory, of: summary.serverCount)
-            FleetMetricChip(title: "Disk", average: summary.disk, of: summary.serverCount)
+            FleetMetricChip(title: "CPU", average: summary.cpu, total: summary.serverCount)
+            FleetMetricChip(title: "Memory", average: summary.memory, total: summary.serverCount)
+            FleetMetricChip(title: "Disk", average: summary.disk, total: summary.serverCount)
         }
     }
 
@@ -242,7 +242,7 @@ private struct FleetBoardSection: View {
 private struct FleetMetricChip: View {
     let title: String
     let average: FleetAverage
-    let of total: Int
+    let total: Int
 
     private var tint: Color {
         switch average.value ?? 0 {
