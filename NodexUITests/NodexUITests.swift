@@ -989,10 +989,17 @@ private extension XCUIElement {
     @MainActor
     func replaceCurrentText(with text: String) {
         focusForTyping()
-        moveCaretToEnd()
-        typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16))
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        // Select the current value so typing replaces it wherever the caret landed.
+        doubleTap()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         typeText(text)
+        if (value as? String) != text {
+            moveCaretToEnd()
+            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            typeText(text)
+        }
+        XCTAssertEqual(value as? String, text, "Could not replace the field value")
     }
 
     /// Onboarding fields are trailing-aligned, so a tap near the middle leaves the caret before the
