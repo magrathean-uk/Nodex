@@ -215,7 +215,7 @@ final class NodexUITests: XCTestCase {
 
         tap(waitForChoiceButton(in: app, title: "Later", timeout: 5))
 
-        tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 5))
+        tap(waitForPrimaryButton(in: app, title: "Save without connecting", timeout: 5))
 
         let settingsTab = waitForRootTab("Settings", in: app, timeout: 10)
         XCTAssertTrue(settingsTab.exists)
@@ -972,6 +972,7 @@ private extension XCUIElement {
     @MainActor
     func clearAndTypeText(_ text: String) {
         focusForTyping()
+        moveCaretToEnd()
 
         if
             let stringValue = value as? String,
@@ -988,9 +989,18 @@ private extension XCUIElement {
     @MainActor
     func replaceCurrentText(with text: String) {
         focusForTyping()
+        moveCaretToEnd()
         typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16))
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         typeText(text)
+    }
+
+    /// Onboarding fields are trailing-aligned, so a tap near the middle leaves the caret before the
+    /// text and deletes do nothing. Tap the trailing edge so deletes clear the existing value.
+    @MainActor
+    private func moveCaretToEnd() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
 
     @MainActor
