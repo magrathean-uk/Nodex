@@ -212,7 +212,7 @@ struct RootTabView: View {
     private func presentAlertOpen(_ route: NodexIntentRoute, findingID: String) {
         let server = route.serverID.flatMap { id in viewModel.servers.first { $0.id == id } }
         let firing = route.serverID.flatMap { BackgroundAlertStore.loadState().firing[$0]?[findingID] }
-        let outcome = AlertOpenOutcome.resolve(serverName: server?.name, firingTitle: firing?.title)
+        let outcome = AlertOpenOutcome.resolve(serverName: server?.displayName, firingTitle: firing?.title)
         viewModel.intentRouteNotice = .init(title: outcome.title, message: outcome.message)
     }
 }
