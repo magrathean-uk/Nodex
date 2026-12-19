@@ -139,8 +139,8 @@ struct AlertsView: View {
                     Label {
                         Text(viewModel.alertsCheck.lastSuccess == nil ? "Not Checked" : "No Active Alerts")
                     } icon: {
-                        Image(systemName: "checkmark.shield.fill")
-                            .foregroundStyle(DS.success)
+                        Image(systemName: viewModel.alertsCheck.lastSuccess == nil ? "questionmark.circle" : "checkmark.shield.fill")
+                            .foregroundStyle(viewModel.alertsCheck.lastSuccess == nil ? DS.textSecondary : DS.success)
                     }
                 } description: {
                     Text(emptyAlertsSubtitle)
