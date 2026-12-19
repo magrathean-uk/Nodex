@@ -70,7 +70,8 @@ final class MarketingScreenshotTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         XCTAssertFalse(collecting.exists, "The Overview trend never received live samples")
-        settleAfterTabTransition()
+        // Let a few more polls land so the trend reads as a line, not two points.
+        RunLoop.current.run(until: Date().addingTimeInterval(12))
         saveScreenshot(named: "04-overview", into: &captures)
 
         tapRootTab("Network", in: app)
