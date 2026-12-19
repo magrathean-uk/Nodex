@@ -63,6 +63,14 @@ final class MarketingScreenshotTests: XCTestCase {
         XCTAssertTrue(demoTitle.waitForExistence(timeout: 15) || demoLabel.exists)
         XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
         waitFor(app.staticTexts["Live"], timeout: 10)
+        // The recent trend needs a few live samples; capture the steady state, not the first seconds.
+        let collecting = app.staticTexts["Collecting readings"]
+        let trendDeadline = Date().addingTimeInterval(20)
+        while collecting.exists, Date() < trendDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        XCTAssertFalse(collecting.exists, "The Overview trend never received live samples")
+        settleAfterTabTransition()
         saveScreenshot(named: "04-overview", into: &captures)
 
         tapRootTab("Network", in: app)
@@ -71,6 +79,12 @@ final class MarketingScreenshotTests: XCTestCase {
 
         tapRootTab("Services", in: app)
         settleAfterTabTransition()
+        // Capture the listed state once the first services sync has finished, when it finishes in time.
+        let syncing = app.staticTexts["Syncing"]
+        let syncDeadline = Date().addingTimeInterval(20)
+        while syncing.exists, Date() < syncDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
         saveScreenshot(named: "06-services", into: &captures)
 
         tapRootTab("Containers", in: app)
