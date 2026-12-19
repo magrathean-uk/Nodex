@@ -54,7 +54,7 @@ struct ServicesView: View {
         .listStyle(.insetGrouped)
         .animation(DS.springSnappy, value: filter)
         .animation(DS.springSnappy, value: viewModel.connectionState)
-        .screenTitle("Services", subtitle: "Inspect systemd units, failures, and quick status.")
+        .monitoringTitle("Services")
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search services")
         .task {
             if viewModel.services.isEmpty && !isRefreshing {

@@ -92,7 +92,7 @@ struct DockerView: View {
                 contentView
             }
         }
-        .screenTitle(runtimeName, subtitle: "Containers, stack health, and quick runtime status.")
+        .monitoringTitle(runtimeName)
         .onAppear {
             updateDockerPollingAccess()
         }

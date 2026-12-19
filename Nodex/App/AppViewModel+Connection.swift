@@ -217,6 +217,7 @@ extension AppViewModel {
         consecutiveFailures = 0
         reconnectAttempt = 0
         isReconnecting = false
+        reconnectDeadline = nil
         latencyHistory = []
         connectionQuality = .unknown
         if !preservingPrefetch {
@@ -484,6 +485,7 @@ extension AppViewModel {
         reconnectTask = nil
         reconnectTaskToken = UUID()
         isReconnecting = false
+        reconnectDeadline = nil
     }
 
     func reconnectWithBackoff() async {
@@ -506,6 +508,7 @@ extension AppViewModel {
             defer {
                 if reconnectTaskToken == token {
                     isReconnecting = false
+                    reconnectDeadline = nil
                     reconnectTask = nil
                     if !keepMessage, !Task.isCancelled,
                         !isManuallyDisconnected, selectedServerID == serverID
@@ -525,7 +528,9 @@ extension AppViewModel {
                 let base = min(pow(2.0, Double(reconnectAttempt)), 60.0)
                 let jitter = Double.random(in: -0.2...0.2) * base
                 let delay = base + jitter
-                connectionState = .error(message: "Reconnecting in \(Int(delay))s...")
+                // The countdown shown is derived from this deadline, so it never drifts from the real wait.
+                reconnectDeadline = Date().addingTimeInterval(delay)
+                connectionState = .error(message: "Connection lost.")
 
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard !Task.isCancelled,
@@ -549,6 +554,7 @@ extension AppViewModel {
                     keepMessage = true
                     return
                 }
+                reconnectDeadline = nil
                 connectionState = .connecting
 
                 do {

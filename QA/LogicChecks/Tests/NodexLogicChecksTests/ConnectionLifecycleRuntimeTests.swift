@@ -857,6 +857,7 @@ struct ConnectionLifecycleRuntimeTests {
         var temperatures = SystemTemperatures()
         var connectionQuality: ConnectionQuality = .unknown
         var isReconnecting = false
+        var reconnectDeadline: Date?
         var reconnectAttempt = 0
         var journalUseRoot = false
         var pollTask: Task<Void, Never>?

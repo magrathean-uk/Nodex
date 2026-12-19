@@ -14,20 +14,27 @@ struct OverviewView: View {
 
     var body: some View {
         List {
-            connectionHealthStrip
+            // A local one-second clock moves the ages and the delayed and stale boundaries; nothing is fetched.
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                connectionHealthStrip(now: context.date)
+            }
             sudoSuggestionBanner
             metricsInstructionsSection
             fleetSnapshotSection
             metricsGrid
             storageSection
             AlertsExpandableSection()
-            lastUpdatedFooter
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                lastUpdatedFooter(now: context.date)
+            }
         }
         .listStyle(.insetGrouped)
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .animation(DS.springSnappy, value: viewModel.hasSudoAccess)
-        .hapticRefreshable {
-            if viewModel.connectionState == .connected {
+        .outcomeRefreshable {
+            let wasConnected = viewModel.connectionState == .connected
+            let before = viewModel.lastUpdated
+            if wasConnected {
                 await viewModel.refreshMetricsNow()
                 if !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
                     capabilitiesRefreshInProgress = true
@@ -37,9 +44,11 @@ struct OverviewView: View {
             } else {
                 await viewModel.connect()
             }
+            return RefreshFeedback.outcome(
+                wasConnected: wasConnected, isConnected: viewModel.connectionState == .connected,
+                updatedBefore: before, updatedAfter: viewModel.lastUpdated)
         }
-        .navigationTitle(viewModel.hostConfig.displayName)
-        .navigationSubtitle(viewModel.hostConfig.distro.displayName)
+        .monitoringTitle(viewModel.hostConfig.displayName)
         .task {
             await refreshOverviewIfNeeded()
             await refreshCapabilitiesIfNeeded()
@@ -70,12 +79,14 @@ struct OverviewView: View {
 // MARK: - Header
 
 extension OverviewView {
-    fileprivate var connectionHealthStrip: some View {
-        let latencyText = viewModel.lastPingLatency.map { String(format: "%.0f ms", $0 * 1_000) }
+    fileprivate func connectionHealthStrip(now: Date) -> some View {
+        // Latency is only meaningful on a live connection to the selected server.
+        let latencyText = viewModel.connectionState == .connected
+            ? viewModel.lastPingLatency.map { String(format: "%.0f ms", $0 * 1_000) } : nil
         let updatedText = viewModel.lastUpdated.map {
             $0.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
         }
-        let summary = connectionSummaryText
+        let summary = connectionSummaryText(now: now)
         let icon = connectionSummaryIcon
         let tint = connectionSummaryTint
 
@@ -90,11 +101,6 @@ extension OverviewView {
                         Text(summary.subtitle)
                             .font(.subheadline)
                             .foregroundStyle(DS.textSecondary)
-                        if viewModel.connectionState == .connected, viewModel.isReconnecting {
-                            Text("Reconnecting…")
-                                .font(.subheadline)
-                                .foregroundStyle(DS.warning)
-                        }
                     }
                 } icon: {
                     Image(systemName: icon)
@@ -124,23 +130,20 @@ extension OverviewView {
         }
     }
 
-    private var connectionSummaryText: (title: String, subtitle: String) {
-        switch viewModel.connectionState {
-        case .connected:
-            return ("Live", "Connected and receiving updates.")
-        case .connecting:
-            return ("Connecting", "Negotiating SSH session.")
-        case .disconnected:
-            return ("Offline", "Not connected to selected server.")
-        case .error(let message):
-            return ("Error", message)
-        }
+    private func connectionSummaryText(now: Date) -> (title: String, subtitle: String) {
+        let status = MonitoringContextPolicy.statusText(
+            kind: viewModel.monitoringConnectionKind,
+            lastUpdatedAge: viewModel.lastUpdated.map { max(0, now.timeIntervalSince($0)) },
+            expectedInterval: viewModel.configuredPollInterval,
+            retryRemaining: MonitoringContextPolicy.retryRemaining(deadline: viewModel.reconnectDeadline, now: now)
+        )
+        return (status.title, status.detail)
     }
 
     private var connectionSummaryIcon: String {
         switch viewModel.connectionState {
         case .connected:
-            return "checkmark.circle.fill"
+            return freshnessIcon(for: viewModel.overviewFreshnessState())
         case .connecting:
             return "bolt.horizontal"
         case .disconnected:
@@ -153,7 +156,7 @@ extension OverviewView {
     private var connectionSummaryTint: Color {
         switch viewModel.connectionState {
         case .connected:
-            return DS.success
+            return freshnessColor(for: viewModel.overviewFreshnessState(), live: DS.success)
         case .connecting:
             return DS.warning
         case .disconnected:
@@ -206,14 +209,23 @@ extension OverviewView {
 // MARK: - Footer
 
 extension OverviewView {
-    fileprivate var lastUpdatedFooter: some View {
-        let freshness = viewModel.overviewFreshnessPresentation()
+    fileprivate func lastUpdatedFooter(now: Date) -> some View {
+        let freshness = viewModel.overviewFreshnessPresentation(now: now)
+        let connected = viewModel.connectionState == .connected
         return Section {
         } footer: {
-            Label("\(freshness.title) · \(freshness.detail)", systemImage: freshnessIcon(for: freshness.state))
-                .foregroundStyle(freshnessColor(for: freshness.state))
-                .contentTransition(.numericText())
-                .animation(DS.valueChange, value: freshness.detail)
+            if connected {
+                Label("\(freshness.title) · \(freshness.detail)", systemImage: freshnessIcon(for: freshness.state))
+                    .foregroundStyle(freshnessColor(for: freshness.state))
+            } else if let last = viewModel.lastUpdated {
+                // Not connected: the reading is a dated, saved one, never "Live".
+                let age = PollingFreshnessPresentationPolicy.ageDescription(lastUpdatedAge: max(0, now.timeIntervalSince(last)))
+                Label("Last successful reading \(age)", systemImage: "clock.arrow.circlepath")
+                    .foregroundStyle(DS.textSecondary)
+            } else {
+                Label("No successful reading yet.", systemImage: "clock.badge.questionmark")
+                    .foregroundStyle(DS.textSecondary)
+            }
         }
     }
 
@@ -230,12 +242,12 @@ extension OverviewView {
         }
     }
 
-    fileprivate func freshnessColor(for state: PollingFreshnessState) -> Color {
+    fileprivate func freshnessColor(for state: PollingFreshnessState, live: Color = DS.textSecondary) -> Color {
         switch state {
         case .unavailable:
             return DS.textSecondary
         case .live:
-            return DS.textSecondary
+            return live
         case .delayed:
             return DS.warning
         case .stale:

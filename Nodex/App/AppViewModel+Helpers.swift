@@ -1086,6 +1086,8 @@ extension AppViewModel {
         processes = []
         publicIP = nil
         lastUpdated = nil
+        // Latency belongs to the server it was measured on.
+        lastPingLatency = nil
         lastServicesUpdated = nil
         lastServicesListed = nil
         pollingService.lastPublicIPUpdated = nil

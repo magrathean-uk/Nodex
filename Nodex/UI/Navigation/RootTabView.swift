@@ -7,6 +7,8 @@ struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showInitialSync = false
     @State private var initialSyncStart = Date.distantPast
+    /// Identifies the current first-connection attempt; a completion from an older one is ignored.
+    @State private var initialSyncAttempt = UUID()
     @State private var selectedTab: RootTab = .overview
     @State private var isToolbarRefreshing = false
     var body: some View {
@@ -26,15 +28,25 @@ struct RootTabView: View {
                 }
             }
             if showInitialSync {
+                let attempt = initialSyncAttempt
                 InitialSyncOverlay(
                     startDate: initialSyncStart,
-                    onRetry: { Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) } },
+                    onRetry: {
+                        beginInitialSync()
+                        Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) }
+                    },
+                    onSettings: {
+                        viewModel.shouldNavigateToSettings = true
+                        showInitialSync = false
+                    },
                     onComplete: {
+                        guard attempt == initialSyncAttempt else { return }
                         withAnimation(DS.contentReveal) {
                             showInitialSync = false
                         }
                     }
                 )
+                .id(attempt)
                 .transition(.opacity.combined(with: .scale(scale: 1.02)))
                 .zIndex(1)
             }
@@ -71,9 +83,13 @@ struct RootTabView: View {
         .onChange(of: viewModel.connectionState) { _, _ in
             updateNetworkStreaming(for: selectedTab)
         }
+        .onChange(of: viewModel.selectedServerID) { _, _ in
+            if showInitialSync { beginInitialSync() }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
+                if showInitialSync { beginInitialSync() }
                 viewModel.sceneDidBecomeActive()
                 consumePendingIntentRoute()
             case .background:
@@ -95,8 +111,7 @@ struct RootTabView: View {
         }
         viewModel.loadData()
         if viewModel.autoConnect, !viewModel.servers.isEmpty, viewModel.canConnectSelectedServer {
-            initialSyncStart = Date()
-            showInitialSync = true
+            beginInitialSync()
             Task {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 await viewModel.connect()
@@ -104,6 +119,13 @@ struct RootTabView: View {
         }
         updateActiveTabSideEffects(for: selectedTab)
     }
+    /// Starts a new attempt: a retry, a switch or a return from the background never inherits the previous one.
+    private func beginInitialSync() {
+        initialSyncStart = Date()
+        initialSyncAttempt = UUID()
+        showInitialSync = true
+    }
+
     private func updateActiveTabSideEffects(for tab: RootTab) {
         updateNetworkStreaming(for: tab)
         viewModel.dockerTabActive = (tab == .docker)
@@ -125,8 +147,7 @@ struct RootTabView: View {
             viewModel.shouldNavigateToSettings = true
         }
         if decision.shouldConnect {
-            initialSyncStart = Date()
-            showInitialSync = true
+            beginInitialSync()
             Task {
                 await viewModel.connect(
                     assumeConnected: result.shouldConnect,

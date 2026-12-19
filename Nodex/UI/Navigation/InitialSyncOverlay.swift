@@ -1,191 +1,125 @@
+import NodexCore
 import SwiftUI
 
+/// The first-connection screen. It shows what has been observed so far, reveals the app at the first usable
+/// reading of this attempt with no fixed delay, and offers Retry, another server and Settings once the
+/// connection stalls or fails, whether or not any sample has arrived (#39).
 struct InitialSyncOverlay: View {
     @Environment(AppViewModel.self) private var viewModel
     let startDate: Date
     let onRetry: () -> Void
+    let onSettings: () -> Void
+    /// Called at most once for this attempt; the owner ignores it if a newer attempt has begun.
     let onComplete: () -> Void
-    private let minimumVisibleDuration: TimeInterval = 5
 
-    @State private var progress: Double = 0.12
-    @State private var status = "Connecting to server"
-    @State private var isStalled = false
     @State private var elapsedSeconds: TimeInterval = 0
-    @State private var isFinishing = false
+    @State private var didComplete = false
 
     var body: some View {
         ZStack {
-            AppBackground()
-            VStack(spacing: AppSpacing.xl) {
-                AppIconView(size: 88, cornerRadius: 20)
-                .transition(.scale.combined(with: .opacity))
+            // Only the background goes edge to edge; the controls stay inside the safe area.
+            AppBackground().ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: AppSpacing.xl) {
+                    AppIconView(size: 88, cornerRadius: 20)
 
-                VStack(spacing: AppSpacing.m) {
-                    ProgressView(value: progress)
-                        .progressViewStyle(.linear)
-                        .animation(DS.valueChange, value: progress)
-                        .animation(DS.springResponsive, value: progress)
+                    VStack(spacing: AppSpacing.m) {
+                        ProgressView(value: Double(progress.done), total: Double(progress.total))
+                            .progressViewStyle(.linear)
 
-                    Text(displayedStatus)
-                        .font(DS.titleFont)
-                        .foregroundStyle(DS.textPrimary)
-                        .multilineTextAlignment(.center)
-                        .contentTransition(.opacity)
-                        .animation(DS.microFade, value: displayedStatus)
+                        Text(displayedStatus)
+                            .font(DS.titleFont)
+                            .foregroundStyle(DS.textPrimary)
+                            .multilineTextAlignment(.center)
 
-                    Text(helperMessage)
-                        .font(DS.rowSubtitleFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .contentTransition(.opacity)
-                        .animation(DS.microFade, value: helperMessage)
+                        Text(helperMessage)
+                            .font(DS.rowSubtitleFont)
+                            .foregroundStyle(DS.textSecondary)
+                            .multilineTextAlignment(.center)
 
-                    VStack(alignment: .leading, spacing: AppSpacing.s + 2) {
-                        ForEach(syncSteps) { step in
-                            SyncStepRow(step: step)
-                                .transition(.opacity.combined(with: .move(edge: .leading)))
+                        VStack(alignment: .leading, spacing: AppSpacing.s + 2) {
+                            ForEach(syncSteps) { step in
+                                SyncStepRow(step: step)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if offersEscape {
+                        escapeControls
+                    }
+                }
+                .padding(.horizontal, AppSpacing.screenPadding)
+                .padding(.vertical, AppSpacing.xl)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .onAppear { revealIfReady() }
+        .onChange(of: viewModel.lastUpdated) { _, _ in revealIfReady() }
+        .task(id: startDate) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                elapsedSeconds = Date().timeIntervalSince(startDate)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var escapeControls: some View {
+        VStack(spacing: AppSpacing.s) {
+            Button("Retry") { onRetry() }
+                .primaryActionButton()
+            if viewModel.servers.count > 1 {
+                Menu("Switch Server") {
+                    ForEach(viewModel.serversSortedForSwitcher) { server in
+                        Button(viewModel.chooserTitle(for: server)) {
+                            Task { await viewModel.switchServerAndReconnect(server.id) }
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .animation(DS.springSnappy, value: syncSteps.map(\.isDone))
-                }
-
-                if hasError {
-                    Button("Retry") {
-                        resetForRetry()
-                        onRetry()
-                    }
-                    .primaryActionButton()
-                    .frame(maxWidth: 220)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
-            .padding(.horizontal, AppSpacing.screenPadding)
-            .animation(DS.springSnappy, value: hasError)
+            Button("Open Settings") { onSettings() }
         }
-        .ignoresSafeArea()
-        .onAppear {
-            update(for: viewModel.connectionState)
-            updateForLastUpdated(viewModel.lastUpdated)
-            updateProgressFromSignals()
-        }
-        .onChange(of: viewModel.connectionState) { _, newValue in
-            update(for: newValue)
-        }
-        .onChange(of: viewModel.lastUpdated) { _, newValue in
-            updateForLastUpdated(newValue)
-        }
-        .onChange(of: viewModel.lastServicesUpdated) { _, _ in
-            updateProgressFromSignals()
-        }
-        .onChange(of: viewModel.pollingService.lastPublicIPUpdated) { _, _ in
-            updateProgressFromSignals()
-        }
-        .onChange(of: viewModel.overview) { _, _ in
-            updateProgressFromSignals()
-        }
-        .onChange(of: viewModel.network) { _, _ in
-            updateProgressFromSignals()
-        }
-        .task(id: startDate) {
-            while !Task.isCancelled && !isFinishing {
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                elapsedSeconds = Date().timeIntervalSince(startDate)
-                if elapsedSeconds > 10, viewModel.lastUpdated == nil, !hasError {
-                    isStalled = true
-                    status = "Still syncing"
-                }
-                updateProgressFromSignals()
-            }
-        }
+        .frame(maxWidth: 260)
     }
 
-    private func update(for state: ConnectionState) {
-        guard !isFinishing else { return }
-        switch state {
-        case .connecting:
-            setProgress(max(progress, 0.15))
-            status = "Connecting to server"
-        case .connected:
-            setProgress(max(progress, 0.45))
-            status = "Fetching metrics"
-        case .error:
-            status = "Connection failed"
-        case .disconnected:
-            setProgress(max(progress, 0.1))
-            status = "Connecting to server"
+    /// The first usable reading of this attempt reveals the app. Nothing optional is waited for.
+    private func revealIfReady() {
+        guard !didComplete,
+            InitialSyncPolicy.shouldReveal(firstReadingAt: viewModel.lastUpdated, attemptStart: startDate)
+        else { return }
+        didComplete = true
+        onComplete()
+    }
+
+    private var hasFailed: Bool { viewModel.offersConnectionRetry }
+
+    private var offersEscape: Bool {
+        InitialSyncPolicy.offersEscape(elapsed: elapsedSeconds, hasFailed: hasFailed)
+    }
+
+    private var displayedStatus: String {
+        if hasFailed { return "Connection failed" }
+        switch viewModel.connectionState {
+        case .connected: return elapsedSeconds >= InitialSyncPolicy.stallAfter ? "Still syncing" : "Fetching metrics"
+        default: return elapsedSeconds >= InitialSyncPolicy.stallAfter ? "Still connecting" : "Connecting to server"
         }
     }
-
-    private func updateForLastUpdated(_ date: Date?) {
-        guard let date, date >= startDate else { return }
-        complete()
-    }
-
-    private func complete() {
-        guard !isFinishing else { return }
-        isFinishing = true
-        status = "Ready"
-        setProgress(1.0)
-        Task {
-            let elapsed = Date().timeIntervalSince(startDate)
-            let remaining = max(0, minimumVisibleDuration - elapsed)
-            if remaining > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-            }
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            onComplete()
-        }
-    }
-
-    private func resetForRetry() {
-        status = "Connecting to server"
-        setProgress(0.12)
-        isFinishing = false
-        isStalled = false
-    }
-
-    private func setProgress(_ value: Double) {
-        withAnimation(DS.springResponsive) {
-            progress = min(1, max(0, value))
-        }
-    }
-
-    /// Retry and the error follow the selected server's current state, not a change of it (D37): a switch
-    /// to a server with an identical message still shows Retry.
-    private var hasError: Bool { !isFinishing && viewModel.offersConnectionRetry }
-
-    private var displayedStatus: String { hasError ? "Connection failed" : status }
 
     private var helperMessage: String {
-        if hasError, case .error(let message) = viewModel.connectionState {
+        if hasFailed, case .error(let message) = viewModel.connectionState {
             return message
         }
-        if isStalled {
-            return "This is taking longer than usual. Still syncing."
+        if elapsedSeconds >= InitialSyncPolicy.stallAfter {
+            return "This is taking longer than usual. You can retry, choose another server or open Settings."
         }
-        return "Pulling your first snapshot."
+        return "Your first readings appear as soon as they arrive."
     }
 
-    private func updateProgressFromSignals() {
-        guard !hasError else { return }
-        let steps = syncSteps
-        let completedCount = steps.filter(\.isDone).count
-        let total = max(1, steps.count)
-        let ratio = Double(completedCount) / Double(total)
-        let target = min(0.92, 0.12 + ratio * 0.78)
-        setProgress(max(progress, target))
-
-        if let active = steps.first(where: { !$0.isDone }) {
-            status = active.status
-        } else if !isFinishing {
-            status = "Finalizing"
-            complete()
-        }
-
-        if shouldCompleteAfterMaxWait {
-            complete()
-        }
+    private var progress: (done: Int, total: Int) {
+        InitialSyncPolicy.progress(syncSteps.map(\.state))
     }
 
     private var syncSteps: [SyncStep] {
@@ -193,35 +127,35 @@ struct InitialSyncOverlay: View {
         let hasMetrics = viewModel.overview.uptimeSeconds > 0 || viewModel.overview.memTotalBytes > 0
         let hasDisks = viewModel.overview.rootTotalBytes > 0 || !viewModel.overview.volumes.isEmpty
         let hasNetwork = !viewModel.network.isEmpty
-        let servicesReady = viewModel.lastServicesUpdated.map { $0 >= startDate } ?? false
-        let publicIPReady = viewModel.pollingService.lastPublicIPUpdated.map { $0 >= startDate } ?? false
+        func state(_ done: Bool) -> InitialSyncStepState { done ? .done : .pending }
         var steps: [SyncStep] = [
-            SyncStep(title: "Connecting", status: "Connecting to server", isDone: connected),
-            SyncStep(title: "CPU & memory", status: "Pulling CPU & memory", isDone: hasMetrics),
-            SyncStep(title: "Disk & mounts", status: "Loading disks & mounts", isDone: hasDisks),
-            SyncStep(title: "Network", status: "Loading network interfaces", isDone: hasNetwork),
-            SyncStep(title: "Services", status: "Loading services", isDone: servicesReady)
+            SyncStep(title: "Connecting", state: state(connected)),
+            SyncStep(title: "CPU & memory", state: state(hasMetrics)),
+            SyncStep(title: "Disk & mounts", state: state(hasDisks)),
+            SyncStep(title: "Network", state: state(hasNetwork)),
+            // Optional checks: only a success observed in this attempt ticks them; an error shows as failed.
+            SyncStep(
+                title: "Services",
+                state: InitialSyncPolicy.optionalStep(
+                    succeededAt: viewModel.lastServicesUpdated, failed: viewModel.servicesError != nil,
+                    attemptStart: startDate)),
         ]
         if viewModel.hostConfig.publicIPEnabled {
-            steps.insert(
-                SyncStep(title: "Public IP", status: "Fetching public IP", isDone: publicIPReady),
-                at: 4
-            )
+            steps.append(
+                SyncStep(
+                    title: "Public IP",
+                    state: InitialSyncPolicy.optionalStep(
+                        succeededAt: viewModel.pollingService.lastPublicIPUpdated, failed: false,
+                        attemptStart: startDate)))
         }
         return steps
-    }
-
-    private var shouldCompleteAfterMaxWait: Bool {
-        guard let last = viewModel.lastUpdated, last >= startDate else { return false }
-        return elapsedSeconds >= 10
     }
 }
 
 private struct SyncStep: Identifiable {
     var id: String { title }
     let title: String
-    let status: String
-    let isDone: Bool
+    let state: InitialSyncStepState
 }
 
 private struct SyncStepRow: View {
@@ -230,15 +164,18 @@ private struct SyncStepRow: View {
     var body: some View {
         Label {
             Text(step.title)
-                .foregroundStyle(step.isDone ? DS.textPrimary : DS.textSecondary)
+                .foregroundStyle(step.state == .pending ? DS.textSecondary : DS.textPrimary)
         } icon: {
-            Image(systemName: step.isDone ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(step.isDone ? DS.success : DS.textTertiary)
-                .symbolEffect(.bounce, value: step.isDone)
-                .animation(DS.springBouncy, value: step.isDone)
+            switch step.state {
+            case .done:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.success)
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.warning)
+            case .pending:
+                Image(systemName: "circle").foregroundStyle(DS.textTertiary)
+            }
         }
         .font(.subheadline)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(DS.springSnappy, value: step.isDone)
     }
 }

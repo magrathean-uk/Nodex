@@ -17,7 +17,7 @@ struct NetworkView: View {
             interfacesSection
         }
         .listStyle(.insetGrouped)
-        .screenTitle("Network", subtitle: "Live interfaces, public IP, and streaming traffic insight.")
+        .monitoringTitle("Network")
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .hapticRefreshable {
             if viewModel.connectionState == .connected {

@@ -62,6 +62,8 @@ final class AppViewModel {
     var connectionQuality: ConnectionQuality = .unknown
     var lastPingLatency: TimeInterval?
     var isReconnecting: Bool = false
+    /// When the next reconnect attempt starts; the retry countdown is derived from it.
+    var reconnectDeadline: Date?
     var reconnectAttempt: Int = 0
     var temperatures: SystemTemperatures = SystemTemperatures()
 
@@ -300,6 +302,35 @@ final class AppViewModel {
             lastUpdatedAge: age,
             expectedInterval: configuredPollInterval
         )
+    }
+
+    /// The connection as monitoring screens word it, apart from how old the readings are (#38).
+    var monitoringConnectionKind: MonitoringConnectionKind {
+        switch connectionState {
+        case .connected: return .connected
+        case .connecting: return .connecting
+        case .disconnected: return .offline
+        case .error(let message): return isReconnecting ? .reconnecting : .failed(message: message)
+        }
+    }
+
+    /// The selected server with its connection and reading age, for navigation subtitles.
+    func monitoringSubtitle(now: Date = .now) -> String {
+        MonitoringContextPolicy.subtitle(
+            serverName: hostConfig.displayName,
+            kind: monitoringConnectionKind,
+            lastUpdatedAge: lastUpdated.map { max(0, now.timeIntervalSince($0)) },
+            expectedInterval: configuredPollInterval
+        )
+    }
+
+    /// A server-chooser title that tells duplicate display names apart.
+    func chooserTitle(for server: HostConfig) -> String {
+        MonitoringContextPolicy.chooserTitle(
+            name: server.displayName, hostname: server.hostname, username: server.username, port: server.port,
+            others: servers.filter { $0.id != server.id }.map {
+                (name: $0.displayName, hostname: $0.hostname, username: $0.username, port: $0.port)
+            })
     }
 
     func servicesFreshnessPresentation(now: Date = .now) -> PollingFreshnessPresentation {

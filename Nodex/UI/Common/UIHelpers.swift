@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 
 #if os(iOS)
@@ -103,9 +104,29 @@ private struct HapticRefreshableModifier: ViewModifier {
     }
 }
 
+private struct OutcomeRefreshableModifier: ViewModifier {
+    let action: () async -> RefreshFeedback
+    @State private var trigger = 0
+    @State private var outcome = RefreshFeedback.skipped
+
+    func body(content: Content) -> some View {
+        content
+            .refreshable {
+                outcome = await action()
+                trigger += 1
+            }
+            .sensoryFeedback(trigger: trigger) { _, _ in outcome == .succeeded ? .success : .warning }
+    }
+}
+
 extension View {
     func hapticRefreshable(action: @escaping () async -> Void) -> some View {
         self.modifier(HapticRefreshableModifier(action: action))
+    }
+
+    /// A pull to refresh whose feedback follows what the work did: success only for a new reading.
+    func outcomeRefreshable(action: @escaping () async -> RefreshFeedback) -> some View {
+        self.modifier(OutcomeRefreshableModifier(action: action))
     }
 }
 

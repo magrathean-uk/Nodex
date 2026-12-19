@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 
 // The app's building blocks are thin wrappers over system components: screens are inset grouped lists, sections are
@@ -50,7 +51,36 @@ struct ScreenTitleModifier: ViewModifier {
     }
 }
 
+/// A monitoring screen's title with the selected server and the age of its last reading as the subtitle (#38).
+/// A local clock moves the age at each visible change; it adds no remote polling.
+struct MonitoringTitleModifier: ViewModifier {
+    @Environment(AppViewModel.self) private var viewModel
+    let title: String
+    @State private var now = Date()
+
+    func body(content: Content) -> some View {
+        content
+            .screenTitle(title, subtitle: viewModel.monitoringSubtitle(now: now))
+            .task(id: viewModel.lastUpdated) { await advanceClock() }
+            .onChange(of: viewModel.selectedServerID) { _, _ in now = Date() }
+            .onChange(of: viewModel.connectionState) { _, _ in now = Date() }
+    }
+
+    private func advanceClock() async {
+        while !Task.isCancelled {
+            now = Date()
+            let age = viewModel.lastUpdated.map { max(0, Date().timeIntervalSince($0)) }
+            guard let wait = MonitoringContextPolicy.secondsUntilAgeLabelChange(lastUpdatedAge: age) else { return }
+            try? await Task.sleep(for: .seconds(wait))
+        }
+    }
+}
+
 extension View {
+    func monitoringTitle(_ title: String) -> some View {
+        modifier(MonitoringTitleModifier(title: title))
+    }
+
     /// Puts a screen's title and subtitle in the navigation bar.
     func screenTitle(_ title: String, subtitle: String? = nil) -> some View {
         modifier(ScreenTitleModifier(title: title, subtitle: subtitle))

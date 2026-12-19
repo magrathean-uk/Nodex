@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 
 struct RootTabShell: View {
@@ -62,6 +63,8 @@ private struct RootTabToolbar: ToolbarContent {
     private let ungroupedTitle = "Ungrouped"
     let tab: RootTab
     @Binding var isRefreshing: Bool
+    @State private var refreshFeedback = RefreshFeedback.skipped
+    @State private var refreshTrigger = 0
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
@@ -76,11 +79,17 @@ private struct RootTabToolbar: ToolbarContent {
             guard !isRefreshing else { return }
             isRefreshing = true
             Task {
-                if viewModel.connectionState == .connected {
+                let wasConnected = viewModel.connectionState == .connected
+                let before = viewModel.lastUpdated
+                if wasConnected {
                     await viewModel.refreshNow(scope: tab.refreshScope)
                 } else {
                     await viewModel.connect()
                 }
+                refreshFeedback = RefreshFeedback.outcome(
+                    wasConnected: wasConnected, isConnected: viewModel.connectionState == .connected,
+                    updatedBefore: before, updatedAfter: viewModel.lastUpdated)
+                refreshTrigger += 1
                 isRefreshing = false
             }
         } label: {
@@ -93,6 +102,10 @@ private struct RootTabToolbar: ToolbarContent {
         }
         .disabled(isRefreshing)
         .accessibilityLabel("Refresh")
+        // Only a refresh that brought a new reading is a success; skipped or failed work says so.
+        .sensoryFeedback(trigger: refreshTrigger) { _, _ in
+            refreshFeedback == .succeeded ? .success : .warning
+        }
     }
 
     @ViewBuilder
@@ -160,9 +173,10 @@ private struct RootTabToolbar: ToolbarContent {
     }
 
     private func serverMenuTitle(for server: HostConfig) -> String {
+        let name = viewModel.chooserTitle(for: server)
         if let groupName = server.groupName {
-            return "\(server.displayName) · \(groupName)"
+            return "\(name) · \(groupName)"
         }
-        return server.displayName
+        return name
     }
 }
