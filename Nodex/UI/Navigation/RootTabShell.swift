@@ -101,6 +101,8 @@ private struct RootTabToolbar: ToolbarContent {
         }
         .disabled(isRefreshing)
         .accessibilityLabel("Refresh")
+        // Command-R refreshes the visible destination only; there is no keyboard route to destructive actions.
+        .keyboardShortcut("r", modifiers: .command)
         // Only a refresh that brought a new reading is a success; skipped or failed work says so.
         .sensoryFeedback(trigger: refreshTrigger) { _, _ in
             refreshFeedback == .succeeded ? .success : .warning

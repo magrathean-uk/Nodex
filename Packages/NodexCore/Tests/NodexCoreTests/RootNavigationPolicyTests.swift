@@ -38,13 +38,6 @@ final class RootNavigationPolicyTests: XCTestCase {
         }
     }
 
-    func testSplitAt600AndSingleBelowOrWhenConstrained() {
-        XCTAssertEqual(OverviewLayoutPolicy.columns(contentWidth: 390, needsFullWidth: false), .single)
-        XCTAssertEqual(OverviewLayoutPolicy.columns(contentWidth: 600, needsFullWidth: true), .single)
-        XCTAssertEqual(
-            OverviewLayoutPolicy.columns(contentWidth: 600, needsFullWidth: false),
-            .split(readings: 248, trends: 308))
-    }
 }
 
 final class AppIconRenditionPolicyTests: XCTestCase {

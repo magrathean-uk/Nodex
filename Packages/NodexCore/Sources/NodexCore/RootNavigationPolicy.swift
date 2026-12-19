@@ -65,37 +65,18 @@ public struct ScopedBusyTracker<Scope: Hashable & Sendable>: Equatable, Sendable
     public var isIdle: Bool { busy.isEmpty }
 }
 
-/// Overview reading order and width handling.
+/// Overview reading order. The Overview is native grouped list rows, so it stays one column at every width.
 public enum OverviewSection: Hashable, CaseIterable, Sendable {
     case connection, exception, metrics, trend, storage, alerts, tools, fleet, footer
 }
 
-public enum OverviewColumns: Equatable, Sendable {
-    case single
-    case split(readings: Double, trends: Double)
-}
-
 public enum OverviewLayoutPolicy {
-    public static let outerMargin: Double = 16
-    public static let gutter: Double = 12
-    public static let splitThreshold: Double = 600
-    /// Share of the usable width given to readings: 248 of 556 at 600 pt.
-    static let readingsShare: Double = 248.0 / 556.0
-
     /// Readings, trend, then storage and alerts, before routine tool and fleet detail.
     public static func order(hasException: Bool) -> [OverviewSection] {
         var sections: [OverviewSection] = [.connection]
         if hasException { sections.append(.exception) }
         sections += [.metrics, .trend, .storage, .alerts, .tools, .fleet, .footer]
         return sections
-    }
-
-    /// Two columns only when there is room and no control needs the full width (large text, long labels).
-    public static func columns(contentWidth: Double, needsFullWidth: Bool) -> OverviewColumns {
-        guard !needsFullWidth, contentWidth >= splitThreshold else { return .single }
-        let usable = contentWidth - 2 * outerMargin - gutter
-        let readings = (usable * readingsShare).rounded()
-        return .split(readings: readings, trends: usable - readings)
     }
 }
 
