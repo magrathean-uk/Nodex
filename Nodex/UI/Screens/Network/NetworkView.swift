@@ -294,8 +294,8 @@ private struct InterfaceDetail: View {
 
     private func currentTrafficSection(_ interface: NetworkInterface) -> some View {
         Card(title: "Current Traffic") {
-            CardRow(title: "RX Rate", value: formatBytesPerSecond(Int64(interface.rxRate)), isMonospaced: true)
-            CardRow(title: "TX Rate", value: formatBytesPerSecond(Int64(interface.txRate)), isMonospaced: true)
+            CardRow(title: "RX Rate", value: ByteFormatter.bytesPerSecond(interface.rxRate), isMonospaced: true)
+            CardRow(title: "TX Rate", value: ByteFormatter.bytesPerSecond(interface.txRate), isMonospaced: true)
         }
     }
 
@@ -363,7 +363,7 @@ private struct NetworkInterfaceRow: View {
                 HStack(spacing: AppSpacing.xs) {
                     Image(systemName: "arrow.up")
                         .imageScale(.small)
-                    Text(ByteFormatter.bitRate(interface.txRate))
+                    Text(ByteFormatter.bytesPerSecond(interface.txRate))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(DS.valueChange, value: interface.txRate)
@@ -374,7 +374,7 @@ private struct NetworkInterfaceRow: View {
                 HStack(spacing: AppSpacing.xs) {
                     Image(systemName: "arrow.down")
                         .imageScale(.small)
-                    Text(ByteFormatter.bitRate(interface.rxRate))
+                    Text(ByteFormatter.bytesPerSecond(interface.rxRate))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(DS.valueChange, value: interface.rxRate)
@@ -386,6 +386,3 @@ private struct NetworkInterfaceRow: View {
     }
 }
 
-private func formatBytesPerSecond(_ value: Int64) -> String {
-    ByteFormatter.bytesPerSecond(value)
-}

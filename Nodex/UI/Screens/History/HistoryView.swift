@@ -200,8 +200,8 @@ struct HistoryView: View {
         switch metric {
         case .cpu: DS.textSecondary
         case .memory: DS.success
-        case .disk: DS.warning
-        case .temperature: DS.destructive
+        case .disk: DS.accentPrimary
+        case .temperature: DS.textSecondary
         }
     }
 

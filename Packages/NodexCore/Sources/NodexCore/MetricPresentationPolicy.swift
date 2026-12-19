@@ -1,0 +1,114 @@
+import Foundation
+
+/// How serious a reading is. Ordinary values are `.normal`; only a crossed boundary is a condition.
+public enum MetricSeverity: Int, Comparable, Equatable, Sendable {
+    case normal
+    case warning
+    case critical
+
+    public static func < (lhs: MetricSeverity, rhs: MetricSeverity) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// One place that turns a reading into a condition, so Overview, fleet, detail and History agree at each boundary.
+/// A boundary value belongs to the higher severity (80 is a warning, 90 is critical).
+public enum MetricSeverityPolicy {
+    public static let percentWarning = FleetSummaryPolicy.warningPercent
+    public static let percentCritical = FleetSummaryPolicy.criticalPercent
+    public static let temperatureWarning = 70.0
+    public static let temperatureCritical = 85.0
+
+    public static func percent(_ value: Double?) -> MetricSeverity {
+        severity(value, warning: percentWarning, critical: percentCritical)
+    }
+
+    public static func temperature(_ celsius: Double?) -> MetricSeverity {
+        severity(celsius, warning: temperatureWarning, critical: temperatureCritical)
+    }
+
+    /// For a rule the user has enabled: its own threshold is the warning boundary.
+    public static func percent(_ value: Double?, enabledRuleThreshold: Double?) -> MetricSeverity {
+        guard let threshold = enabledRuleThreshold, threshold.isFinite else { return percent(value) }
+        return severity(value, warning: threshold, critical: max(threshold, percentCritical))
+    }
+
+    private static func severity(_ value: Double?, warning: Double, critical: Double) -> MetricSeverity {
+        guard let value, value.isFinite else { return .normal }
+        if value >= critical { return .critical }
+        if value >= warning { return .warning }
+        return .normal
+    }
+}
+
+/// One formatting policy for capacities, rates and percentages.
+public enum MetricFormatPolicy {
+    private static let binaryUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]
+
+    /// Binary capacity: 1.5 GiB, 12 GiB. One decimal below 10, none above.
+    public static func capacity(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 B" }
+        return scaled(Double(bytes), suffix: "")
+    }
+
+    /// Bytes per second with the same units as capacity. Small fractions survive: 0.5 B/s, 1.5 KiB/s.
+    public static func rate(bytesPerSecond: Double) -> String {
+        guard bytesPerSecond.isFinite, bytesPerSecond > 0 else { return "0 B/s" }
+        return scaled(bytesPerSecond, suffix: "/s")
+    }
+
+    /// Compact places (rows, chips) show whole numbers.
+    public static func compactPercent(_ value: Double) -> String {
+        guard value.isFinite else { return "–" }
+        return "\(Int(value.rounded()))%"
+    }
+
+    /// Detail screens show one decimal.
+    public static func detailPercent(_ value: Double) -> String {
+        guard value.isFinite else { return "–" }
+        return String(format: "%.1f%%", value)
+    }
+
+    private static func scaled(_ raw: Double, suffix: String) -> String {
+        var value = raw
+        var index = 0
+        while value >= 1024 && index < binaryUnits.count - 1 {
+            value /= 1024
+            index += 1
+        }
+        // A value that would round up to 1024 moves to the next unit.
+        if value.rounded() >= 1024 && index < binaryUnits.count - 1 {
+            value /= 1024
+            index += 1
+        }
+        let decimals = value >= 10 || (index == 0 && suffix.isEmpty) ? 0 : 1
+        return String(format: "%.\(decimals)f %@%@", value, binaryUnits[index], suffix)
+    }
+}
+
+/// Splits one `df -B1 -PT` line into its seven fields. The mount point is the rest of the line, so it may contain spaces.
+public enum DFLineParser {
+    public struct Fields: Equatable, Sendable {
+        public var device: String
+        public var fsType: String
+        public var totalBytes: Int64
+        public var usedBytes: Int64
+        public var mountPoint: String
+    }
+
+    public static func parse(_ line: String) -> Fields? {
+        var rest = Substring(line)
+        var head: [Substring] = []
+        while head.count < 6 {
+            rest = rest.drop(while: { $0.isWhitespace })
+            guard let end = rest.firstIndex(where: { $0.isWhitespace }) else { return nil }
+            head.append(rest[rest.startIndex..<end])
+            rest = rest[end...]
+        }
+        let mount = rest.drop(while: { $0.isWhitespace })
+        guard !mount.isEmpty else { return nil }
+        let mountPoint = String(mount).trimmingCharacters(in: .whitespacesAndNewlines)
+        return Fields(
+            device: String(head[0]), fsType: String(head[1]),
+            totalBytes: Int64(head[2]) ?? 0, usedBytes: Int64(head[3]) ?? 0,
+            mountPoint: mountPoint)
+    }
+}

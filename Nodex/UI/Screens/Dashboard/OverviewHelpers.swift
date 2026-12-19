@@ -26,19 +26,11 @@ extension OverviewView {
     }
 
     func tint(for percent: Double) -> Color {
-        switch percent {
-        case ..<60: return DS.success
-        case ..<85: return DS.warning
-        default: return DS.destructive
-        }
+        MetricSeverityPolicy.percent(percent).color
     }
 
     func cpuTint(_ value: Double) -> Color {
-        switch value {
-        case ..<60: return DS.success
-        case ..<85: return DS.warning
-        default: return DS.destructive
-        }
+        MetricSeverityPolicy.percent(value).color
     }
 
     func refreshCapabilitiesIfNeeded() async {
@@ -103,4 +95,15 @@ struct ProcessRow: View {
 enum ProcessSort {
     case cpu
     case memory
+}
+
+extension MetricSeverity {
+    /// Ordinary readings use the neutral accent; only a condition takes a warning colour.
+    var color: Color {
+        switch self {
+        case .normal: return DS.success
+        case .warning: return DS.warning
+        case .critical: return DS.destructive
+        }
+    }
 }

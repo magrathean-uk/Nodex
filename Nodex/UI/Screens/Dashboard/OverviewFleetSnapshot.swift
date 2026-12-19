@@ -245,11 +245,8 @@ private struct FleetMetricChip: View {
     let total: Int
 
     private var tint: Color {
-        switch average.value ?? 0 {
-        case ..<60: return average.value == nil ? DS.textSecondary : DS.success
-        case ..<85: return DS.warning
-        default: return DS.destructive
-        }
+        guard let value = average.value else { return DS.textSecondary }
+        return MetricSeverityPolicy.percent(value).color
     }
 
     var body: some View {

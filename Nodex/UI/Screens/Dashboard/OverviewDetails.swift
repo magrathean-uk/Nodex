@@ -90,17 +90,11 @@ struct CpuDetailView: View {
     }
 
     private func tint(for percent: Double) -> Color {
-        switch percent {
-        case ..<60: return DS.success
-        case ..<85: return DS.warning
-        default: return DS.destructive
-        }
+        MetricSeverityPolicy.percent(percent).color
     }
 
     private func tempColor(_ temp: Double) -> Color {
-        if temp >= 80 { return DS.destructive }
-        if temp >= 60 { return DS.warning }
-        return DS.success
+        MetricSeverityPolicy.temperature(temp).color
     }
 }
 
@@ -134,11 +128,7 @@ private struct CoreUsageRow: View {
     }
 
     private func color(for fraction: Double) -> Color {
-        switch fraction {
-        case ..<0.6: return DS.success
-        case ..<0.85: return DS.warning
-        default: return DS.destructive
-        }
+        MetricSeverityPolicy.percent(fraction * 100).color
     }
 }
 
@@ -250,54 +240,6 @@ struct DiskDetailView: View {
             ForEach(volumesSorted) { volume in
                 VolumeRow(volume: volume)
             }
-        }
-    }
-}
-
-private struct VolumeRow: View {
-    let volume: DiskVolume
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.s) {
-            HStack {
-                Text(volume.mountPoint)
-                    .font(.headline)
-                if volume.mountPoint == "/" {
-                    DSChip(text: "root", style: .tagAccent)
-                }
-                Spacer()
-                Text(String(format: "%.0f%%", volume.usagePercent))
-                    .monospacedDigit()
-                    .foregroundStyle(tint)
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: volume.usagePercent)
-            }
-
-            ProgressView(value: min(max(volume.usagePercent / 100, 0), 1))
-                .tint(tint)
-                .animation(DS.valueChange, value: volume.usagePercent)
-
-            HStack {
-                Text(volume.fsType ?? "unknown")
-                    .font(DS.rowSubtitleFont)
-                    .foregroundStyle(DS.textSecondary)
-                Spacer()
-                Text(
-                    "\(ByteFormatter.bytes(volume.usedBytes)) / \(ByteFormatter.bytes(volume.totalBytes))"
-                )
-                .font(DS.rowSubtitleFont.monospacedDigit())
-                .foregroundStyle(DS.textSecondary)
-                .contentTransition(.numericText())
-                .animation(DS.valueChange, value: volume.usedBytes)
-            }
-        }
-    }
-
-    private var tint: Color {
-        switch volume.usagePercent {
-        case ..<60: return DS.success
-        case ..<80: return DS.warning
-        default: return DS.destructive
         }
     }
 }

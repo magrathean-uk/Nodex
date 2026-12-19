@@ -184,13 +184,12 @@ internal enum Parsers {
         let lines = dfRaw.split(separator: "\n")
         guard lines.count > 1 else { return [] }
         for line in lines.dropFirst() {
-            let parts = line.split(whereSeparator: { $0.isWhitespace })
-            guard parts.count >= 7 else { continue }
-            let device = String(parts[0])
-            let fsType = String(parts[1])
-            let total = Int64(parts[2]) ?? 0
-            let used = Int64(parts[3]) ?? 0
-            let mountPoint = String(parts[6])
+            guard let fields = DFLineParser.parse(String(line)) else { continue }
+            let device = fields.device
+            let fsType = fields.fsType
+            let total = fields.totalBytes
+            let used = fields.usedBytes
+            let mountPoint = fields.mountPoint
             guard !isPseudoFilesystem(fsType) else { continue }
             mounts.append(
                 DiskMount(

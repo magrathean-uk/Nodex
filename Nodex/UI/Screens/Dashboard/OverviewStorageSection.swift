@@ -2,6 +2,7 @@
 //  OverviewStorageSection.swift
 //  Nodex
 
+import NodexCore
 import SwiftUI
 
 // MARK: - Storage Section
@@ -10,8 +11,12 @@ extension OverviewView {
     var storageSection: some View {
         Card(title: "Storage") {
             let allVolumes = allStorageVolumes
+            if allVolumes.isEmpty {
+                Text("No volumes reported yet. Storage appears after the first full poll.")
+                    .foregroundStyle(DS.textSecondary)
+            }
             ForEach(allVolumes) { volume in
-                VolumeProgressRow(volume: volume)
+                VolumeRow(volume: volume)
             }
         }
     }
@@ -21,47 +26,75 @@ extension OverviewView {
     }
 }
 
-// MARK: - Volume Progress Row
+// MARK: - Volume Row
 
-private struct VolumeProgressRow: View {
+/// The one volume row for Overview and the disk detail: full mount path (wrapping, never cut at the end),
+/// filesystem, compact whole-number percentage and capacity that drops below the path when space is tight.
+struct VolumeRow: View {
     let volume: DiskVolume
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppSpacing.s) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                    Text(volume.mountPoint)
-                        .foregroundStyle(DS.textPrimary)
-                    Text(volume.fsType ?? "unknown")
-                        .font(.footnote)
-                        .foregroundStyle(DS.textSecondary)
+            HStack(alignment: .firstTextBaseline, spacing: AppSpacing.s) {
+                Text(volume.mountPoint)
+                    .font(.headline)
+                    .foregroundStyle(DS.textPrimary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.leading)
+                if volume.mountPoint == "/" {
+                    DSChip(text: "root", style: .tagAccent)
                 }
-                Spacer()
-                Text("\(ByteFormatter.bytes(volume.usedBytes)) / \(ByteFormatter.bytes(volume.totalBytes))")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(DS.textSecondary)
+                Spacer(minLength: AppSpacing.s)
+                Text(MetricFormatPolicy.compactPercent(volume.usagePercent))
+                    .monospacedDigit()
+                    .foregroundStyle(severity.color)
                     .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: volume.usedBytes)
+                    .animation(DS.valueChange, value: volume.usagePercent)
             }
 
             ProgressView(value: usageFraction)
-                .tint(progressColor)
+                .tint(severity.color)
                 .animation(DS.valueChange, value: usageFraction)
+
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    filesystem
+                    Spacer(minLength: AppSpacing.s)
+                    capacity
+                }
+                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                    filesystem
+                    capacity
+                }
+            }
         }
     }
 
-    private var usageFraction: CGFloat {
-        guard volume.totalBytes > 0 else { return 0 }
-        let fraction = CGFloat(volume.usedBytes) / CGFloat(volume.totalBytes)
-        guard fraction.isFinite else { return 0 }
-        return min(max(fraction, 0), 1)
+    private var filesystem: some View {
+        Text(volume.fsType ?? "unknown")
+            .font(DS.rowSubtitleFont)
+            .foregroundStyle(DS.textSecondary)
     }
 
-    private var progressColor: Color {
-        let pct = volume.usagePercent
-        if pct > 95 { return DS.destructive }
-        if pct > 85 { return DS.warning }
-        return DS.accentPrimary
+    private var capacity: some View {
+        Text("\(MetricFormatPolicy.capacity(volume.usedBytes)) / \(MetricFormatPolicy.capacity(volume.totalBytes))")
+            .font(DS.rowSubtitleFont.monospacedDigit())
+            .foregroundStyle(DS.textSecondary)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentTransition(.numericText())
+            .animation(DS.valueChange, value: volume.usedBytes)
+    }
+
+    private var severity: MetricSeverity {
+        MetricSeverityPolicy.percent(volume.totalBytes > 0 ? volume.usagePercent : nil)
+    }
+
+    private var usageFraction: Double {
+        guard volume.totalBytes > 0 else { return 0 }
+        let fraction = Double(volume.usedBytes) / Double(volume.totalBytes)
+        guard fraction.isFinite else { return 0 }
+        return min(max(fraction, 0), 1)
     }
 }
 
