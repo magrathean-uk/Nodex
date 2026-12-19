@@ -6,49 +6,49 @@
           "slot": 1,
           "filename": "01-overview.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/ipad/01-overview.png",
-          "sha256": "e05a2bd980344479311b132e8430a953021a5560079be3441c2dccc159de414a"
+          "sha256": "230890f905ace8eccfb573cdd377ff0805b0870d6b47c5ce7265118eeb93d71b"
         },
         {
           "slot": 2,
           "filename": "02-history.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/ipad/02-history.png",
-          "sha256": "6881c444751683c606e1aeed9e7b3e01b70c83ebda12179e54a289301beb6a79"
+          "sha256": "b7a64c2956241d84d7eea898dc538e275c5e1143a581d9abc4c6809b4b9d3f68"
         },
         {
           "slot": 3,
           "filename": "03-docker.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/ipad/03-docker.png",
-          "sha256": "6f1c7be0f2244b7ca9eec881b63191a8b81f8ce787536ef3742451d26eb7489f"
+          "sha256": "726735d9e7862e3963edd12de404184a9cc867ab0be51a024824193b83c9d208"
         },
         {
           "slot": 4,
           "filename": "04-services.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/ipad/04-services.png",
-          "sha256": "55d787754fd4cfc7698a25f4dc84aed1fc1c0e289f0b0c31ef15c1a9545d7588"
+          "sha256": "bc430c0d7884f25957f66ffaa17fc4e6f4f3ace9bc8ad4579d561718ad0ce2de"
         },
         {
           "slot": 5,
           "filename": "05-network.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/ipad/05-network.png",
-          "sha256": "e2060ef4d338d231121e749e7ebbd4930fa2d4e0ace0db480c1131a96081ea55"
+          "sha256": "1e10c894375cdb915ff7bdbdc945da6c4380639d7ce34295917de3c80c50b25c"
         },
         {
           "slot": 6,
           "filename": "06-settings.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/ipad/06-settings.png",
-          "sha256": "b83ed9f22cbbe17f80c33fb5f3ca1f6695e71fb0b45ade176b7be753f135b855"
+          "sha256": "d2997d1abf2fedf06b025112d583cdab1a0c41d71ad87ddfd2acb0da97c59ee9"
         },
         {
           "slot": 7,
           "filename": "07-onboarding-welcome.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/ipad/07-onboarding-welcome.png",
-          "sha256": "4f98b5fa658a946c19133a1f5548c3a79676a7f2e1b4ecf4b0373c00ebfb83f6"
+          "sha256": "62a16796af385262008dcd37ec99f7ea964c072a908ef3f101e7dda492eb653a"
         },
         {
           "slot": 8,
           "filename": "08-onboarding-details.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/ipad/08-onboarding-details.png",
-          "sha256": "b7b8e772bafa4f9d5420a8aa53d382bdfa4d514903625a4f2e5495496563c187"
+          "sha256": "38ad5f6a4b6077bb1aac53a6d4325c24f035b2e286da4ebb11b09d5dab42fa83"
         }
       ],
       "iphone": [
@@ -56,49 +56,49 @@
           "slot": 1,
           "filename": "01-overview.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/iphone/01-overview.png",
-          "sha256": "e6b34cc7d3f4cf522dbd8a218d0e1a2eae0b031997ed2f656227d254bcaea665"
+          "sha256": "dcd773368735a896302c0f1cf5238266a567c386dde98024edf94c1aff7b9100"
         },
         {
           "slot": 2,
           "filename": "02-history.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/iphone/02-history.png",
-          "sha256": "58ed3f2af6d25e96bd2fcd75d3c446728d241ffe654532d50777102d3eb82057"
+          "sha256": "4206ea91b910ecdd839a108d425ae7687668028e9d3c3db70e7d0da0eba59b83"
         },
         {
           "slot": 3,
           "filename": "03-docker.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/iphone/03-docker.png",
-          "sha256": "e2dd7bddf27e5710d1ce81eede98249fd7cb4c363992c6d9a75f42a4da30e7cd"
+          "sha256": "aa5438bfc3897c955141852d345eb723172d49f60099dcc1f95fcbead0575784"
         },
         {
           "slot": 4,
           "filename": "04-services.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/iphone/04-services.png",
-          "sha256": "9ff024a17e0a14b8f38d73ae393cf37a4d0cd4ca689e51c670ec41d1d7d66685"
+          "sha256": "2a61a44fe091671683148c5a1c194af89e4648729dbee39eedf3d833f525397c"
         },
         {
           "slot": 5,
           "filename": "05-network.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/iphone/05-network.png",
-          "sha256": "eebbed5b44389e4fac5f24c66600605c202dd202534e776e8de4ae2caf99cb81"
+          "sha256": "428c881cec5bcd723744665266ca2a54bf4761e8aadd9de9e6c8c6942e0039fa"
         },
         {
           "slot": 6,
           "filename": "06-settings.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/iphone/06-settings.png",
-          "sha256": "704a2e08279d4b281f5617a26d7042f3df8df4473ed394e9f618238949f84d69"
+          "sha256": "751f70aeccd286bf62692b7c8a185e9685d813708fc6af757adb96a438ed4582"
         },
         {
           "slot": 7,
           "filename": "07-onboarding-welcome.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/iphone/07-onboarding-welcome.png",
-          "sha256": "1486ec73ce2eb266c0a13a554e05325c9a6eb6f7034ae4fa28fd537b4bad4fce"
+          "sha256": "adb4323aa71deee139e884caedb877681962136668ad20facd5054e7a8111c4a"
         },
         {
           "slot": 8,
           "filename": "08-onboarding-auth.png",
           "path": "/Users/bolyki/dev/source/Nodex/artifacts/appstore-screens-2027.1.0/asc_out/iphone/08-onboarding-auth.png",
-          "sha256": "ebe42afb4cd118ac9102cf360ba2bcf82f2c54c42f5542e1326b6883bcbdc612"
+          "sha256": "dd9e973eaafaceda21a9daff1928d33d2497e68096ad2ace08996cf3c895d3cc"
         }
       ]
     }
