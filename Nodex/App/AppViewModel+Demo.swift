@@ -159,7 +159,7 @@ extension AppViewModel {
             totalBytes: memTotal,
             usedBytes: memUsed,
             freeBytes: memTotal - memUsed,
-            availableBytes: memTotal - memUsed + 1024*1024*100,
+            availableBytes: memTotal - memUsed,
             cachedBytes: 1024*1024*500,
             buffersBytes: 1024*1024*100,
             swapTotalBytes: 0,

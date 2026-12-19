@@ -4,6 +4,7 @@
 //
 
 import Charts
+import NodexCore
 import Observation
 import SwiftUI
 
@@ -144,19 +145,14 @@ private struct CoreUsageRow: View {
 struct MemoryDetailView: View {
     let snapshot: OverviewMetrics
 
-    private var realUsed: Int64 {
-        let available =
-            snapshot.memAvailableBytes
-            ?? (snapshot.memFreeBytes + snapshot.memBuffersBytes + snapshot.memCachedBytes)
-        return max(0, snapshot.memTotalBytes - available)
-    }
-
-    private var cacheBytes: Int64 {
-        snapshot.memBuffersBytes + snapshot.memCachedBytes
-    }
-
-    private var freeComponent: Int64 {
-        max(0, snapshot.memTotalBytes - realUsed - cacheBytes)
+    /// The shared definition (used = total minus available); nil while the physical total is unknown.
+    private var breakdown: MemoryBreakdown? {
+        MemoryBreakdown(
+            total: snapshot.memTotalBytes,
+            available: snapshot.memAvailableBytes,
+            free: snapshot.memFreeBytes,
+            buffers: snapshot.memBuffersBytes,
+            cached: snapshot.memCachedBytes)
     }
 
     var body: some View {
@@ -166,44 +162,52 @@ struct MemoryDetailView: View {
         .navigationTitle("Memory Detail")
     }
 
+    @ViewBuilder
     private var memorySection: some View {
-        Card(title: "Memory Usage") {
-            Chart(memorySlices, id: \.label) { slice in
-                SectorMark(
-                    angle: .value("Bytes", slice.bytes),
-                    innerRadius: .ratio(0.62),
-                    angularInset: 1.5
-                )
-                .foregroundStyle(slice.color)
-                .cornerRadius(3)
-            }
-            .chartLegend(.hidden)
-            .chartBackground { _ in
-                Text(String(format: "%.0f%%", usedPercent))
-                    .font(DS.metricValueFont)
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: usedPercent)
-            }
-            .frame(height: 160)
-            .accessibilityLabel("Memory \(String(format: "%.0f", usedPercent)) percent used")
+        if let breakdown {
+            Card(title: "Memory Usage") {
+                Chart(sectors(for: breakdown), id: \.label) { slice in
+                    SectorMark(
+                        angle: .value("Bytes", slice.bytes),
+                        innerRadius: .ratio(0.62),
+                        angularInset: 1.5
+                    )
+                    .foregroundStyle(slice.color)
+                    .cornerRadius(3)
+                }
+                .chartLegend(.hidden)
+                .chartBackground { _ in
+                    Text(String(format: "%.0f%%", breakdown.usedPercent))
+                        .font(DS.metricValueFont)
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: breakdown.usedPercent)
+                }
+                .frame(height: 160)
+                .accessibilityLabel("Memory \(String(format: "%.0f", breakdown.usedPercent)) percent used")
 
-            statRow(label: "Total", value: ByteFormatter.bytes(snapshot.memTotalBytes), color: DS.textSecondary)
-            statRow(label: "Used", value: ByteFormatter.bytes(realUsed), color: DS.accentPrimary)
-            statRow(label: "Cache", value: ByteFormatter.bytes(cacheBytes), color: DS.warning)
-            statRow(label: "Free", value: ByteFormatter.bytes(freeComponent), color: DS.success)
+                statRow(label: "Total", value: ByteFormatter.bytes(breakdown.totalBytes), color: DS.textSecondary)
+                statRow(label: "Used", value: ByteFormatter.bytes(breakdown.usedBytes), color: DS.accentPrimary)
+                statRow(label: "Available", value: ByteFormatter.bytes(breakdown.availableBytes), color: DS.success)
+            }
+            Card(title: "Included in Available") {
+                statRow(label: "Reported free", value: ByteFormatter.bytes(breakdown.freeBytes), color: DS.textSecondary)
+                statRow(label: "Cache", value: ByteFormatter.bytes(breakdown.cachedBytes), color: DS.warning)
+                statRow(label: "Buffers", value: ByteFormatter.bytes(breakdown.buffersBytes), color: DS.warning)
+            }
+        } else {
+            Card(title: "Memory Usage") {
+                ContentUnavailableView(
+                    "Memory Unavailable",
+                    systemImage: "memorychip",
+                    description: Text("The server has not reported its physical memory yet."))
+            }
         }
     }
 
-    private var usedPercent: Double {
-        guard snapshot.memTotalBytes > 0 else { return 0 }
-        return min(max(Double(realUsed) / Double(snapshot.memTotalBytes) * 100, 0), 100)
-    }
-
-    private var memorySlices: [(label: String, bytes: Double, color: Color)] {
+    private func sectors(for breakdown: MemoryBreakdown) -> [(label: String, bytes: Double, color: Color)] {
         [
-            ("Used", Double(realUsed), DS.accentPrimary),
-            ("Cache", Double(cacheBytes), DS.warning),
-            ("Free", Double(freeComponent), DS.success),
+            ("Used", Double(breakdown.usedBytes), DS.accentPrimary),
+            ("Available", Double(breakdown.availableBytes), DS.success),
         ]
     }
 

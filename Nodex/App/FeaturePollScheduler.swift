@@ -143,11 +143,19 @@ final class FeaturePollCoordinator {
                 }
             }
 
+            // After an immediate poll the next one waits its intended interval (#62), instead of
+            // running again straight away.
             if runImmediately {
                 // A start queued before its screen withdrew the request, or before a teardown
                 // cancelled it, must not fetch (D34).
                 guard !Task.isCancelled, canContinue() else { return }
                 await self.runPoll(feature: feature, poll: poll)
+                let interval = self.scheduler.interval(
+                    for: feature,
+                    configuredPollInterval: configuredPollInterval(),
+                    serverPollInterval: serverPollInterval()
+                )
+                try? await Task.sleep(nanoseconds: Self.nanoseconds(for: interval))
             } else {
                 let delay = self.scheduler.initialDelay(for: feature)
                 try? await Task.sleep(nanoseconds: Self.nanoseconds(for: delay))

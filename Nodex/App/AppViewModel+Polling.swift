@@ -295,14 +295,8 @@ extension AppViewModel {
         fastStart: Date
     ) async {
         guard mayApplyResult(for: serverID) else { return }
-        // The first CPU sample has no delta to compare with, so it is a waiting state, not a reading.
-        let cpuIsWaiting = previousCPUSummary == nil
-        previousCPUSummary = cpuSummary
-        if !cpuIsWaiting {
-            cpuHistory.append(cpuSummary.totalUsage)
-            if cpuHistory.count > 360 { cpuHistory.removeFirst() }
-        }
-
+        // A late startup result must not replace a newer one: order by observation time (#62).
+        guard PublicationOrder.mayPublish(observedAt: fastStart, newestPublished: lastFastPollDate) else { return }
         let interval = max(
             fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
             configuredPollInterval)
@@ -321,6 +315,17 @@ extension AppViewModel {
             return (updatedInterfaces, currentDiskstats)
         }.value
         guard mayApplyResult(for: serverID) else { return }
+        // Another publication may have landed while the rates were computed.
+        guard PublicationOrder.mayPublish(observedAt: fastStart, newestPublished: lastFastPollDate) else { return }
+
+        // Only a result that is still the newest touches CPU state, so a late seed adds no duplicate point.
+        // The first CPU sample has no delta to compare with, so it is a waiting state, not a reading.
+        let cpuIsWaiting = previousCPUSummary == nil
+        previousCPUSummary = cpuSummary
+        if !cpuIsWaiting {
+            cpuHistory.append(cpuSummary.totalUsage)
+            if cpuHistory.count > 360 { cpuHistory.removeFirst() }
+        }
 
         network = computed.0
         pollingService.previousNetDevRaw = netDevRaw

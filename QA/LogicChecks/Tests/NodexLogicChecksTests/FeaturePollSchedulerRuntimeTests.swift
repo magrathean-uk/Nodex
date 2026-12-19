@@ -88,4 +88,41 @@ struct FeaturePollSchedulerRuntimeTests {
 
         #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "true|ready|nil")
     }
+
+    @Test
+    func immediateStartWaitsItsIntervalBeforeTheNextPoll() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: ["Nodex/App/FeaturePollScheduler.swift"],
+            program: """
+            import Foundation
+            import Observation
+            import Dispatch
+
+            enum PollingLifecyclePolicy {
+                static func jitteredInterval(base: TimeInterval) -> TimeInterval { base }
+                static func freshnessWindow(forPollInterval interval: TimeInterval) -> TimeInterval { interval * 3 }
+            }
+
+            Task { @MainActor in
+                let coordinator = FeaturePollCoordinator()
+                var runs = 0
+                coordinator.start(
+                    feature: .services,
+                    runImmediately: true,
+                    configuredPollInterval: { 600 },
+                    serverPollInterval: { 600 },
+                    canContinue: { true },
+                    poll: { runs += 1; return .success() }
+                )
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                print(runs)
+                coordinator.cancelAll()
+                exit(0)
+            }
+            dispatchMain()
+            """
+        )
+
+        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+    }
 }
