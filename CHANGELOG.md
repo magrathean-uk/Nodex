@@ -3,7 +3,7 @@
 Nodex uses calendar versions from 2026.12.0. App Store "What's New" copy is approved separately and kept
 with the release metadata, not here.
 
-## 2027.1.0 (build 5), unreleased
+## 2027.1.0 (build 6), unreleased
 
 - Crash reports go to Magrathean's own crash server (sentry-cocoa sending to a self-hosted GlitchTip) with
   no user, install or device identifier and no IP address. Crash reports and usage counts are always on and
@@ -17,7 +17,13 @@ with the release metadata, not here.
 - Server and service details open through value-based navigation, so each detail is built only when it is
   opened.
 - New App Store screenshots for iPhone 6.9-inch and iPad 13-inch are in `artifacts/appstore-screens-2027.1.0`.
-- No feature or behaviour changes. Details, and the custom looks kept, are in `docs/ios27-check.md`.
+- Build 6 adds the December 2026 review fixes (#26, #32 to #64): Overview leads with current readings,
+  fleet coverage and urgent exceptions; missing or cached readings are never shown as zero; History keeps
+  spikes and gaps, copes with sparse data and confirms CSV exports; setup, host-key confirmation and
+  reconnect share one flow; Settings separates global and per-server options and groups its tools; widgets
+  cover unchecked servers and reload less; routine refreshes do less work; and the unused process list,
+  disk chart and forwarding Settings stubs are retired. iOS 27 design details, and the custom looks kept,
+  are in `docs/ios27-check.md`.
 
 ## 2026.12.0 (build 4)
 
