@@ -36,6 +36,8 @@ Packages/*
 !Packages/swift-nio-ssh/**
 !Packages/magrathean-telemetry/
 !Packages/magrathean-telemetry/**
+!Packages/magrathean-stats/
+!Packages/magrathean-stats/**
 .swiftpm/
 
 # Signing and build artefacts
