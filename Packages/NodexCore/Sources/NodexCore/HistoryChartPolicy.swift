@@ -28,7 +28,7 @@ public enum ChartSeriesPolicy {
     /// Finite samples in time order, reduced to about `budget` points and split into gap segments.
     public static func plot(_ samples: [ChartSample], budget: Int = defaultBudget,
                             maxGap: TimeInterval = ChartGapPolicy.maxGap) -> [ChartPlotPoint] {
-        let finite = samples.filter { $0.value.isFinite }.sorted { $0.date < $1.date }
+        let finite = ordered(samples.filter { $0.value.isFinite })
         guard !finite.isEmpty else { return [] }
         let ids = ChartGapPolicy.segments(for: finite.map(\.date), maxGap: maxGap)
         var groups: [[ChartSample]] = Array(repeating: [], count: (ids.last ?? 0) + 1)
@@ -45,6 +45,11 @@ public enum ChartSeriesPolicy {
             }
         }
         return result
+    }
+
+    /// Time order without a sort when the samples already are (the normal case for stored history).
+    static func ordered(_ samples: [ChartSample]) -> [ChartSample] {
+        HistoryOrdering.isOrdered(samples, by: \.date) ? samples : samples.sorted { $0.date < $1.date }
     }
 
     /// Keeps first, last and the minimum and maximum of each bucket, in time order.
@@ -86,7 +91,7 @@ public struct HistorySeriesSummary: Equatable, Sendable {
     public let count: Int
 
     public init?(_ samples: [ChartSample]) {
-        let finite = samples.filter { $0.value.isFinite }.sorted { $0.date < $1.date }
+        let finite = ChartSeriesPolicy.ordered(samples.filter { $0.value.isFinite })
         guard let last = finite.last else { return nil }
         latest = last
         average = finite.map(\.value).reduce(0, +) / Double(finite.count)

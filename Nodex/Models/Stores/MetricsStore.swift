@@ -55,6 +55,13 @@ struct MetricRecord: Codable, Identifiable {
     }
 }
 
+extension MetricRecord {
+    var observation: HistoryObservation {
+        HistoryObservation(timestamp: timestamp, cpu: cpuUsage, memory: memoryUsage, disk: diskUsage,
+                           temperature: cpuTemperature, networkRx: networkRxBytes, networkTx: networkTxBytes)
+    }
+}
+
 // MARK: - Retention (D66)
 
 /// One retention rule for metric history, used by the in-memory bucket and by both stores on disk
@@ -77,7 +84,10 @@ enum MetricsRetention {
         var kept: [MetricRecord] = []
         kept.reserveCapacity(records.count)
         var lastWindow: Int64?
-        for record in records.sorted(by: { $0.timestamp < $1.timestamp }) {
+        // Stored history is normally ordered already, so only an out-of-order batch pays for a sort.
+        let ordered = HistoryOrdering.isOrdered(records, by: \.timestamp)
+            ? records : records.sorted(by: { $0.timestamp < $1.timestamp })
+        for record in ordered {
             if record.timestamp < oldest { continue }
             if record.timestamp >= fullResolutionStart {
                 kept.append(record)
@@ -243,7 +253,15 @@ final class MetricsStore {
     private var modelContext: ModelContext?
     private var pendingRecords: [UUID: MetricRecord] = [:]
     private var lastThinned: [UUID: Date] = [:]
-    
+    /// Bumped whenever a server's visible history changes (reading, clear, retention), so History can reuse a
+    /// prepared dataset until this moves.
+    private(set) var historyRevisions: [UUID: Int] = [:]
+    private var lastRetention: [UUID: Date] = [:]
+
+    func historyRevision(for serverId: UUID) -> Int { historyRevisions[serverId] ?? 0 }
+
+    private func bumpRevision(_ serverId: UUID) { historyRevisions[serverId, default: 0] += 1 }
+
     private init() {}
     
     // MARK: - Add Records
@@ -251,9 +269,20 @@ final class MetricsStore {
     func addRecord(_ record: MetricRecord) {
         ensureLoaded(record.serverId)
         var bucket = recordsByServer[record.serverId] ?? []
-        bucket.append(record)
-        bucket = MetricsRetention.apply(bucket)
+        let inOrder = HistoryOrdering.insert(record, into: &bucket, by: \.timestamp)
+        // Retention runs at its boundaries, not on every append: the first sample for a server, an
+        // out-of-order or already thinnable one, or once a thinning interval has passed.
+        let now = Date()
+        let dueForRetention = lastRetention[record.serverId].map {
+            now.timeIntervalSince($0) >= MetricsRetention.thinningInterval
+        } ?? true
+        let thinnable = record.timestamp < now.addingTimeInterval(-MetricsRetention.fullResolutionWindow)
+        if !inOrder || thinnable || dueForRetention {
+            bucket = MetricsRetention.apply(bucket, now: now)
+            lastRetention[record.serverId] = now
+        }
         recordsByServer[record.serverId] = bucket
+        bumpRevision(record.serverId)
         loadedServers.insert(record.serverId)
         var latest = latestReadings[record.serverId] ?? FleetLatestReadings()
         latest.record(
@@ -299,13 +328,24 @@ final class MetricsStore {
     func records(for serverId: UUID, since date: Date, now: Date = Date()) -> [MetricRecord] {
         ensureLoaded(serverId)
         guard var bucket = recordsByServer[serverId] else { return [] }
-        // Samples age past 24 h while cached: thin them as a cold load would.
-        let kept = MetricsRetention.apply(bucket, now: now)
-        if kept.count != bucket.count {
-            recordsByServer[serverId] = kept
-            bucket = kept
+        // Samples age past 24 h while cached: thin them as a cold load would, once per interval.
+        let due = lastRetention[serverId].map { abs(now.timeIntervalSince($0)) >= MetricsRetention.thinningInterval } ?? true
+        if due {
+            let kept = MetricsRetention.apply(bucket, now: now)
+            lastRetention[serverId] = now
+            if kept.count != bucket.count {
+                recordsByServer[serverId] = kept
+                bucket = kept
+                bumpRevision(serverId)
+            }
         }
-        return bucket.filter { $0.timestamp >= date }
+        // Ordered storage: binary search for the first record in range instead of filtering everything.
+        var low = 0, high = bucket.count
+        while low < high {
+            let mid = (low + high) / 2
+            if bucket[mid].timestamp < date { low = mid + 1 } else { high = mid }
+        }
+        return Array(bucket[low...])
     }
 
     func latestRecord(for serverId: UUID) -> MetricRecord? {
@@ -420,24 +460,12 @@ final class MetricsStore {
     // MARK: - Export
     
     func exportCSV(for serverId: UUID, since date: Date) -> String {
-        let data = records(for: serverId, since: date)
-        let header = "timestamp,cpu_usage,memory_usage,disk_usage,temperature,network_rx,network_tx"
-        
-        let formatter = ISO8601DateFormatter()
-        
-        let rows = data.map { record -> String in
-            let timestamp = formatter.string(from: record.timestamp)
-            // A missing reading is a blank cell, never 0.
-            let cpuUsage = record.cpuUsage.map { String(format: "%.1f", $0) } ?? ""
-            let memoryUsage = record.memoryUsage.map { String(format: "%.1f", $0) } ?? ""
-            let diskUsage = record.diskUsage.map { String(format: "%.1f", $0) } ?? ""
-            let temperature = record.cpuTemperature.map { String(format: "%.1f", $0) } ?? ""
-            let networkRx = record.networkRxBytes.map { "\($0)" } ?? ""
-            let networkTx = record.networkTxBytes.map { "\($0)" } ?? ""
-            return "\(timestamp),\(cpuUsage),\(memoryUsage),\(diskUsage),\(temperature),\(networkRx),\(networkTx)"
-        }
-        
-        return ([header] + rows).joined(separator: "\n") + "\n"
+        HistoryCSVFormatter.render(historyObservations(for: serverId, since: date))
+    }
+
+    /// Every qualifying observation as plain values, so a caller can format or reduce them off the main actor.
+    func historyObservations(for serverId: UUID, since date: Date) -> [HistoryObservation] {
+        records(for: serverId, since: date).map(\.observation)
     }
     
     // MARK: - Cleanup
@@ -447,6 +475,8 @@ final class MetricsStore {
         saveTask = nil
         recordsByServer.removeValue(forKey: serverId)
         loadedServers.remove(serverId)
+        lastRetention.removeValue(forKey: serverId)
+        bumpRevision(serverId)
         latestReadings.removeValue(forKey: serverId)
         latestLoaded.remove(serverId)
         pendingRecords = pendingRecords.filter { $0.value.serverId != serverId }
@@ -469,6 +499,8 @@ final class MetricsStore {
     func clearAllRecords() {
         saveTask?.cancel()
         saveTask = nil
+        for id in recordsByServer.keys { bumpRevision(id) }
+        lastRetention.removeAll()
         recordsByServer.removeAll()
         loadedServers.removeAll()
         latestReadings.removeAll()
@@ -489,6 +521,8 @@ final class MetricsStore {
     func resetAll() {
         saveTask?.cancel()
         saveTask = nil
+        for id in recordsByServer.keys { bumpRevision(id) }
+        lastRetention.removeAll()
         recordsByServer.removeAll()
         loadedServers.removeAll()
         latestReadings.removeAll()
@@ -520,6 +554,8 @@ final class MetricsStore {
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
         lastThinned.removeAll()
+        lastRetention.removeAll()
+        for id in recordsByServer.keys { bumpRevision(id) }
         loadedServers.removeAll()
         recordsByServer.removeAll()
         latestReadings.removeAll()

@@ -16,11 +16,14 @@ import os
 struct HistoryView: View {
     @Environment(AppViewModel.self) private var viewModel
     private var metricsStore = MetricsStore.shared
-    private let maxChartPoints = 360
     @State private var selectedPeriod: HistoryPeriod = .day
     @State private var showingExport = false
     @State private var exportState: ExportState = .idle
     @State private var pendingClearConfirmation: PendingClearHistory?
+    /// The prepared result. It is only shown while its server and range match the picker.
+    @State private var dataset: HistoryDataset?
+    /// Moves once a minute so the period window rolls forward without a reading arriving.
+    @State private var expiryTick = 0
     
     enum ExportState {
         case idle
@@ -46,8 +49,29 @@ struct HistoryView: View {
         }
     }
     
-    private var filteredRecords: [MetricRecord] {
-        metricsStore.records(for: viewModel.hostConfig.id, lastHours: selectedPeriod.hours)
+    /// Changes only for a new reading or clear (revision), the minute tick, or another server or range, so an
+    /// unrelated toolbar or sheet change reuses the prepared dataset.
+    private var preparationKey: HistoryDatasetKey {
+        HistoryDatasetKey(serverID: viewModel.hostConfig.id, hours: selectedPeriod.hours,
+                          revision: metricsStore.historyRevision(for: viewModel.hostConfig.id), tick: expiryTick)
+    }
+
+    private var shownDataset: HistoryDataset? {
+        guard let dataset, dataset.key.isFor(serverID: viewModel.hostConfig.id, hours: selectedPeriod.hours) else { return nil }
+        return dataset
+    }
+
+    private func prepareDataset(for key: HistoryDatasetKey) async {
+        let now = Date()
+        let since = now.addingTimeInterval(-Double(key.hours) * 3600)
+        // Storage stays on the main actor; the reduction below does not need it.
+        let observations = metricsStore.historyObservations(for: key.serverID, since: since)
+        let built = await Task.detached(priority: .userInitiated) {
+            HistoryDatasetBuilder.build(observations, key: key, now: now)
+        }.value
+        // A late result for an earlier range, server or revision is dropped.
+        guard !Task.isCancelled, key == preparationKey else { return }
+        dataset = built
     }
 
     private var currentRequest: HistoryExportRequest {
@@ -55,28 +79,24 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        let records = filteredRecords
-        let periodEnd = Date()
-        let periodStart = periodEnd.addingTimeInterval(-Double(selectedPeriod.hours) * 3600)
-        // Missing readings are left out, so the chart shows a gap rather than a zero.
-        let cpuData = samples(records) { $0.cpuUsage }
-        let memoryData = samples(records) { $0.memoryUsage }
-        let diskData = samples(records) { $0.diskUsage }
-        let tempData = samples(records) { $0.cpuTemperature }
-        let series: [(String, [ChartSample], Color, String)] = [
-            ("CPU Usage", cpuData, DS.textSecondary, "%"),
-            ("Memory Usage", memoryData, DS.success, "%"),
-            ("Disk Usage", diskData, DS.warning, "%"),
-            ("Temperature", tempData, DS.destructive, "°C"),
-        ]
+        let shown = shownDataset
 
         ScreenScaffold(
             title: "History",
             subtitle: viewModel.hostConfig.displayName
         ) {
-            periodPicker(recordCount: records.count)
+            periodPicker(recordCount: shown?.count ?? 0)
 
-            if series.allSatisfy({ $0.1.isEmpty }) {
+            if let shown, shown.hasReadings {
+                // A series with no readings in this period reserves no chart.
+                ForEach(shown.populated, id: \.metric) { item in
+                    chartSection(item, color: color(for: item.metric),
+                                 periodStart: shown.periodStart, periodEnd: shown.periodEnd)
+                }
+                dataInfoSection(dataset: shown)
+            } else if shown == nil {
+                ProgressView()
+            } else {
                 Card {
                     Text(HistoryPeriodPolicy.emptyExplanation(
                         serverName: viewModel.hostConfig.displayName,
@@ -84,16 +104,13 @@ struct HistoryView: View {
                         isRecording: viewModel.connectionState == .connected))
                         .foregroundStyle(DS.textSecondary)
                 }
-            } else {
-                // A series with no readings in this period reserves no chart.
-                ForEach(series.indices, id: \.self) { index in
-                    let item = series[index]
-                    if !item.1.isEmpty {
-                        chartSection(title: item.0, data: item.1, color: item.2, unit: item.3,
-                                     periodStart: periodStart, periodEnd: periodEnd)
-                    }
-                }
-                dataInfoSection(records: records)
+            }
+        }
+        .task(id: preparationKey) { await prepareDataset(for: preparationKey) }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                if !Task.isCancelled { expiryTick += 1 }
             }
         }
         .animation(DS.springSnappy, value: selectedPeriod)
@@ -179,8 +196,13 @@ struct HistoryView: View {
         }
     }
 
-    private func samples(_ records: [MetricRecord], _ pick: (MetricRecord) -> Double?) -> [ChartSample] {
-        records.compactMap { record in pick(record).map { ChartSample(date: record.timestamp, value: $0) } }
+    private func color(for metric: HistoryMetric) -> Color {
+        switch metric {
+        case .cpu: DS.textSecondary
+        case .memory: DS.success
+        case .disk: DS.warning
+        case .temperature: DS.destructive
+        }
     }
 
     private func periodPicker(recordCount: Int) -> some View {
@@ -190,10 +212,11 @@ struct HistoryView: View {
 
     // MARK: - Chart Section
 
-    private func chartSection(title: String, data: [ChartSample], color: Color, unit: String,
+    private func chartSection(_ item: HistorySeriesData, color: Color,
                               periodStart: Date, periodEnd: Date) -> some View {
-        let plot = ChartSeriesPolicy.plot(data, budget: maxChartPoints)
-        let summary = HistorySeriesSummary(data)
+        let title = item.metric.title
+        let unit = item.metric.unit
+        let summary = item.summary
 
         return Card(title: title) {
             if let summary {
@@ -212,7 +235,7 @@ struct HistoryView: View {
                         .monospacedDigit()
                 }
             }
-            HistoryChart(data: plot, color: color, unit: unit, title: title,
+            HistoryChart(data: item.plot, color: color, unit: unit, title: title,
                          domain: periodStart...periodEnd)
                 .frame(height: 120)
         }
@@ -220,15 +243,15 @@ struct HistoryView: View {
 
     // MARK: - Data Info
     
-    private func dataInfoSection(records: [MetricRecord]) -> some View {
+    private func dataInfoSection(dataset: HistoryDataset) -> some View {
         Card {
             LabeledContent("Data points") {
-                Text("\(records.count)")
+                Text("\(dataset.count)")
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: records.count)
+                    .animation(DS.valueChange, value: dataset.count)
             }
-            if let oldest = records.first?.timestamp {
+            if let oldest = dataset.oldest {
                 LabeledContent("Since", value: oldest.formatted(date: .abbreviated, time: .shortened))
             }
         }
@@ -245,7 +268,8 @@ struct HistoryView: View {
     private func exportData() {
         let request = currentRequest
         let since = Calendar.current.date(byAdding: .hour, value: -request.hours, to: Date()) ?? Date()
-        let csv = metricsStore.exportCSV(for: request.serverID, since: since)
+        // Every qualifying observation, whatever the charts reduce; only the formatting leaves the main actor.
+        let observations = metricsStore.historyObservations(for: request.serverID, since: since)
         exportState = .preparing
         showingExport = true
 
@@ -261,6 +285,7 @@ struct HistoryView: View {
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
+                    let csv = HistoryCSVFormatter.render(observations)
                     try csv.write(to: fileURL, atomically: true, encoding: .utf8)
                 }.value
                 await MainActor.run {
