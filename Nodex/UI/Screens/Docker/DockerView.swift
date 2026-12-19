@@ -85,7 +85,7 @@ struct DockerView: View {
             await viewModel.refreshDockerNow()
         }
         .sheet(item: $selectedContainer) { container in
-            DockerContainerDetailView(container: container)
+            DockerContainerDetailView(container: container, serverID: viewModel.hostConfig.id)
         }
     }
 
@@ -407,8 +407,12 @@ struct StatusPulseDot: View {
 
 struct DockerContainerDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
-    let container: DockerContainer
+    /// The container as it was when the detail opened. Facts shown come from the live list; this is the identity.
+    let initialContainer: DockerContainer
+    /// The server the detail was opened for. Every confirmation and action stays bound to it (issue #37).
+    let serverID: UUID
     @State private var showingLogs = false
+    @State private var lastSucceededAction: DockerCommandAction?
     @State private var actionInProgress: DockerCommandAction? = nil
     @State private var pendingDestructiveAction: DestructiveDockerAction?
     @State private var recentEvents: [DockerContainerEvent] = []
@@ -420,6 +424,29 @@ struct DockerContainerDetailView: View {
     @State private var shortcutActionConfirmation: DockerCommandAction?
     @State private var actionFailure: String?
     @Environment(\.dismiss) private var dismiss
+
+    init(container: DockerContainer, serverID: UUID) {
+        self.initialContainer = container
+        self.serverID = serverID
+    }
+
+    private var liveContainer: DockerContainer? {
+        viewModel.dockerContainers.first { $0.id == initialContainer.id }
+    }
+
+    /// The listed container on the bound server, so state and actions follow the refreshed list.
+    private var container: DockerContainer { liveContainer ?? initialContainer }
+
+    private var binding: ContainerDetailBinding {
+        .resolve(
+            boundServerID: serverID, selectedServerID: viewModel.hostConfig.id,
+            containerListed: liveContainer != nil)
+    }
+
+    private var isPendingVerification: Bool {
+        guard let action = lastSucceededAction else { return false }
+        return ContainerActionVerification.isPendingVerification(after: action, listedRunning: container.isRunning)
+    }
 
     var stats: DockerContainerStats? {
         viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID]
@@ -445,6 +472,13 @@ struct DockerContainerDetailView: View {
             .sheet(isPresented: $showingLogs) {
                 DockerLogsView(container: container)
             }
+            // A server change or a removed container invalidates any pending confirmation (issue #37).
+            .onChange(of: binding, initial: true) { _, state in
+                guard !state.allowsAction else { return }
+                pendingDestructiveAction = nil
+                shortcutActionConfirmation = nil
+                dismiss()
+            }
             .task(id: container.id) {
                 await loadActivity()
                 armPendingShortcutActionIfNeeded()
@@ -458,7 +492,7 @@ struct DockerContainerDetailView: View {
                     title: Text(request.confirmation.title),
                     message: Text(request.confirmation.message),
                     primaryButton: .destructive(Text(request.confirmation.confirmLabel)) {
-                        Task { await runAction(request.action) }
+                        Task { await runAction(request.action, serverID: request.serverID, containerID: request.containerID) }
                     },
                     secondaryButton: .cancel()
                 )
@@ -485,7 +519,7 @@ struct DockerContainerDetailView: View {
                 if let action = shortcutActionConfirmation {
                     Button(shortcutActionDisplayName(action), role: action == .removeForce ? .destructive : nil) {
                         shortcutActionConfirmation = nil
-                        Task { await runAction(action) }
+                        Task { await runAction(action, serverID: serverID, containerID: container.id) }
                     }
                 }
                 Button("Cancel", role: .cancel) {
@@ -644,6 +678,14 @@ struct DockerContainerDetailView: View {
 
     private var actionsCard: some View {
         Card(title: "Actions") {
+            if isPendingVerification {
+                CardRow(
+                    title: "Waiting for the server to confirm the change",
+                    subtitle: "The list still shows the previous state. It refreshes shortly.",
+                    leadingIcon: "hourglass",
+                    leadingIconColor: DS.warning
+                )
+            }
             if container.isRunning {
                 actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: .stop)
                 actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.accentPrimary, action: .restart)
@@ -686,16 +728,17 @@ struct DockerContainerDetailView: View {
     private func requestAction(_ action: DockerCommandAction) {
         switch containerRoute(for: action) {
         case .confirm(let confirmation):
-            pendingDestructiveAction = DestructiveDockerAction(confirmation: confirmation, action: action)
+            pendingDestructiveAction = DestructiveDockerAction(
+                confirmation: confirmation, action: action, serverID: serverID, containerID: container.id)
         case .run:
-            Task { await runAction(action) }
+            Task { await runAction(action, serverID: serverID, containerID: container.id) }
         }
     }
 
     private func containerRoute(for action: DockerCommandAction) -> ActionConfirmationPolicy.Route {
         ActionConfirmationPolicy.containerRoute(
             action: action, container: container.name,
-            server: viewModel.hostConfig.displayName)
+            server: viewModel.servers.first(where: { $0.id == serverID })?.displayName ?? viewModel.hostConfig.displayName)
     }
 
     private func progressTitle(for action: DockerCommandAction, fallback: String) -> String {
@@ -713,10 +756,19 @@ struct DockerContainerDetailView: View {
         }
     }
 
-    private func runAction(_ action: DockerCommandAction) async {
+    private func runAction(_ action: DockerCommandAction, serverID: UUID, containerID: String) async {
         actionInProgress = action
         actionFailure = nil
-        let result = await viewModel.performDockerAction(action, containerID: container.id)
+        lastSucceededAction = nil
+        let result = await viewModel.performDockerAction(action, containerID: containerID, expectedServerID: serverID)
+        if case .success = result, action != .removeForce {
+            // Show the refreshed state; if the list still lags, say so and look once more.
+            lastSucceededAction = action
+            if isPendingVerification {
+                try? await Task.sleep(for: .seconds(2))
+                await viewModel.refreshDockerNow()
+            }
+        }
         await loadActivity()
         actionInProgress = nil
         switch result {
@@ -883,6 +935,9 @@ private struct DestructiveDockerAction: Identifiable {
     let id = UUID()
     let confirmation: ActionConfirmation
     let action: DockerCommandAction
+    /// The server and container the confirmation named; they travel with it to the action (issue #37).
+    let serverID: UUID
+    let containerID: String
 }
 
 // MARK: - Logs View

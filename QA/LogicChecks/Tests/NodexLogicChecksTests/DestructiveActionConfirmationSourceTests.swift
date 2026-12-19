@@ -298,6 +298,23 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(code.contains(".destructive(Text("))
     }
 
+    /// Issue #37: the detail and its confirmation stay bound to the server and container they were opened for.
+    @Test
+    func dockerDetailAndConfirmationStayBoundToServerAndContainer() throws {
+        let code = try Self.code("Nodex/UI/Screens/Docker/DockerView.swift")
+        let run = Self.functionBody(code, "runAction")
+        #expect(Self.matches(run, #"performDockerAction\(action, containerID: containerID, expectedServerID: serverID\)"#))
+        let request = Self.functionBody(code, "requestAction")
+        #expect(request.contains("serverID: serverID, containerID: container.id"))
+        #expect(code.contains("runAction(request.action, serverID: request.serverID, containerID: request.containerID)"))
+        #expect(code.contains("ContainerDetailBinding"))
+        #expect(Self.matches(code, #"onChange\(of: binding, initial: true\)[\s\S]{0,200}?pendingDestructiveAction = nil[\s\S]{0,40}?shortcutActionConfirmation = nil"#))
+        #expect(code.contains("DockerContainerDetailView(container: container, serverID: viewModel.hostConfig.id)"))
+        #expect(code.contains("ContainerActionVerification.isPendingVerification("))
+        let vm = try Self.code("Nodex/App/AppViewModel+Docker.swift")
+        #expect(Self.functionBody(vm, "performDockerAction").contains("PowerExecutionGuard.allows(expected: expectedServerID"))
+    }
+
     /// Issue #26 items 25, 32, 35, read from the real view sources with comments and strings blanked.
     @Test
     func dockerDetailShowsFailuresAndLogsKeepNewestLoad() throws {

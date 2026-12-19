@@ -484,10 +484,11 @@ struct ActionOutcomeRuntimeTests {
         """#
 
     static let dockerScenarios = #"""
-        func docker(_ label: String, outcome: Result<String, Error> = .success("")) async -> String {
+        func docker(_ label: String, outcome: Result<String, Error> = .success(""), otherServer: Bool = false) async -> String {
             let monitoring = DockerMonitoring(outcome: outcome)
             let vm = await AppViewModel(monitoring: monitoring)
-            let result = await vm.performDockerAction(.removeForce, containerID: "web1")
+            let expected = otherServer ? UUID() : await vm.hostConfig.id
+            let result = await vm.performDockerAction(.removeForce, containerID: "web1", expectedServerID: expected)
             let shown: String
             switch result {
             case .success(let message): shown = "success:\(message)"
@@ -501,7 +502,8 @@ struct ActionOutcomeRuntimeTests {
 
         async let ok = docker("docker-ok")
         async let failed = docker("docker-failed", outcome: .failure(ServerSaid()))
-        for line in await [ok, failed] { print(line) }
+        async let other = docker("docker-other-server", otherServer: true)
+        for line in await [ok, failed, other] { print(line) }
         """#
 
     /// Issue #26 item 25: preserve the screen result, haptic and transcript for Docker actions.
@@ -518,6 +520,7 @@ struct ActionOutcomeRuntimeTests {
         Self.expect(try Self.run(extra: extra, scenarios: Self.dockerScenarios), [
             "docker-ok sent=1 shown=success:Done transcript=success haptic=success",
             "docker-failed sent=1 shown=failure:Error response from daemon: No such container transcript=failure haptic=error",
+            "docker-other-server sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning",
         ])
     }
 

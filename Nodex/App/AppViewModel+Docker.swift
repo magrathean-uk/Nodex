@@ -96,7 +96,15 @@ extension AppViewModel {
 
     /// Runs a container action and says how it ended, so the screen can show a refusal or a failure instead of
     /// treating every return as done (issue #26 item 25).
-    func performDockerAction(_ action: DockerCommandAction, containerID: String) async -> QuickActionResult {
+    /// Runs only on the server the confirmation named: nothing is sent unless `expectedServerID` is still the
+    /// active server (issue #37).
+    func performDockerAction(_ action: DockerCommandAction, containerID: String, expectedServerID: UUID) async
+        -> QuickActionResult
+    {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            triggerHaptic(.warning)
+            return .failure(PowerExecutionGuard.refusal)
+        }
         guard connectionState == .connected else { return .failure("Not connected to the server.") }
         let privilege = hostConfig.capabilities?.dockerNeedsSudo == true ? "sudo" : "user"
         let command = "docker \(action.rawValue) \(containerID)"
