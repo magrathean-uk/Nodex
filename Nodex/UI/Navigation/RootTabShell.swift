@@ -3,9 +3,8 @@ import SwiftUI
 
 struct RootTabShell: View {
     @Environment(AppViewModel.self) private var viewModel
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var selectedTab: RootTab
-    @Binding var isToolbarRefreshing: Bool
+    @Binding var refreshes: ScopedBusyTracker<AppViewModel.RefreshScope>
 
     var body: some View {
         mainTabs
@@ -13,32 +12,26 @@ struct RootTabShell: View {
     }
 
     private var mainTabs: some View {
-        let tabs = TabView(selection: $selectedTab) {
-            Tab(RootTab.overview.title, systemImage: RootTab.overview.systemImage, value: RootTab.overview) {
-                tabRoot(for: .overview) { OverviewView() }
-            }
-            Tab(RootTab.network.title, systemImage: RootTab.network.systemImage, value: RootTab.network) {
-                tabRoot(for: .network) { NetworkView() }
-            }
-            Tab(RootTab.services.title, systemImage: RootTab.services.systemImage, value: RootTab.services) {
-                tabRoot(for: .services) { ServicesView() }
-            }
-            Tab(RootTab.docker.title, systemImage: RootTab.docker.systemImage, value: RootTab.docker) {
-                tabRoot(for: .docker) { DockerView() }
-            }
-            Tab(RootTab.settings.title, systemImage: RootTab.settings.systemImage, value: RootTab.settings) {
-                tabRoot(for: .settings) { SettingsView(viewModel: viewModel) }
+        // One structure at every width: the system draws a tab bar when compact and the sidebar when regular, so
+        // resizing never rebuilds the tab content or its navigation, search and scroll state.
+        TabView(selection: $selectedTab) {
+            ForEach(RootTab.allCases, id: \.self) { tab in
+                Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                    tabRoot(for: tab) { tabContent(for: tab) }
+                }
             }
         }
-        .tint(DS.accentPrimary)
-        .animation(DS.springSnappy, value: selectedTab)
+        .tabViewStyle(.sidebarAdaptable)
+    }
 
-        return Group {
-            if horizontalSizeClass == .regular {
-                tabs.tabViewStyle(.sidebarAdaptable)
-            } else {
-                tabs
-            }
+    @ViewBuilder
+    private func tabContent(for tab: RootTab) -> some View {
+        switch tab {
+        case .overview: OverviewView()
+        case .network: NetworkView()
+        case .services: ServicesView()
+        case .docker: DockerView()
+        case .settings: SettingsView(viewModel: viewModel)
         }
     }
 
@@ -51,7 +44,7 @@ struct RootTabShell: View {
                 // The large title shares the bar row with the toolbar buttons instead of sitting under an empty row.
                 .toolbarTitleDisplayMode(.inlineLarge)
                 .toolbar {
-                    RootTabToolbar(tab: tab, isRefreshing: $isToolbarRefreshing)
+                    RootTabToolbar(tab: tab, refreshes: $refreshes)
                 }
         }
     }
@@ -62,9 +55,14 @@ private struct RootTabToolbar: ToolbarContent {
     @Environment(AppViewModel.self) private var viewModel
     private let ungroupedTitle = "Ungrouped"
     let tab: RootTab
-    @Binding var isRefreshing: Bool
+    @Binding var refreshes: ScopedBusyTracker<AppViewModel.RefreshScope>
     @State private var refreshFeedback = RefreshFeedback.skipped
     @State private var refreshTrigger = 0
+
+    /// Busy only for this tab's scope on the selected server; another tab's refresh never shows here.
+    private var isRefreshing: Bool {
+        refreshes.isBusy(server: viewModel.selectedServerID, scope: tab.refreshScope)
+    }
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
@@ -76,8 +74,9 @@ private struct RootTabToolbar: ToolbarContent {
     @ViewBuilder
     private var refreshToolbarButton: some View {
         Button {
-            guard !isRefreshing else { return }
-            isRefreshing = true
+            let serverID = viewModel.selectedServerID
+            let scope = tab.refreshScope
+            guard refreshes.begin(server: serverID, scope: scope) else { return }
             Task {
                 let wasConnected = viewModel.connectionState == .connected
                 let before = viewModel.lastUpdated
@@ -90,7 +89,7 @@ private struct RootTabToolbar: ToolbarContent {
                     wasConnected: wasConnected, isConnected: viewModel.connectionState == .connected,
                     updatedBefore: before, updatedAfter: viewModel.lastUpdated)
                 refreshTrigger += 1
-                isRefreshing = false
+                refreshes.end(server: serverID, scope: scope)
             }
         } label: {
             if isRefreshing {

@@ -448,7 +448,6 @@ struct StatusPulseDot: View {
         Image(systemName: "circle.fill")
             .imageScale(.small)
             .foregroundStyle(dotColor)
-            .symbolEffect(.pulse, isActive: isRunning)
             .accessibilityHidden(true)
     }
 }

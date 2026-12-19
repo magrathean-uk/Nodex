@@ -2,6 +2,7 @@
 //  OverviewMetricsGrid.swift
 //  Nodex
 
+import Charts
 import NodexCore
 import SwiftUI
 
@@ -86,6 +87,42 @@ extension OverviewView {
         case .waiting: "Waiting"
         case .unavailable: "Unavailable"
         case .absent: "None"
+        }
+    }
+}
+
+// MARK: - Recent trend
+
+extension OverviewView {
+    /// A compact CPU trend from the live samples, with a direct route to the full History screen.
+    var trendSection: some View {
+        let samples = viewModel.cpuHistory
+        return Card(title: "Recent Trend") {
+            if samples.count >= 2 {
+                Chart(samples, id: \.date) { sample in
+                    LineMark(
+                        x: .value("Time", sample.date),
+                        y: .value("CPU", sample.value)
+                    )
+                    .foregroundStyle(DS.accentPrimary)
+                }
+                .chartYScale(domain: 0...100)
+                .chartYAxis {
+                    AxisMarks(values: [0, 50, 100]) { value in
+                        AxisGridLine()
+                        AxisValueLabel("\(value.as(Int.self) ?? 0)%")
+                    }
+                }
+                .frame(height: 96)
+            } else {
+                Text("Collecting readings")
+                    .foregroundStyle(DS.textSecondary)
+            }
+            NavigationLink {
+                HistoryView()
+            } label: {
+                Label("History", systemImage: "chart.xyaxis.line")
+            }
         }
     }
 }

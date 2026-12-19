@@ -1,3 +1,4 @@
+import ImageIO
 import NodexCore
 import SwiftUI
 
@@ -31,6 +32,7 @@ struct AppBackground: View {
 
 /// The app's own icon, masked to the icon shape. Falls back to an SF Symbol when the bundle icon is unavailable.
 struct AppIconView: View {
+    @Environment(\.displayScale) private var displayScale
     let size: CGFloat
     let cornerRadius: CGFloat
 
@@ -40,8 +42,8 @@ struct AppIconView: View {
     }
 
     var body: some View {
-        if let cgImage = Self.appIconCGImage {
-            Image(decorative: cgImage, scale: 1.0)
+        if let cgImage = Self.appIconCGImage(pointSize: size, scale: displayScale) {
+            Image(decorative: cgImage, scale: displayScale)
                 .resizable()
                 .scaledToFit()
                 .frame(width: size, height: size)
@@ -54,30 +56,46 @@ struct AppIconView: View {
         }
     }
 
-    private static let appIconCGImage: CGImage? = loadAppIconCGImage()
+    /// One decoded image per requested pixel size; a missing icon is remembered too, so the fallback is cheap.
+    @MainActor private static var cache: [Int: CGImage?] = [:]
 
-    /// Load the primary app icon as a CGImage from the bundle without UIKit.
-    private static func loadAppIconCGImage() -> CGImage? {
+    @MainActor
+    private static func appIconCGImage(pointSize: CGFloat, scale: CGFloat) -> CGImage? {
+        let key = Int((pointSize * max(scale, 1)).rounded(.up))
+        if let cached = cache[key] { return cached }
+        let image = loadAppIconCGImage(pointSize: Double(pointSize), scale: Double(scale))
+        cache[key] = .some(image)
+        return image
+    }
+
+    /// Loads the generated raster that best covers the display size from the bundle without UIKit.
+    private static func loadAppIconCGImage(pointSize: Double, scale: Double) -> CGImage? {
         let info = Bundle.main.infoDictionary
-        let fileName: String? = {
-            let sources = [
-                info?["CFBundleIcons"] as? [String: Any],
-                info?["CFBundleIcons~ipad"] as? [String: Any]
-            ]
-            for icons in sources {
-                guard let icons,
-                      let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
-                      let files = primary["CFBundleIconFiles"] as? [String],
-                      let name = files.last
-                else { continue }
-                return name
-            }
-            return nil
-        }()
-        guard let fileName,
-              let url = Bundle.main.url(forResource: fileName, withExtension: "png")
+        let sources = [
+            info?["CFBundleIcons"] as? [String: Any],
+            info?["CFBundleIcons~ipad"] as? [String: Any]
+        ]
+        var urls: [String: URL] = [:]
+        var candidates: [AppIconRenditionPolicy.Candidate] = []
+        for icons in sources {
+            guard let icons,
+                  let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+                  let files = primary["CFBundleIconFiles"] as? [String]
+            else { continue }
+            for fileName in files where urls[fileName] == nil {
+                guard let url = Bundle.main.url(forResource: fileName, withExtension: "png")
                         ?? Bundle.main.url(forResource: fileName + "@2x", withExtension: "png")
                         ?? Bundle.main.url(forResource: fileName + "@3x", withExtension: "png"),
+                      let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      let width = properties[kCGImagePropertyPixelWidth] as? Int
+                else { continue }
+                urls[fileName] = url
+                candidates.append(.init(name: fileName, pixelWidth: width))
+            }
+        }
+        guard let best = AppIconRenditionPolicy.best(from: candidates, pointSize: pointSize, scale: scale),
+              let url = urls[best.name],
               let provider = CGDataProvider(url: url as CFURL),
               let image = CGImage(pngDataProviderSource: provider,
                                   decode: nil, shouldInterpolate: true,

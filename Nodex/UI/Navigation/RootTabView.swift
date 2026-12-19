@@ -10,7 +10,9 @@ struct RootTabView: View {
     /// Identifies the current first-connection attempt; a completion from an older one is ignored.
     @State private var initialSyncAttempt = UUID()
     @State private var selectedTab: RootTab = .overview
-    @State private var isToolbarRefreshing = false
+    /// Busy refreshes by server and scope; a spinner never moves to another tab or server.
+    @State private var refreshes = ScopedBusyTracker<AppViewModel.RefreshScope>()
+    private var isToolbarRefreshing: Bool { !refreshes.isIdle }
     var body: some View {
         ZStack {
             AppBackground().ignoresSafeArea()
@@ -23,7 +25,7 @@ struct RootTabView: View {
                 } else {
                     RootTabShell(
                         selectedTab: $selectedTab,
-                        isToolbarRefreshing: $isToolbarRefreshing
+                        refreshes: $refreshes
                     )
                 }
             }
@@ -178,9 +180,11 @@ struct RootTabView: View {
             finishIntentRoute(route)
             return
         }
-        isToolbarRefreshing = true
+        let busyServer = route.serverID ?? viewModel.selectedServerID
+        let busyScope = targetTab.refreshScope
+        refreshes.begin(server: busyServer, scope: busyScope)
         Task {
-            defer { isToolbarRefreshing = false }
+            defer { refreshes.end(server: busyServer, scope: busyScope) }
             await viewModel.performIntentRoute(
                 serverID: route.serverID,
                 shouldConnect: route.shouldConnect,

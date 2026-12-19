@@ -14,18 +14,9 @@ struct OverviewView: View {
 
     var body: some View {
         List {
-            // A local one-second clock moves the ages and the delayed and stale boundaries; nothing is fetched.
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                connectionHealthStrip(now: context.date)
-            }
-            sudoSuggestionBanner
-            metricsInstructionsSection
-            fleetSnapshotSection
-            metricsGrid
-            storageSection
-            AlertsExpandableSection()
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                lastUpdatedFooter(now: context.date)
+            // Readings come first; setup and fleet detail follow storage and alerts (issue #42).
+            ForEach(OverviewLayoutPolicy.order(hasException: showsSudoBanner), id: \.self) { section in
+                sectionView(section)
             }
         }
         .listStyle(.insetGrouped)
@@ -74,6 +65,32 @@ struct OverviewView: View {
             Task {
                 await refreshOverviewIfNeeded()
                 await refreshCapabilitiesIfNeeded()
+            }
+        }
+    }
+}
+
+// MARK: - Section order
+
+extension OverviewView {
+    @ViewBuilder
+    fileprivate func sectionView(_ section: OverviewSection) -> some View {
+        switch section {
+        case .connection:
+            // A local one-second clock moves the ages and the delayed and stale boundaries; nothing is fetched.
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                connectionHealthStrip(now: context.date)
+            }
+        case .exception: sudoSuggestionBanner
+        case .metrics: metricsGrid
+        case .trend: trendSection
+        case .storage: storageSection
+        case .alerts: AlertsExpandableSection()
+        case .tools: metricsInstructionsSection
+        case .fleet: fleetSnapshotSection
+        case .footer:
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                lastUpdatedFooter(now: context.date)
             }
         }
     }
@@ -169,12 +186,15 @@ extension OverviewView {
         }
     }
 
-    @ViewBuilder
-    fileprivate var sudoSuggestionBanner: some View {
-        if viewModel.connectionState == .connected
+    fileprivate var showsSudoBanner: Bool {
+        viewModel.connectionState == .connected
             && !viewModel.hasSudoAccess
             && viewModel.hostConfig.username.lowercased() != "root"
-        {
+    }
+
+    @ViewBuilder
+    fileprivate var sudoSuggestionBanner: some View {
+        if showsSudoBanner {
             SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
                 viewModel.openSelectedServerSettings()
             }

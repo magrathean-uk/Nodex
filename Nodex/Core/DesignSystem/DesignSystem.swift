@@ -5,34 +5,39 @@ import SwiftUI
 struct StaggeredRevealModifier<Trigger: Hashable>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = false
+    /// The pending reveal. A newer trigger or leaving the screen cancels it, so an obsolete reveal never replays.
+    @State private var pending: Task<Void, Never>?
 
     let index: Int
     let trigger: Trigger
     let baseDelay: Double
     let offsetY: CGFloat
-    let blurRadius: CGFloat
     let animation: Animation
 
     func body(content: Content) -> some View {
         content
             .opacity(isVisible ? 1 : 0)
             .offset(y: isVisible ? 0 : offsetY)
-            .blur(radius: isVisible ? 0 : blurRadius)
-            .onAppear { animateIn(reset: true) }
-            .onChange(of: trigger) { _, _ in animateIn(reset: true) }
+            .onAppear { animateIn() }
+            .onChange(of: trigger) { _, _ in animateIn() }
+            .onDisappear {
+                pending?.cancel()
+                pending = nil
+                isVisible = true
+            }
     }
 
-    private func animateIn(reset: Bool) {
+    private func animateIn() {
+        pending?.cancel()
         guard !reduceMotion else {
             isVisible = true
             return
         }
-        if reset {
-            isVisible = false
-        }
+        isVisible = false
         let delay = baseDelay * Double(index)
-        Task { @MainActor in
+        pending = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
             withAnimation(animation) {
                 isVisible = true
             }
@@ -46,7 +51,6 @@ extension View {
         trigger: Trigger,
         baseDelay: Double = 0.04,
         offsetY: CGFloat = 10,
-        blurRadius: CGFloat = 6,
         animation: Animation = DS.contentReveal
     ) -> some View {
         modifier(
@@ -55,7 +59,6 @@ extension View {
                 trigger: trigger,
                 baseDelay: baseDelay,
                 offsetY: offsetY,
-                blurRadius: blurRadius,
                 animation: animation
             )
         )

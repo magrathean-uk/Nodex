@@ -1,4 +1,5 @@
 import Foundation
+import NodexCore
 
 enum RootTab: Hashable, CaseIterable {
     case overview
@@ -7,25 +8,20 @@ enum RootTab: Hashable, CaseIterable {
     case docker
     case settings
 
-    var title: String {
+    /// Titles and symbols come from NodexCore so the wording (Containers, with the runtime name in the detail) is tested.
+    var destination: RootDestination {
         switch self {
-        case .overview: return "Overview"
-        case .network: return "Network"
-        case .services: return "Services"
-        case .docker: return "Docker"
-        case .settings: return "Settings"
+        case .overview: .overview
+        case .network: .network
+        case .services: .services
+        case .docker: .containers
+        case .settings: .settings
         }
     }
 
-    var systemImage: String {
-        switch self {
-        case .overview: return "house.fill"
-        case .network: return "wave.3.right"
-        case .services: return "gearshape.2.fill"
-        case .docker: return "shippingbox.fill"
-        case .settings: return "gearshape.fill"
-        }
-    }
+    var title: String { destination.title }
+
+    var systemImage: String { destination.systemImage }
 
     var refreshScope: AppViewModel.RefreshScope {
         switch self {
@@ -43,17 +39,12 @@ enum RootTab: Hashable, CaseIterable {
     }
 
     static func fromIntentIdentifier(_ rawValue: String) -> RootTab {
-        switch rawValue {
-        case "network":
-            return .network
-        case "services":
-            return .services
-        case "docker":
-            return .docker
-        case "settings":
-            return .settings
-        default:
-            return .overview
+        switch RootDestination(intentIdentifier: rawValue) {
+        case .overview: .overview
+        case .network: .network
+        case .services: .services
+        case .containers: .docker
+        case .settings: .settings
         }
     }
 }
