@@ -229,6 +229,7 @@ extension AppViewModel {
                 updated.rootTotalBytes = rootVolume.totalBytes
             }
             updated.volumes = volumes
+            if rootVolume != nil { updated.rootObservedAt = Date() }
             overview = updated
         }
 
@@ -276,6 +277,12 @@ extension AppViewModel {
             updated.cpuTemperature = temperatures.cpu
             overview = updated
         }
+
+        // Slow readings are recorded when this poll observed them, with that time.
+        let observedRoot = parsed.mounts.first(where: { $0.mountPoint == "/" })
+        persistSlowReadings(
+            rootUsed: observedRoot?.usedBytes, rootTotal: observedRoot?.totalBytes,
+            temperature: parsed.thermalTemp, serverID: serverID)
     }
 
     func applyFastPollResult(
@@ -288,9 +295,13 @@ extension AppViewModel {
         fastStart: Date
     ) async {
         guard mayApplyResult(for: serverID) else { return }
+        // The first CPU sample has no delta to compare with, so it is a waiting state, not a reading.
+        let cpuIsWaiting = previousCPUSummary == nil
         previousCPUSummary = cpuSummary
-        cpuHistory.append(cpuSummary.totalUsage)
-        if cpuHistory.count > 360 { cpuHistory.removeFirst() }
+        if !cpuIsWaiting {
+            cpuHistory.append(cpuSummary.totalUsage)
+            if cpuHistory.count > 360 { cpuHistory.removeFirst() }
+        }
 
         let interval = max(
             fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
@@ -336,7 +347,8 @@ extension AppViewModel {
         )
 
         var newOverview = overviewFromSnapshot(
-            fullSnapshot, processesCount: processes.count, cpuTemp: temperatures.cpu?.currentCelsius
+            fullSnapshot, processesCount: processes.count, cpuTemp: temperatures.cpu?.currentCelsius,
+            cpuIsWaiting: cpuIsWaiting
         )
         // fastPollCore omits [DF], so mounts come only from the static poll every ~60s.
         // Preserve the last known volumes so the storage section never flickers empty.
@@ -344,11 +356,14 @@ extension AppViewModel {
             newOverview.volumes = overview.volumes
             newOverview.rootUsedBytes = overview.rootUsedBytes
             newOverview.rootTotalBytes = overview.rootTotalBytes
+            // Keep the age of the cached capacity: this poll did not measure it again.
+            newOverview.rootObservedAt = overview.rootObservedAt
         }
         overview = newOverview
         persistMetricSnapshot(
             fullSnapshot: fullSnapshot,
-            cpuUsage: cpuSummary.totalUsage,
+            cpuUsage: cpuIsWaiting ? nil : cpuSummary.totalUsage,
+            freshTemperature: tempReading,
             now: fastStart,
             serverID: serverID
         )
@@ -642,7 +657,7 @@ extension AppViewModel {
                 )
             }
             let overview = overviewFromSnapshot(
-                fullSnapshot, processesCount: 0, cpuTemp: temps.cpu?.currentCelsius)
+                fullSnapshot, processesCount: 0, cpuTemp: temps.cpu?.currentCelsius, cpuIsWaiting: true)
             let publicIP: String?
             if config.publicIPEnabled {
                 publicIP = try? await monitoringService.fetchPublicIP(host: config)
@@ -670,7 +685,7 @@ extension AppViewModel {
         overview = prefetch.overview
         network = prefetch.network
         temperatures = prefetch.temperatures
-        cpuHistory = [prefetch.cpuSummary.totalUsage]
+        cpuHistory = []  // the first CPU sample has no delta yet
         previousCPUSummary = prefetch.cpuSummary
         pollingService.previousNetDevRaw = prefetch.netDevRaw
         pollingService.previousDiskstatsRaw = prefetch.diskstatsRaw

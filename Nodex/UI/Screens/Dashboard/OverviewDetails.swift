@@ -29,7 +29,7 @@ struct CpuDetailView: View {
     private var summarySection: some View {
         Card(title: "Summary") {
             LabeledContent {
-                Text(String(format: "%.1f%%", snapshot.cpuUsagePercent))
+                Text(snapshot.cpuIsWaiting ? "Waiting" : String(format: "%.1f%%", snapshot.cpuUsagePercent))
                     .font(DS.metricValueFont)
                     .foregroundStyle(tint(for: snapshot.cpuUsagePercent))
                     .contentTransition(.numericText())

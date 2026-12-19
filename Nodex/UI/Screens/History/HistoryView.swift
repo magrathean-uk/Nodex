@@ -43,9 +43,10 @@ struct HistoryView: View {
     var body: some View {
         let records = filteredRecords
         let aggregated = aggregatedMetrics(from: records)
-        let cpuData = records.map { ($0.timestamp, $0.cpuUsage) }
-        let memoryData = records.map { ($0.timestamp, $0.memoryUsage) }
-        let diskData = records.map { ($0.timestamp, $0.diskUsage) }
+        // Missing readings are left out, so the chart shows a gap rather than a zero.
+        let cpuData = records.compactMap { record in record.cpuUsage.map { (record.timestamp, $0) } }
+        let memoryData = records.compactMap { record in record.memoryUsage.map { (record.timestamp, $0) } }
+        let diskData = records.compactMap { record in record.diskUsage.map { (record.timestamp, $0) } }
         let tempData = records.compactMap { record -> (Date, Double)? in
             guard let temp = record.cpuTemperature else { return nil }
             return (record.timestamp, temp)
@@ -174,10 +175,10 @@ struct HistoryView: View {
     
     private func summarySection(_ agg: MetricsStore.AggregatedMetrics) -> some View {
         Card(title: "Summary (\(agg.period))") {
-            summaryRow(title: "Avg CPU", value: String(format: "%.1f%%", agg.avgCpu))
-            summaryRow(title: "Max CPU", value: String(format: "%.1f%%", agg.maxCpu))
-            summaryRow(title: "Avg Memory", value: String(format: "%.1f%%", agg.avgMemory))
-            summaryRow(title: "Max Memory", value: String(format: "%.1f%%", agg.maxMemory))
+            summaryRow(title: "Avg CPU", value: agg.hasCpu ? String(format: "%.1f%%", agg.avgCpu) : "–")
+            summaryRow(title: "Max CPU", value: agg.hasCpu ? String(format: "%.1f%%", agg.maxCpu) : "–")
+            summaryRow(title: "Avg Memory", value: agg.hasMemory ? String(format: "%.1f%%", agg.avgMemory) : "–")
+            summaryRow(title: "Max Memory", value: agg.hasMemory ? String(format: "%.1f%%", agg.maxMemory) : "–")
         }
     }
 
@@ -306,12 +307,14 @@ struct HistoryChart: View {
         let id: Int
         let date: Date
         let value: Double
+        let segment: Int
     }
 
     private var chartData: [ChartDataPoint] {
-        data.enumerated().compactMap {
-            guard $0.element.1.isFinite else { return nil }
-            return ChartDataPoint(id: $0.offset, date: $0.element.0, value: $0.element.1)
+        let finite = data.filter { $0.1.isFinite }
+        let segments = ChartGapPolicy.segments(for: finite.map(\.0))
+        return finite.enumerated().map {
+            ChartDataPoint(id: $0.offset, date: $0.element.0, value: $0.element.1, segment: segments[$0.offset])
         }
     }
 
@@ -319,10 +322,17 @@ struct HistoryChart: View {
         Chart(chartData) { point in
             LineMark(
                 x: .value("Time", point.date),
-                y: .value(title.isEmpty ? "Value" : title, point.value)
+                y: .value(title.isEmpty ? "Value" : title, point.value),
+                series: .value("Segment", point.segment)
             )
             .foregroundStyle(color)
             .interpolationMethod(.catmullRom)
+            PointMark(
+                x: .value("Time", point.date),
+                y: .value(title.isEmpty ? "Value" : title, point.value)
+            )
+            .symbolSize(10)
+            .foregroundStyle(color)
 
         }
         .chartYAxis {

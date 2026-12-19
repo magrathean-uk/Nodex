@@ -20,9 +20,9 @@ extension OverviewView {
         await viewModel.refreshMetricsNow()
     }
 
-    func percentage(used: Int64, total: Int64) -> Double {
-        guard total > 0 else { return 0 }
-        return (Double(used) / Double(total)) * 100
+    /// nil when the capacity is unknown; an unknown total is never shown as 0%.
+    func percentage(used: Int64, total: Int64) -> Double? {
+        MetricReadingPolicy.percent(used: used, total: total)
     }
 
     func tint(for percent: Double) -> Color {

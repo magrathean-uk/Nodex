@@ -812,6 +812,12 @@ struct OverviewMetrics: Equatable, Sendable {
     // Processes / uptime
     var processCount: Int
     var uptimeSeconds: Int64
+
+    // Availability (#32). Defaults keep every existing initialiser valid.
+    /// True until a second counter sample exists; `cpuUsagePercent` is then not a reading.
+    var cpuIsWaiting: Bool = false
+    /// When `rootUsedBytes` and `rootTotalBytes` were measured; nil when never. Core polls leave it alone.
+    var rootObservedAt: Date?
 }
 
 struct CpuCoreLoad: Identifiable, Equatable, Sendable {

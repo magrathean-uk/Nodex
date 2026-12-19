@@ -415,34 +415,38 @@ extension AppViewModel {
             avg < 0.2 ? .excellent : (avg < 0.5 ? .good : (avg < 1.0 ? .fair : .poor))
     }
 
+    /// Stores one history row for a core poll. Only what this poll measured is written: `cpuUsage` is nil
+    /// until a counter delta exists, the root disk is recorded only when the poll carried mounts, and the
+    /// temperature only when `freshTemperature` was read now. Everything else stays a gap, never a zero.
     func persistMetricSnapshot(
         fullSnapshot: SystemSnapshot,
-        cpuUsage: Double,
+        cpuUsage: Double?,
+        freshTemperature: Double? = nil,
         now: Date = Date(),
         serverID: UUID
     ) {
         guard !isDemoMode, selectedServerID == serverID else { return }
 
-        let memPercent =
-            fullSnapshot.memory.totalBytes > 0
-            ? (Double(fullSnapshot.memory.usedBytes) / Double(fullSnapshot.memory.totalBytes)) * 100
-            : 0
         let rootVolume = fullSnapshot.mounts.first(where: { $0.mountPoint == "/" })
-        let diskPercent =
-            rootVolume.map {
-                $0.totalBytes > 0 ? (Double($0.usedBytes) / Double($0.totalBytes)) * 100 : 0
-            } ?? 0
-        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { partial, iface in
-            partial + iface.rxTotalBytes
-        }
-        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { partial, iface in
-            partial + iface.txTotalBytes
-        }
+        let readings = MetricReadingPolicy.polledReadings(
+            now: now,
+            cpu: cpuUsage,
+            memoryUsed: fullSnapshot.memory.usedBytes,
+            memoryTotal: fullSnapshot.memory.totalBytes,
+            freshRoot: rootVolume.map { (used: $0.usedBytes, total: $0.totalBytes) },
+            freshTemperature: freshTemperature
+        )
+        let hasNetwork = !fullSnapshot.interfaces.isEmpty
+        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { $0 + $1.rxTotalBytes }
+        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { $0 + $1.txTotalBytes }
 
+        // The change test compares like with like: a field this poll did not measure keeps its earlier
+        // value instead of counting as a drop to zero.
+        let previous = lastMetricPersistenceSnapshot
         let currentSnapshot = MetricPersistenceSnapshot(
-            cpuUsage: cpuUsage,
-            memoryUsage: memPercent,
-            diskUsage: diskPercent,
+            cpuUsage: readings.cpu ?? previous?.cpuUsage ?? 0,
+            memoryUsage: readings.memory ?? previous?.memoryUsage ?? 0,
+            diskUsage: readings.disk ?? previous?.diskUsage ?? 0,
             networkRxBytes: totalRx,
             networkTxBytes: totalTx
         )
@@ -450,20 +454,40 @@ extension AppViewModel {
             now: now,
             lastPersistedAt: lastMetricPersistedAt,
             current: currentSnapshot,
-            previous: lastMetricPersistenceSnapshot
+            previous: previous
         ) else { return }
 
         metricsStore.addRecord(
             serverId: serverID,
-            cpu: cpuUsage,
-            memory: memPercent,
-            disk: diskPercent,
-            temperature: temperatures.cpu?.currentCelsius,
-            networkRx: totalRx,
-            networkTx: totalTx
+            cpu: readings.cpu,
+            memory: readings.memory,
+            disk: readings.disk,
+            temperature: readings.temperature,
+            networkRx: hasNetwork ? totalRx : nil,
+            networkTx: hasNetwork ? totalTx : nil,
+            diskObservedAt: readings.diskObservedAt,
+            temperatureObservedAt: readings.temperatureObservedAt,
+            timestamp: now
         )
         lastMetricPersistedAt = now
         lastMetricPersistenceSnapshot = currentSnapshot
+    }
+
+    /// Records slow readings (root capacity, thermal) at the moment the static poll observed them. The row
+    /// carries nothing else, so CPU, memory and network stay gaps at that instant.
+    func persistSlowReadings(
+        rootUsed: Int64?, rootTotal: Int64?, temperature: Double?, now: Date = Date(), serverID: UUID
+    ) {
+        guard !isDemoMode, selectedServerID == serverID else { return }
+        let disk = rootUsed.flatMap { used in rootTotal.flatMap { MetricReadingPolicy.percent(used: used, total: $0) } }
+        guard disk != nil || temperature != nil else { return }
+        metricsStore.addRecord(
+            serverId: serverID, cpu: nil, memory: nil, disk: disk,
+            temperature: temperature, networkRx: nil, networkTx: nil,
+            diskObservedAt: disk == nil ? nil : now,
+            temperatureObservedAt: temperature == nil ? nil : now,
+            timestamp: now
+        )
     }
 
     func updateSystemSurfaceCatalog() {
@@ -542,7 +566,7 @@ extension AppViewModel {
         )
 
         return HealthFacts(
-            cpuUsage: overview.cpuUsagePercent.isFinite ? overview.cpuUsagePercent : nil,
+            cpuUsage: (overview.cpuUsagePercent.isFinite && !overview.cpuIsWaiting) ? overview.cpuUsagePercent : nil,
             memoryUsage: memoryUsage,
             diskUsage: diskUsage,
             failedServices: failedServices
@@ -865,9 +889,9 @@ extension AppViewModel {
 
     func anomalyReport() -> String {
         let records = metricsStore.records(for: hostConfig.id, lastHours: 24)
-        let cpuSamples = records.isEmpty ? cpuHistory : records.map(\.cpuUsage)
-        let memorySamples = records.map(\.memoryUsage)
-        let diskSamples = records.map(\.diskUsage)
+        let cpuSamples = records.isEmpty ? cpuHistory : records.compactMap(\.cpuUsage)
+        let memorySamples = records.compactMap(\.memoryUsage)
+        let diskSamples = records.compactMap(\.diskUsage)
         var findings: [LinuxMonitorFinding] = []
         if let finding = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: cpuSamples, current: overview.cpuUsagePercent) {
             findings.append(finding)
@@ -1151,7 +1175,9 @@ extension AppViewModel {
             rootTotalBytes: 0,
             volumes: [],
             processCount: 0,
-            uptimeSeconds: 0
+            uptimeSeconds: 0,
+            cpuIsWaiting: true,
+            rootObservedAt: nil
         )
     }
 
@@ -1323,7 +1349,7 @@ extension AppViewModel {
     }
 
     func overviewFromSnapshot(
-        _ snapshot: SystemSnapshot, processesCount: Int, cpuTemp: Double?
+        _ snapshot: SystemSnapshot, processesCount: Int, cpuTemp: Double?, cpuIsWaiting: Bool = false
     ) -> OverviewMetrics {
         let rootVolume = snapshot.mounts.first(where: { $0.mountPoint == "/" })
         let volumes = snapshot.mounts.map {
@@ -1357,7 +1383,9 @@ extension AppViewModel {
             rootTotalBytes: rootVolume?.totalBytes ?? 0,
             volumes: volumes,
             processCount: processesCount,
-            uptimeSeconds: Int64(snapshot.cpu.uptimeSeconds)
+            uptimeSeconds: Int64(snapshot.cpu.uptimeSeconds),
+            cpuIsWaiting: cpuIsWaiting,
+            rootObservedAt: rootVolume == nil ? nil : Date()
         )
     }
 }

@@ -2,6 +2,7 @@
 //  OverviewMetricsGrid.swift
 //  Nodex
 
+import NodexCore
 import SwiftUI
 
 // MARK: - Metrics Grid
@@ -9,37 +10,49 @@ import SwiftUI
 extension OverviewView {
     var metricsGrid: some View {
         let overview = viewModel.overview
-        let memory = percentage(used: overview.memUsedBytes, total: overview.memTotalBytes)
-        let disk = percentage(used: overview.rootUsedBytes, total: overview.rootTotalBytes)
-        let hasSwap = overview.swapTotalBytes > 0
-        let swap = percentage(used: overview.swapUsedBytes, total: overview.swapTotalBytes)
+        let now = Date()
+        let memoryReading = MetricReadingPolicy.memory(used: overview.memUsedBytes, total: overview.memTotalBytes)
+        let memoryMeasured = memoryReading != .waiting
+        let cpuReading = MetricReadingPolicy.cpu(percent: overview.cpuUsagePercent, isWaiting: overview.cpuIsWaiting)
+        let diskReading = MetricReadingPolicy.rootDisk(
+            used: overview.rootUsedBytes, total: overview.rootTotalBytes,
+            observedAt: overview.rootObservedAt, now: now)
+        let swapReading = MetricReadingPolicy.swap(
+            used: overview.swapUsedBytes, total: overview.swapTotalBytes, memoryMeasured: memoryMeasured)
 
         return Card(title: "Metrics") {
             NavigationLink {
                 CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
                     .onAppear { NodexTelemetry.recordMetricView("cpu") }
             } label: {
-                metricRow("CPU", systemImage: "cpu", percent: overview.cpuUsagePercent)
+                metricRow("CPU", systemImage: "cpu", reading: cpuReading)
             }
             NavigationLink {
                 MemoryDetailView(snapshot: viewModel.overview)
                     .onAppear { NodexTelemetry.recordMetricView("memory") }
             } label: {
-                metricRow("Memory", systemImage: "memorychip", percent: memory)
+                metricRow("Memory", systemImage: "memorychip", reading: memoryReading)
             }
             NavigationLink {
                 DiskDetailView(snapshot: viewModel.overview)
                     .onAppear { NodexTelemetry.recordMetricView("disk") }
             } label: {
-                metricRow("Disk", systemImage: "internaldrive", percent: disk)
+                metricRow("Disk", systemImage: "internaldrive", reading: diskReading)
             }
-            metricRow("Swap", systemImage: "arrow.left.arrow.right", percent: hasSwap ? swap : nil)
+            metricRow("Swap", systemImage: "arrow.left.arrow.right", reading: swapReading)
         }
     }
 
-    /// One metric: the system label, its percentage and a capacity gauge; `nil` shows "None".
-    private func metricRow(_ title: String, systemImage: String, percent: Double?) -> some View {
-        LabeledContent {
+    /// One metric: the system label, its value and a capacity gauge. Waiting, unavailable, cached and
+    /// confirmed-absent readings each say so instead of showing a number that was not just measured.
+    private func metricRow(_ title: String, systemImage: String, reading: ReadingDisplay) -> some View {
+        let percent: Double? = {
+            switch reading {
+            case .value(let value), .stale(let value, _): value
+            case .waiting, .unavailable, .absent: nil
+            }
+        }()
+        return LabeledContent {
             HStack(spacing: AppSpacing.m) {
                 if let percent {
                     Gauge(value: min(max(percent, 0), 100), in: 0...100) {
@@ -50,13 +63,29 @@ extension OverviewView {
                     .frame(width: 72)
                     .accessibilityHidden(true)
                 }
-                Text(percent.map { String(format: "%.0f%%", $0) } ?? "None")
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: percent)
+                VStack(alignment: .trailing) {
+                    Text(readingText(reading))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(DS.valueChange, value: percent)
+                    if case .stale(_, let observedAt) = reading {
+                        Text("Measured \(observedAt.formatted(.relative(presentation: .named)))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         } label: {
             Label(title, systemImage: systemImage)
+        }
+    }
+
+    private func readingText(_ reading: ReadingDisplay) -> String {
+        switch reading {
+        case .value(let value), .stale(let value, _): String(format: "%.0f%%", value)
+        case .waiting: "Waiting"
+        case .unavailable: "Unavailable"
+        case .absent: "None"
         }
     }
 }

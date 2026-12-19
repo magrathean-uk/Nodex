@@ -17,6 +17,15 @@ final class MetricRecordData {
     var cpuTemperature: Double?
     var networkRxBytes: Int64
     var networkTxBytes: Int64
+    // Availability (#32). The columns above stay non-optional so existing stores migrate lightweight;
+    // a missing reading is written as 0 there and flagged false here. nil (every older row) means the
+    // stored value is taken as measured, because its original meaning of zero cannot be recovered.
+    var cpuMeasured: Bool?
+    var memoryMeasured: Bool?
+    var diskMeasured: Bool?
+    var networkMeasured: Bool?
+    var diskObservedAt: Date?
+    var temperatureObservedAt: Date?
 
     init(
         id: UUID = UUID(),
@@ -27,7 +36,13 @@ final class MetricRecordData {
         diskUsage: Double,
         cpuTemperature: Double? = nil,
         networkRxBytes: Int64 = 0,
-        networkTxBytes: Int64 = 0
+        networkTxBytes: Int64 = 0,
+        cpuMeasured: Bool? = nil,
+        memoryMeasured: Bool? = nil,
+        diskMeasured: Bool? = nil,
+        networkMeasured: Bool? = nil,
+        diskObservedAt: Date? = nil,
+        temperatureObservedAt: Date? = nil
     ) {
         self.id = id
         self.serverId = serverId
@@ -38,6 +53,12 @@ final class MetricRecordData {
         self.cpuTemperature = cpuTemperature
         self.networkRxBytes = networkRxBytes
         self.networkTxBytes = networkTxBytes
+        self.cpuMeasured = cpuMeasured
+        self.memoryMeasured = memoryMeasured
+        self.diskMeasured = diskMeasured
+        self.networkMeasured = networkMeasured
+        self.diskObservedAt = diskObservedAt
+        self.temperatureObservedAt = temperatureObservedAt
     }
 
     convenience init(from record: MetricRecord) {
@@ -45,12 +66,18 @@ final class MetricRecordData {
             id: record.id,
             serverId: record.serverId,
             timestamp: record.timestamp,
-            cpuUsage: record.cpuUsage,
-            memoryUsage: record.memoryUsage,
-            diskUsage: record.diskUsage,
+            cpuUsage: record.cpuUsage ?? 0,
+            memoryUsage: record.memoryUsage ?? 0,
+            diskUsage: record.diskUsage ?? 0,
             cpuTemperature: record.cpuTemperature,
-            networkRxBytes: record.networkRxBytes,
-            networkTxBytes: record.networkTxBytes
+            networkRxBytes: record.networkRxBytes ?? 0,
+            networkTxBytes: record.networkTxBytes ?? 0,
+            cpuMeasured: record.cpuUsage != nil,
+            memoryMeasured: record.memoryUsage != nil,
+            diskMeasured: record.diskUsage != nil,
+            networkMeasured: record.networkRxBytes != nil && record.networkTxBytes != nil,
+            diskObservedAt: record.diskObservedAt,
+            temperatureObservedAt: record.temperatureObservedAt
         )
     }
 
@@ -59,12 +86,14 @@ final class MetricRecordData {
             id: id,
             serverId: serverId,
             timestamp: timestamp,
-            cpuUsage: cpuUsage,
-            memoryUsage: memoryUsage,
-            diskUsage: diskUsage,
+            cpuUsage: cpuMeasured == false ? nil : cpuUsage,
+            memoryUsage: memoryMeasured == false ? nil : memoryUsage,
+            diskUsage: diskMeasured == false ? nil : diskUsage,
             cpuTemperature: cpuTemperature,
-            networkRxBytes: networkRxBytes,
-            networkTxBytes: networkTxBytes
+            networkRxBytes: networkMeasured == false ? nil : networkRxBytes,
+            networkTxBytes: networkMeasured == false ? nil : networkTxBytes,
+            diskObservedAt: diskObservedAt,
+            temperatureObservedAt: temperatureObservedAt
         )
     }
 }

@@ -16,23 +16,29 @@ struct MetricRecord: Codable, Identifiable {
     let id: UUID
     let serverId: UUID
     let timestamp: Date
-    let cpuUsage: Double
-    let memoryUsage: Double
-    let diskUsage: Double
+    /// nil means the field was not measured for this sample (a gap), never a zero reading.
+    let cpuUsage: Double?
+    let memoryUsage: Double?
+    let diskUsage: Double?
     let cpuTemperature: Double?
-    let networkRxBytes: Int64
-    let networkTxBytes: Int64
+    let networkRxBytes: Int64?
+    let networkTxBytes: Int64?
+    /// When the slow readings were actually observed; nil on rows that predate this field.
+    var diskObservedAt: Date?
+    var temperatureObservedAt: Date?
     
     init(
         id: UUID = UUID(),
         serverId: UUID,
         timestamp: Date = Date(),
-        cpuUsage: Double,
-        memoryUsage: Double,
-        diskUsage: Double,
+        cpuUsage: Double?,
+        memoryUsage: Double?,
+        diskUsage: Double?,
         cpuTemperature: Double? = nil,
-        networkRxBytes: Int64 = 0,
-        networkTxBytes: Int64 = 0
+        networkRxBytes: Int64? = 0,
+        networkTxBytes: Int64? = 0,
+        diskObservedAt: Date? = nil,
+        temperatureObservedAt: Date? = nil
     ) {
         self.id = id
         self.serverId = serverId
@@ -43,6 +49,8 @@ struct MetricRecord: Codable, Identifiable {
         self.cpuTemperature = cpuTemperature
         self.networkRxBytes = networkRxBytes
         self.networkTxBytes = networkTxBytes
+        self.diskObservedAt = diskObservedAt
+        self.temperatureObservedAt = temperatureObservedAt
     }
 }
 
@@ -134,7 +142,9 @@ enum MetricsAggregation {
             avgMemory: timeWeightedMean(memory) ?? 0,
             maxMemory: memory.map(\.value).max() ?? 0,
             avgDisk: timeWeightedMean(disk) ?? 0,
-            avgTemperature: timeWeightedMean(temperature)
+            avgTemperature: timeWeightedMean(temperature),
+            hasCpu: !cpu.isEmpty,
+            hasMemory: !memory.isEmpty
         )
     }
 }
@@ -247,21 +257,27 @@ final class MetricsStore {
     
     func addRecord(
         serverId: UUID,
-        cpu: Double,
-        memory: Double,
-        disk: Double,
+        cpu: Double?,
+        memory: Double?,
+        disk: Double?,
         temperature: Double? = nil,
-        networkRx: Int64 = 0,
-        networkTx: Int64 = 0
+        networkRx: Int64? = 0,
+        networkTx: Int64? = 0,
+        diskObservedAt: Date? = nil,
+        temperatureObservedAt: Date? = nil,
+        timestamp: Date = Date()
     ) {
         let record = MetricRecord(
             serverId: serverId,
+            timestamp: timestamp,
             cpuUsage: cpu,
             memoryUsage: memory,
             diskUsage: disk,
             cpuTemperature: temperature,
             networkRxBytes: networkRx,
-            networkTxBytes: networkTx
+            networkTxBytes: networkTx,
+            diskObservedAt: diskObservedAt,
+            temperatureObservedAt: temperatureObservedAt
         )
         addRecord(record)
     }
@@ -285,6 +301,15 @@ final class MetricsStore {
     func latestRecord(for serverId: UUID) -> MetricRecord? {
         ensureLoaded(serverId)
         return recordsByServer[serverId]?.last
+    }
+
+    /// The newest value of one field per server, skipping samples where it was not measured, so slow
+    /// readings (disk) survive the core-only samples recorded after them. Servers with none are omitted.
+    func latestValues(for serverIDs: [UUID], _ value: (MetricRecord) -> Double?) -> [(serverId: UUID, value: Double)] {
+        serverIDs.compactMap { id in
+            ensureLoaded(id)
+            return recordsByServer[id]?.reversed().lazy.compactMap(value).first.map { (serverId: id, value: $0) }
+        }
     }
 
     func latestRecords(for serverIDs: [UUID]) -> [MetricRecord] {
@@ -314,6 +339,9 @@ final class MetricsStore {
         let maxMemory: Double
         let avgDisk: Double
         let avgTemperature: Double?
+        /// False when no sample in the period measured it; the averages above are then placeholders, not zeroes to show.
+        var hasCpu = true
+        var hasMemory = true
     }
     
     func aggregatedMetrics(for serverId: UUID, last hours: Int) -> AggregatedMetrics? {
@@ -330,12 +358,13 @@ final class MetricsStore {
         
         let rows = data.map { record -> String in
             let timestamp = formatter.string(from: record.timestamp)
-            let cpuUsage = String(format: "%.1f", record.cpuUsage)
-            let memoryUsage = String(format: "%.1f", record.memoryUsage)
-            let diskUsage = String(format: "%.1f", record.diskUsage)
+            // A missing reading is a blank cell, never 0.
+            let cpuUsage = record.cpuUsage.map { String(format: "%.1f", $0) } ?? ""
+            let memoryUsage = record.memoryUsage.map { String(format: "%.1f", $0) } ?? ""
+            let diskUsage = record.diskUsage.map { String(format: "%.1f", $0) } ?? ""
             let temperature = record.cpuTemperature.map { String(format: "%.1f", $0) } ?? ""
-            let networkRx = "\(record.networkRxBytes)"
-            let networkTx = "\(record.networkTxBytes)"
+            let networkRx = record.networkRxBytes.map { "\($0)" } ?? ""
+            let networkTx = record.networkTxBytes.map { "\($0)" } ?? ""
             return "\(timestamp),\(cpuUsage),\(memoryUsage),\(diskUsage),\(temperature),\(networkRx),\(networkTx)"
         }
         
