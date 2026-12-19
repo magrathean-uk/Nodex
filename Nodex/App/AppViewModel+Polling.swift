@@ -382,7 +382,7 @@ extension AppViewModel {
             now: fastStart,
             serverID: serverID
         )
-        updateSystemSurfaceCatalog()
+        // No catalogue write here: a fast poll changes no shortcut metadata (issue #63).
         lastUpdated = fastStart
         featurePollCoordinator.recordSuccess(.overview, at: fastStart)
     }

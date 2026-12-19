@@ -73,6 +73,10 @@ struct NetworkReadinessRuntimeTests {
     let streamed = [sample(900, speed: nil)]
     let polled = [sample(100, speed: "1000")]
     let merged = PollingService.keepingRates(of: streamed, in: polled)
+    // Rate-only polls keep no per-interface history: nothing reads it (issue #63).
+    var rolling = withState
+    for _ in 0..<5 { rolling = PollingService.rateAwareNetwork(from: noState, previous: rolling) }
+    print("rateHistory rx=\(rolling.map { $0.rxHistory.count }.reduce(0, +)) tx=\(rolling.map { $0.txHistory.count }.reduce(0, +))")
     print("merge rx=\(merged[0].rxBytesPerSec) speed=\(merged[0].speed ?? "nil") history=\(merged[0].rxHistory)")
     """#
 
@@ -92,6 +96,29 @@ struct NetworkReadinessRuntimeTests {
     @Test func corePollDuringStreamingKeepsNewerRatesAndTakesMetadata() throws {
         let lines = try Self.output.get()
         #expect(lines.contains("merge rx=900.0 speed=1000 history=[900.0]"))
+    }
+
+    @Test func ratePollsDoNotAccumulateUnreadHistory() throws {
+        let lines = try Self.output.get()
+        #expect(lines.contains("rateHistory rx=0 tx=0"))
+    }
+
+    @Test func routineRefreshesReuseCataloguesOrderAndRows() throws {
+        func text(_ path: String) throws -> String {
+            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        }
+        let fast = try ConnectionLifecycleRuntimeTests.declaration(
+            "func applyFastPollResult(", in: "Nodex/App/AppViewModel+Polling.swift")
+        #expect(!fast.contains("updateSystemSurfaceCatalog()"))
+        let catalog = try ConnectionLifecycleRuntimeTests.declaration(
+            "func updateSystemSurfaceCatalog() {", in: "Nodex/App/AppViewModel+Helpers.swift")
+        #expect(catalog.contains("surfaceCatalogGate.shouldPublish("))
+        #expect(try text("Nodex/App/AppViewModel.swift").contains("didSet { if selectedServerID != oldValue"))
+        let network = try text("Nodex/UI/Screens/Network/NetworkView.swift")
+        #expect(network.contains("InterfaceOrderPolicy.orderedNames") && !network.contains(".sorted {"))
+        let services = try text("Nodex/UI/Screens/Services/ServicesView.swift")
+        #expect(services.contains("ServiceListPolicy.derive("))
+        #expect(!services.contains("viewModel.services.filter"))
     }
 
     @Test func streamOnlyCountsFramesWithAReadableInterface() throws {

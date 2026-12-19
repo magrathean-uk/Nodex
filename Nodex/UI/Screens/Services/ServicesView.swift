@@ -14,28 +14,43 @@ struct ServicesView: View {
     @State private var searchText = ""
     @State private var isRefreshing = false
     @State private var selectedServiceID: String?
+    @State private var derivationMemo = InputMemo<DerivationInput, ServiceListDerivation<ServiceInfo>>()
 
     enum Filter: String, CaseIterable, Identifiable {
         case all, running, failed
         var id: String { rawValue }
     }
 
-    var filteredServices: [ServiceInfo] {
-        let base: [ServiceInfo]
-        switch filter {
-        case .all:
-            base = viewModel.services
-        case .running:
-            base = viewModel.services.filter { $0.state == .running }
-        case .failed:
-            base = viewModel.services.filter { $0.state == .failed }
-        }
-        guard !searchText.isEmpty else { return base }
-        return base.filter {
-            $0.name.localizedStandardContains(searchText) ||
-            $0.description.localizedStandardContains(searchText)
+    /// What the list derivation depends on. Equal input reuses the last rows and counts.
+    private struct DerivationInput: Equatable {
+        var services: [ServiceInfo]
+        var filter: Filter
+        var search: String
+    }
+
+    /// Filtered rows and counts, computed once per change of services, filter or search text rather than
+    /// once per reader in every body pass (issue #63).
+    private var derived: ServiceListDerivation<ServiceInfo> {
+        derivationMemo.value(
+            for: DerivationInput(services: viewModel.services, filter: filter, search: searchText)
+        ) { input in
+            ServiceListPolicy.derive(
+                input.services,
+                filter: {
+                    switch input.filter {
+                    case .all: .all
+                    case .running: .running
+                    case .failed: .failed
+                    }
+                }(),
+                search: input.search,
+                isRunning: { $0.state == .running },
+                isFailed: { $0.state == .failed },
+                matches: { $0.name.localizedStandardContains($1) || $0.description.localizedStandardContains($1) })
         }
     }
+
+    var filteredServices: [ServiceInfo] { derived.rows }
 
     private var selectedService: ServiceInfo? {
         guard let selectedServiceID else { return nil }
@@ -307,11 +322,11 @@ struct ServicesView: View {
     }
 
     private var runningCount: Int {
-        viewModel.services.filter { $0.state == .running }.count
+        derived.running
     }
 
     private var failedCount: Int {
-        viewModel.services.filter { $0.state == .failed }.count
+        derived.failed
     }
 
     private var serviceStatusChipText: String {

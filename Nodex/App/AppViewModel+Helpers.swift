@@ -489,11 +489,13 @@ extension AppViewModel {
         )
     }
 
-    func updateSystemSurfaceCatalog() {
-        if let data = try? JSONEncoder().encode(ShortcutCatalogPolicy.defaultActions()) {
-            NodexSystemSurfaceStorage.defaults.set(data, forKey: NodexSystemSurfaceStorage.shortcutsCatalogKey)
-        }
+    /// Everything the server shortcut catalogue stores. A write happens only when this changes.
+    struct SurfaceCatalogPayload: Equatable {
+        var servers: [NodexShortcutServerCatalogEntry]
+        var selectedServerID: UUID?
+    }
 
+    func updateSystemSurfaceCatalog() {
         let catalog = servers.map { server in
             NodexShortcutServerCatalogEntry(
                 id: server.id,
@@ -505,11 +507,13 @@ extension AppViewModel {
                 isFavorite: favoriteServerIDs.contains(server.id)
             )
         }
+        let payload = SurfaceCatalogPayload(servers: catalog, selectedServerID: selectedServerID)
+        guard surfaceCatalogGate.shouldPublish(payload) else { return }
 
-        NodexShortcutServerCatalogStore.save(
-            servers: catalog,
-            selectedServerID: selectedServerID
-        )
+        if let data = try? JSONEncoder().encode(ShortcutCatalogPolicy.defaultActions()) {
+            NodexSystemSurfaceStorage.defaults.set(data, forKey: NodexSystemSurfaceStorage.shortcutsCatalogKey)
+        }
+        NodexShortcutServerCatalogStore.save(servers: catalog, selectedServerID: selectedServerID)
     }
 
     func updateServiceShortcutCatalog(for serverID: UUID, services: [ServiceInfo]) {

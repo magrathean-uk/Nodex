@@ -33,7 +33,10 @@ final class AppViewModel {
     var connectionState: ConnectionState = .disconnected
     var servers: [HostConfig] = []
     var hasAnyServers: Bool { !servers.isEmpty }
-    var selectedServerID: UUID?
+    var selectedServerID: UUID? {
+        // Selection reaches shortcuts whoever sets it; the gate drops a repeat (issue #63).
+        didSet { if selectedServerID != oldValue { updateSystemSurfaceCatalog() } }
+    }
     var overview: OverviewMetrics
     var network: [NetworkInterfaceSample] = []
     var services: [ServiceInfo] = []
@@ -203,6 +206,8 @@ final class AppViewModel {
     var isManuallyDisconnected = false
     var distroDetectionAttempted = false
     var favoriteServerIDs: Set<UUID> = []
+    /// The last shortcut catalogue written, so a routine refresh that changes none of it writes nothing (issue #63).
+    @ObservationIgnored var surfaceCatalogGate = PublishGate<SurfaceCatalogPayload>()
 
     // Polling State Helpers
     var previousCPUSummary: CPUSummary?

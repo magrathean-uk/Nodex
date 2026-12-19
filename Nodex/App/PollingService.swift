@@ -45,28 +45,16 @@ final class PollingService {
         from interfaces: [NetworkInterfaceSample],
         previous: [NetworkInterfaceSample]
     ) -> [NetworkInterfaceSample] {
-        let maxNetworkHistorySamples = 240
         let previousByName = Dictionary(
             uniqueKeysWithValues: previous.map { ($0.name, $0) }
         )
         var updatedInterfaces: [NetworkInterfaceSample] = []
-        // Simple rate calc: assume 1s interval roughly, or just push to history.
-        // Real implementation would use timestamps. For UI sparklines, raw history is fine.
+        // No per-interface rate history is kept here. No screen reads `rxHistory`/`txHistory` (the
+        // Network screens show current rates only), so accumulating up to 240 values per direction per
+        // interface on every poll only cost allocations (issue #63).
 
         for interface in interfaces {
             let previousSample = previousByName[interface.name]
-            var rxHist = previousSample?.rxHistory ?? []
-            var txHist = previousSample?.txHistory ?? []
-
-            rxHist.append(interface.rxBytesPerSec)
-            txHist.append(interface.txBytesPerSec)
-            if rxHist.count > maxNetworkHistorySamples {
-                rxHist.removeFirst(rxHist.count - maxNetworkHistorySamples)
-            }
-            if txHist.count > maxNetworkHistorySamples {
-                txHist.removeFirst(txHist.count - maxNetworkHistorySamples)
-            }
-
             let sample = NetworkInterfaceSample(
                 id: interface.id,
                 name: interface.name,
@@ -81,8 +69,6 @@ final class PollingService {
                 isUp: interface.linkState == .notReported ? (previousSample?.isUp ?? interface.isUp) : interface.isUp,
                 isDefaultRoute: interface.isDefaultRoute || (previousSample?.isDefaultRoute ?? false),
                 speed: interface.speed ?? previousSample?.speed,
-                rxHistory: rxHist,
-                txHistory: txHist,
                 // Fast polls carry no link state; keep what the static poll reported.
                 linkState: interface.linkState == .notReported ? (previousSample?.linkState ?? .notReported) : interface.linkState
             )

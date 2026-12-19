@@ -8,6 +8,7 @@ import SwiftUI
 
 struct NetworkView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @State private var orderMemo = InputMemo<[InterfaceOrderKey], [String]>()
 
     var body: some View {
         List {
@@ -225,8 +226,14 @@ private extension NetworkView {
         }
     }
 
+    /// The default route first. The order is worked out only when an interface appears, goes or changes
+    /// default route; rate-only updates reuse it and just look the live rows up by name.
     var displayInterfaces: [NetworkInterface] {
-        viewModel.network.sorted { $0.isDefaultRoute && !$1.isDefaultRoute }
+        let interfaces = viewModel.network
+        let keys = interfaces.map { InterfaceOrderKey(name: $0.name, isDefaultRoute: $0.isDefaultRoute) }
+        let order = orderMemo.value(for: keys, compute: InterfaceOrderPolicy.orderedNames)
+        let byName = Dictionary(interfaces.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        return order.compactMap { byName[$0] }
     }
 }
 
