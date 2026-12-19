@@ -71,6 +71,7 @@ struct SensorsPollRuntimeTests {
             var consecutiveFailures = 0
             var reconnectAttempt = 0
             var isReconnecting = false
+            var reconnectDeadline: Date?
             var latencyHistory: [TimeInterval] = []
             var connectionQuality: ConnectionQuality = .unknown
             var hasConnectedOnce = false
