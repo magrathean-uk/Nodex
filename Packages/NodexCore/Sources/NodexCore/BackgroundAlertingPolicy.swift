@@ -246,7 +246,7 @@ public enum BackgroundCheckEvaluator {
     /// parsable cpu/mem/disk sample, no HTTP client, a failed `systemctl`).
     /// `serviceFailed` and `portClosed` read sets whose emptiness is only a
     /// valid reading when the lister ran, which coverage records.
-    private static func hasReading(for rule: HealthRule, in facts: HealthFacts, coverage: BackgroundFactCoverage) -> Bool {
+    static func hasReading(for rule: HealthRule, in facts: HealthFacts, coverage: BackgroundFactCoverage) -> Bool {
         switch rule {
         case .threshold(_, let metric, _, _, _):
             switch metric {
