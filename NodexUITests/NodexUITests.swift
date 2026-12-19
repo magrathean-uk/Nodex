@@ -433,7 +433,9 @@ final class NodexUITests: XCTestCase {
         app.typeText("definitely-wrong-nodex-test")
         dismissKeyboardIfPresent(in: app)
         tap(app.buttons["Execute"])
-        XCTAssertTrue(app.staticTexts["Failed"].waitForExistence(timeout: 25), "Wrong sudo password was accepted")
+        // The result chip sits in Command Output below the fold of the lazy list, as Success does.
+        let failed = scrollToElement(in: app, identifier: "Failed", fallbackLabel: "Failed", timeout: 45)
+        XCTAssertTrue(failed.exists, "Wrong sudo password was accepted")
         liveSaveScreenshot("sudo-wrong-password-\(live.name)")
     }
 
