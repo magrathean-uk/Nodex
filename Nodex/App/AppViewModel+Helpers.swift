@@ -1089,6 +1089,8 @@ extension AppViewModel {
         alertsCheck = AlertsCheckStatus()
         processes = []
         lastNetworkFrameAt = nil
+        // A failed capability check belongs to that connection; a new one checks again.
+        capabilityDetectionError = nil
         lastUpdated = nil
         // Latency belongs to the server it was measured on.
         lastPingLatency = nil
