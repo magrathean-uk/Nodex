@@ -20,6 +20,13 @@ struct SettingsView: View {
             if settings.isDemoMode {
                 demoModeBanner
             }
+            if let notice = settings.serverEditNotice {
+                Card {
+                    Label(notice, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(DS.warning)
+                    Button("Dismiss") { settings.serverEditNotice = nil }
+                }
+            }
             serverSection
             monitoringSection
             toolsSection

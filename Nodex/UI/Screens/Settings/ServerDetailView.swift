@@ -41,6 +41,7 @@ struct ServerDetailView: View {
     @State private var tagsText: String = ""
     @State private var showDeleteConfirmation = false
     @State private var showDeleteFailure = false
+    @State private var saveStatus = ServerEditSaveStatus.idle
     @State private var hasSavedPassword: Bool
     @State private var hasSavedSudoPassword: Bool
     @State private var passwordlessSudo: Bool
@@ -70,6 +71,16 @@ struct ServerDetailView: View {
 
     var body: some View {
         ScreenScaffold {
+            if let message = saveStatus.message(serverName: workingServer.displayName) {
+                Card {
+                    Label(message, systemImage: saveStatus.showsRetry ? "exclamationmark.triangle" : "checkmark.circle")
+                        .foregroundStyle(saveStatus.showsRetry ? DS.destructive : DS.success)
+                    if saveStatus.showsRetry {
+                        Button("Retry") { persist() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
             Card(
                 title: "Host",
                 footer: isDemoServer ? "The demo server can't be edited. Exit demo mode to add your own servers." : nil
@@ -345,6 +356,10 @@ struct ServerDetailView: View {
         }
         .onDisappear {
             persist()
+            // The screen is going, and with it the draft: say so where the user lands.
+            if saveStatus == .failed {
+                settings.serverEditNotice = ServerEditSaveStatus.leftUnsavedNotice(serverName: workingServer.displayName)
+            }
         }
         .confirmationDialog(
             pendingPowerConfirmation?.pending.confirmation.title ?? "",
@@ -549,12 +564,18 @@ struct ServerDetailView: View {
             demoServerID: settings.demoServerID,
             keyOpens: { data, passphrase in (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil },
             readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
-        ), let attempt = setup.saveSettingsEdit(edit),
-            // The one credential commit: the row is saved before any Keychain item it stops referencing
-            // goes and before the sudo item it reads is overwritten; a failed row save removes only the
-            // items written for it and keeps the draft, so the next leave retries.
+        ), let attempt = setup.saveSettingsEdit(edit) else { return }
+        // The one credential commit: the row is saved before any Keychain item it stops referencing
+        // goes and before the sudo item it reads is overwritten; a failed row save removes only the
+        // items written for it and keeps the draft. The screen then says so and offers Retry.
+        guard
             let result = setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))
-        else { return }
+        else {
+            saveStatus = .failed
+            return
+        }
+        saveStatus = saveStatus == .failed ? .saved : .idle
+        if settings.serverEditNotice != nil { settings.serverEditNotice = nil }
 
         portText = result.portText
         hasSavedPassword = result.hasSavedPassword

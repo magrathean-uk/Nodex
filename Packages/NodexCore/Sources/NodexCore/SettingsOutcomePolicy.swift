@@ -1,0 +1,215 @@
+import Foundation
+
+// MARK: - Server edit outcome (#55)
+
+/// What the server detail screen last did with the draft. A failed save keeps the draft and offers Retry;
+/// success is claimed only after the row was saved.
+public enum ServerEditSaveStatus: Equatable, Sendable {
+    case idle
+    case saved
+    case failed
+
+    public var showsRetry: Bool { self == .failed }
+
+    public func message(serverName: String) -> String? {
+        switch self {
+        case .idle: return nil
+        case .saved: return "Changes to \(serverName) are saved."
+        case .failed: return "Changes to \(serverName) could not be saved. Your edits are kept here. Retry to save them."
+        }
+    }
+
+    /// Shown in Settings when the screen was left while the save failed (the draft is gone with the screen).
+    public static func leftUnsavedNotice(serverName: String) -> String {
+        "Changes to \(serverName) were not saved. Open the server and edit again."
+    }
+}
+
+/// Labels that separate app-wide preferences from the selected server's settings.
+public enum SettingsScopeLabel {
+    public static let globalTitle = "All servers"
+    public static let globalFooter = "Applies to every server."
+
+    public static func serverTitle(_ name: String) -> String { "Settings for \(name)" }
+    public static func serverFooter(_ name: String) -> String { "These changes affect only \(name)." }
+}
+
+// MARK: - SSH config import (#55)
+
+/// A parsed preview tied to the exact text it came from. Editing the text makes the preview stale.
+public struct SSHConfigImportSession: Equatable, Sendable {
+    public private(set) var parsedInput: String?
+    public private(set) var candidates: [SSHConfigHostCandidate] = []
+
+    public init() {}
+
+    public mutating func parse(_ raw: String) {
+        parsedInput = raw
+        candidates = SSHConfigImportPolicy.parse(raw)
+    }
+
+    public func isCurrent(for raw: String) -> Bool { parsedInput == raw }
+
+    /// The candidates to show or import for `raw`; empty once the text has changed since parsing.
+    public func currentCandidates(for raw: String) -> [SSHConfigHostCandidate] {
+        isCurrent(for: raw) ? candidates : []
+    }
+
+    public func isStale(for raw: String) -> Bool { parsedInput != nil && !isCurrent(for: raw) }
+}
+
+public struct SSHConfigImportSummary: Equatable, Sendable {
+    public var added: Int
+    public var skipped: Int
+    public var rejected: Int
+    public var demoBlocked: Bool
+
+    public init(added: Int = 0, skipped: Int = 0, rejected: Int = 0, demoBlocked: Bool = false) {
+        self.added = added
+        self.skipped = skipped
+        self.rejected = rejected
+        self.demoBlocked = demoBlocked
+    }
+
+    public var message: String {
+        if demoBlocked { return "Importing servers is disabled in demo mode. Nothing was added." }
+        func hosts(_ n: Int) -> String { "\(n) host\(n == 1 ? "" : "s")" }
+        var parts = ["Added \(hosts(added))"]
+        parts.append("skipped \(skipped) already saved")
+        parts.append("rejected \(rejected) without a host name or user")
+        return parts.joined(separator: ", ") + "."
+    }
+}
+
+public struct SSHConfigImportPlan: Equatable, Sendable {
+    public struct Addition: Equatable, Sendable {
+        public var candidate: SSHConfigHostCandidate
+        public var username: String
+    }
+    public var additions: [Addition] = []
+    public var summary: SSHConfigImportSummary
+}
+
+extension SSHConfigImportPolicy {
+    /// Decides each candidate: added, skipped (the same host, port and user is already saved, or earlier
+    /// in this batch) or rejected (no host name or no user). In demo mode nothing is added.
+    public static func plan(
+        candidates: [SSHConfigHostCandidate],
+        fallbackUsername: String,
+        saved: [(hostname: String, port: Int, username: String)],
+        isDemoMode: Bool
+    ) -> SSHConfigImportPlan {
+        if isDemoMode {
+            return SSHConfigImportPlan(summary: SSHConfigImportSummary(rejected: candidates.count, demoBlocked: true))
+        }
+        var known = saved.map { "\($0.hostname)|\($0.port)|\($0.username)" }
+        var plan = SSHConfigImportPlan(summary: SSHConfigImportSummary())
+        for candidate in candidates {
+            let username = candidate.username ?? fallbackUsername
+            guard !candidate.hostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                plan.summary.rejected += 1
+                continue
+            }
+            let key = "\(candidate.hostname)|\(candidate.port)|\(username)"
+            if known.contains(key) {
+                plan.summary.skipped += 1
+                continue
+            }
+            known.append(key)
+            plan.additions.append(.init(candidate: candidate, username: username))
+            plan.summary.added += 1
+        }
+        return plan
+    }
+}
+
+// MARK: - App Lock copy (#55)
+
+public enum AppLockCopy {
+    public static let subtitle = "Ask for device authentication when you return to Nodex."
+    public static let toggleTitle = "Require device authentication"
+
+    public static func detail(graceSeconds: Int = 30) -> String {
+        "Uses Face ID, Touch ID, or the device passcode when you return after \(graceSeconds) seconds or more away. It does not encrypt stored data."
+    }
+}
+
+// MARK: - Settings tool groups (#56)
+
+public enum SettingsTool: String, CaseIterable, Hashable, Sendable {
+    case metricsHistory, knownHosts, sshKeys, tmuxWorkspace, diagnostics, sshConfigImport
+    case healthRules, appLock, supportBundle, snippets
+    case logs, processes, storage, security, discovery, anomalies, uptime, dockerLogs, integrations, shortcuts
+}
+
+public enum SettingsToolGroup: String, CaseIterable, Hashable, Sendable {
+    case monitoring, inspection, workspace, connections, support
+
+    public var title: String {
+        switch self {
+        case .monitoring: return "Monitoring"
+        case .inspection: return "Inspection"
+        case .workspace: return "Workspace"
+        case .connections: return "Connection Management"
+        case .support: return "Support and Automation"
+        }
+    }
+
+    public var tools: [SettingsTool] {
+        switch self {
+        case .monitoring: return [.metricsHistory, .healthRules, .anomalies, .uptime, .integrations]
+        case .inspection: return [.logs, .processes, .storage, .security, .discovery, .dockerLogs]
+        case .workspace: return [.tmuxWorkspace, .snippets]
+        case .connections: return [.knownHosts, .sshKeys, .sshConfigImport, .appLock]
+        case .support: return [.diagnostics, .supportBundle, .shortcuts]
+        }
+    }
+
+    public static func group(of tool: SettingsTool) -> SettingsToolGroup {
+        allCases.first { $0.tools.contains(tool) } ?? .support
+    }
+}
+
+// MARK: - Long tool output (#56)
+
+/// A short view of a long result: counts and the first lines. The full text lives on one dedicated screen.
+public struct ToolOutputSummary: Equatable, Sendable {
+    public let lineCount: Int
+    public let preview: String
+    public let isTruncated: Bool
+
+    public init(output: String, previewLines: Int = 8) {
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        let trimmed = lines.last?.isEmpty == true ? lines.dropLast() : lines[...]
+        lineCount = trimmed.count
+        let limit = max(1, previewLines)
+        isTruncated = trimmed.count > limit
+        preview = trimmed.prefix(limit).joined(separator: "\n")
+    }
+
+    public var statusLine: String { "\(lineCount) line\(lineCount == 1 ? "" : "s")" }
+}
+
+/// Whether a shown result is the latest attempt or an earlier one.
+public enum ToolResultFreshness: Equatable, Sendable {
+    case latest(Date)
+    case earlier(Date)
+
+    public static func resolve(completedAt: Date, latestAttemptFailed: Bool) -> ToolResultFreshness {
+        latestAttemptFailed ? .earlier(completedAt) : .latest(completedAt)
+    }
+
+    public func label(formatTime: (Date) -> String) -> String {
+        switch self {
+        case .latest(let date): return "Result from \(formatTime(date))"
+        case .earlier(let date): return "Earlier result from \(formatTime(date)). The latest attempt did not complete."
+        }
+    }
+}
+
+/// Which snippet row shows progress: only the one that is running.
+public enum SnippetProgressPolicy {
+    public static func isBusy(rowID: UUID, runningID: UUID?) -> Bool { rowID == runningID }
+}

@@ -1,18 +1,33 @@
+import NodexCore
 import SwiftUI
 
 // MARK: - Monitoring Section (auto-connect + polling combined)
 
 extension SettingsView {
+    @ViewBuilder
     var monitoringSection: some View {
-        Card(title: "Monitoring") {
+        globalMonitoringCard
+        if let active = activeServer {
+            serverMonitoringCard(for: active)
+        }
+    }
+
+    private var globalMonitoringCard: some View {
+        Card(title: SettingsScopeLabel.globalTitle, footer: SettingsScopeLabel.globalFooter) {
             Toggle(isOn: Binding(
                 get: { settings.autoConnect },
                 set: { settings.setAutoConnect($0) }
             )) {
                 Label("Auto-connect", systemImage: "bolt.circle")
             }
+        }
+    }
 
-            if let active = activeServer {
+    private func serverMonitoringCard(for active: HostConfig) -> some View {
+        Card(
+            title: SettingsScopeLabel.serverTitle(active.displayName),
+            footer: SettingsScopeLabel.serverFooter(active.displayName)
+        ) {
                 Stepper(
                     value: monitoringField(of: active, \.pollIntervalSeconds, ServerFieldChange.pollIntervalSeconds),
                     in: 2...120,
@@ -44,7 +59,6 @@ extension SettingsView {
                 Toggle(isOn: monitoringField(of: active, \.publicIPEnabled, ServerFieldChange.publicIPEnabled)) {
                     Label("Public IP lookup", systemImage: "network")
                 }
-            }
         }
     }
 

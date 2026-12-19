@@ -215,7 +215,7 @@ struct StoreUnavailableView: View {
                     .foregroundStyle(DS.destructive)
             }
         } description: {
-            Text("Nodex could not open its saved servers and trusted host keys. Nothing has been deleted, and Nodex will not connect to any server until they load.")
+            Text("Nodex could not open its saved servers and trusted host keys. Nothing has been deleted, and monitoring is unavailable because Nodex will not connect to any server until they load. Retry opens them again.")
             Text(message)
                 .font(.footnote)
                 .textSelection(.enabled)

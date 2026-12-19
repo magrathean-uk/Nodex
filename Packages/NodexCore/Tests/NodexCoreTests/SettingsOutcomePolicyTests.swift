@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+
+@testable import NodexCore
+
+struct SettingsOutcomePolicyTests {
+    private let raw = "Host alpha\n  HostName alpha.example.test\n  User ops\n"
+
+    @Test func editingImportTextInvalidatesThePreview() {
+        var session = SSHConfigImportSession()
+        session.parse(raw)
+        #expect(session.currentCandidates(for: raw).count == 1)
+        #expect(session.currentCandidates(for: raw + "x").isEmpty)
+        #expect(session.isStale(for: raw + "x"))
+        #expect(!session.isStale(for: raw))
+    }
+
+    @Test func importDistinguishesAddedSkippedAndRejected() {
+        let candidates = [
+            SSHConfigHostCandidate(alias: "a", hostname: "a.example.test", username: "ops"),
+            SSHConfigHostCandidate(alias: "b", hostname: "b.example.test", username: "ops"),
+            SSHConfigHostCandidate(alias: "c", hostname: " ", username: "ops"),
+            SSHConfigHostCandidate(alias: "d", hostname: "a.example.test", username: "ops"),
+            SSHConfigHostCandidate(alias: "e", hostname: "e.example.test"),
+        ]
+        let plan = SSHConfigImportPolicy.plan(
+            candidates: candidates,
+            fallbackUsername: " ",
+            saved: [(hostname: "b.example.test", port: 22, username: "ops")],
+            isDemoMode: false
+        )
+        #expect(plan.summary == SSHConfigImportSummary(added: 1, skipped: 2, rejected: 2))
+        #expect(plan.additions.map(\.candidate.alias) == ["a"])
+        #expect(plan.summary.message == "Added 1 host, skipped 2 already saved, rejected 2 without a host name or user.")
+    }
+
+    @Test func demoModeAddsNothingAndSaysSo() {
+        let plan = SSHConfigImportPolicy.plan(
+            candidates: [SSHConfigHostCandidate(alias: "a", hostname: "a.example.test", username: "ops")],
+            fallbackUsername: "ops", saved: [], isDemoMode: true)
+        #expect(plan.additions.isEmpty)
+        #expect(plan.summary.added == 0)
+        #expect(plan.summary.message.contains("demo mode"))
+    }
+
+    @Test func everyToolSitsInExactlyOneNamedGroup() {
+        for tool in SettingsTool.allCases {
+            let owners = SettingsToolGroup.allCases.filter { $0.tools.contains(tool) }
+            #expect(owners.count == 1, "\(tool)")
+        }
+        #expect(SettingsTool.allCases.count == 20)
+        #expect(SettingsToolGroup.allCases.allSatisfy { !$0.title.isEmpty && !$0.tools.isEmpty })
+    }
+
+    @Test func longOutputGetsAConciseSummary() {
+        let text = (1...50).map { "line \($0)" }.joined(separator: "\n") + "\n"
+        let summary = ToolOutputSummary(output: text, previewLines: 5)
+        #expect(summary.lineCount == 50)
+        #expect(summary.isTruncated)
+        #expect(summary.preview.split(separator: "\n").count == 5)
+        #expect(!ToolOutputSummary(output: "one").isTruncated)
+    }
+
+    @Test func anEarlierResultIsNotLabelledAsFresh() {
+        let date = Date(timeIntervalSince1970: 0)
+        let earlier = ToolResultFreshness.resolve(completedAt: date, latestAttemptFailed: true)
+        #expect(earlier.label { _ in "t" }.hasPrefix("Earlier result"))
+        #expect(ToolResultFreshness.resolve(completedAt: date, latestAttemptFailed: false).label { _ in "t" } == "Result from t")
+    }
+
+    @Test func onlyTheRunningSnippetIsBusy() {
+        let a = UUID(), b = UUID()
+        #expect(SnippetProgressPolicy.isBusy(rowID: a, runningID: a))
+        #expect(!SnippetProgressPolicy.isBusy(rowID: b, runningID: a))
+        #expect(!SnippetProgressPolicy.isBusy(rowID: a, runningID: nil))
+    }
+
+    @Test func failedEditOffersRetryAndNeverClaimsSuccess() {
+        #expect(ServerEditSaveStatus.failed.showsRetry)
+        #expect(ServerEditSaveStatus.failed.message(serverName: "web")?.contains("Retry") == true)
+        #expect(ServerEditSaveStatus.failed.message(serverName: "web")?.contains("are saved") == false)
+        #expect(ServerEditSaveStatus.idle.message(serverName: "web") == nil)
+    }
+
+    @Test func appLockCopyDescribesTheReturnPrompt() {
+        #expect(AppLockCopy.detail().contains("return"))
+        #expect(AppLockCopy.detail().contains("30 seconds"))
+        #expect(!AppLockCopy.subtitle.contains("screenshots"))
+    }
+}

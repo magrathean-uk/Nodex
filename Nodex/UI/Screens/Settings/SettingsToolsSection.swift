@@ -5,145 +5,166 @@ import SwiftUI
 // MARK: - Tools Section (history + security combined)
 
 extension SettingsView {
+    /// Tools grouped by task. Every tool appears in exactly one group (SettingsToolGroup).
     var toolsSection: some View {
-        Card(title: "Tools") {
+        ForEach(SettingsToolGroup.allCases, id: \.self) { group in
+            Card(title: group.title) {
+                ForEach(group.tools, id: \.self) { tool in
+                    toolLink(tool)
+                }
+            }
+        }
+    }
+
+    private func monitorKind(for tool: SettingsTool) -> MonitorToolKind? {
+        switch tool {
+        case .logs: return .logs
+        case .processes: return .processes
+        case .storage: return .storage
+        case .security: return .security
+        case .discovery: return .discovery
+        case .anomalies: return .anomalies
+        case .uptime: return .uptime
+        case .dockerLogs: return .dockerLogs
+        case .integrations: return .integrations
+        case .shortcuts: return .shortcuts
+        default: return nil
+        }
+    }
+
+    @ViewBuilder
+    private func toolLink(_ tool: SettingsTool) -> some View {
+        if let kind = monitorKind(for: tool) {
             NavigationLink {
-                HistoryView()
-                    .onAppear { NodexTelemetry.recordMetricView("history") }
+                MonitorToolView(kind: kind, settings: settings)
             } label: {
                 CardRow(
-                    title: "Metrics History",
-                    leadingIcon: "chart.xyaxis.line",
+                    title: kind.title,
+                    subtitle: kind.subtitle,
+                    leadingIcon: kind.icon,
                     leadingIconColor: DS.textSecondary
                 )
             }
-            .accessibilityIdentifier("settings.metricsHistory")
-
-
-            NavigationLink {
-                KnownHostsAuditView()
-            } label: {
-                CardRow(
-                    title: "Known Hosts",
-                    subtitle: "Trusted host keys and recent trust decisions.",
-                    leadingIcon: "checkmark.shield",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-            .accessibilityIdentifier("settings.knownHosts")
-
-
-            NavigationLink {
-                SSHKeyLibraryView()
-            } label: {
-                let count = SSHKeyStore.shared.keys.count
-                CardRow(
-                    title: "SSH Keys",
-                    value: count == 0 ? "None" : "\(count)",
-                    leadingIcon: "key.horizontal",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-
-
-            NavigationLink {
-                TmuxWorkspaceView(settings: settings)
-            } label: {
-                let server = selectedServer
-                CardRow(
-                    title: "tmux Workspace",
-                    subtitle: "Remote-only resumable shell session.",
-                    value: server?.tmuxEnabled == true ? "On" : "Off",
-                    leadingIcon: "terminal",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-            .accessibilityIdentifier("settings.tmuxWorkspace")
-
-
-            NavigationLink {
-                DiagnosticsToolView(settings: settings)
-            } label: {
-                CardRow(
-                    title: "Diagnostics",
-                    subtitle: "Local report with SSH logs and command timing.",
-                    leadingIcon: "stethoscope",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-
-
-            NavigationLink {
-                SSHConfigImportToolView(settings: settings)
-            } label: {
-                CardRow(
-                    title: "SSH Config Import",
-                    subtitle: "Parse aliases, identity files, ProxyJump, and local forwards.",
-                    leadingIcon: "square.and.arrow.down",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-
-
-            NavigationLink {
-                HealthRulesToolView(settings: settings)
-            } label: {
-                CardRow(
-                    title: "Health Rules",
-                    subtitle: "Thresholds for CPU, disk, services, ports, HTTP, and GPU.",
-                    leadingIcon: "heart.text.square",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-
-
-            NavigationLink {
-                AppLockSettingsToolView()
-            } label: {
-                CardRow(
-                    title: "App Lock",
-                    subtitle: "Require Face ID, Touch ID, or passcode after backgrounding.",
-                    leadingIcon: "lock.shield",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-
-
-            NavigationLink {
-                SupportBundleToolView(settings: settings)
-            } label: {
-                CardRow(
-                    title: "Support Bundle",
-                    subtitle: "Download a bounded server support archive.",
-                    leadingIcon: "shippingbox",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-
-
-            NavigationLink {
-                SnippetsToolView(settings: settings)
-            } label: {
-                CardRow(
-                    title: "Snippets",
-                    subtitle: "Saved safe commands for the tmux workspace.",
-                    leadingIcon: "text.badge.plus",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-
-
-            ForEach(Array(MonitorToolKind.allCases.enumerated()), id: \.element) { index, kind in
+        } else {
+            switch tool {
+            case .metricsHistory:
                 NavigationLink {
-                    MonitorToolView(kind: kind, settings: settings)
+                    HistoryView()
+                        .onAppear { NodexTelemetry.recordMetricView("history") }
                 } label: {
                     CardRow(
-                        title: kind.title,
-                        subtitle: kind.subtitle,
-                        leadingIcon: kind.icon,
+                        title: "Metrics History",
+                        leadingIcon: "chart.xyaxis.line",
                         leadingIconColor: DS.textSecondary
                     )
                 }
+                .accessibilityIdentifier("settings.metricsHistory")
+            case .knownHosts:
+                NavigationLink {
+                    KnownHostsAuditView()
+                } label: {
+                    CardRow(
+                        title: "Known Hosts",
+                        subtitle: "Trusted host keys and recent trust decisions.",
+                        leadingIcon: "checkmark.shield",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+                .accessibilityIdentifier("settings.knownHosts")
+            case .sshKeys:
+                NavigationLink {
+                    SSHKeyLibraryView()
+                } label: {
+                    let count = SSHKeyStore.shared.keys.count
+                    CardRow(
+                        title: "SSH Keys",
+                        value: count == 0 ? "None" : "\(count)",
+                        leadingIcon: "key.horizontal",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            case .tmuxWorkspace:
+                NavigationLink {
+                    TmuxWorkspaceView(settings: settings)
+                } label: {
+                    let server = selectedServer
+                    CardRow(
+                        title: "tmux Workspace",
+                        subtitle: "Remote-only resumable shell session.",
+                        value: server?.tmuxEnabled == true ? "On" : "Off",
+                        leadingIcon: "terminal",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+                .accessibilityIdentifier("settings.tmuxWorkspace")
+            case .diagnostics:
+                NavigationLink {
+                    DiagnosticsToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "Diagnostics",
+                        subtitle: "Local report with SSH logs and command timing.",
+                        leadingIcon: "stethoscope",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            case .sshConfigImport:
+                NavigationLink {
+                    SSHConfigImportToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "SSH Config Import",
+                        subtitle: "Parse aliases, identity files, ProxyJump, and local forwards.",
+                        leadingIcon: "square.and.arrow.down",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            case .healthRules:
+                NavigationLink {
+                    HealthRulesToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "Health Rules",
+                        subtitle: "Thresholds for CPU, disk, services, ports, HTTP, and GPU.",
+                        leadingIcon: "heart.text.square",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            case .appLock:
+                NavigationLink {
+                    AppLockSettingsToolView()
+                } label: {
+                    CardRow(
+                        title: "App Lock",
+                        subtitle: AppLockCopy.subtitle,
+                        leadingIcon: "lock.shield",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            case .supportBundle:
+                NavigationLink {
+                    SupportBundleToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "Support Bundle",
+                        subtitle: "Download a bounded server support archive.",
+                        leadingIcon: "shippingbox",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            case .snippets:
+                NavigationLink {
+                    SnippetsToolView(settings: settings)
+                } label: {
+                    CardRow(
+                        title: "Snippets",
+                        subtitle: "Saved safe commands for the tmux workspace.",
+                        leadingIcon: "text.badge.plus",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            default:
+                EmptyView()
             }
         }
     }
@@ -192,6 +213,8 @@ private struct TmuxWorkspaceView: View {
     let settings: SettingsState
     @State private var commandText = ""
     @State private var output = ""
+    @State private var outputAt: Date?
+    @State private var latestAttemptFailed = false
     @State private var statusMessage: String?
     @State private var isWorking = false
     @State private var showKillConfirmation = false
@@ -297,19 +320,22 @@ private struct TmuxWorkspaceView: View {
         }
     }
 
+    @ViewBuilder
     private var outputSection: some View {
-        Card(title: "Remote Scrollback") {
-            if output.isEmpty {
+        if !output.isEmpty, let outputAt {
+            ToolOutputCard(
+                title: "Remote Scrollback",
+                output: output,
+                completedAt: outputAt,
+                latestAttemptFailed: latestAttemptFailed
+            )
+        } else {
+            Card(title: "Remote Scrollback") {
                 EmptyStateCard(
                     icon: "terminal",
                     title: "No output captured",
                     subtitle: selectedServer?.tmuxEnabled == true ? "Refresh or send a command." : "Enable tmux workspace first."
                 )
-            } else {
-                Text(output)
-                    .font(DS.codeFont)
-                    .foregroundStyle(DS.textSecondary)
-                    .textSelection(.enabled)
             }
         }
     }
@@ -354,9 +380,12 @@ private struct TmuxWorkspaceView: View {
             statusMessage = message.isEmpty ? "Ready." : message
             if message.contains("\n") || message.hasPrefix("$") || message.count > 80 {
                 output = message
+                outputAt = Date()
+                latestAttemptFailed = false
             }
         case .failure(let message):
             statusMessage = message
+            latestAttemptFailed = true
         }
     }
 }
@@ -364,6 +393,7 @@ private struct TmuxWorkspaceView: View {
 private struct DiagnosticsToolView: View {
     let settings: SettingsState
     @State private var report = ""
+    @State private var reportAt: Date?
     @State private var reportURL: URL?
     @State private var isWorking = false
 
@@ -395,13 +425,8 @@ private struct DiagnosticsToolView: View {
                 }
             }
 
-            if !report.isEmpty {
-                Card {
-                    Text(report)
-                        .font(DS.codeFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .textSelection(.enabled)
-                }
+            if !report.isEmpty, let reportAt {
+                ToolOutputCard(title: "Report", output: report, completedAt: reportAt)
             }
         }
     }
@@ -409,8 +434,13 @@ private struct DiagnosticsToolView: View {
     private func generate() async {
         isWorking = true
         defer { isWorking = false }
+        // The previous report goes first, so it cannot stand in for this run.
+        report = ""
+        reportAt = nil
+        reportURL = nil
         let output = await settings.localDiagnosticsReport()
         report = output
+        reportAt = Date()
         do {
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("nodex-diagnostics.txt")
@@ -425,8 +455,11 @@ private struct DiagnosticsToolView: View {
 private struct SSHConfigImportToolView: View {
     let settings: SettingsState
     @State private var rawConfig = ""
-    @State private var candidates: [SSHConfigHostCandidate] = []
+    @State private var session = SSHConfigImportSession()
     @State private var statusMessage: String?
+
+    /// The preview for the text as it is now; empty once the text was edited after parsing.
+    private var candidates: [SSHConfigHostCandidate] { session.currentCandidates(for: rawConfig) }
 
     var body: some View {
         ScreenScaffold(
@@ -447,14 +480,20 @@ private struct SSHConfigImportToolView: View {
                     .buttonStyle(.bordered)
 
                     Button("Import") {
-                        let imported = settings.importSSHConfigHosts(candidates)
-                        statusMessage = "Imported \(imported) host\(imported == 1 ? "" : "s")."
+                        let summary = settings.importSSHConfigHosts(candidates)
+                        statusMessage = summary.message
+                        // Spent: parse again to import more.
+                        session = SSHConfigImportSession()
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(candidates.isEmpty)
                 }
 
-                if let statusMessage {
+                if session.isStale(for: rawConfig) {
+                    Text("The text changed after it was parsed. Parse again to refresh the preview.")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.warning)
+                } else if let statusMessage {
                     Text(statusMessage)
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
@@ -478,7 +517,7 @@ private struct SSHConfigImportToolView: View {
     }
 
     private func parse() {
-        candidates = SSHConfigImportPolicy.parse(rawConfig)
+        session.parse(rawConfig)
         statusMessage = candidates.isEmpty ? "No importable Host blocks found." : "Found \(candidates.count) host\(candidates.count == 1 ? "" : "s")."
     }
 
@@ -950,18 +989,18 @@ private struct AppLockSettingsToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "App Lock",
-            subtitle: "Protect hosts, keys, logs, and screenshots on return."
+            subtitle: AppLockCopy.subtitle
         ) {
             Card {
                 CardRow(
-                    title: "Require device authentication",
-                    subtitle: "Uses Face ID, Touch ID, or passcode. Diagnostics stay local.",
+                    title: AppLockCopy.toggleTitle,
+                    subtitle: AppLockCopy.detail(),
                     leadingIcon: "lock.shield",
                     leadingIconColor: enabled ? DS.success : DS.textSecondary,
                     accessory: {
                         Toggle("", isOn: $enabled)
                             .labelsHidden()
-                            .accessibilityLabel("Require device authentication")
+                            .accessibilityLabel(AppLockCopy.toggleTitle)
                     }
                 )
             }
@@ -1063,7 +1102,7 @@ private struct SnippetsToolView: View {
     @State private var title = ""
     @State private var command = ""
     @State private var statusMessage: String?
-    @State private var isRunning = false
+    @State private var runningSnippetID: UUID?
     @State private var pendingSnippet: PendingSnippetRun?
 
     var body: some View {
@@ -1101,7 +1140,11 @@ private struct SnippetsToolView: View {
                         leadingIcon: "terminal",
                         leadingIconColor: DS.textSecondary,
                         action: { tap(snippet) },
-                        accessory: { if isRunning { ProgressView().controlSize(.small) } }
+                        accessory: {
+                            if SnippetProgressPolicy.isBusy(rowID: snippet.id, runningID: runningSnippetID) {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
                     )
                 }
             }
@@ -1152,7 +1195,7 @@ private struct SnippetsToolView: View {
     private func tap(_ snippet: QuickCommandSnippet) {
         switch snippet.mode {
         case .insertOnly:
-            Task { await run { await settings.runSnippet(snippet) } }
+            Task { await run(snippet.id) { await settings.runSnippet(snippet) } }
         case .sendWithConfirmation:
             pendingSnippet = PendingSnippetRun(
                 snippet: snippet, serverID: settings.snippetTargetID, serverName: settings.snippetTargetName)
@@ -1160,12 +1203,12 @@ private struct SnippetsToolView: View {
     }
 
     private func confirm(_ pending: PendingSnippetRun) {
-        Task { await run { await settings.runSnippet(pending.snippet, confirmedFor: pending.serverID) } }
+        Task { await run(pending.snippet.id) { await settings.runSnippet(pending.snippet, confirmedFor: pending.serverID) } }
     }
 
-    private func run(_ send: () async -> QuickActionResult) async {
-        isRunning = true
-        defer { isRunning = false }
+    private func run(_ snippetID: UUID, _ send: () async -> QuickActionResult) async {
+        runningSnippetID = snippetID
+        defer { runningSnippetID = nil }
         switch await send() {
         case .success(let message):
             statusMessage = message.isEmpty ? "Sent." : message
@@ -1300,6 +1343,7 @@ private struct MonitorToolView: View {
     let settings: SettingsState
     let initialAutoRun: Bool
     @State private var output = ""
+    @State private var outputAt: Date?
     @State private var isWorking = false
     @State private var service = ""
     @State private var search = ""
@@ -1323,13 +1367,8 @@ private struct MonitorToolView: View {
             if showsSavedSearches {
                 savedSearchesSection
             }
-            if !output.isEmpty {
-                Card {
-                    Text(output)
-                        .font(DS.codeFont)
-                        .foregroundStyle(DS.textSecondary)
-                        .textSelection(.enabled)
-                }
+            if !output.isEmpty, let outputAt {
+                ToolOutputCard(title: "Result", output: output, completedAt: outputAt)
             }
         }
         .task {
@@ -1517,7 +1556,12 @@ private struct MonitorToolView: View {
 
     private func run() async {
         isWorking = true
-        defer { isWorking = false }
+        defer {
+            isWorking = false
+            outputAt = Date()
+        }
+        // An earlier result is cleared while the next one runs, so it cannot pass for a fresh success.
+        output = ""
         switch kind {
         case .logs:
             output = await settings.fetchLogExplorer(
@@ -1820,6 +1864,63 @@ private struct KnownHostsAuditView: View {
             loadData()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Long output (#56)
+
+/// A concise result: when it finished, its size and the first lines. The full text is one tap away on a
+/// dedicated selectable screen, so long output never sits among the controls.
+private struct ToolOutputCard: View {
+    let title: String
+    let output: String
+    let completedAt: Date
+    var latestAttemptFailed = false
+
+    var body: some View {
+        let summary = ToolOutputSummary(output: output)
+        let freshness = ToolResultFreshness.resolve(completedAt: completedAt, latestAttemptFailed: latestAttemptFailed)
+        Card(title: title) {
+            Text(freshness.label { $0.formatted(date: .omitted, time: .shortened) })
+                .font(.subheadline)
+                .foregroundStyle(latestAttemptFailed ? DS.warning : DS.textSecondary)
+            if summary.isTruncated {
+                Text(summary.preview)
+                    .font(DS.codeFont)
+                    .foregroundStyle(DS.textSecondary)
+                NavigationLink {
+                    ToolFullOutputView(title: title, output: output)
+                } label: {
+                    LabeledContent {
+                        Text(summary.statusLine)
+                    } label: {
+                        Label("View full output", systemImage: "text.alignleft")
+                    }
+                }
+            } else {
+                Text(output)
+                    .font(DS.codeFont)
+                    .foregroundStyle(DS.textSecondary)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+}
+
+/// The one place the whole output is shown. Back returns to the controls.
+private struct ToolFullOutputView: View {
+    let title: String
+    let output: String
+
+    var body: some View {
+        ScreenScaffold(title: title) {
+            Card {
+                Text(output)
+                    .font(DS.codeFont)
+                    .foregroundStyle(DS.textSecondary)
+                    .textSelection(.enabled)
+            }
         }
     }
 }

@@ -6,6 +6,9 @@ import NodexCore
 @Observable @MainActor
 final class SettingsState {
     private let viewModel: AppViewModel
+
+    /// Set when a server screen was left with unsaved changes; Settings shows it until the next successful save.
+    var serverEditNotice: String?
     
     init(viewModel: AppViewModel) {
         self.viewModel = viewModel
@@ -195,7 +198,7 @@ final class SettingsState {
         }
     }
 
-    func importSSHConfigHosts(_ candidates: [SSHConfigHostCandidate]) -> Int {
+    func importSSHConfigHosts(_ candidates: [SSHConfigHostCandidate]) -> SSHConfigImportSummary {
         viewModel.importSSHConfigHosts(candidates)
     }
 

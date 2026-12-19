@@ -619,27 +619,22 @@ extension AppViewModel {
             firing: firing)
     }
 
-    func importSSHConfigHosts(_ candidates: [SSHConfigHostCandidate]) -> Int {
-        var imported = 0
-        for candidate in candidates {
-            let username = candidate.username ?? hostConfig.username
-            guard !candidate.hostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else { continue }
-            let exists = servers.contains {
-                $0.hostname == candidate.hostname
-                    && $0.port == candidate.port
-                    && $0.username == username
-            }
-            guard !exists else { continue }
-
+    func importSSHConfigHosts(_ candidates: [SSHConfigHostCandidate]) -> SSHConfigImportSummary {
+        let plan = SSHConfigImportPolicy.plan(
+            candidates: candidates,
+            fallbackUsername: hostConfig.username,
+            saved: servers.map { (hostname: $0.hostname, port: $0.port, username: $0.username) },
+            isDemoMode: isDemoMode
+        )
+        for addition in plan.additions {
+            let candidate = addition.candidate
             addServer(
                 HostConfig(
                     id: UUID(),
                     displayName: candidate.alias,
                     hostname: candidate.hostname,
                     port: candidate.port,
-                    username: username,
+                    username: addition.username,
                     authMethod: candidate.identityFile.map(AuthMethod.keyFile) ?? .none,
                     sudoKeychainID: nil,
                     pollIntervalSeconds: max(2, hostConfig.pollIntervalSeconds),
@@ -648,9 +643,8 @@ extension AppViewModel {
                     distro: hostConfig.distro
                 )
             )
-            imported += 1
         }
-        return imported
+        return plan.summary
     }
 
     func createSupportBundle(includeDocker: Bool) async throws -> URL {
