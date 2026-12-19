@@ -9,14 +9,20 @@ public enum ValueRowKind: Equatable, Sendable {
 }
 
 public enum ValueRowPolicy {
-    /// Addresses, paths, unit names and hostnames are technical; short figures with an optional unit are numbers.
+    /// Addresses, paths, unit names and hostnames are technical; short figures with an optional unit
+    /// ("42%", "1.2 MB/s", "14:30") are numbers; anything else is plain text.
     public static func classify(_ value: String) -> ValueRowKind {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .text }
-        if trimmed.contains(where: { "/:_@\\".contains($0) }) || trimmed.filter({ $0 == "." }).count >= 2 {
+        let tokens = trimmed.split(separator: " ")
+        let singleToken = tokens.count == 1
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") || trimmed.contains(where: { "@_\\".contains($0) }) {
             return .technical
         }
-        let tokens = trimmed.split(separator: " ")
+        // One unbroken token with two or more dots (IPv4, hostname, kernel version) or colons (IPv6, MAC).
+        if singleToken, trimmed.filter({ $0 == "." }).count >= 2 || trimmed.filter({ $0 == ":" }).count >= 2 {
+            return .technical
+        }
         if tokens.count <= 2, let first = tokens.first?.first, first.isNumber || first == "-" || first == "+",
             trimmed.contains(where: \.isNumber)
         {

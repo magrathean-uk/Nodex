@@ -180,7 +180,6 @@ struct CardRow<Accessory: View>: View {
                         .font(isMonospaced ? Font.body.monospacedDigit() : Font.body)
                         .lineLimit(2)
                         .multilineTextAlignment(.trailing)
-                        .textSelection(.enabled)
                         .modifier(NumericTransition(isNumber: valueKind == .number, value: value))
                 }
                 accessory
@@ -210,15 +209,29 @@ struct CardRow<Accessory: View>: View {
             }
             if let value, valueKind == .technical {
                 // Addresses and paths take their own line, keep left-to-right order in any layout direction,
-                // and shorten in the middle so the distinguishing end stays visible. The full value is selectable.
+                // and shorten in the middle so the distinguishing end stays visible. The full value is selectable where the row has no tap action.
                 Text(value)
                     .font(.body.monospaced())
                     .lineLimit(2)
                     .truncationMode(.middle)
-                    .textSelection(.enabled)
+                    .modifier(SelectableUnlessTappable(isTappable: action != nil))
                     .environment(\.layoutDirection, .leftToRight)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+}
+
+/// Technical values are selectable only on rows without their own tap action, so a long press never fights
+/// the row's button.
+private struct SelectableUnlessTappable: ViewModifier {
+    let isTappable: Bool
+
+    func body(content: Content) -> some View {
+        if isTappable {
+            content
+        } else {
+            content.textSelection(.enabled)
         }
     }
 }

@@ -5,17 +5,18 @@ import Testing
 
 struct ValueRowPolicyTests {
     @Test func technicalValuesAreNotCounters() {
-        for v in ["192.0.2.10", "2001:db8::1", "/var/lib/example/data", "demo-app@host.service", "a_b"] {
+        for v in ["192.0.2.10", "2001:db8::1", "/var/lib/example/data", "demo-app@host.service", "a_b", "fe80::1", "6.8.0-45-generic", "host.example.test"] {
             #expect(ValueRowPolicy.classify(v) == .technical, "\(v)")
             #expect(!ValueRowPolicy.usesNumericTransition(v))
         }
     }
 
     @Test func figuresRollButStatusTextDoesNot() {
-        for v in ["42%", "1.5 MB/s".replacingOccurrences(of: "/s", with: ""), "12", "-3 dB"] {
+        for v in ["42%", "1.5 MB", "1.5 MB/s", "14:30", "12", "-3 dB"] {
+            #expect(ValueRowPolicy.classify(v) == .number, "\(v)")
             #expect(ValueRowPolicy.usesNumericTransition(v), "\(v)")
         }
-        for v in ["Yes", "Active", "running", "", "—"] {
+        for v in ["Yes", "Active", "running", "", "—", "Ubuntu 24.04", "nginx.service"] {
             #expect(!ValueRowPolicy.usesNumericTransition(v), "\(v)")
         }
     }
