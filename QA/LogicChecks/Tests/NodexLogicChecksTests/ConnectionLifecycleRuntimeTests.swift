@@ -855,6 +855,7 @@ struct ConnectionLifecycleRuntimeTests {
         var capabilities: ServerCapabilities?
         var capabilitiesReady = false
         var capabilityDetectionError: String?
+        var capabilitiesCheckInFlight = false
         var temperatures = SystemTemperatures()
         var connectionQuality: ConnectionQuality = .unknown
         var isReconnecting = false
@@ -913,6 +914,8 @@ struct ConnectionLifecycleRuntimeTests {
         func startHeartbeat() {}
         func stopNetworkStreaming() async {}
         func resetLiveData() {}
+        func clearPublicIP() { publicIP = nil }
+        func recordPublicIPResult(_ ip: String?, at date: Date) { publicIP = ip ?? publicIP }
         func reconcileBackgroundAlertsWhenConnected() {}
         func scheduleBackgroundHealthCheck() {}
         func updateSystemSurfaceCatalog() { surfaceRefreshes += 1 }

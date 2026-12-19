@@ -1,3 +1,4 @@
+import NodexCore
 //
 //  AppViewModel+Demo.swift
 //  Nodex

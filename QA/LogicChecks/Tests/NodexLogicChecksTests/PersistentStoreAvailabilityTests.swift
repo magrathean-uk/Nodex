@@ -103,14 +103,19 @@ struct PersistentStoreAvailabilityTests {
         let storeURL = directory.appendingPathComponent("Nodex.store")
 
         var shippedSources: [String] = []
-        for path in ["Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Data/MetricRecordData.swift"] {
+        // MetricsStore comes from 6.1.0 too: its MetricRecord matches the 6.1.0 MetricRecordData bridge
+        // (later releases made MetricRecord fields optional, #32).
+        for path in [
+            "Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Data/MetricRecordData.swift",
+            "Nodex/Models/Stores/MetricsStore.swift",
+        ] {
             let target = directory.appendingPathComponent("v610-" + URL(fileURLWithPath: path).lastPathComponent)
             try Data(try Self.gitShow("v6.1.0:" + path).utf8).write(to: target)
             shippedSources.append(target.path)
         }
 
         let created = try SourceHarness.run(
-            sourceFiles: shippedSources + Self.modelSources,
+            sourceFiles: shippedSources + Self.modelSources.filter { !$0.hasSuffix("MetricsStore.swift") },
             program: """
             import Darwin
             import Foundation

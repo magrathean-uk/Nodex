@@ -296,6 +296,7 @@ struct ActionOutcomeRuntimeTests {
             var processes: [ProcessInfo] = []
             func refreshServices() async {}
             func refreshTopProcesses() async {}
+            func applySimulatedServiceState(_ serviceName: String, action: ServiceAction) {}
             /// Simulates an Open Server Shortcut landing while the action is between its two checks.
             init(sshClient: SSHClient) { self.sshClient = sshClient }
             func triggerHaptic(_ event: HapticEvent) {}

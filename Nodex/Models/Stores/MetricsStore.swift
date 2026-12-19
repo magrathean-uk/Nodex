@@ -355,10 +355,23 @@ final class MetricsStore {
         }
         do {
             var result = FleetLatestReadings()
-            let any = try newest(#Predicate { $0.serverId == serverId && $0.timestamp >= cutoff })
-            let cpu = try newest(#Predicate { $0.serverId == serverId && $0.timestamp >= cutoff && $0.cpuMeasured != false })
-            let memory = try newest(#Predicate { $0.serverId == serverId && $0.timestamp >= cutoff && $0.memoryMeasured != false })
-            let disk = try newest(#Predicate { $0.serverId == serverId && $0.timestamp >= cutoff && $0.diskMeasured != false })
+            // A nil flag is a row written before availability existed, which counts as measured. Spelled as
+            // "== nil || == true" because SQL treats "NULL != false" as not true.
+            let any = try newest(#Predicate<MetricRecordData> { row in
+                row.serverId == serverId && row.timestamp >= cutoff
+            })
+            let cpu = try newest(#Predicate<MetricRecordData> { row in
+                row.serverId == serverId && row.timestamp >= cutoff
+                    && (row.cpuMeasured == nil || row.cpuMeasured == true)
+            })
+            let memory = try newest(#Predicate<MetricRecordData> { row in
+                row.serverId == serverId && row.timestamp >= cutoff
+                    && (row.memoryMeasured == nil || row.memoryMeasured == true)
+            })
+            let disk = try newest(#Predicate<MetricRecordData> { row in
+                row.serverId == serverId && row.timestamp >= cutoff
+                    && (row.diskMeasured == nil || row.diskMeasured == true)
+            })
             for row in [any, cpu, memory, disk].compactMap({ $0 }) {
                 let record = row.toMetricRecord()
                 result.record(

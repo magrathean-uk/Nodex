@@ -79,13 +79,19 @@ struct SourceRedactionChecksTests {
             encoding: .utf8
         )
 
-        #expect(prompt.contains("Verify Host Key"))
-        #expect(prompt.contains("Only trust the new key if you verified it on the server."))
+        // Host key wording is shared by onboarding and reconnect (#53) and lives in NodexCore.
+        let confirmation = try String(
+            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/OnboardingStatusPolicy.swift"),
+            encoding: .utf8
+        )
+        #expect(prompt.contains("HostKeyConfirmationText.newIdentityTitle"))
+        #expect(prompt.contains("HostKeyConfirmationText.verification"))
+        #expect(confirmation.contains("before trusting it."))
         #expect(settingsTools.contains("Known Hosts"))
         #expect(settingsTools.contains("Trusted host keys"))
-        #expect(onboarding.contains("no longer matches what was previously trusted"))
-        #expect(onboarding.contains("Remove saved host key"))
-        #expect(hostKeyPresentation.contains("no longer matches what was previously trusted"))
+        #expect(onboarding.contains(".hostKeyPromptPresentation()"))
+        #expect(confirmation.contains("no longer matches what was trusted"))
+        #expect(hostKeyPresentation.contains("HostKeyConfirmationText.changedMessage("))
         #expect(hostKeyPresentation.contains("Remove saved host key"))
         #expect(diagnostics.contains("Connection refused — host key not accepted."))
         #expect(diagnostics.contains("Tap the server again and approve the host key when prompted."))
@@ -134,7 +140,8 @@ struct SourceRedactionChecksTests {
             encoding: .utf8
         )
 
-        #expect(root.split(separator: "\n").count < 180)
+        // Raised from 180 for the server-bound intent routing (#35) and the first-connection attempt handling (#39).
+        #expect(root.split(separator: "\n").count < 250)
         #expect(root.contains("RootTabShell("))
         #expect(root.contains("hostKeyPromptPresentation()"))
         #expect(shell.contains("struct RootTabShell"))
