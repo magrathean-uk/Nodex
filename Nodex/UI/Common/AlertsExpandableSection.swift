@@ -9,11 +9,19 @@ struct AlertsExpandableSection: View {
     @State private var isExpanded: Bool = false
     @State private var expandedAlertID: UUID? = nil
 
+    private static let owner = "overviewAlertsDisclosure"
+
     private var alerts: [AlertItem] { viewModel.alerts }
-    private var criticalCount: Int { alerts.filter { $0.severity == .critical }.count }
+    private var counts: AlertsDisclosurePolicy.Counts {
+        AlertsDisclosurePolicy.counts(resolvedFlags: alerts.map(\.isResolved))
+    }
+    private var summary: AlertsCheckStatus.Summary {
+        viewModel.alertsCheck.summary(active: counts.active, resolved: counts.resolved)
+    }
+    private var criticalCount: Int { alerts.filter { $0.severity == .critical && !$0.isResolved }.count }
     private var badgeColor: Color {
         if criticalCount > 0 { return DS.destructive }
-        if !alerts.isEmpty { return DS.warning }
+        if counts.active > 0 { return DS.warning }
         return DS.textSecondary
     }
 
@@ -23,45 +31,118 @@ struct AlertsExpandableSection: View {
                 alertsList
             } label: {
                 LabeledContent {
-                    Text(alerts.isEmpty ? "None" : "\(alerts.count)")
+                    Text(headerValue)
                         .monospacedDigit()
-                        .foregroundStyle(alerts.isEmpty ? DS.textSecondary : badgeColor)
+                        .foregroundStyle(headerColor)
                         .contentTransition(.numericText())
-                        .animation(DS.valueChange, value: alerts.count)
+                        .animation(DS.valueChange, value: counts.active)
                 } label: {
                     Label {
                         Text("Alerts")
                     } icon: {
-                        Image(systemName: alerts.isEmpty ? "bell" : "bell.badge.fill")
-                            .foregroundStyle(alerts.isEmpty ? DS.textSecondary : badgeColor)
+                        Image(systemName: counts.active == 0 ? "bell" : "bell.badge.fill")
+                            .foregroundStyle(headerColor)
                     }
                 }
             }
         }
         .onChange(of: isExpanded) { _, expanded in
-            viewModel.alertsExpanded = expanded
+            if expanded {
+                viewModel.requestAlertsPolling(owner: Self.owner)
+                Task { await viewModel.refreshAlertsNow() }
+            } else {
+                viewModel.releaseAlertsPolling(owner: Self.owner)
+            }
         }
+        .onDisappear {
+            if isExpanded { viewModel.releaseAlertsPolling(owner: Self.owner) }
+        }
+        .onAppear {
+            if isExpanded {
+                viewModel.requestAlertsPolling(owner: Self.owner)
+                Task { await viewModel.refreshAlertsNow() }
+            }
+        }
+    }
+
+    private var headerValue: String {
+        switch summary {
+        case .unchecked: return "Not checked"
+        case .checking: return "Checking…"
+        case .failed(_, let lastChecked): return lastChecked == nil ? "Failed" : "Out of date"
+        case .checked(_, _, let active, _, _): return active == 0 ? "None" : "\(active)"
+        }
+    }
+
+    private var headerColor: Color {
+        switch summary {
+        case .checked(_, _, let active, _, _): return active == 0 ? DS.textSecondary : badgeColor
+        case .failed: return DS.warning
+        default: return DS.textSecondary
+        }
+    }
+
+    private func windowText(_ minutes: Int) -> String {
+        if minutes >= 60, minutes % 60 == 0 {
+            let hours = minutes / 60
+            return hours == 1 ? "the last hour" : "the last \(hours) hours"
+        }
+        return "the last \(minutes) minutes"
     }
 
     @ViewBuilder
     private var alertsList: some View {
-        if alerts.isEmpty {
-            CardRow(
-                title: "No alerts",
-                subtitle: "System looks healthy.",
-                leadingIcon: "checkmark.circle.fill",
-                leadingIconColor: DS.success
+        switch summary {
+        case .unchecked:
+            Label(
+                viewModel.connectionState == .connected
+                    ? "Alerts have not been checked yet." : "Not connected. Connect to check alerts.",
+                systemImage: "questionmark.circle"
             )
-        } else {
-            ForEach(alerts.prefix(20)) { alert in
-                alertRow(alert: alert)
+            .foregroundStyle(DS.textSecondary)
+        case .checking:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Checking the server journal…").foregroundStyle(DS.textSecondary)
             }
-            if alerts.count > 20 {
-                CardRow(
-                    title: "See all \(alerts.count) alerts",
-                    leadingIcon: "arrow.right.circle",
-                    leadingIconColor: DS.textSecondary
-                )
+        case .failed(let message, let lastChecked):
+            Label("Could not check alerts: \(message)", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(DS.warning)
+            if let lastChecked {
+                Text("Showing the reading from \(lastChecked.formatted(.relative(presentation: .named))).")
+                    .font(.footnote)
+                    .foregroundStyle(DS.textSecondary)
+                alertRows
+            }
+            Button("Retry") { Task { await viewModel.refreshAlertsNow() } }
+        case .checked(let at, let minutes, let active, let resolved, let isRefreshing):
+            if active + resolved == 0 {
+                Label("No alerts in \(windowText(minutes)).", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(DS.success)
+            } else {
+                Text("\(active) active, \(resolved) resolved")
+                    .foregroundStyle(DS.textSecondary)
+            }
+            Text(
+                (isRefreshing ? "Refreshing. " : "")
+                    + "Checked \(at.formatted(date: .omitted, time: .shortened)) over \(windowText(minutes))."
+            )
+            .font(.footnote)
+            .foregroundStyle(DS.textSecondary)
+            alertRows
+        }
+    }
+
+    @ViewBuilder
+    private var alertRows: some View {
+        ForEach(alerts.prefix(AlertsDisclosurePolicy.inlineLimit)) { alert in
+            alertRow(alert: alert)
+        }
+        if AlertsDisclosurePolicy.needsSeeAll(total: alerts.count) {
+            NavigationLink {
+                AlertsView()
+            } label: {
+                Label("See all \(alerts.count) alerts", systemImage: "list.bullet")
             }
         }
     }
@@ -86,7 +167,7 @@ struct AlertsExpandableSection: View {
                     Text(alert.title)
                         .foregroundStyle(DS.textPrimary)
                         .lineLimit(1)
-                    Text(alert.timestamp.formatted(.relative(presentation: .named)))
+                    Text((alert.isResolved ? "Resolved · " : "") + alert.timestamp.formatted(.relative(presentation: .named)))
                         .font(.footnote)
                         .foregroundStyle(DS.textSecondary)
                 }

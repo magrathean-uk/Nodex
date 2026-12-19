@@ -77,11 +77,11 @@ struct AlertsView: View {
             await viewModel.refreshServices()
         }
         .onAppear {
-            viewModel.startAlertsPolling()
+            viewModel.requestAlertsPolling(owner: "alertsScreen")
             viewModel.startServicesPolling()
         }
         .onDisappear {
-            viewModel.stopAlertsPolling()
+            viewModel.releaseAlertsPolling(owner: "alertsScreen")
             viewModel.stopServicesPolling()
         }
     }
@@ -133,11 +133,11 @@ struct AlertsView: View {
     // MARK: - Alerts Section
 
     private var alertsSection: some View {
-        Card(title: "Alerts") {
+        Card(title: "Alerts", footer: countsFooter) {
             if filteredAlerts.isEmpty {
                 ContentUnavailableView {
                     Label {
-                        Text("No Active Alerts")
+                        Text(viewModel.alertsCheck.lastSuccess == nil ? "Not Checked" : "No Active Alerts")
                     } icon: {
                         Image(systemName: "checkmark.shield.fill")
                             .foregroundStyle(DS.success)
@@ -231,9 +231,19 @@ struct AlertsView: View {
 
     // MARK: - Computed Properties
 
+    private var countsFooter: String? {
+        guard viewModel.alertsCheck.lastSuccess != nil else { return nil }
+        let counts = AlertsDisclosurePolicy.counts(resolvedFlags: viewModel.alerts.map(\.isResolved))
+        return "\(counts.active) active, \(counts.resolved) resolved"
+    }
+
     private var emptyAlertsSubtitle: String {
+        guard viewModel.alertsCheck.lastSuccess != nil else {
+            if let failure = viewModel.alertsCheck.failure { return "Alerts could not be checked: \(failure)" }
+            return "Alerts have not been checked yet."
+        }
         switch alertFilter {
-        case .all: return "Your system is running normally"
+        case .all: return "Nothing found in the checked window."
         case .critical: return "No critical alerts detected"
         case .warning: return "No warnings at this time"
         case .resolved: return "No resolved alerts found"

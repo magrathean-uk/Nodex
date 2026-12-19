@@ -65,6 +65,10 @@ final class AppViewModel {
     /// Set by RootTabView when the Alerts tab becomes active/inactive.
     /// Controls journal fetch depth: 400 lines when visible, 50 in background.
     var alertsExpanded: Bool = false
+    /// What the last journal check for the selected server really did (#33).
+    var alertsCheck = AlertsCheckStatus()
+    var alertsChecksInFlight = 0
+    var alertsPollOwners = PollOwnerSet()
 
     var dockerContainers: [DockerContainer] = []
     var dockerStats: [String: DockerContainerStats] = [:]

@@ -495,7 +495,8 @@ private struct HealthRulesToolView: View {
     let settings: SettingsState
     let initialAutoRun: Bool
     @State private var rules: [HealthRule] = HealthRuleStorage.defaultRules()
-    @State private var findings: [HealthFinding] = []
+    @State private var outcome: ForegroundHealthOutcome?
+    @State private var evaluationGeneration = 0
     @State private var isEvaluating = false
     @State private var didAutoRun = false
     @State private var pendingPack: HealthRulePack?
@@ -591,18 +592,8 @@ private struct HealthRulesToolView: View {
                 }
             }
 
-            if !findings.isEmpty {
-                Card {
-                    ForEach(Array(findings.enumerated()), id: \.element.id) { index, finding in
-                        CardRow(
-                            title: finding.title,
-                            subtitle: finding.message,
-                            value: finding.severity.rawValue.capitalized,
-                            leadingIcon: "exclamationmark.triangle",
-                            leadingIconColor: color(for: finding.severity)
-                        )
-                    }
-                }
+            if let outcome {
+                outcomeSection(outcome)
             }
         }
         .task {
@@ -612,6 +603,10 @@ private struct HealthRulesToolView: View {
             await evaluate()
         }
         .onChange(of: settings.selectedServerID) { _, _ in
+            // A run for the previous server must not leave its results on this one.
+            evaluationGeneration += 1
+            outcome = nil
+            isEvaluating = false
             reloadRules()
         }
         .confirmationDialog(
@@ -631,10 +626,80 @@ private struct HealthRulesToolView: View {
         }
     }
 
+    @ViewBuilder
+    private func outcomeSection(_ outcome: ForegroundHealthOutcome) -> some View {
+        Card(title: "Last Evaluation", footer: outcomeFooter(outcome)) {
+            CardRow(
+                title: outcomeTitle(outcome),
+                subtitle: "Checked \(outcome.checkedAt.formatted(date: .abbreviated, time: .standard)). "
+                    + "\(outcome.evaluatedRuleIDs.count) of \(outcome.evaluatedRuleIDs.count + outcome.unevaluated.count) rules evaluated.",
+                leadingIcon: outcome.isComplete && outcome.findings.isEmpty ? "checkmark.circle.fill" : "info.circle",
+                leadingIconColor: outcome.isComplete && outcome.findings.isEmpty ? DS.success : DS.textSecondary
+            )
+        }
+        if !outcome.findings.isEmpty {
+            Card(title: "Findings") {
+                ForEach(outcome.findings) { finding in
+                    CardRow(
+                        title: finding.title,
+                        subtitle: finding.message,
+                        value: finding.severity.rawValue.capitalized,
+                        leadingIcon: "exclamationmark.triangle",
+                        leadingIconColor: color(for: finding.severity)
+                    )
+                }
+            }
+        }
+        if !outcome.unevaluated.isEmpty {
+            Card(title: "Could Not Be Checked") {
+                ForEach(outcome.unevaluated, id: \.ruleID) { item in
+                    CardRow(
+                        title: ruleTitle(for: item.ruleID),
+                        subtitle: reasonText(item.reason),
+                        leadingIcon: "questionmark.circle",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            }
+        }
+    }
+
+    private func outcomeTitle(_ outcome: ForegroundHealthOutcome) -> String {
+        if outcome.evaluatedRuleIDs.isEmpty && outcome.unevaluated.isEmpty { return "No enabled rules to evaluate" }
+        if outcome.evaluatedRuleIDs.isEmpty { return "Nothing could be checked" }
+        if !outcome.findings.isEmpty {
+            return outcome.findings.count == 1 ? "1 finding" : "\(outcome.findings.count) findings"
+        }
+        return outcome.unevaluated.isEmpty ? "All clear" : "No findings among the checks that ran"
+    }
+
+    private func outcomeFooter(_ outcome: ForegroundHealthOutcome) -> String? {
+        outcome.unevaluated.isEmpty ? nil : "Rules that could not be checked are neither failing nor recovered."
+    }
+
+    private func ruleTitle(for id: UUID) -> String {
+        rules.first { $0.id == id }.map(title(for:)) ?? "Removed rule"
+    }
+
+    private func reasonText(_ reason: HealthRuleUnavailableReason) -> String {
+        switch reason {
+        case .notConnected: return "Not connected to this server."
+        case .probeFailed: return "The check could not run on the server."
+        case .noReading: return "The server did not return a reading."
+        case .portsNotEnumerated: return "The server could not list its listening ports."
+        case .servicesNotListed: return "The server could not list failed services."
+        }
+    }
+
     private func evaluate() async {
+        evaluationGeneration += 1
+        let generation = evaluationGeneration
         isEvaluating = true
-        defer { isEvaluating = false }
-        findings = await settings.evaluateHealthRules(rules)
+        let result = await settings.evaluateHealthRulesOutcome(rules)
+        // A newer run, or a server switch, supersedes this one.
+        guard generation == evaluationGeneration else { return }
+        isEvaluating = false
+        if let result { outcome = result }
     }
 
     private var selectedServer: HostConfig? {

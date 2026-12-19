@@ -194,6 +194,10 @@ final class SettingsState {
         viewModel.importSSHConfigHosts(candidates)
     }
 
+    func evaluateHealthRulesOutcome(_ rules: [HealthRule]) async -> ForegroundHealthOutcome? {
+        await viewModel.evaluateHealthRulesOutcome(rules)
+    }
+
     func evaluateHealthRules(_ rules: [HealthRule]) async -> [HealthFinding] {
         await viewModel.evaluateHealthRules(rules)
     }

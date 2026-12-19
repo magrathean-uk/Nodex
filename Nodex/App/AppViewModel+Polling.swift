@@ -533,6 +533,8 @@ extension AppViewModel {
         case .overview:
             await refreshMetricsNow()
             await refreshTopProcesses()
+            // An open Overview disclosure asked for alerts; refreshing the page refreshes them too.
+            if monitorSession.requestedFeatures.contains(.alerts) { await refreshAlertsNow() }
         case .network:
             await refreshMetricsNow()
         case .services:

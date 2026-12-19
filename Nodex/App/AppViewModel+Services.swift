@@ -59,18 +59,43 @@ extension AppViewModel {
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
+    /// A screen wants live alerts (the Overview disclosure or the full list). The poll runs while any
+    /// owner holds it, and the journal is read deeply only while one does.
+    func requestAlertsPolling(owner: String) {
+        if alertsPollOwners.add(owner) {
+            startAlertsPolling()
+        }
+        alertsExpanded = true
+    }
+
+    func releaseAlertsPolling(owner: String) {
+        if alertsPollOwners.remove(owner) {
+            stopAlertsPolling()
+        }
+        alertsExpanded = !alertsPollOwners.isEmpty
+    }
+
     func refreshAlertsForPolling() async -> FeaturePollCoordinator.PollResult {
         return await refreshAlertsNow()
     }
 
     @discardableResult
     func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult {
-        if isDemoMode { return .success() }
+        if isDemoMode {
+            alertsCheck = AlertsCheckStatus(lastSuccess: .now, windowMinutes: hostConfig.alertLookbackMinutes)
+            return .success()
+        }
         guard connectionState == .connected else { return .skipped }
         let host = hostConfig
         let serverID = host.id
         let lookbackMinutes = host.alertLookbackMinutes
         let useRoot = journalUseRoot
+        alertsChecksInFlight += 1
+        alertsCheck.isChecking = true
+        defer {
+            alertsChecksInFlight = max(0, alertsChecksInFlight - 1)
+            if selectedServerID == serverID { alertsCheck.isChecking = alertsChecksInFlight > 0 }
+        }
         do {
             let now = Date()
             // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
@@ -148,11 +173,15 @@ extension AppViewModel {
             guard mayApplyResult(for: serverID) else { return .skipped }
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
+            alertsCheck.lastSuccess = Date()
+            alertsCheck.windowMinutes = lookbackMinutes
+            alertsCheck.failure = nil
             applyAlertOverridesForSelectedServer(now: now)
             featurePollCoordinator.recordSuccess(.alerts)
             return .success()
         } catch {
             guard mayApplyResult(for: serverID) else { return .skipped }
+            alertsCheck.failure = error.localizedDescription
             featurePollCoordinator.recordError(.alerts, message: error.localizedDescription)
             return .failure(error.localizedDescription)
         }
