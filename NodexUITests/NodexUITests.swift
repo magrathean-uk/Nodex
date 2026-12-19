@@ -451,6 +451,9 @@ final class NodexUITests: XCTestCase {
         openRootTab("Services", in: app)
         settleConnectedScreen(in: app, seconds: 12)
 
+        // Services opens on Failed when the host has a failed unit; search every unit.
+        tap(waitForChoiceButton(in: app, title: "All", timeout: 10))
+
         let search = app.searchFields["Search services"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         tap(search)
