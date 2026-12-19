@@ -7,9 +7,10 @@ import NodexCore
 
 struct OnboardingFlow: View {
     @Environment(AppViewModel.self) private var viewModel
-    @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onComplete: (ServerSetupResult) -> Void
+    /// Set when the flow is a dismissible sheet (Add Server); the first-run flow has nothing to cancel to.
+    var onCancel: (() -> Void)?
     private let hasExistingServers: Bool
     private let setup = ServerSetupCoordinator()
 
@@ -40,8 +41,13 @@ struct OnboardingFlow: View {
         case connectionAuth
     }
 
-    init(onComplete: @escaping (ServerSetupResult) -> Void, hasExistingServers: Bool) {
+    init(
+        onComplete: @escaping (ServerSetupResult) -> Void,
+        onCancel: (() -> Void)? = nil,
+        hasExistingServers: Bool
+    ) {
         self.onComplete = onComplete
+        self.onCancel = onCancel
         self.hasExistingServers = hasExistingServers
         self._step = State(initialValue: hasExistingServers ? .connectionDetails : .welcome)
     }
@@ -70,36 +76,20 @@ struct OnboardingFlow: View {
                     keyImportError = "Key import failed: \(error.localizedDescription)"
                 }
             }
-            .sheet(item: hostKeyPromptBinding) { prompt in
-                HostKeyTrustPromptView(prompt: prompt)
-            }
-            .alert(item: hostKeyMismatchBinding) { alert in
-                Alert(
-                    title: Text("Host key changed"),
-                    message: Text("""
-The host key for \(alert.host):\(alert.port) no longer matches what was previously trusted.
-Old: \(alert.oldFingerprint)
-New: \(alert.newFingerprint)
-Verify the server before trusting the new key. Remove saved host key only after confirming the fingerprint out of band.
-"""),
-                    primaryButton: .destructive(Text("Remove saved host key")) {
-                        do {
-                            try KnownHostsStore.shared.remove(
-                                host: alert.host,
-                                port: alert.port,
-                                username: alert.username
-                            )
-                        } catch {
-                            // Best-effort; user can retry.
-                        }
-                    },
-                    secondaryButton: .cancel()
-                )
-            }
+            .hostKeyPromptPresentation()
     }
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        if let onCancel {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Cancel") {
+                    authTask?.cancel()
+                    onCancel()
+                }
+                .accessibilityIdentifier("onboarding.cancel")
+            }
+        }
         if let destination = toolbarBackDestination {
 #if os(iOS)
             ToolbarItem(placement: .topBarLeading) {
@@ -122,25 +112,6 @@ Verify the server before trusting the new key. Remove saved host key only after 
         case .welcome:
             return nil
         }
-    }
-
-    private var hostKeyPromptBinding: Binding<HostKeyTrustPrompt?> {
-        Binding(
-            get: { hostKeyPromptCenter.activePrompt },
-            set: { newValue in
-                if newValue == nil,
-                   let current = hostKeyPromptCenter.activePrompt {
-                    hostKeyPromptCenter.respondToPrompt(id: current.id, trust: false)
-                }
-            }
-        )
-    }
-
-    private var hostKeyMismatchBinding: Binding<HostKeyMismatchAlert?> {
-        Binding(
-            get: { hostKeyPromptCenter.activeMismatch },
-            set: { _ in hostKeyPromptCenter.clearMismatch() }
-        )
     }
 
     @ViewBuilder
@@ -269,7 +240,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
         let testIdentity = ServerSetupTestIdentity(draft: draft)
 
         authTestRunning = true
-        authTestStatus = "Connecting…"
+        authTestStatus = OnboardingStatusPolicy.checkingHeadline
         authTestSucceeded = false
         testPassed = false
         preflightReport = nil
@@ -294,6 +265,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
             // Every result below is applied only while the draft is still the connection this test started on.
             guard setup.testStillCurrent(testIdentity, for: draft) else { return }
 
+            var connectedHeadline = "Connected"
             // Detect distro (best-effort)
             if let osRelease = try? await SSHClient.shared.executeDirect(
                 on: config, command: .detectDistro, timeout: 10)
@@ -302,7 +274,7 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 switch detectDistro(from: osRelease) {
                 case .supported(let detected):
                     draft.distro = detected
-                    authTestStatus = "Connected to \(detected.displayName)"
+                    connectedHeadline = "Connected to \(detected.displayName)"
                 case .unsupported(let name):
                     authTestStatus =
                         "Connected to \(name). This Linux distro isn't supported yet."
@@ -311,13 +283,11 @@ Verify the server before trusting the new key. Remove saved host key only after 
                     viewModel.triggerHaptic(.error)
                     return
                 case .unknown:
-                    authTestStatus = "Authentication succeeded"
+                    break
                 }
-            } else {
-                authTestStatus = "Authentication succeeded"
             }
 
-            authTestStatus = draft.tmuxEnabled ? "Checking server tools…" : "Checking server tools…"
+            authTestStatus = OnboardingStatusPolicy.checkingToolsHeadline
             let caps = try await viewModel.monitoringService.fetchCapabilities(host: config)
             guard setup.testStillCurrent(testIdentity, for: draft) else { return }
             testedCapabilities = caps
@@ -329,16 +299,16 @@ Verify the server before trusting the new key. Remove saved host key only after 
                 passwordlessSudo: caps.passwordlessSudo
             )
             preflightReport = report
-            if let warning = report.blockingItem
-            {
-                authTestStatus = warning.message
+            let presentation = OnboardingStatusPolicy.checked(connectedHeadline: connectedHeadline, report: report)
+            if report.blockingItem != nil {
+                authTestStatus = presentation.headline
                 authTestSucceeded = false
                 testPassed = false
                 viewModel.triggerHaptic(.error)
                 return
             }
 
-            authTestStatus = report.items.first?.message ?? "Authentication succeeded"
+            authTestStatus = presentation.headline
 
             testPassed = true
             authTestSucceeded = true
@@ -630,8 +600,9 @@ struct OnboardingView: View {
     @Environment(AppViewModel.self) private var viewModel
     let draft: ServerDraft
     let onComplete: (ServerSetupResult) -> Void
+    var onCancel: (() -> Void)?
 
     var body: some View {
-        OnboardingFlow(onComplete: onComplete, hasExistingServers: !viewModel.servers.isEmpty)
+        OnboardingFlow(onComplete: onComplete, onCancel: onCancel, hasExistingServers: !viewModel.servers.isEmpty)
     }
 }

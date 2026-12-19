@@ -75,16 +75,10 @@ struct WelcomeStep: View {
                     .font(DS.largeTitleFont)
                     .foregroundStyle(DS.textPrimary)
 
-                Text("Server monitoring in your pocket.")
+                Text("Monitor Linux servers over SSH")
                     .font(DS.titleFont)
                     .foregroundStyle(DS.textPrimary)
                     .multilineTextAlignment(.center)
-
-                Text("Track health, services, Docker, and logs from one glass-first control surface.")
-                    .font(.subheadline)
-                    .foregroundStyle(DS.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity)

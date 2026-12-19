@@ -74,11 +74,7 @@ struct SSHKeyLibraryView: View {
                     VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                         Text(record.name)
                             .foregroundStyle(DS.textPrimary)
-                        Text(record.fingerprint)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(DS.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        ExpandableValueText(value: record.fingerprint, font: .caption.monospaced(), collapsedLines: 1)
                     }
                 } icon: {
                     Image(systemName: keyTypeIcon(record.keyType))
@@ -226,8 +222,7 @@ struct KeyLibraryPickerSheet: View {
                                     Text(record.fingerprint)
                                         .font(.caption.monospaced())
                                         .foregroundStyle(DS.textSecondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             } icon: {
                                 Image(systemName: "key.fill")

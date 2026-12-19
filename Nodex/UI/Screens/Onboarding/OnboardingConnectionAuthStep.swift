@@ -108,7 +108,7 @@ struct ConnectionAuthStep: View {
                     Card {
                         OnboardingInlineNotice(
                             text: cleanStatusText(status),
-                            kind: authTestSucceeded ? .success : .error,
+                            kind: statusKind(for: status),
                             isVerbatim: true
                         )
                         .accessibilityElement(children: .combine)
@@ -117,9 +117,14 @@ struct ConnectionAuthStep: View {
                     }
                 }
 
-                if let preflightReport {
-                    Card(title: "Server checks") {
-                        ForEach(Array(preflightReport.items.enumerated()), id: \.offset) { _, item in
+                if let presentation = checkedPresentation, !presentation.findings.isEmpty || presentation.recovery != nil {
+                    Card(title: presentation.recovery == nil ? "Optional limits" : "Before you continue") {
+                        if let recovery = presentation.recovery {
+                            Text(recovery)
+                                .foregroundStyle(DS.textPrimary)
+                                .accessibilityIdentifier("onboarding.recovery")
+                        }
+                        ForEach(Array(presentation.findings.enumerated()), id: \.offset) { _, item in
                             OnboardingInlineNotice(
                                 text: item.message,
                                 kind: noticeKind(for: item.severity)
@@ -140,12 +145,24 @@ struct ConnectionAuthStep: View {
             },
             bottomBar: {
                 VStack(spacing: AppSpacing.s) {
+                    if let reason = disabledReason {
+                        Text(reason)
+                            .font(.footnote)
+                            .foregroundStyle(DS.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("onboarding.disabledReason")
+                    } else if shouldCompleteWithoutTesting {
+                        Text(OnboardingContinuationPolicy.deferredExplanation)
+                            .font(.footnote)
+                            .foregroundStyle(DS.textSecondary)
+                            .multilineTextAlignment(.center)
+                    }
                     if authTestRunning {
                         Button("Cancel & Show Log") {
                             authTask?.cancel()
                             authTask = nil
                             authTestRunning = false
-                            authTestStatus = "Cancelled."
+                            authTestStatus = OnboardingStatusPolicy.cancelledHeadline
                             preflightReport = nil
                             let log = cancelledTestLog()
                             sshDiagLog = log.isEmpty ? "(no log captured — connection may not have started)" : log
@@ -176,15 +193,46 @@ struct ConnectionAuthStep: View {
         draft.authChoice == .none
     }
 
-    private var primaryTitle: String {
-        if shouldCompleteWithoutTesting || testPassed {
-            return "Continue"
+    private var credential: OnboardingContinuationPolicy.Credential {
+        switch draft.authChoice {
+        case .password: return .password(isEmpty: draft.password.isEmpty)
+        case .sshKey: return .key(isImported: draft.keyData != nil)
+        case .none: return .later
         }
-        return "Test Connection"
+    }
+
+    private var primaryTitle: String {
+        OnboardingContinuationPolicy.primaryTitle(credential: credential, testPassed: testPassed)
     }
 
     private var primaryDisabled: Bool {
         authTestRunning || !draft.canAttemptAuthenticatedConnection
+    }
+
+    /// Why the primary action is unavailable, shown beside it. Nil while a test is running.
+    private var disabledReason: String? {
+        guard !authTestRunning else { return nil }
+        return OnboardingContinuationPolicy.disabledReason(
+            hasHost: !draft.normalizedHost.isEmpty,
+            hasUsername: !draft.normalizedUsername.isEmpty,
+            credential: credential
+        )
+    }
+
+    private var checkedPresentation: OnboardingStatusPresentation? {
+        preflightReport.map { OnboardingStatusPolicy.checked(connectedHeadline: "", report: $0) }
+    }
+
+    /// Progress and cancellation are neutral; only a failed or blocked check looks like an error.
+    private func statusKind(for status: String) -> OnboardingInlineNotice.Kind {
+        if authTestRunning
+            || status == OnboardingStatusPolicy.cancelledHeadline
+            || status == OnboardingStatusPolicy.checkingHeadline
+            || status == OnboardingStatusPolicy.checkingToolsHeadline
+        {
+            return .info
+        }
+        return authTestSucceeded ? .success : .error
     }
 
     @ViewBuilder
@@ -297,7 +345,7 @@ struct ConnectionAuthStep: View {
         case .info:
             return .info
         case .warning:
-            return .error
+            return .info
         }
     }
 }

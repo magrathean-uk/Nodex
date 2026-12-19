@@ -1,4 +1,5 @@
 import SwiftUI
+import NodexCore
 
 struct HostKeyTrustPromptView: View {
     let prompt: HostKeyTrustPrompt
@@ -13,22 +14,23 @@ struct HostKeyTrustPromptView: View {
                     LabeledContent("User", value: prompt.username)
                     LabeledContent("Key type", value: prompt.keyType)
                 } footer: {
-                    Text("Verify this fingerprint on the server before allowing Nodex to connect.")
+                    Text("This server has not been trusted before. \(HostKeyConfirmationText.verification)")
                 }
 
                 Section {
                     Text(prompt.fingerprint)
                         .font(DS.codeEmphasisFont)
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 } header: {
-                    Text("Fingerprint")
+                    Text("\(HostKeyConfirmationText.presentedLabel) (\(prompt.keyType))")
                 } footer: {
-                    Text("Only trust the new key if you verified it on the server. Decisions are recorded in Settings › Tools › Known Hosts.")
+                    Text("Reject leaves nothing saved. Decisions are recorded in Settings › Tools › Known Hosts.")
                 }
             }
             .listStyle(.insetGrouped)
             .monospacedDigit()
-            .navigationTitle("Verify Host Key")
+            .navigationTitle(HostKeyConfirmationText.newIdentityTitle)
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("knownHostsPrompt.sheet")
             .toolbar {
@@ -52,5 +54,29 @@ struct HostKeyTrustPromptView: View {
     private func respond(trust: Bool) {
         promptCenter.respondToPrompt(id: prompt.id, trust: trust)
         dismiss()
+    }
+}
+
+/// A compact preview of a long value (a fingerprint, say) that can be expanded to read in full and selected.
+struct ExpandableValueText: View {
+    let value: String
+    var font: Font = DS.codeFont
+    var collapsedLines: Int = 2
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.xs) {
+            Text(value)
+                .font(font)
+                .foregroundStyle(DS.textSecondary)
+                .textSelection(.enabled)
+                .lineLimit(expanded ? nil : collapsedLines)
+                .fixedSize(horizontal: false, vertical: expanded)
+            Button(expanded ? "Show less" : "Show full value") {
+                expanded.toggle()
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
+        }
     }
 }

@@ -1,20 +1,26 @@
 import SwiftUI
+import NodexCore
 
 private struct HostKeyPromptPresentation: ViewModifier {
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
     /// Set when removing a saved host key fails, so it never looks like it worked.
     @State private var removalFailure: String?
+    /// The mismatch whose removal failed, kept so Try Again acts on the same server and user.
+    @State private var failedRemoval: HostKeyMismatchAlert?
 
     func body(content: Content) -> some View {
         content
             .alert(
-                "Host key not removed",
+                HostKeyConfirmationText.removalFailureTitle(),
                 isPresented: Binding(
                     get: { removalFailure != nil },
                     set: { if !$0 { removalFailure = nil } }
                 )
             ) {
-                Button("OK", role: .cancel) {}
+                if let failed = failedRemoval {
+                    Button("Try Again") { removeSavedHostKey(failed) }
+                }
+                Button("OK", role: .cancel) { failedRemoval = nil }
             } message: {
                 Text(removalFailure ?? "")
             }
@@ -37,25 +43,31 @@ private struct HostKeyPromptPresentation: ViewModifier {
                 )
             ) { alert in
                 Alert(
-                    title: Text("Host key changed"),
-                    message: Text("""
-The host key for \(alert.host):\(alert.port) no longer matches what was previously trusted.
-Old: \(alert.oldFingerprint)
-New: \(alert.newFingerprint)
-Verify the server before trusting the new key. Remove saved host key only after confirming the fingerprint out of band.
-"""),
+                    title: Text(HostKeyConfirmationText.changedIdentityTitle),
+                    message: Text(HostKeyConfirmationText.changedMessage(
+                        host: alert.host,
+                        port: alert.port,
+                        keyType: alert.keyType,
+                        earlier: alert.oldFingerprint,
+                        presented: alert.newFingerprint
+                    )),
                     primaryButton: .destructive(Text("Remove saved host key")) {
-                        removalFailure = StorePersistence.attempt("remove the saved host key") {
-                            try KnownHostsStore.shared.remove(
-                                host: alert.host,
-                                port: alert.port,
-                                username: alert.username
-                            )
-                        }
+                        removeSavedHostKey(alert)
                     },
                     secondaryButton: .cancel()
                 )
             }
+    }
+
+    private func removeSavedHostKey(_ alert: HostKeyMismatchAlert) {
+        removalFailure = StorePersistence.attempt("remove the saved host key") {
+            try KnownHostsStore.shared.remove(
+                host: alert.host,
+                port: alert.port,
+                username: alert.username
+            )
+        }
+        failedRemoval = removalFailure == nil ? nil : alert
     }
 }
 

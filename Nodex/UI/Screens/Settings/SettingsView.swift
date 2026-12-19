@@ -35,7 +35,9 @@ struct SettingsView: View {
             SettingsToolRouteDestination(route: route, settings: settings)
         }
         .sheet(isPresented: $showingOnboarding) {
-            OnboardingView(draft: ServerDraft.prefilled()) { result in
+            OnboardingView(
+                draft: ServerDraft.prefilled(),
+                onComplete: { result in
                 let decision = settings.addServer(result)
                 if decision.shouldConnect {
                     Task {
@@ -46,7 +48,9 @@ struct SettingsView: View {
                     }
                 }
                 showingOnboarding = false
-            }
+            },
+                onCancel: { showingOnboarding = false }
+            )
             .presentationDetents([.large])
         }
         .alert("Demo Mode", isPresented: $showDemoModeAlert) {
