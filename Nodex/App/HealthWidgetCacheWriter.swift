@@ -19,6 +19,10 @@ actor HealthWidgetCacheWriter {
     /// pruning or Reset App). Memory only: a check that began before that moment is stale and
     /// must not recreate the row, however late it reaches the writer.
     private var invalidatedAt: [UUID: Date] = [:]
+    /// While a batch is open every write is still durable at once, but the widget reload is
+    /// held back and requested once when the last batch ends.
+    private var batchDepth = 0
+    private var reloadPending = false
 
     init(
         cache: HealthWidgetCache = HealthWidgetCache(),
@@ -44,6 +48,31 @@ actor HealthWidgetCacheWriter {
         }
     }
 
+    /// Records how many servers are opted in, so the widget can tell "all checked" from
+    /// "some never checked". A count only; no names.
+    func setExpectedServerCount(_ count: Int) {
+        let count = max(count, 0)
+        update { $0.expectedServerCount = count }
+    }
+
+    /// Opens a batch: reloads are coalesced until the matching `endBatch()`. Writes made inside
+    /// are durable straight away, so an interrupted batch loses nothing.
+    func beginBatch() { batchDepth += 1 }
+
+    /// Closes a batch and, once none is open, requests the one reload for everything written.
+    /// Safe to call again: with nothing pending it does nothing.
+    func endBatch() {
+        batchDepth = max(batchDepth - 1, 0)
+        if batchDepth == 0, reloadPending {
+            reloadPending = false
+            reload()
+        }
+    }
+
+    private func requestReload() {
+        if batchDepth > 0 { reloadPending = true } else { reload() }
+    }
+
     /// Removes the rows and records `invalidatedAt` (the caller's current time) for each server.
     func removeRows(serverIDs: Set<UUID>, at invalidatedAt: Date = Date()) {
         for id in serverIDs { markInvalidated(id, at: invalidatedAt) }
@@ -58,6 +87,10 @@ actor HealthWidgetCacheWriter {
                 markInvalidated(row.serverID, at: invalidatedAt)
             }
             snapshot.rows.removeAll { !serverIDs.contains($0.serverID) }
+            // Never expect more servers than the opted-in set that is kept.
+            if let expected = snapshot.expectedServerCount, expected > serverIDs.count {
+                snapshot.expectedServerCount = serverIDs.count
+            }
         }
     }
 
@@ -91,9 +124,9 @@ actor HealthWidgetCacheWriter {
             let nsError = error as NSError
             Logger.store.error(
                 "Widget health cache write failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
-            if removeFileOnFailure, (try? FileManager.default.removeItem(at: url)) != nil { reload() }
+            if removeFileOnFailure, (try? FileManager.default.removeItem(at: url)) != nil { requestReload() }
             return
         }
-        reload()
+        requestReload()
     }
 }

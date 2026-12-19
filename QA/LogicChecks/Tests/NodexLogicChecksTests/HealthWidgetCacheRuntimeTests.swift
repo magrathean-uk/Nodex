@@ -219,6 +219,32 @@ struct HealthWidgetCacheRuntimeTests {
             """)
     }
 
+    @Test func batchedWritesStayDurableAndReloadOnce() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID(), c = UUID()
+            await writer.beginBatch()
+            await writer.upsert(row: row(a))
+            await writer.upsert(row: row(b))
+            check(ids(cache.load()) == [a, b], "writes inside a batch are durable at once")
+            check(reloads.count == 0, "no reload while the batch is open")
+            await writer.upsert(row: row(c))
+            await writer.endBatch()
+            check(reloads.count == 1, "one reload for the whole batch")
+            await writer.endBatch()
+            check(reloads.count == 1, "ending again with nothing pending does nothing")
+            await writer.beginBatch()
+            await writer.upsert(row: row(a))
+            await writer.endBatch()
+            check(reloads.count == 1, "an unchanged batch requests no reload")
+            await writer.setExpectedServerCount(3)
+            check(cache.load()?.expectedServerCount == 3 && reloads.count == 2, "expected count is stored and reloads once")
+            await writer.setExpectedServerCount(3)
+            check(reloads.count == 2, "an unchanged expected count does not reload")
+            await writer.retainOnly(serverIDs: [a])
+            check(cache.load()?.expectedServerCount == 1, "expected count never exceeds the opted-in set")
+            """)
+    }
+
     @Test func containerlessReaderReadsNil() throws {
         let program = """
             import Foundation

@@ -111,14 +111,18 @@ public struct HealthWidgetSnapshot: Codable, Equatable, Sendable {
     public let schemaVersion: Int
     public var access: HealthWidgetAccess
     public var rows: [HealthWidgetRow]
+    /// How many servers are opted in to background checks. A count only, never names. `nil`
+    /// in files written before coverage was recorded: coverage is then unknown.
+    public var expectedServerCount: Int?
 
-    public init(access: HealthWidgetAccess, rows: [HealthWidgetRow]) {
+    public init(access: HealthWidgetAccess, rows: [HealthWidgetRow], expectedServerCount: Int? = nil) {
         self.schemaVersion = Self.currentSchemaVersion
         self.access = access
         self.rows = rows
+        self.expectedServerCount = expectedServerCount
     }
 
-    private enum CodingKeys: String, CodingKey { case schemaVersion, access, rows }
+    private enum CodingKeys: String, CodingKey { case schemaVersion, access, rows, expectedServerCount }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -136,6 +140,7 @@ public struct HealthWidgetSnapshot: Codable, Equatable, Sendable {
         self.schemaVersion = version
         self.access = try c.decode(HealthWidgetAccess.self, forKey: .access)
         self.rows = rows
+        self.expectedServerCount = try c.decodeIfPresent(Int.self, forKey: .expectedServerCount).map { max($0, 0) }
     }
 
     public func encode() throws -> Data {
@@ -157,7 +162,9 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         /// No readable snapshot.
         case unavailable
         case empty
-        /// Every row fresh, complete and clear.
+        /// Servers are opted in but none has a stored row yet.
+        case unchecked
+        /// Every expected server has a fresh, complete, clear row.
         case allClear
         /// Rows exist but none is fresh: the data is too old to state a status.
         case stale
@@ -171,6 +178,12 @@ public struct HealthWidgetSummary: Equatable, Sendable {
     public let display: Display
     public let staleCount: Int
     public let partialCount: Int
+    /// Opted-in servers with no row at all. Zero when coverage is unknown.
+    public let uncheckedCount: Int
+    /// `false` for an older snapshot that did not record the expected count.
+    public let coverageKnown: Bool
+    /// The newest `checkedAt` among the rows, for a "last checked" age.
+    public let latestCheckedAt: Date?
     public let worstFreshStatus: HealthWidgetStatus?
     private let freshCounts: [HealthWidgetStatus: Int]
     private let snapshot: HealthWidgetSnapshot?
@@ -200,6 +213,10 @@ public struct HealthWidgetSummary: Equatable, Sendable {
             }
         }
         let worst = counts.keys.max()
+        let expected = snapshot?.expectedServerCount
+        coverageKnown = expected != nil
+        uncheckedCount = max((expected ?? 0) - rows.count, 0)
+        latestCheckedAt = rows.map(\.checkedAt).max()
         freshCounts = counts
         staleCount = stale
         partialCount = partial
@@ -210,9 +227,10 @@ public struct HealthWidgetSummary: Equatable, Sendable {
             return
         }
         if rows.isEmpty {
-            display = .empty
+            display = uncheckedCount > 0 ? .unchecked : .empty
         } else if let worst {
-            display = (stale == 0 && partial == 0 && worst == .clear) ? .allClear : .attention(worst)
+            let complete = stale == 0 && partial == 0 && uncheckedCount == 0 && coverageKnown
+            display = (complete && worst == .clear) ? .allClear : .attention(worst)
         } else {
             display = .stale
         }
@@ -236,21 +254,33 @@ public struct HealthWidgetTimelinePlan: Equatable, Sendable {
     /// Reload at this instant; `nil` means no boundary remains.
     public let reloadAfter: Date?
 
-    /// Every freshness boundary NodexCore reports is walked, then the cap is applied.
-    /// `reloadAfter` is the first boundary left without an entry, so no row is shown
-    /// fresh past its boundary.
-    public static func make(snapshot: HealthWidgetSnapshot?, now: Date, limit: Int) -> HealthWidgetTimelinePlan {
-        var boundaries: [Date] = []
-        var at = now
-        while let next = HealthWidgetSummary(snapshot: snapshot, now: at).nextBoundary(after: at) {
-            boundaries.append(next)
-            at = next
-        }
+    /// Expiry instants are gathered once, de-duplicated and ordered; only the slots needed
+    /// plus the next boundary are kept. `reloadAfter` is the first boundary left without an
+    /// entry, so no row is shown fresh past its boundary.
+    public static func make(
+        snapshot: HealthWidgetSnapshot?, now: Date, limit: Int,
+        staleAfter: TimeInterval = HealthWidgetSummary.defaultStaleAfter
+    ) -> HealthWidgetTimelinePlan {
+        let boundaries = Set((snapshot?.rows ?? []).map { $0.checkedAt.addingTimeInterval(staleAfter) })
+            .filter { $0 > now }.sorted()
         let slots = max(limit, 1) - 1  // beyond the entry at `now`
         if boundaries.count <= slots {
             return HealthWidgetTimelinePlan(dates: [now] + boundaries, reloadAfter: nil)
         }
         return HealthWidgetTimelinePlan(
             dates: [now] + boundaries.prefix(slots), reloadAfter: boundaries[slots])
+    }
+}
+
+/// Which opted-in servers a short background run should reach first, so a run that
+/// runs out of budget does not always skip the same ones. Pure.
+public enum BackgroundCheckOrder {
+    /// Never-checked servers first, then least recently checked; ties break by identifier
+    /// so the order is stable.
+    public static func order(_ ids: [UUID], lastCheckedAt: [UUID: Date]) -> [UUID] {
+        ids.sorted { a, b in
+            let da = lastCheckedAt[a] ?? .distantPast, db = lastCheckedAt[b] ?? .distantPast
+            return da != db ? da < db : a.uuidString < b.uuidString
+        }
     }
 }

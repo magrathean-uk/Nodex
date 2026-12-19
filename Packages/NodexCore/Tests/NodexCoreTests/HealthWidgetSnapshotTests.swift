@@ -10,8 +10,11 @@ struct HealthWidgetSnapshotTests {
         HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(-age), status: status, partial: partial)
     }
 
-    private func snapshot(_ rows: [HealthWidgetRow], access: HealthWidgetAccess = .lifetime) -> HealthWidgetSnapshot {
-        HealthWidgetSnapshot(access: access, rows: rows)
+    /// Coverage defaults to "every expected server has a row"; pass `expected` to vary it.
+    private func snapshot(
+        _ rows: [HealthWidgetRow], access: HealthWidgetAccess = .lifetime, expected: Int? = -1
+    ) -> HealthWidgetSnapshot {
+        HealthWidgetSnapshot(access: access, rows: rows, expectedServerCount: expected == -1 ? rows.count : expected)
     }
 
     private func summary(_ s: HealthWidgetSnapshot?, staleAfter: TimeInterval = 3600) -> HealthWidgetSummary {
@@ -84,7 +87,7 @@ struct HealthWidgetSnapshotTests {
     @Test func encodedFileCarriesOnlyTheAllowedKeys() throws {
         let data = try snapshot([row(.critical, partial: true)], access: .until(t0)).encode()
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(Set(object.keys) == ["schemaVersion", "access", "rows"])
+        #expect(Set(object.keys) == ["schemaVersion", "access", "rows", "expectedServerCount"])
         let rows = try #require(object["rows"] as? [[String: Any]])
         #expect(Set(rows[0].keys) == ["serverID", "checkedAt", "status", "partial"])
         let access = try #require(object["access"] as? [String: Any])
@@ -352,5 +355,77 @@ struct HealthWidgetSnapshotTests {
         let past = snapshot([row(.warning)], access: .until(t0.addingTimeInterval(-1)))
         #expect(HealthWidgetTimelinePlan.make(snapshot: past, now: t0, limit: 10).dates == [t0, t0.addingTimeInterval(hour)])
         #expect(HealthWidgetTimelinePlan.make(snapshot: nil, now: t0, limit: 10).dates == [t0])
+    }
+
+    // MARK: Coverage (#60)
+
+    @Test func uncheckedEnabledServerBlocksAllClear() {
+        let s = summary(snapshot([row(.clear), row(.clear)], expected: 3))
+        #expect(s.uncheckedCount == 1)
+        #expect(s.display == .attention(.clear))
+    }
+
+    @Test func nothingCheckedYetIsUncheckedNotEmpty() {
+        #expect(summary(snapshot([], expected: 2)).display == .unchecked)
+        #expect(summary(snapshot([], expected: 2)).uncheckedCount == 2)
+        #expect(summary(snapshot([], expected: 0)).display == .empty)
+    }
+
+    @Test func unknownCoverageIsNeverAllClear() {
+        let s = summary(snapshot([row(.clear)], expected: nil))
+        #expect(!s.coverageKnown)
+        #expect(s.display == .attention(.clear))
+        #expect(summary(snapshot([row(.warning)], expected: nil)).display == .attention(.warning))
+    }
+
+    @Test func optOutLowersTheExpectedCountAndRestoresAllClear() {
+        #expect(summary(snapshot([row(.clear)], expected: 2)).display != .allClear)
+        #expect(summary(snapshot([row(.clear)], expected: 1)).display == .allClear)
+    }
+
+    @Test func expectedCountSurvivesTheCodecAndOldFilesDecodeAsUnknown() throws {
+        let snap = snapshot([row(.clear)], expected: 4)
+        #expect(HealthWidgetSnapshot.decode(try snap.encode())?.expectedServerCount == 4)
+        let old = #"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":[]}"#
+        #expect(HealthWidgetSnapshot.decode(Data(old.utf8))?.expectedServerCount == nil)
+    }
+
+    @Test func latestCheckIsTheNewestRow() {
+        let s = summary(snapshot([row(.clear, age: 600), row(.clear, age: 60)]))
+        #expect(s.latestCheckedAt == t0.addingTimeInterval(-60))
+    }
+
+    @Test func fairOrderPutsNeverAndLeastRecentlyCheckedFirst() {
+        let a = UUID(), b = UUID(), c = UUID()
+        let order = BackgroundCheckOrder.order([a, b, c], lastCheckedAt: [a: t0, c: t0.addingTimeInterval(-60)])
+        #expect(order.first == b)
+        #expect(order.dropFirst().first == c)
+        #expect(order.last == a)
+        let tie = BackgroundCheckOrder.order([a, b], lastCheckedAt: [:])
+        #expect(tie == BackgroundCheckOrder.order([b, a], lastCheckedAt: [:]))
+    }
+
+    // MARK: Bounded plan (#61)
+
+    @Test func planKeepsNearSimultaneousExpiriesAsOneEntry() {
+        let rows = (0..<5).map { _ in row(.clear, age: 600) } + [row(.clear, age: 0)]
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot(rows), now: t0, limit: 10)
+        #expect(plan.dates == [t0, t0.addingTimeInterval(hour - 600), t0.addingTimeInterval(hour)])
+    }
+
+    @Test func planOfAnAllStaleCacheIsJustNow() {
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot([row(.clear, age: 7200)]), now: t0, limit: 60)
+        #expect(plan.dates == [t0] && plan.reloadAfter == nil)
+    }
+
+    @Test func planOverManyDistinctExpiriesIsCappedAndKeepsTheNextReload() {
+        let rows = (1...500).map { i in
+            HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(TimeInterval(i) - hour),
+                            status: .clear, partial: false)
+        }
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot(rows), now: t0, limit: 60)
+        #expect(plan.dates.count == 60)
+        #expect(plan.dates.last == t0.addingTimeInterval(59))
+        #expect(plan.reloadAfter == t0.addingTimeInterval(60))
     }
 }

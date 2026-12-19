@@ -38,40 +38,59 @@ extension HealthWidgetStatus {
 private func servers(_ n: Int) -> String { n == 1 ? "1 server" : "\(n) servers" }
 
 /// Everything a family needs, derived from the content: one place for the wording.
+/// Nothing here names a server; only counts and times.
 private struct Presentation {
     let symbol: String
     let tint: Color
     let title: String
     let detail: String
-    /// Compact line for inline and circular families.
-    let short: String
-    /// Partial or out-of-date rows sit alongside what is shown (compact families mark it).
+    /// Circular family text: a bare count for a finding, else a short label.
+    let compact: String
+    /// Inline family text. Never repeats the title.
+    let inlineText: String
+    /// Partial, unchecked or out-of-date rows sit alongside what is shown (compact families mark it).
     let incomplete: Bool
+    /// When the newest stored check ran, for families with room for an age.
+    let lastChecked: Date?
 
     init(_ content: HealthWidgetContent) {
+        let schedule = "iOS decides when checks run."
         switch content {
         case .unavailable:
             self = Self(
                 symbol: "questionmark.circle", tint: .secondary, title: "No health data",
-                detail: "Open Nodex and let a background check finish.", short: "No data", incomplete: false)
+                detail: "Waiting for a background check. \(schedule)", compact: "No data",
+                inlineText: "No health data")
         case .empty:
             self = Self(
                 symbol: "server.rack", tint: .secondary, title: "No servers checked",
-                detail: "Turn on background alerts for a server in Nodex.", short: "None", incomplete: false)
-        case .allClear(let n):
+                detail: "Turn on background alerts for a server in Nodex.", compact: "None",
+                inlineText: "No servers checked")
+        case .unchecked(let n):
+            self = Self(
+                symbol: "hourglass", tint: .secondary, title: "Not checked yet",
+                detail: "\(servers(n)) waiting for a first check. \(schedule)", compact: "\(n)",
+                inlineText: "\(n) not checked", incomplete: true)
+        case .allClear(let n, let last):
             self = Self(
                 symbol: HealthWidgetStatus.clear.symbol, tint: HealthWidgetStatus.clear.tint,
-                title: "All clear", detail: "\(servers(n)) checked, no findings.", short: "All clear", incomplete: false)
-        case .stale(let n, let partial):
-            let note = partial > 0 ? " \(partial) partial." : ""
+                title: "All clear", detail: "\(servers(n)) checked, no findings.", compact: "Clear",
+                inlineText: "All clear", lastChecked: last)
+        case .stale(let n, let partial, let unchecked, let last):
+            let notes = [
+                partial > 0 ? "\(partial) partial" : nil,
+                unchecked > 0 ? "\(unchecked) unchecked" : nil,
+            ].compactMap { $0 }.joined(separator: ", ")
             self = Self(
                 symbol: "clock.badge.exclamationmark", tint: .orange, title: "Out of date",
-                detail: "\(servers(n)) not checked for over an hour.\(note) iOS decides when checks run; open Nodex to refresh.",
-                short: "Out of date", incomplete: partial > 0)
+                detail: "\(servers(n)) not checked for over an hour.\(notes.isEmpty ? "" : " \(notes).") \(schedule)",
+                compact: "Old", inlineText: "Out of date", incomplete: !notes.isEmpty, lastChecked: last)
         case .attention(let a):
             let incomplete = [
                 a.partialCount > 0 ? "\(a.partialCount) partial" : nil,
                 a.staleCount > 0 ? "\(a.staleCount) out of date" : nil,
+                a.uncheckedCount > 0 ? "\(a.uncheckedCount) unchecked" : nil,
+                a.coverageUnknown ? "coverage unknown" : nil,
             ].compactMap { $0 }.joined(separator: ", ")
             let breakdown = HealthWidgetStatus.allCases.reversed().compactMap { status -> String? in
                 guard status != .clear, let n = a.fresh[status] else { return nil }
@@ -80,34 +99,51 @@ private struct Presentation {
             if a.worst == .clear {
                 self = Self(
                     symbol: "checkmark.circle", tint: .green, title: "Clear, incomplete",
-                    detail: incomplete, short: "Incomplete", incomplete: true)
+                    detail: incomplete, compact: "Part", inlineText: "Clear, incomplete",
+                    incomplete: true, lastChecked: a.lastChecked)
             } else {
+                // The worst fresh condition and its count; lesser findings stay in the detail.
+                let worstCount = a.fresh[a.worst] ?? 0
                 self = Self(
                     symbol: a.worst.symbol, tint: a.worst.tint, title: a.worst.title,
                     detail: incomplete.isEmpty ? breakdown : "\(breakdown); \(incomplete)",
-                    short: breakdown, incomplete: !incomplete.isEmpty)
+                    compact: "\(worstCount)", inlineText: "\(worstCount) \(a.worst.title.lowercased())",
+                    incomplete: !incomplete.isEmpty, lastChecked: a.lastChecked)
             }
         }
     }
 
-    private init(symbol: String, tint: Color, title: String, detail: String, short: String, incomplete: Bool) {
+    private init(
+        symbol: String, tint: Color, title: String, detail: String, compact: String, inlineText: String,
+        incomplete: Bool = false, lastChecked: Date? = nil
+    ) {
         self.symbol = symbol
         self.tint = tint
         self.title = title
         self.detail = detail
-        self.short = short
+        self.compact = compact
+        self.inlineText = inlineText
         self.incomplete = incomplete
+        self.lastChecked = lastChecked
     }
 
-    /// One line for the inline family: the title once when it already says the short label,
-    /// plus a trailing marker when coverage is incomplete.
+    /// The inline line, with a trailing marker when coverage is incomplete.
     var inline: String {
-        var text = title.localizedCaseInsensitiveContains(short) || short.isEmpty ? title : "\(title): \(short)"
-        if incomplete && !text.localizedCaseInsensitiveContains("incomplete") { text += " +incomplete" }
-        return text
+        incomplete && !inlineText.localizedCaseInsensitiveContains("incomplete")
+            && !inlineText.localizedCaseInsensitiveContains("not checked") ? "\(inlineText) +" : inlineText
     }
 
     var spoken: String { detail.isEmpty ? title : "\(title). \(detail)" }
+}
+
+/// "Checked 5 min ago", updating itself; nothing when no check time is known.
+private struct CheckedAge: View {
+    let date: Date?
+    var body: some View {
+        if let date {
+            Text("Checked \(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))")
+        }
+    }
 }
 
 struct HealthWidgetEntryView: View {
@@ -125,7 +161,7 @@ struct HealthWidgetEntryView: View {
                     AccessoryWidgetBackground()
                     VStack(spacing: 1) {
                         Image(systemName: p.symbol).font(.title3).widgetAccentable()
-                        Text(p.short).font(.system(size: 9, weight: .semibold)).minimumScaleFactor(0.5)
+                        Text(p.compact).font(.system(size: 9, weight: .semibold)).minimumScaleFactor(0.5)
                             .lineLimit(2).multilineTextAlignment(.center)
                     }.padding(4)
                     if p.incomplete {
@@ -140,6 +176,7 @@ struct HealthWidgetEntryView: View {
                     if !p.detail.isEmpty {
                         Text(p.detail).font(.caption2).lineLimit(2)
                     }
+                    CheckedAge(date: p.lastChecked).font(.caption2).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             case .systemMedium:
@@ -149,6 +186,7 @@ struct HealthWidgetEntryView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(p.title).font(.title3.bold())
                         if !p.detail.isEmpty { Text(p.detail).font(.subheadline) }
+                        CheckedAge(date: p.lastChecked).font(.caption).foregroundStyle(.secondary)
                         Text("Server Health").font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -158,6 +196,7 @@ struct HealthWidgetEntryView: View {
                     Image(systemName: p.symbol).font(.title).foregroundStyle(p.tint).widgetAccentable()
                     Text(p.title).font(.headline)
                     if !p.detail.isEmpty { Text(p.detail).font(.caption).lineLimit(4) }
+                    CheckedAge(date: p.lastChecked).font(.caption2).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -173,5 +212,5 @@ struct HealthWidgetEntryView: View {
     HealthWidget()
 } timeline: {
     HealthWidgetEntry.sample
-    HealthWidgetEntry(date: .now, content: .allClear(servers: 3))
+    HealthWidgetEntry(date: .now, content: .allClear(servers: 3, lastChecked: nil))
 }

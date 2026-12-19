@@ -51,8 +51,17 @@ extension AppViewModel {
         }
         BackgroundAlertStore.setEnabled(enabled, serverID: serverID)
         if !enabled { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date()) }
+        await syncWidgetExpectedCount()
         scheduleBackgroundHealthCheck()
         return .applied
+    }
+
+    /// Tells the widget how many existing servers are opted in, so it can count unchecked ones.
+    func syncWidgetExpectedCount() async {
+        guard !isDemoMode else { return }
+        let known = Set(servers.map(\.id))
+        let expected = BackgroundAlertStore.loadConfig().serverIDs.filter(known.contains).count
+        await HealthWidgetCacheWriter.shared.setExpectedServerCount(expected)
     }
 
     var backgroundAlertsLastRunAt: Date? {
@@ -99,6 +108,7 @@ extension AppViewModel {
         let config = BackgroundAlertStore.loadConfig()
         // The widget cache keeps rows only for servers that are still opted in.
         if !isDemoMode { await HealthWidgetCacheWriter.shared.retainOnly(serverIDs: Set(config.serverIDs), at: Date()) }
+        if !isDemoMode { await syncWidgetExpectedCount() }
         guard !config.serverIDs.isEmpty, !isDemoMode else { return }
         guard await ExternalProbe.isNetworkAvailable() else {
             logger.info("Background health check skipped: no network path")
@@ -108,7 +118,16 @@ extension AppViewModel {
         let started = Date()
         var staleServerIDs: Set<UUID> = []
 
-        for serverID in config.serverIDs {
+        // One widget reload for the whole run, however many rows it writes; the rows are
+        // durable as each check completes, and this also fires if the run is cut short.
+        await HealthWidgetCacheWriter.shared.beginBatch()
+        defer { Task { await HealthWidgetCacheWriter.shared.endBatch() } }
+
+        // A short run reaches the servers checked least recently first, so the budget does
+        // not always skip the same ones.
+        let ordered = BackgroundCheckOrder.order(
+            config.serverIDs, lastCheckedAt: BackgroundAlertStore.loadState().lastCheckedAt)
+        for serverID in ordered {
             guard !Task.isCancelled, Date().timeIntervalSince(started) < Self.backgroundRunTimeBudget else { break }
             guard let host = servers.first(where: { $0.id == serverID }) else {
                 staleServerIDs.insert(serverID)

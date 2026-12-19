@@ -11,12 +11,18 @@ enum HealthWidgetContent: Equatable, Sendable {
         let fresh: [HealthWidgetStatus: Int]
         let staleCount: Int
         let partialCount: Int
+        /// Opted-in servers never checked. Zero when coverage is unknown.
+        let uncheckedCount: Int
+        /// Coverage was not recorded (older snapshot), so clear cannot be called complete.
+        let coverageUnknown: Bool
+        let lastChecked: Date?
     }
 
     case unavailable
     case empty
-    case allClear(servers: Int)
-    case stale(servers: Int, partial: Int)
+    case unchecked(servers: Int)
+    case allClear(servers: Int, lastChecked: Date?)
+    case stale(servers: Int, partial: Int, unchecked: Int, lastChecked: Date?)
     case attention(Attention)
 
     init(_ summary: HealthWidgetSummary) {
@@ -25,10 +31,14 @@ enum HealthWidgetContent: Equatable, Sendable {
             self = .unavailable
         case .empty:
             self = .empty
+        case .unchecked:
+            self = .unchecked(servers: summary.uncheckedCount)
         case .allClear:
-            self = .allClear(servers: summary.freshCount(.clear))
+            self = .allClear(servers: summary.freshCount(.clear), lastChecked: summary.latestCheckedAt)
         case .stale:
-            self = .stale(servers: summary.staleCount, partial: summary.partialCount)
+            self = .stale(
+                servers: summary.staleCount, partial: summary.partialCount,
+                unchecked: summary.uncheckedCount, lastChecked: summary.latestCheckedAt)
         case .attention(let worst):
             var fresh: [HealthWidgetStatus: Int] = [:]
             for status in HealthWidgetStatus.allCases where summary.freshCount(status) > 0 {
@@ -37,7 +47,9 @@ enum HealthWidgetContent: Equatable, Sendable {
             self = .attention(
                 Attention(
                     worst: worst, fresh: fresh,
-                    staleCount: summary.staleCount, partialCount: summary.partialCount))
+                    staleCount: summary.staleCount, partialCount: summary.partialCount,
+                    uncheckedCount: summary.uncheckedCount, coverageUnknown: !summary.coverageKnown,
+                    lastChecked: summary.latestCheckedAt))
         }
     }
 }
@@ -50,7 +62,8 @@ struct HealthWidgetEntry: TimelineEntry {
     static let sample = HealthWidgetEntry(
         date: Date(timeIntervalSinceReferenceDate: 0),
         content: .attention(
-            .init(worst: .warning, fresh: [.clear: 3, .warning: 1], staleCount: 0, partialCount: 0)))
+            .init(worst: .warning, fresh: [.clear: 3, .warning: 1], staleCount: 0, partialCount: 0,
+                uncheckedCount: 0, coverageUnknown: false, lastChecked: nil)))
 }
 
 struct HealthWidgetProvider: TimelineProvider {
@@ -67,12 +80,17 @@ struct HealthWidgetProvider: TimelineProvider {
             return
         }
         let now = Date()
-        completion(Self.entries(snapshot: HealthWidgetCache().load(), now: now).entries[0])
+        completion(Self.currentEntry(snapshot: HealthWidgetCache().load(), now: now))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HealthWidgetEntry>) -> Void) {
         let built = Self.entries(snapshot: HealthWidgetCache().load(), now: Date())
         completion(Timeline(entries: built.entries, policy: built.policy))
+    }
+
+    /// Only the content for `now`: no expiry planning, one scan of the rows.
+    static func currentEntry(snapshot: HealthWidgetSnapshot?, now: Date) -> HealthWidgetEntry {
+        HealthWidgetEntry(date: now, content: HealthWidgetContent(HealthWidgetSummary(snapshot: snapshot, now: now)))
     }
 
     /// One entry now, then one at each instant NodexCore says a row turns stale.
@@ -81,11 +99,8 @@ struct HealthWidgetProvider: TimelineProvider {
         snapshot: HealthWidgetSnapshot?, now: Date, limit: Int = maxEntries
     ) -> (entries: [HealthWidgetEntry], policy: TimelineReloadPolicy) {
         // NodexCore plans the dates and reloads at the first freshness boundary left without an entry.
-        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot, now: now, limit: limit)
-        let result = plan.dates.map { date in
-            HealthWidgetEntry(
-                date: date, content: HealthWidgetContent(HealthWidgetSummary(snapshot: snapshot, now: date)))
-        }
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot, now: now, limit: min(limit, maxEntries))
+        let result = plan.dates.map { currentEntry(snapshot: snapshot, now: $0) }
         return (result, .after(plan.reloadAfter ?? plan.dates[plan.dates.count - 1].addingTimeInterval(idleRefresh)))
     }
 }
