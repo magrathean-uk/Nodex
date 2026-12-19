@@ -153,8 +153,24 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         case Self.acknowledgeActionID:
             BackgroundAlertStore.acknowledgeRule(serverID: serverID, ruleID: ruleID)
         default:
-            // Default tap just opens the app.
-            break
+            // A default tap opens the notification's server and names the finding, or explains it is gone (issue #35).
+            guard let findingID = userInfo[Self.findingIDKey] as? String else { break }
+            NodexIntentRouteStore.queue(
+                NodexIntentRoute(
+                    tabIdentifier: "overview",
+                    serverID: serverID,
+                    serviceID: nil,
+                    containerID: nil,
+                    serviceActionIdentifier: nil,
+                    containerActionIdentifier: nil,
+                    shouldConnect: false,
+                    shouldRefresh: false,
+                    settingsToolIdentifier: nil,
+                    settingsToolAutoRun: false,
+                    includeDockerInSupportBundle: true,
+                    alertFindingID: findingID
+                )
+            )
         }
     }
 }

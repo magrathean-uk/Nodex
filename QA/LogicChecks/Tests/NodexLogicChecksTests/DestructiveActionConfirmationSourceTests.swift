@@ -210,12 +210,22 @@ struct DestructiveActionConfirmationSourceTests {
         let root = try Self.code("Nodex/UI/Navigation/RootTabView.swift")
         let consume = Self.functionBody(root, "consumePendingIntentRoute")
         #expect(!consume.contains("pendingServiceRoute") && !consume.contains("pendingContainerRoute"))
+        #expect(!consume.contains("pendingSettingsToolRoute"), "the Settings route must not be set before the switch (#35)")
         let performAt = consume.range(of: "performIntentRoute(")
-        let armAfter = performAt.flatMap { consume.range(of: "armContainerAndServiceRoutes(", range: $0.upperBound..<consume.endIndex) }
+        let armAfter = performAt.flatMap { consume.range(of: "finishIntentRoute(", range: $0.upperBound..<consume.endIndex) }
         #expect(performAt != nil && armAfter != nil, "the routes must be armed after performIntentRoute switches server")
-        let arm = Self.functionBody(root, "armContainerAndServiceRoutes")
-        #expect(arm.contains("IntentRouteArming.armedServerID("))
+        // A busy refresh must leave the queued route in place instead of consuming it before the switch (#35).
+        let busyAt = consume.range(of: "!isToolbarRefreshing")
+        let consumeAt = consume.range(of: "NodexIntentRouteStore.consume()")
+        #expect(busyAt != nil && consumeAt != nil && busyAt!.lowerBound < consumeAt!.lowerBound)
+        let arm = Self.functionBody(root, "finishIntentRoute")
+        #expect(arm.contains("IntentRouteOutcome.resolve("))
+        #expect(arm.contains("case .armed(let serverID) = outcome"))
         #expect(arm.contains("pendingServiceRoute = .init(") && arm.contains("pendingContainerRoute = .init("))
+        #expect(arm.contains("pendingSettingsToolRoute = .init("))
+        #expect(Self.occurrences(root, "pendingSettingsToolRoute =") == 1)
+        let settings = try Self.code("Nodex/UI/Screens/Settings/SettingsView.swift")
+        #expect(Self.functionBody(settings, "consumePendingToolRoute").contains("IntentRouteArming.isCurrent(routeServerID: pending.serverID"))
         #expect(Self.occurrences(root, "pendingServiceRoute =") == 1 && Self.occurrences(root, "pendingContainerRoute =") == 1)
         let guardCall = "IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID)"
         for path in ["Nodex/UI/Screens/Services/ServicesView.swift", "Nodex/UI/Screens/Docker/DockerView.swift"] {

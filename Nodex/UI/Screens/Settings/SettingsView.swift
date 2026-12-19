@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 
 struct SettingsView: View {
@@ -73,6 +74,11 @@ struct SettingsView: View {
 
     private func consumePendingToolRoute() {
         guard let pending = settings.pendingSettingsToolRoute else { return }
+        // A route is armed only once its server is selected. If the selection moved on, it is dropped, never run.
+        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: settings.selectedServerID) else {
+            settings.pendingSettingsToolRoute = nil
+            return
+        }
         toolRoute = pending
         settings.pendingSettingsToolRoute = nil
     }

@@ -45,6 +45,20 @@ struct RootTabView: View {
         .sensoryFeedback(viewModel.hapticEvent.sensoryFeedback, trigger: viewModel.hapticTrigger)
         .hostKeyPromptPresentation()
         .task { handleInitialTask(); consumePendingIntentRoute() }
+        .onChange(of: isToolbarRefreshing) { _, busy in
+            if !busy { consumePendingIntentRoute() }
+        }
+        .alert(
+            viewModel.intentRouteNotice?.title ?? "",
+            isPresented: Binding(
+                get: { viewModel.intentRouteNotice != nil },
+                set: { if !$0 { viewModel.intentRouteNotice = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.intentRouteNotice?.message ?? "")
+        }
         .onChange(of: selectedTab) { _, newValue in
             updateActiveTabSideEffects(for: newValue)
         }
@@ -132,20 +146,15 @@ struct RootTabView: View {
         }
     }
     private func consumePendingIntentRoute() {
+        // A busy refresh leaves the route queued, so it is not lost before the switch (issue #35).
+        // `onChange(of: isToolbarRefreshing)` consumes it once the refresh ends.
+        guard !isToolbarRefreshing, NodexIntentRouteStore.hasPending else { return }
         guard let route = NodexIntentRouteStore.consume() else { return }
         let targetTab = RootTab.fromIntentIdentifier(route.tabIdentifier)
         selectedTab = targetTab
         updateActiveTabSideEffects(for: targetTab)
-        if let settingsToolIdentifier = route.settingsToolIdentifier {
-            viewModel.pendingSettingsToolRoute = .init(
-                identifier: settingsToolIdentifier,
-                autoRun: route.settingsToolAutoRun,
-                includeDocker: route.includeDockerInSupportBundle
-            )
-        }
-        // A service or container route is armed only once the switch to its server has happened (issue #26 item 33).
-        guard !isToolbarRefreshing, viewModel.hasAnyServers else {
-            armContainerAndServiceRoutes(route)
+        guard viewModel.hasAnyServers else {
+            finishIntentRoute(route)
             return
         }
         isToolbarRefreshing = true
@@ -157,15 +166,38 @@ struct RootTabView: View {
                 shouldRefresh: route.shouldRefresh,
                 scope: targetTab.refreshScope
             )
-            armContainerAndServiceRoutes(route)
+            finishIntentRoute(route)
         }
     }
 
-    /// Tags the route with the server selected now, or arms nothing when the route names another one.
-    private func armContainerAndServiceRoutes(_ route: NodexIntentRoute) {
-        guard let serverID = IntentRouteArming.armedServerID(
-            requested: route.serverID, selected: viewModel.selectedServerID)
-        else { return }
+    /// Arms the route's tool, service and container destinations only for the server selected after the switch,
+    /// or tells the user why nothing ran. Nothing falls back to the previous selection (issues #26 item 33, #35).
+    private func finishIntentRoute(_ route: NodexIntentRoute) {
+        let outcome = IntentRouteOutcome.resolve(
+            requested: route.serverID,
+            selected: viewModel.selectedServerID,
+            available: Set(viewModel.servers.map(\.id))
+        )
+        if let alertFindingID = route.alertFindingID {
+            presentAlertOpen(route, findingID: alertFindingID)
+            return
+        }
+        guard case .armed(let serverID) = outcome else {
+            let hasDestination =
+                route.settingsToolIdentifier != nil || route.serviceID != nil || route.containerID != nil
+            if hasDestination, let message = outcome.userMessage {
+                viewModel.intentRouteNotice = .init(title: "Shortcut did not run", message: message)
+            }
+            return
+        }
+        if let settingsToolIdentifier = route.settingsToolIdentifier {
+            viewModel.pendingSettingsToolRoute = .init(
+                serverID: serverID,
+                identifier: settingsToolIdentifier,
+                autoRun: route.settingsToolAutoRun,
+                includeDocker: route.includeDockerInSupportBundle
+            )
+        }
         if let serviceID = route.serviceID {
             viewModel.pendingServiceRoute = .init(
                 serverID: serverID, serviceID: serviceID, actionIdentifier: route.serviceActionIdentifier)
@@ -174,5 +206,13 @@ struct RootTabView: View {
             viewModel.pendingContainerRoute = .init(
                 serverID: serverID, containerID: containerID, actionIdentifier: route.containerActionIdentifier)
         }
+    }
+
+    /// Names the server and finding behind an opened alert, or explains that it is gone.
+    private func presentAlertOpen(_ route: NodexIntentRoute, findingID: String) {
+        let server = route.serverID.flatMap { id in viewModel.servers.first { $0.id == id } }
+        let firing = route.serverID.flatMap { BackgroundAlertStore.loadState().firing[$0]?[findingID] }
+        let outcome = AlertOpenOutcome.resolve(serverName: server?.name, firingTitle: firing?.title)
+        viewModel.intentRouteNotice = .init(title: outcome.title, message: outcome.message)
     }
 }

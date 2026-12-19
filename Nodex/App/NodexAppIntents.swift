@@ -57,12 +57,18 @@ struct NodexIntentRoute: Codable, Equatable {
     var settingsToolIdentifier: String?
     var settingsToolAutoRun: Bool
     var includeDockerInSupportBundle: Bool
+    /// Set when the route comes from opening a background-alert notification (issue #35).
+    var alertFindingID: String? = nil
 }
 
 enum NodexIntentRouteStore {
     static func queue(_ route: NodexIntentRoute) {
         guard let data = try? JSONEncoder().encode(route) else { return }
         NodexSystemSurfaceStorage.defaults.set(data, forKey: AppViewModel.userDefaultsIntentRouteKey)
+    }
+
+    static var hasPending: Bool {
+        NodexSystemSurfaceStorage.defaults.data(forKey: AppViewModel.userDefaultsIntentRouteKey) != nil
     }
 
     static func consume() -> NodexIntentRoute? {

@@ -96,6 +96,8 @@ final class AppViewModel {
     }
 
     struct SettingsToolRoute: Equatable, Hashable, Identifiable, Sendable {
+        /// The server the route was armed for; the tool opens only while that server is selected (issue #35).
+        var serverID: UUID
         var identifier: String
         var autoRun: Bool
         var includeDocker: Bool
@@ -103,6 +105,12 @@ final class AppViewModel {
         var id: String {
             "\(identifier)-\(autoRun)-\(includeDocker)"
         }
+    }
+
+    struct IntentRouteNotice: Equatable, Identifiable, Sendable {
+        let id = UUID()
+        var title: String
+        var message: String
     }
 
     struct ServiceRoute: Equatable, Hashable, Identifiable, Sendable {
@@ -293,6 +301,8 @@ final class AppViewModel {
 
     var shouldNavigateToSettings: Bool = false
     var pendingSettingsToolRoute: SettingsToolRoute?
+    /// An explanation for a shortcut or notification open that could not run or whose alert is gone (issue #35).
+    var intentRouteNotice: IntentRouteNotice?
     var pendingServiceRoute: ServiceRoute?
     var pendingContainerRoute: ContainerRoute?
 
