@@ -304,7 +304,7 @@ struct FeatureExpansionSourceTests {
         )
 
         #expect(overview.contains("FleetSnapshotFilter"))
-        #expect(overview.contains("Favorites Snapshot"))
+        #expect(overview.contains("Snapshot") && overview.contains("ValueRowPolicy.favouritesLabel"))
         #expect(overview.contains("No group"))
         #expect(overview.contains("\"#\\(tag)\""))
         #expect(overview.contains("filterOptions"))

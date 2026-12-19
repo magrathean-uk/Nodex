@@ -11,7 +11,7 @@ extension FleetFilter {
     var label: String {
         switch self {
         case .all: return "All"
-        case .favorites: return "Favorites"
+        case .favorites: return ValueRowPolicy.favouritesLabel
         case .noGroup: return "No group"
         case .group(let name): return name
         case .tag(let tag): return "#\(tag)"
@@ -30,7 +30,7 @@ extension FleetFilter {
     var summaryTitle: String {
         switch self {
         case .all: return "Fleet Snapshot"
-        case .favorites: return "Favorites Snapshot"
+        case .favorites: return "\(ValueRowPolicy.favouritesLabel) Snapshot"
         case .noGroup: return "No group Snapshot"
         case .group(let name): return "\(name) Snapshot"
         case .tag(let tag): return "#\(tag) Snapshot"
@@ -166,7 +166,7 @@ private struct FleetBoardSection: View {
                     exceptionRow(exception)
                 }
                 if summary.exceptions.count > 5 {
-                    Text("\(summary.exceptions.count - 5) more exceptions in this view")
+                    Text(ValueRowPolicy.moreExceptions(summary.exceptions.count - 5))
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                 }
@@ -176,12 +176,9 @@ private struct FleetBoardSection: View {
     }
 
     private func coverageText(_ c: FleetCoverage) -> String {
-        var parts = ["\(c.fresh) of \(c.total) reporting now"]
-        if c.delayed > 0 { parts.append("\(c.delayed) delayed") }
-        if c.stale > 0 { parts.append("\(c.stale) stale") }
-        if c.unavailable > 0 { parts.append("\(c.unavailable) unavailable") }
-        if c.neverObserved > 0 { parts.append("\(c.neverObserved) never observed") }
-        return parts.joined(separator: ", ")
+        ValueRowPolicy.coverageSummary(
+            fresh: c.fresh, total: c.total, delayed: c.delayed, stale: c.stale,
+            unavailable: c.unavailable, neverObserved: c.neverObserved)
     }
 
     private func exceptionRow(_ exception: FleetException) -> some View {
@@ -261,7 +258,7 @@ private struct FleetMetricChip: View {
                 .contentTransition(.numericText())
                 .animation(DS.valueChange, value: value)
             if let oldest = average.oldestObservedAt {
-                Text("\(average.contributing) of \(total), \(oldest.formatted(.relative(presentation: .numeric, unitsStyle: .narrow)))")
+                Text("\(average.contributing.formatted()) of \(total.formatted()), \(oldest.formatted(.relative(presentation: .numeric, unitsStyle: .narrow)))")
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
             }

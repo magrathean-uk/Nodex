@@ -168,16 +168,20 @@ struct CardRow<Accessory: View>: View {
         }
     }
 
+    private var valueKind: ValueRowKind {
+        value.map(ValueRowPolicy.classify) ?? .text
+    }
+
     private var row: some View {
         LabeledContent {
             HStack(spacing: AppSpacing.s) {
-                if let value {
+                if let value, valueKind != .technical {
                     Text(value)
                         .font(isMonospaced ? Font.body.monospacedDigit() : Font.body)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .contentTransition(.numericText())
-                        .animation(DS.valueChange, value: value)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                        .modifier(NumericTransition(isNumber: valueKind == .number, value: value))
                 }
                 accessory
             }
@@ -204,6 +208,33 @@ struct CardRow<Accessory: View>: View {
                     .font(.subheadline)
                     .foregroundStyle(DS.textSecondary)
             }
+            if let value, valueKind == .technical {
+                // Addresses and paths take their own line, keep left-to-right order in any layout direction,
+                // and shorten in the middle so the distinguishing end stays visible. The full value is selectable.
+                Text(value)
+                    .font(.body.monospaced())
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// Rolls only figures; status text and identifiers change without a counter animation.
+private struct NumericTransition: ViewModifier {
+    let isNumber: Bool
+    let value: String
+
+    func body(content: Content) -> some View {
+        if isNumber {
+            content
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: value)
+        } else {
+            content
         }
     }
 }

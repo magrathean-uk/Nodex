@@ -112,7 +112,7 @@ private struct RootTabToolbar: ToolbarContent {
     private var serverSwitcherMenu: some View {
         Menu {
             if !favoriteServers.isEmpty {
-                Section("Favorites") {
+                Section("Favourites") {
                     ForEach(favoriteServers) { server in
                         serverSwitchButton(server)
                     }
@@ -133,7 +133,7 @@ private struct RootTabToolbar: ToolbarContent {
                 } label: {
                     Label(
                         viewModel.isFavoriteServer(selectedID)
-                            ? "Remove Current from Favorites" : "Favorite Current Server",
+                            ? "Remove Current from Favourites" : "Favorite Current Server",
                         systemImage: viewModel.isFavoriteServer(selectedID) ? "star.slash" : "star"
                     )
                 }
