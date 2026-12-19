@@ -57,12 +57,13 @@ public enum SystemdServiceStatePolicy {
         ].contains(result)
     }
 
+    /// A unit with a live process. A one-shot that finished (`active (exited)`) is healthy but runs
+    /// nothing, so it is reported as `exited`, not counted as running.
     private static func isRunning(active: String, sub: String) -> Bool {
         guard active == "active" else { return false }
         return [
             "running",
             "listening",
-            "exited",
             "waiting",
             "reloading"
         ].contains(sub)
