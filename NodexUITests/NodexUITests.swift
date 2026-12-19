@@ -22,14 +22,14 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
         XCTAssertTrue(waitForRootTab("Network", in: app, timeout: 2).exists)
         XCTAssertTrue(waitForRootTab("Services", in: app, timeout: 2).exists)
-        XCTAssertTrue(waitForRootTab("Docker", in: app, timeout: 2).exists)
+        XCTAssertTrue(waitForRootTab("Containers", in: app, timeout: 2).exists)
         XCTAssertTrue(waitForRootTab("Settings", in: app, timeout: 2).exists)
 
         XCTAssertTrue(app.staticTexts["Live"].waitForExistence(timeout: 10))
         app.swipeDown()
         openRootTab("Network", in: app)
         app.swipeDown()
-        openRootTab("Docker", in: app)
+        openRootTab("Containers", in: app)
         XCTAssertTrue(app.staticTexts["nginx-proxy"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["redis-cache"].exists)
         openRootTab("Overview", in: app)
@@ -83,7 +83,7 @@ final class NodexUITests: XCTestCase {
         let app = configuredApp(directImport: false)
         launchIntoDemoMode(app)
 
-        for (tab, placeholder) in [("Services", "Search services"), ("Docker", "Search containers")] {
+        for (tab, placeholder) in [("Services", "Search services"), ("Containers", "Search containers")] {
             openRootTab(tab, in: app)
             let search = app.searchFields[placeholder]
             XCTAssertTrue(search.waitForExistence(timeout: 10))
@@ -282,7 +282,7 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Switch Server"].waitForExistence(timeout: 5))
 
-        openRootTab("Docker", in: app)
+        openRootTab("Containers", in: app)
         XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Switch Server"].waitForExistence(timeout: 5))
 
@@ -316,11 +316,11 @@ final class NodexUITests: XCTestCase {
         settleConnectedScreen(in: app, seconds: 7)
         liveSaveScreenshot("tour-01-overview")
 
-        for tab in ["Network", "Services", "Docker", "Settings"] {
+        for tab in ["Network", "Services", "Containers", "Settings"] {
             openRootTab(tab, in: app)
             // Services/Docker feature polls carry a ~10s initial delay and can
             // lag further under host CPU contention; give them generous time.
-            settleConnectedScreen(in: app, seconds: (tab == "Services" || tab == "Docker") ? 24 : 7)
+            settleConnectedScreen(in: app, seconds: (tab == "Services" || tab == "Containers") ? 24 : 7)
             liveSaveScreenshot("tour-\(tab.lowercased())")
         }
 

@@ -73,7 +73,7 @@ final class MarketingScreenshotTests: XCTestCase {
         settleAfterTabTransition()
         saveScreenshot(named: "06-services", into: &captures)
 
-        tapRootTab("Docker", in: app)
+        tapRootTab("Containers", in: app)
         waitFor(app.staticTexts["nginx-proxy"], timeout: 10)
         settleAfterTabTransition()
         saveScreenshot(named: "07-docker", into: &captures)
