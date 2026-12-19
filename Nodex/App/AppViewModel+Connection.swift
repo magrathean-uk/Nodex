@@ -303,6 +303,7 @@ extension AppViewModel {
                     self.hasServiceListing = true
                     self.servicesError = nil
                     self.lastServicesUpdated = Date()
+                    self.lastServicesListed = self.lastServicesUpdated
                     self.featurePollCoordinator.recordSuccess(.services, at: self.lastServicesUpdated ?? .now)
                 }
             } catch {

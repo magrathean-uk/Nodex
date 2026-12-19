@@ -374,9 +374,27 @@ extension AppViewModel {
         )
     }
 
+    /// Demo listings have no server to re-read, so an action moves the simulated row itself.
+    private func applySimulatedServiceState(_ serviceName: String, action: ServiceAction) {
+        guard let simulated = ServicesListingPolicy.simulatedActiveState(forAction: action.rawValue),
+              let index = services.firstIndex(where: { $0.name == serviceName }) else { return }
+        let old = services[index]
+        let state: ServiceState = simulated.active == "active" ? .running : .stopped
+        services[index] = ServiceInfo(
+            id: old.id, name: old.name, description: old.description, loadState: old.loadState,
+            activeState: simulated.active, subState: simulated.sub, state: state
+        )
+    }
+
     @discardableResult
     func refreshServices() async -> FeaturePollCoordinator.PollResult {
-        if isDemoMode { return .success() }
+        if isDemoMode {
+            // Demo listings are simulated: the rows count as listed now.
+            lastServicesListed = Date()
+            lastServicesUpdated = lastServicesListed
+            hasServiceListing = true
+            return .success()
+        }
         if connectionState == .disconnected || connectionState == .connecting {
             servicesError = nil
             return .skipped
@@ -391,6 +409,7 @@ extension AppViewModel {
             updateServiceShortcutCatalog(for: host.id, services: services)
             servicesError = nil
             lastServicesUpdated = Date()
+            lastServicesListed = lastServicesUpdated
             featurePollCoordinator.recordSuccess(.services, at: lastServicesUpdated ?? .now)
             if case .error = connectionState {
                 connectionState = .connected
@@ -449,6 +468,7 @@ extension AppViewModel {
         if isDemoMode {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
+            applySimulatedServiceState(serviceName, action: action)
             appendActionTranscript(
                 ActionTranscriptEntry(
                     serverID: expectedServerID,

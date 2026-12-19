@@ -9,6 +9,8 @@ import SwiftUI
 struct ServicesView: View {
     @Environment(AppViewModel.self) private var viewModel
     @State private var filter: Filter = .running
+    /// Set once the person picks a filter, or once failures have opened the failed filter, so polls never override it.
+    @State private var filterIsSettled = false
     @State private var searchText = ""
     @State private var isRefreshing = false
     @State private var selectedServiceID: String?
@@ -58,12 +60,14 @@ struct ServicesView: View {
             if viewModel.services.isEmpty && !isRefreshing {
                 await refresh()
             }
+            openFailedFilterIfNeeded()
             consumePendingServiceRoute()
         }
         .onAppear { viewModel.startServicesPolling() }
         .onDisappear { viewModel.stopServicesPolling() }
         .onChange(of: viewModel.services) { _, _ in
             consumePendingServiceRoute()
+            openFailedFilterIfNeeded()
         }
         .onChange(of: viewModel.pendingServiceRoute) { _, _ in
             consumePendingServiceRoute()
@@ -105,13 +109,34 @@ struct ServicesView: View {
     private var servicesHero: some View {
         Card {
             LabeledContent {
-                Text("\(viewModel.services.count) total, \(runningCount) running, \(failedCount) failed")
-                    .monospacedDigit()
-                    .foregroundStyle(failedCount == 0 ? DS.textSecondary : DS.destructive)
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: viewModel.services.count)
-                    .animation(DS.valueChange, value: runningCount)
-                    .animation(DS.valueChange, value: failedCount)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text("\(viewModel.services.count) total, \(runningCount) running")
+                        .monospacedDigit()
+                        .foregroundStyle(DS.textSecondary)
+                    if failedCount > 0 {
+                        // The failure count is the way to the failed units.
+                        Button("\(failedCount) failed") {
+                            filter = .failed
+                            filterIsSettled = true
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(DS.destructive)
+                    } else {
+                        Text("0 failed")
+                            .monospacedDigit()
+                            .foregroundStyle(DS.textSecondary)
+                    }
+                    if let listed = viewModel.lastServicesListed {
+                        Text("Listed \(listed, style: .relative) ago")
+                            .font(DS.captionWeakFont)
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                }
+                .contentTransition(.numericText())
+                .animation(DS.valueChange, value: viewModel.services.count)
+                .animation(DS.valueChange, value: runningCount)
+                .animation(DS.valueChange, value: failedCount)
             } label: {
                 DSChip(
                     text: serviceStatusChipText,
@@ -125,7 +150,10 @@ struct ServicesView: View {
     // MARK: - Filter
 
     private var filterControls: some View {
-        AppSegmentedControl(selection: $filter, options: Filter.allCases) { option in
+        AppSegmentedControl(selection: Binding(
+            get: { filter },
+            set: { filter = $0; filterIsSettled = true }
+        ), options: Filter.allCases) { option in
             option.rawValue.capitalized
         }
         .plainListRow()
@@ -149,7 +177,14 @@ struct ServicesView: View {
                     }
                 } label: {
                     Label {
-                        Text(error)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(error)
+                            if let listed = viewModel.lastServicesListed {
+                                Text("Showing the listing from \(listed, style: .relative) ago.")
+                                    .font(DS.captionWeakFont)
+                                    .foregroundStyle(DS.textTertiary)
+                            }
+                        }
                     } icon: {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(DS.warning)
@@ -230,34 +265,45 @@ struct ServicesView: View {
                     subtitle: "Connect to a server to view services"
                 )
             }
-        } else if viewModel.connectionState == .connecting {
-            Card {
-                servicesEmptyContent(
-                    icon: "bolt.horizontal",
-                    title: "Connecting…",
-                    subtitle: "Hang tight while we connect"
-                )
-            }
         } else {
+            let content = ServicesListingPolicy.content(
+                isConnecting: viewModel.connectionState == .connecting || isRefreshing,
+                hasListedSuccessfully: viewModel.lastServicesListed != nil,
+                hasFailure: viewModel.servicesError != nil,
+                totalCount: viewModel.services.count,
+                filteredCount: filteredServices.count,
+                searchIsActive: !searchText.isEmpty
+            )
             Card {
-                servicesEmptyContent(
-                    icon: "gearshape.2",
-                    title: "No services",
-                    subtitle: emptySubtitle
-                )
+                switch content {
+                case .pendingFirstListing, .rows:
+                    servicesEmptyContent(icon: "bolt.horizontal", title: "Loading services…", subtitle: "Waiting for the first listing")
+                case .fetchFailed:
+                    servicesEmptyContent(icon: "exclamationmark.triangle", title: "Could not list services", subtitle: "Use Retry above to try again")
+                case .emptyServer:
+                    servicesEmptyContent(icon: "gearshape.2", title: "No services", subtitle: "This server reported no systemd services")
+                case .noSearchMatches:
+                    servicesEmptyContent(icon: "magnifyingglass", title: "No matches", subtitle: "No services match \"\(searchText)\"")
+                case .emptyFilter:
+                    servicesEmptyContent(icon: "gearshape.2", title: "No services", subtitle: emptySubtitle)
+                }
             }
         }
     }
 
     private var emptySubtitle: String {
-        if !searchText.isEmpty {
-            return "No services match \"\(searchText)\""
-        }
         switch filter {
         case .running: return "No running services found"
         case .failed:  return "No failed services found"
         case .all:     return "No services available"
         }
+    }
+
+    /// The first listing that contains failures opens the failed filter, unless a filter was already chosen.
+    private func openFailedFilterIfNeeded() {
+        guard !filterIsSettled, viewModel.lastServicesListed != nil else { return }
+        filterIsSettled = true
+        if failedCount > 0 { filter = .failed }
     }
 
     private var runningCount: Int {
@@ -560,6 +606,9 @@ private struct ServiceDetailView: View {
                     ProgressView()
                 }
             } else if let details {
+                if detailIsPendingVerification {
+                    CardRow(title: "Pending verification", subtitle: "The list shows \(service.activeState) (\(service.subState)); this detail was read earlier.")
+                }
                 detailRow("Unit File", value: details.unitFileState)
                 detailRow("Result", value: details.result)
                 detailRow("Main PID", value: details.mainPID.map(String.init))
@@ -865,6 +914,11 @@ private struct ServiceDetailView: View {
                     selectedAction = nil
                 }
             }
+            // Re-read the row and the detail so both describe the state after the action.
+            if action.refreshesServices {
+                await viewModel.refreshServices()
+                await loadDetails()
+            }
             await loadTimeline()
         }
     }
@@ -881,6 +935,15 @@ private struct ServiceDetailView: View {
 
     private var effectiveDetails: SystemdServiceDetails? {
         details
+    }
+
+    /// True while the detail facts and the list row disagree after an action, until a read catches up.
+    private var detailIsPendingVerification: Bool {
+        guard let details else { return false }
+        return !ServicesListingPolicy.detailAgreesWithRow(
+            rowActiveState: service.activeState, rowSubState: service.subState,
+            detailActiveState: details.activeState, detailSubState: details.subState
+        )
     }
 
     private var effectiveDescription: String {

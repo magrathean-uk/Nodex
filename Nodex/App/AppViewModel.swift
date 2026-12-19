@@ -44,7 +44,10 @@ final class AppViewModel {
     var actionTranscripts: [ActionTranscriptEntry] = []
     var lastUpdated: Date?
     var publicIP: String?
+    /// When a services listing last finished, whether it worked or not (drives initial sync).
     var lastServicesUpdated: Date?
+    /// When a services listing last succeeded. A failed refresh never moves this (#49).
+    var lastServicesListed: Date?
     /// True only while `services` holds a successful listing for the connected server (cleared on a
     /// failed fetch and on reset); a foreground alert catch-up recovers service rules only then.
     var hasServiceListing = false
@@ -284,10 +287,10 @@ final class AppViewModel {
     }
 
     func servicesFreshnessPresentation(now: Date = .now) -> PollingFreshnessPresentation {
-        let age = lastServicesUpdated.map { max(0, now.timeIntervalSince($0)) }
-        return PollingFreshnessPresentationPolicy.presentation(
-            lastUpdatedAge: age,
-            expectedInterval: configuredPollInterval
+        let age = lastServicesListed.map { max(0, now.timeIntervalSince($0)) }
+        return ServicesListingPolicy.freshness(
+            lastSuccessAge: age,
+            serverPollInterval: hostConfig.pollIntervalSeconds
         )
     }
 

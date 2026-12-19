@@ -1087,6 +1087,7 @@ extension AppViewModel {
         publicIP = nil
         lastUpdated = nil
         lastServicesUpdated = nil
+        lastServicesListed = nil
         pollingService.lastPublicIPUpdated = nil
         lastMetricPersistedAt = nil
         lastMetricPersistenceSnapshot = nil
