@@ -10,7 +10,7 @@ import SwiftUI
 
 struct CpuDetailView: View {
     let snapshot: OverviewMetrics
-    var history: [Double] = []
+    var history: [ChartSample] = []
     @Environment(AppViewModel.self) private var viewModel
 
     var body: some View {
@@ -39,7 +39,7 @@ struct CpuDetailView: View {
                 Text("Total Usage")
             }
             if !history.isEmpty {
-                Sparkline(data: history, color: tint(for: snapshot.cpuUsagePercent))
+                Sparkline(data: history, color: DS.textSecondary)
                     .frame(height: 60)
             }
             loadStat(label: "Load 1m", value: snapshot.load1)
@@ -302,19 +302,29 @@ private struct VolumeRow: View {
     }
 }
 
-/// A compact trend line drawn with Swift Charts, axes hidden.
+/// A compact CPU trend on a real time axis: linear segments, breaks over missing coverage, 0-100%.
+/// The colour is fixed so the current severity does not recolour the whole preceding trend.
 struct Sparkline: View {
-    let data: [Double]
+    let data: [ChartSample]
     let color: Color
 
     var body: some View {
-        let points = Array(data.filter(\.isFinite).enumerated())
-        Chart(points, id: \.offset) { point in
-            AreaMark(x: .value("Sample", point.offset), y: .value("Usage", point.element))
+        let points = ChartSeriesPolicy.plot(data)
+        Chart(points) { point in
+            AreaMark(x: .value("Time", point.date), y: .value("Usage", point.value),
+                     series: .value("Segment", point.segment))
                 .foregroundStyle(color.opacity(0.15))
-            LineMark(x: .value("Sample", point.offset), y: .value("Usage", point.element))
+            LineMark(x: .value("Time", point.date), y: .value("Usage", point.value),
+                     series: .value("Segment", point.segment))
+                .interpolationMethod(.linear)
                 .foregroundStyle(color)
+            if point.isIsolated {
+                PointMark(x: .value("Time", point.date), y: .value("Usage", point.value))
+                    .symbolSize(30)
+                    .foregroundStyle(color)
+            }
         }
+        .chartYScale(domain: 0...100)
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
         .accessibilityHidden(true)

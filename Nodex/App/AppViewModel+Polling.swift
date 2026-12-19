@@ -323,8 +323,9 @@ extension AppViewModel {
         let cpuIsWaiting = previousCPUSummary == nil
         previousCPUSummary = cpuSummary
         if !cpuIsWaiting {
-            cpuHistory.append(cpuSummary.totalUsage)
-            if cpuHistory.count > 360 { cpuHistory.removeFirst() }
+            cpuHistory = ChartSeriesPolicy.retained(
+                cpuHistory + [ChartSample(date: fastStart, value: cpuSummary.totalUsage)],
+                now: fastStart, window: 30 * 60, maxCount: 1800)
         }
 
         network = computed.0

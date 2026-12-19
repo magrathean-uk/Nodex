@@ -51,7 +51,7 @@ final class AppViewModel {
     /// True only while `services` holds a successful listing for the connected server (cleared on a
     /// failed fetch and on reset); a foreground alert catch-up recovers service rules only then.
     var hasServiceListing = false
-    var cpuHistory: [Double] = []
+    var cpuHistory: [ChartSample] = []
     var servicesError: String?
     var autoConnect: Bool = true {
         didSet { saveAutoConnect() }

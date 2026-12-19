@@ -156,11 +156,10 @@ final class NodexUITests: XCTestCase {
         )
         tap(metricsHistory)
         XCTAssertTrue(waitForScreenTitle("History", in: app, timeout: 10))
-        XCTAssertTrue(app.staticTexts["CPU Usage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["1h"].waitForExistence(timeout: 5))
         tap(app.buttons["1h"])
-        XCTAssertTrue(app.staticTexts["Summary (1h)"].waitForExistence(timeout: 5))
         tap(app.buttons["24h"])
-        XCTAssertTrue(app.staticTexts["Summary (24h)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["7d"].waitForExistence(timeout: 5))
         navigateBack(in: app)
 
         let knownHosts = scrollToElement(

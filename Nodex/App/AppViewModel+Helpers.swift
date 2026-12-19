@@ -892,7 +892,7 @@ extension AppViewModel {
 
     func anomalyReport() -> String {
         let records = metricsStore.records(for: hostConfig.id, lastHours: 24)
-        let cpuSamples = records.isEmpty ? cpuHistory : records.compactMap(\.cpuUsage)
+        let cpuSamples = records.isEmpty ? cpuHistory.map(\.value) : records.compactMap(\.cpuUsage)
         let memorySamples = records.compactMap(\.memoryUsage)
         let diskSamples = records.compactMap(\.diskUsage)
         var findings: [LinuxMonitorFinding] = []

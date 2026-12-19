@@ -19,13 +19,23 @@ struct HistoryView: View {
     private let maxChartPoints = 360
     @State private var selectedPeriod: HistoryPeriod = .day
     @State private var showingExport = false
-    @State private var exportURL: URL?
+    @State private var exportState: ExportState = .idle
     @State private var pendingClearConfirmation: PendingClearHistory?
     
+    enum ExportState {
+        case idle
+        case preparing
+        case ready(URL, HistoryExportRequest)
+        case failed(String)
+    }
+
     enum HistoryPeriod: String, CaseIterable {
         case hour = "1h"
         case day = "24h"
         case week = "7d"
+
+        /// Same wording as everywhere else for hour, day and week.
+        var label: String { HistoryPeriodPolicy.shortLabel(hours: hours) }
         
         var hours: Int {
             switch self {
@@ -40,17 +50,25 @@ struct HistoryView: View {
         metricsStore.records(for: viewModel.hostConfig.id, lastHours: selectedPeriod.hours)
     }
 
+    private var currentRequest: HistoryExportRequest {
+        HistoryExportRequest(serverID: viewModel.hostConfig.id, hours: selectedPeriod.hours)
+    }
+
     var body: some View {
         let records = filteredRecords
-        let aggregated = aggregatedMetrics(from: records)
+        let periodEnd = Date()
+        let periodStart = periodEnd.addingTimeInterval(-Double(selectedPeriod.hours) * 3600)
         // Missing readings are left out, so the chart shows a gap rather than a zero.
-        let cpuData = records.compactMap { record in record.cpuUsage.map { (record.timestamp, $0) } }
-        let memoryData = records.compactMap { record in record.memoryUsage.map { (record.timestamp, $0) } }
-        let diskData = records.compactMap { record in record.diskUsage.map { (record.timestamp, $0) } }
-        let tempData = records.compactMap { record -> (Date, Double)? in
-            guard let temp = record.cpuTemperature else { return nil }
-            return (record.timestamp, temp)
-        }
+        let cpuData = samples(records) { $0.cpuUsage }
+        let memoryData = samples(records) { $0.memoryUsage }
+        let diskData = samples(records) { $0.diskUsage }
+        let tempData = samples(records) { $0.cpuTemperature }
+        let series: [(String, [ChartSample], Color, String)] = [
+            ("CPU Usage", cpuData, DS.textSecondary, "%"),
+            ("Memory Usage", memoryData, DS.success, "%"),
+            ("Disk Usage", diskData, DS.warning, "%"),
+            ("Temperature", tempData, DS.destructive, "°C"),
+        ]
 
         ScreenScaffold(
             title: "History",
@@ -58,41 +76,25 @@ struct HistoryView: View {
         ) {
             periodPicker(recordCount: records.count)
 
-            if let agg = aggregated {
-                summarySection(agg)
+            if series.allSatisfy({ $0.1.isEmpty }) {
+                Card {
+                    Text(HistoryPeriodPolicy.emptyExplanation(
+                        serverName: viewModel.hostConfig.displayName,
+                        hours: selectedPeriod.hours,
+                        isRecording: viewModel.connectionState == .connected))
+                        .foregroundStyle(DS.textSecondary)
+                }
+            } else {
+                // A series with no readings in this period reserves no chart.
+                ForEach(series.indices, id: \.self) { index in
+                    let item = series[index]
+                    if !item.1.isEmpty {
+                        chartSection(title: item.0, data: item.1, color: item.2, unit: item.3,
+                                     periodStart: periodStart, periodEnd: periodEnd)
+                    }
+                }
+                dataInfoSection(records: records)
             }
-
-            chartSection(
-                title: "CPU Usage",
-                data: cpuData,
-                color: DS.textSecondary,
-                unit: "%"
-            )
-
-            chartSection(
-                title: "Memory Usage",
-                data: memoryData,
-                color: DS.success,
-                unit: "%"
-            )
-
-            chartSection(
-                title: "Disk Usage",
-                data: diskData,
-                color: DS.warning,
-                unit: "%"
-            )
-
-            if !tempData.isEmpty {
-                chartSection(
-                    title: "Temperature",
-                    data: tempData,
-                    color: DS.destructive,
-                    unit: "°C"
-                )
-            }
-
-            dataInfoSection(records: records)
         }
         .animation(DS.springSnappy, value: selectedPeriod)
         .toolbar {
@@ -136,25 +138,40 @@ struct HistoryView: View {
                 pendingClearConfirmation = nil
             }
         }
+        .onChange(of: currentRequest) { _, _ in
+            // A changed server or period must not leave an earlier file looking like the new export.
+            exportState = .idle
+            showingExport = false
+        }
         .sheet(isPresented: $showingExport) {
-            if let url = exportURL {
-                NavigationStack {
-                    VStack(spacing: AppSpacing.l) {
+            NavigationStack {
+                VStack(spacing: AppSpacing.l) {
+                    switch exportState {
+                    case .idle, .preparing:
+                        ProgressView("Preparing CSV")
+                    case .ready(let url, let request):
+                        Text("CSV for \(viewModel.hostConfig.displayName), \(HistoryPeriodPolicy.shortLabel(hours: request.hours)), is ready.")
+                            .foregroundStyle(DS.textSecondary)
                         ShareLink(item: url) {
                             Label("Share CSV", systemImage: "square.and.arrow.up")
                         }
                         .primaryActionButton()
+                    case .failed(let message):
+                        Text("Could not prepare the CSV. \(message)")
+                            .foregroundStyle(DS.textSecondary)
+                        Button("Try Again") { exportData() }
+                            .primaryActionButton()
                     }
-                    .padding()
-                    .navigationTitle("Export")
+                }
+                .padding()
+                .navigationTitle("Export")
 #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
 #endif
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(role: .close) {
-                                showingExport = false
-                            }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(role: .close) {
+                            showingExport = false
                         }
                     }
                 }
@@ -162,81 +179,45 @@ struct HistoryView: View {
         }
     }
 
+    private func samples(_ records: [MetricRecord], _ pick: (MetricRecord) -> Double?) -> [ChartSample] {
+        records.compactMap { record in pick(record).map { ChartSample(date: record.timestamp, value: $0) } }
+    }
+
     private func periodPicker(recordCount: Int) -> some View {
-        DSSegmentedControl(selection: $selectedPeriod, options: HistoryPeriod.allCases) { $0.rawValue }
+        DSSegmentedControl(selection: $selectedPeriod, options: HistoryPeriod.allCases) { $0.label }
             .plainListRow()
     }
 
-    private func aggregatedMetrics(from data: [MetricRecord]) -> MetricsStore.AggregatedMetrics? {
-        MetricsAggregation.aggregate(data, period: "\(selectedPeriod.hours)h")
-    }
-    
-    // MARK: - Summary Section
-    
-    private func summarySection(_ agg: MetricsStore.AggregatedMetrics) -> some View {
-        Card(title: "Summary (\(agg.period))") {
-            summaryRow(title: "Avg CPU", value: agg.hasCpu ? String(format: "%.1f%%", agg.avgCpu) : "–")
-            summaryRow(title: "Max CPU", value: agg.hasCpu ? String(format: "%.1f%%", agg.maxCpu) : "–")
-            summaryRow(title: "Avg Memory", value: agg.hasMemory ? String(format: "%.1f%%", agg.avgMemory) : "–")
-            summaryRow(title: "Max Memory", value: agg.hasMemory ? String(format: "%.1f%%", agg.maxMemory) : "–")
-        }
-    }
-
-    private func summaryRow(title: String, value: String) -> some View {
-        LabeledContent(title) {
-            Text(value)
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .animation(DS.valueChange, value: value)
-        }
-    }
-    
     // MARK: - Chart Section
-    
-    private func chartSection(title: String, data: [(Date, Double)], color: Color, unit: String) -> some View {
-        let chartData = chartDisplayData(from: data)
+
+    private func chartSection(title: String, data: [ChartSample], color: Color, unit: String,
+                              periodStart: Date, periodEnd: Date) -> some View {
+        let plot = ChartSeriesPolicy.plot(data, budget: maxChartPoints)
+        let summary = HistorySeriesSummary(data)
 
         return Card(title: title) {
-            LabeledContent("Latest") {
-                if let last = data.last(where: { $0.1.isFinite }) {
-                    Text(String(format: "%.1f%@", last.1, unit))
+            if let summary {
+                LabeledContent("Latest") {
+                    Text(String(format: "%.1f%@", summary.latest.value, unit))
                         .monospacedDigit()
                         .contentTransition(.numericText())
-                        .animation(DS.valueChange, value: last.1)
+                        .animation(DS.valueChange, value: summary.latest.value)
+                }
+                if summary.isOlder(than: periodEnd) {
+                    LabeledContent("Last reading",
+                                   value: summary.latest.date.formatted(date: .abbreviated, time: .shortened))
+                }
+                LabeledContent("Average / peak") {
+                    Text(String(format: "%.1f%@ / %.1f%@", summary.average, unit, summary.peak, unit))
+                        .monospacedDigit()
                 }
             }
-
-            if chartData.isEmpty {
-                Text("No data available")
-                    .foregroundStyle(DS.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                HistoryChart(data: chartData, color: color, unit: unit, title: title)
-                    .frame(height: 120)
-            }
+            HistoryChart(data: plot, color: color, unit: unit, title: title,
+                         domain: periodStart...periodEnd)
+                .frame(height: 120)
         }
     }
 
-    private func chartDisplayData(from data: [(Date, Double)]) -> [(Date, Double)] {
-        let finiteData = data.filter { $0.1.isFinite }
-        guard finiteData.count > maxChartPoints, maxChartPoints > 1 else { return finiteData }
-
-        let step = Double(finiteData.count - 1) / Double(maxChartPoints - 1)
-        var sampled: [(Date, Double)] = []
-        sampled.reserveCapacity(maxChartPoints)
-        var lastIndex = -1
-
-        for point in 0..<maxChartPoints {
-            let index = min(finiteData.count - 1, Int((Double(point) * step).rounded()))
-            if index != lastIndex {
-                sampled.append(finiteData[index])
-                lastIndex = index
-            }
-        }
-
-        return sampled
-    }
-    
     // MARK: - Data Info
     
     private func dataInfoSection(records: [MetricRecord]) -> some View {
@@ -262,32 +243,35 @@ struct HistoryView: View {
     }
 
     private func exportData() {
-        let since = Calendar.current.date(byAdding: .hour, value: -selectedPeriod.hours, to: Date()) ?? Date()
-        let csv = metricsStore.exportCSV(for: viewModel.hostConfig.id, since: since)
-        
-        let tempDir = FileManager.default.temporaryDirectory
+        let request = currentRequest
+        let since = Calendar.current.date(byAdding: .hour, value: -request.hours, to: Date()) ?? Date()
+        let csv = metricsStore.exportCSV(for: request.serverID, since: since)
+        exportState = .preparing
+        showingExport = true
+
         let sanitizedHostName = viewModel.hostConfig.displayName
             .components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_ ")).inverted)
             .joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: " ", with: "-")
         let hostNameComponent = sanitizedHostName.isEmpty ? "server" : sanitizedHostName
-        let fileName = "nodex-history-\(hostNameComponent)-\(selectedPeriod.rawValue).csv"
-        let fileURL = tempDir.appendingPathComponent(fileName)
-        
+        let fileName = "nodex-history-\(hostNameComponent)-\(HistoryPeriodPolicy.shortLabel(hours: request.hours)).csv"
+        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try csv.write(to: fileURL, atomically: true, encoding: .utf8)
                 }.value
-                
                 await MainActor.run {
-                    exportURL = fileURL
-                    showingExport = true
+                    guard request == currentRequest else { return }
+                    exportState = .ready(fileURL, request)
                 }
             } catch {
                 await MainActor.run {
                     Logger.ui.error("Failed to export CSV: \(error.localizedDescription)")
+                    guard request == currentRequest else { return }
+                    exportState = .failed(error.localizedDescription)
                 }
             }
         }
@@ -298,43 +282,43 @@ struct HistoryView: View {
 // MARK: - History Chart (Swift Charts)
 
 struct HistoryChart: View {
-    let data: [(Date, Double)]
+    let data: [ChartPlotPoint]
     let color: Color
     var unit: String = "%"
     var title: String = ""
+    let domain: ClosedRange<Date>
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
-    private struct ChartDataPoint: Identifiable {
-        let id: Int
-        let date: Date
-        let value: Double
-        let segment: Int
-    }
-
-    private var chartData: [ChartDataPoint] {
-        let finite = data.filter { $0.1.isFinite }
-        let segments = ChartGapPolicy.segments(for: finite.map(\.0))
-        return finite.enumerated().map {
-            ChartDataPoint(id: $0.offset, date: $0.element.0, value: $0.element.1, segment: segments[$0.offset])
-        }
+    private var yDomain: ClosedRange<Double> {
+        if unit == "%" { return 0...100 }
+        let values = data.map(\.value)
+        let low = (values.min() ?? 0).rounded(.down) - 2
+        let high = (values.max() ?? 0).rounded(.up) + 2
+        return low...high
     }
 
     var body: some View {
-        Chart(chartData) { point in
+        let showsDate = ChartTimeAxisPolicy.includesDate(start: domain.lowerBound, end: domain.upperBound)
+        let ticks = ChartTimeAxisPolicy.tickCount(width: sizeClass == .compact ? 260 : 560, includesDate: showsDate)
+        Chart(data) { point in
             LineMark(
                 x: .value("Time", point.date),
                 y: .value(title.isEmpty ? "Value" : title, point.value),
                 series: .value("Segment", point.segment)
             )
+            .interpolationMethod(.linear)
             .foregroundStyle(color)
-            .interpolationMethod(.catmullRom)
-            PointMark(
-                x: .value("Time", point.date),
-                y: .value(title.isEmpty ? "Value" : title, point.value)
-            )
-            .symbolSize(10)
-            .foregroundStyle(color)
-
+            if point.isIsolated || point.id == data.last?.id {
+                PointMark(
+                    x: .value("Time", point.date),
+                    y: .value(title.isEmpty ? "Value" : title, point.value)
+                )
+                .symbolSize(point.isIsolated ? 40 : 16)
+                .foregroundStyle(color)
+            }
         }
+        .chartXScale(domain: domain)
+        .chartYScale(domain: yDomain)
         .chartYAxis {
             AxisMarks(position: .leading) { value in
                 AxisValueLabel {
@@ -349,10 +333,12 @@ struct HistoryChart: View {
             }
         }
         .chartXAxis {
-            AxisMarks { value in
-                AxisValueLabel {
+            AxisMarks(values: .automatic(desiredCount: ticks)) { value in
+                AxisValueLabel(collisionResolution: .greedy) {
                     if let date = value.as(Date.self) {
-                        Text(date.formatted(date: .omitted, time: .shortened))
+                        Text(showsDate
+                             ? date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+                             : date.formatted(date: .omitted, time: .shortened))
                             .font(DS.metricLabelFont)
                             .foregroundStyle(DS.textTertiary)
                     }
