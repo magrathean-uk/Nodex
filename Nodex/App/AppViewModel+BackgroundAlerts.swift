@@ -278,12 +278,16 @@ extension AppViewModel {
         let rules = HealthRuleStorage.load(for: serverID).filter(\.enabled)
         guard !rules.isEmpty else { return }
 
-        let findings = await evaluateHealthRules(rules)
+        guard let outcome = await evaluateHealthRulesOutcome(rules) else { return }
         guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
+        // Only rules whose reading was actually gathered are reconciled; an unevaluated rule keeps its
+        // stored state instead of firing or recovering from empty defaults (#34).
+        let evaluated = rules.filter { outcome.evaluatedRuleIDs.contains($0.id) }
+        guard !evaluated.isEmpty else { return }
         // A service rule is only judged from a successful service listing; without one it stays
         // as it was (the list is empty before the first fetch and after a failed one).
         BackgroundAlertStore.reconcileForeground(
-            serverID: serverID, rules: rules, findings: findings, hasServiceListing: hasServiceListing,
+            serverID: serverID, rules: evaluated, findings: outcome.findings, hasServiceListing: hasServiceListing,
             clearDelivered: { NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: $0) })
     }
 }

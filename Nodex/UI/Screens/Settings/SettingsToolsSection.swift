@@ -774,19 +774,19 @@ private struct HealthRulesToolView: View {
         if target.serverIDs.contains(where: { $0 == settings.selectedServerID }) {
             rules = next
         }
-        findings = []
+        outcome = nil
         pendingPack = nil
     }
 
     private func resetRules() {
         rules = HealthRuleStorage.defaultRules()
-        findings = []
+        outcome = nil
         HealthRuleStorage.save(rules, for: settings.selectedServerID)
     }
 
     private func reloadRules() {
         rules = HealthRuleStorage.load(for: settings.selectedServerID)
-        findings = []
+        outcome = nil
         backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: settings.selectedServerID)
         backgroundAlertsNote = .none
     }

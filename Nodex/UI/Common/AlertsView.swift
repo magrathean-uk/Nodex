@@ -1,3 +1,4 @@
+import NodexCore
 import Observation
 import SwiftUI
 

@@ -265,7 +265,7 @@ struct BackgroundAlertingRuntimeTests {
         let alerts = try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift")
         let reconcile = try body(of: "reconcileBackgroundAlerts(for", in: alerts)
         let args = try arguments(of: "BackgroundAlertStore.reconcileForeground(", in: reconcile)
-        #expect(args.contains("hasServiceListing: hasServiceListing") && args.contains("rules: rules"), "\(args)")
+        #expect(args.contains("hasServiceListing: hasServiceListing") && args.contains("rules: evaluated"), "\(args)")
         let services = try stripped("Nodex/App/AppViewModel+Services.swift")
         let refresh = try body(of: "refreshServices()", in: services)
         #expect(try position(of: "hasServiceListing = true", in: refresh) < (try position(of: "catch", in: refresh)))
