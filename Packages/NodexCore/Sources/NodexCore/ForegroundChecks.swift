@@ -45,7 +45,8 @@ public enum ForegroundHealthEvaluator {
         facts: HealthFacts?,
         coverage: BackgroundFactCoverage,
         unavailable: HealthRuleUnavailableReason?,
-        checkedAt: Date
+        checkedAt: Date,
+        firing: [UUID: HealthRuleSeverity] = [:]
     ) -> ForegroundHealthOutcome {
         let enabled = rules.filter(\.enabled)
         guard let facts else {
@@ -65,7 +66,7 @@ public enum ForegroundHealthEvaluator {
             }
         }
         return ForegroundHealthOutcome(
-            findings: HealthRuleEngine.evaluate(rules: runnable, facts: facts),
+            findings: HealthRuleEngine.evaluate(rules: runnable, facts: facts, firing: firing),
             unevaluated: unevaluated,
             evaluatedRuleIDs: Set(runnable.map(\.id)),
             checkedAt: checkedAt)

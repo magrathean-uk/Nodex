@@ -33,7 +33,8 @@ struct BackgroundAlertingRuntimeTests {
                 let (stamp, state) = BackgroundAlertStore.beginEvaluation()
                 let seen = state.overrides[server] ?? [:]
                 let decision = AlertDeliveryPolicy.decide(
-                    findings: findings, previouslyFiring: state.firing[server] ?? [:], overrides: seen, now: Date())
+                    findings: findings, previouslyFiring: state.firing[server] ?? [:], overrides: seen,
+                    recentlyRecovered: state.recentlyRecovered[server] ?? [:], now: Date())
                 afterDecision()
                 var outcome = Outcome()
                 var cancelled = false
@@ -129,6 +130,24 @@ struct BackgroundAlertingRuntimeTests {
             print("firing", BackgroundAlertStore.loadState().firing[server]?["f"] == alert)
             """)
         #expect(output.contains("firing true"), "\(output)")
+    }
+
+    /// #26 item 13, through the real store: a breach that recovers and returns within the
+    /// cooldown posts once (the recovery is still reported), and the memory is persisted.
+    @Test func quickReBreachThroughTheStorePostsOnce() throws {
+        let output = try runStore("""
+            let server = UUID(), rule = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let first = await cycle(server, [finding(rule, "CPU", .critical)])
+            let gone = await cycle(server, [])
+            print("remembered", BackgroundAlertStore.loadState().recentlyRecovered[server]?.count ?? 0)
+            let again = await cycle(server, [finding(rule, "CPU", .critical)])
+            print("posts", first.posted.count, gone.recovered.count, again.posted.count, firingTitles(server))
+            print("memory", BackgroundAlertStore.loadState().recentlyRecovered[server]?.count ?? 0)
+            """)
+        #expect(output.contains("remembered 1"), "\(output)")
+        #expect(output.contains("posts 1 1 0 [\"CPU\"]"), "\(output)")
+        #expect(output.contains("memory 0"), "\(output)")
     }
 
     /// 1: two findings are ready and the task is cancelled after the first post.

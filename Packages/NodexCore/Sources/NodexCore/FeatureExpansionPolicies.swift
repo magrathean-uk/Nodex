@@ -511,13 +511,20 @@ public enum HealthRulePackPolicy {
 }
 
 public enum HealthRuleEngine {
-    public static func evaluate(rules: [HealthRule], facts: HealthFacts) -> [HealthFinding] {
+    /// `firing` maps a rule to the severity it was firing at last time. A
+    /// threshold rule keeps that severity until its reading falls
+    /// `AlertReNotificationPolicy.hysteresisFraction` of the threshold below
+    /// it, so a value hovering at the threshold does not flap in and out.
+    public static func evaluate(
+        rules: [HealthRule], facts: HealthFacts, firing: [UUID: HealthRuleSeverity] = [:]
+    ) -> [HealthFinding] {
         rules.compactMap { rule in
             guard rule.enabled else { return nil }
             switch rule {
             case .threshold(let id, let metric, let warning, let critical, _):
-                guard let value = value(for: metric, facts: facts), value >= warning else { return nil }
-                let severity: HealthRuleSeverity = value >= critical ? .critical : .warning
+                guard let value = value(for: metric, facts: facts),
+                    let severity = thresholdSeverity(value: value, warning: warning, critical: critical, held: firing[id])
+                else { return nil }
                 return HealthFinding(
                     ruleID: id,
                     title: "\(metric.rawValue.uppercased()) threshold",
@@ -549,8 +556,9 @@ public enum HealthRuleEngine {
                     severity: severity
                 )
             case .gpuThreshold(let id, let warning, let critical, _):
-                guard let value = facts.gpuUsage, value >= warning else { return nil }
-                let severity: HealthRuleSeverity = value >= critical ? .critical : .warning
+                guard let value = facts.gpuUsage,
+                    let severity = thresholdSeverity(value: value, warning: warning, critical: critical, held: firing[id])
+                else { return nil }
                 return HealthFinding(
                     ruleID: id,
                     title: "GPU threshold",
@@ -559,6 +567,17 @@ public enum HealthRuleEngine {
                 )
             }
         }
+    }
+
+    static func thresholdSeverity(
+        value: Double, warning: Double, critical: Double, held: HealthRuleSeverity?
+    ) -> HealthRuleSeverity? {
+        let keep = 1 - AlertReNotificationPolicy.hysteresisFraction
+        if value >= critical { return .critical }
+        if held == .critical, value >= critical * keep { return .critical }
+        if value >= warning { return .warning }
+        if held != nil, held != .info, value >= warning * keep { return .warning }
+        return nil
     }
 
     private static func value(for metric: HealthMetric, facts: HealthFacts) -> Double? {

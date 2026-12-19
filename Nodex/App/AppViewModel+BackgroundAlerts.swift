@@ -115,6 +115,7 @@ extension AppViewModel {
                 await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date())
                 BackgroundAlertStore.update { state in
                     state.firing[serverID] = nil
+                    state.recentlyRecovered[serverID] = nil
                     state.overrides[serverID] = nil
                     state.lastCheckedAt[serverID] = nil
                 }
@@ -163,7 +164,9 @@ extension AppViewModel {
                 plan: plan,
                 outcome: BackgroundProbeOutcome(sshReachable: reachable, httpResults: httpResults),
                 onHostFacts: onHostFacts,
-                onHostCoverage: onHostCoverage
+                onHostCoverage: onHostCoverage,
+                firing: AlertReNotificationPolicy.firingSeverities(
+                    BackgroundAlertStore.loadState().firing[serverID] ?? [:])
             )
             // Read the persisted state now, after the awaits, so a Snooze tapped
             // during the probes is seen by this decision.
@@ -174,6 +177,7 @@ extension AppViewModel {
                 previouslyFiring: seenState.firing[serverID] ?? [:],
                 overrides: seenOverrides,
                 skippedRuleIDs: evaluation.skippedRuleIDs,
+                recentlyRecovered: seenState.recentlyRecovered[serverID] ?? [:],
                 now: now
             )
             guard !Task.isCancelled else { return }

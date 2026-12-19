@@ -188,11 +188,12 @@ public enum BackgroundCheckEvaluator {
         plan: BackgroundProbePlan,
         outcome: BackgroundProbeOutcome,
         onHostFacts: HealthFacts?,
-        onHostCoverage: BackgroundFactCoverage = .none
+        onHostCoverage: BackgroundFactCoverage = .none,
+        firing: [UUID: HealthRuleSeverity] = [:]
     ) -> [HealthFinding] {
         evaluate(
             serverDisplayName: serverDisplayName, rules: rules, plan: plan, outcome: outcome,
-            onHostFacts: onHostFacts, onHostCoverage: onHostCoverage
+            onHostFacts: onHostFacts, onHostCoverage: onHostCoverage, firing: firing
         ).findings
     }
 
@@ -206,7 +207,8 @@ public enum BackgroundCheckEvaluator {
         plan: BackgroundProbePlan,
         outcome: BackgroundProbeOutcome,
         onHostFacts: HealthFacts?,
-        onHostCoverage: BackgroundFactCoverage = .none
+        onHostCoverage: BackgroundFactCoverage = .none,
+        firing: [UUID: HealthRuleSeverity] = [:]
     ) -> (findings: [HealthFinding], skippedRuleIDs: Set<UUID>) {
         guard outcome.sshReachable else {
             return ([BackgroundReachabilityRule.finding(serverDisplayName: serverDisplayName)],
@@ -222,7 +224,8 @@ public enum BackgroundCheckEvaluator {
             evaluated.formUnion(externalRules.map(\.id))
             findings += HealthRuleEngine.evaluate(
                 rules: externalRules,
-                facts: HealthFacts(httpResults: outcome.httpResults)
+                facts: HealthFacts(httpResults: outcome.httpResults),
+                firing: firing
             )
         }
 
@@ -236,7 +239,7 @@ public enum BackgroundCheckEvaluator {
                 return hasReading(for: rule, in: onHostFacts, coverage: onHostCoverage)
             }
             evaluated.formUnion(safeRules.map(\.id))
-            findings += HealthRuleEngine.evaluate(rules: safeRules, facts: onHostFacts)
+            findings += HealthRuleEngine.evaluate(rules: safeRules, facts: onHostFacts, firing: firing)
         }
 
         return (findings, Set(rules.map(\.id)).subtracting(evaluated))
@@ -270,11 +273,61 @@ public struct FiringAlert: Codable, Equatable, Sendable {
     public var ruleID: UUID
     public var title: String
     public var severity: HealthRuleSeverity
+    /// The highest severity this alert has actually notified for in its current
+    /// run (nil in state stored before re-notification control: treated as `severity`).
+    public var notifiedSeverity: HealthRuleSeverity?
+    /// When this alert last notified (nil in older stored state: no cooldown applies).
+    public var lastNotifiedAt: Date?
 
-    public init(ruleID: UUID, title: String, severity: HealthRuleSeverity) {
+    public init(
+        ruleID: UUID, title: String, severity: HealthRuleSeverity,
+        notifiedSeverity: HealthRuleSeverity? = nil, lastNotifiedAt: Date? = nil
+    ) {
         self.ruleID = ruleID
         self.title = title
         self.severity = severity
+        self.notifiedSeverity = notifiedSeverity
+        self.lastNotifiedAt = lastNotifiedAt
+    }
+}
+
+/// What the policy remembers about a finding that recovered, so a breach that
+/// returns shortly afterwards does not notify a second time.
+public struct RecoveredAlertMemory: Codable, Equatable, Sendable {
+    public var notifiedSeverity: HealthRuleSeverity
+    public var lastNotifiedAt: Date
+    public var recoveredAt: Date
+
+    public init(notifiedSeverity: HealthRuleSeverity, lastNotifiedAt: Date, recoveredAt: Date) {
+        self.notifiedSeverity = notifiedSeverity
+        self.lastNotifiedAt = lastNotifiedAt
+        self.recoveredAt = recoveredAt
+    }
+}
+
+/// Re-notification control, so a metric oscillating around a threshold, or a
+/// critical -> warning -> critical swing, does not notify every time.
+///
+/// - Cooldown: after a finding notified, it notifies again only once it has
+///   stayed recovered for `cooldown` (or, for a severity swing, once `cooldown`
+///   has passed since it last notified). A genuinely higher severity than the
+///   one already notified always notifies.
+/// - Hysteresis: a firing threshold rule stays firing at its severity until
+///   the reading falls `hysteresisFraction` of the threshold below it
+///   (`HealthRuleEngine.evaluate(firing:)`).
+public enum AlertReNotificationPolicy {
+    public static let cooldown: TimeInterval = 10 * 60
+    public static let hysteresisFraction: Double = 0.05
+
+    /// The severity each rule is currently firing at, for `HealthRuleEngine.evaluate(firing:)`.
+    public static func firingSeverities(_ firing: [String: FiringAlert]) -> [UUID: HealthRuleSeverity] {
+        var result: [UUID: HealthRuleSeverity] = [:]
+        for alert in firing.values {
+            if let existing = result[alert.ruleID],
+                AlertDeliveryPolicy.severityRank(existing) >= AlertDeliveryPolicy.severityRank(alert.severity) { continue }
+            result[alert.ruleID] = alert.severity
+        }
+        return result
     }
 }
 
@@ -291,17 +344,21 @@ public struct BackgroundAlertDecision: Equatable, Sendable {
     /// Override state to persist: expired snoozes are dropped, and
     /// acknowledgements clear automatically once their rule stops firing.
     public var newOverrides: [UUID: AlertLocalOverrideState]
+    /// Recently recovered findings to persist for the cooldown.
+    public var newRecentlyRecovered: [String: RecoveredAlertMemory]
 
     public init(
         notify: [HealthFinding],
         recovered: [String: FiringAlert],
         newFiring: [String: FiringAlert],
-        newOverrides: [UUID: AlertLocalOverrideState]
+        newOverrides: [UUID: AlertLocalOverrideState],
+        newRecentlyRecovered: [String: RecoveredAlertMemory] = [:]
     ) {
         self.notify = notify
         self.recovered = recovered
         self.newFiring = newFiring
         self.newOverrides = newOverrides
+        self.newRecentlyRecovered = newRecentlyRecovered
     }
 }
 
@@ -329,11 +386,16 @@ public enum AlertDeliveryPolicy {
     /// - `skippedRuleIDs` are rules this cycle could not evaluate (missing
     ///   facts): they keep their firing state and acknowledgement and are
     ///   never reported recovered.
+    /// - Re-notification control (`AlertReNotificationPolicy`): a new finding
+    ///   that recovered less than the cooldown ago, or an escalation back to a
+    ///   severity already notified within the cooldown, tracks as firing but
+    ///   does not notify again.
     public static func decide(
         findings: [HealthFinding],
         previouslyFiring: [String: FiringAlert],
         overrides: [UUID: AlertLocalOverrideState],
         skippedRuleIDs: Set<UUID> = [],
+        recentlyRecovered: [String: RecoveredAlertMemory] = [:],
         now: Date = .now
     ) -> BackgroundAlertDecision {
         var notify: [HealthFinding] = []
@@ -355,26 +417,64 @@ public enum AlertDeliveryPolicy {
             // evaluates the rule: a rule still firing then reminds once, even if
             // no cycle ran during the snooze (the firing entry is then still stored).
             let snoozeLapsed = override?.snoozedUntil != nil
-            let isNewOrEscalated = snoozeLapsed || (prior.map {
+            var isNewOrEscalated = snoozeLapsed || (prior.map {
                 severityRank(finding.severity) > severityRank($0.severity)
             } ?? true)
 
+            // What was last notified for this finding: from its firing entry, or
+            // from the memory of its recovery.
+            var notifiedSeverity = prior?.notifiedSeverity
+            var lastNotifiedAt = prior?.lastNotifiedAt
+            if let prior {
+                if prior.lastNotifiedAt != nil, notifiedSeverity == nil { notifiedSeverity = prior.severity }
+            } else if let memory = recentlyRecovered[finding.id],
+                now.timeIntervalSince(memory.recoveredAt) < AlertReNotificationPolicy.cooldown {
+                notifiedSeverity = memory.notifiedSeverity
+                lastNotifiedAt = memory.lastNotifiedAt
+            }
+            if isNewOrEscalated, !snoozeLapsed,
+                let notifiedSeverity, let lastNotifiedAt,
+                severityRank(finding.severity) <= severityRank(notifiedSeverity),
+                prior != nil
+                    ? now.timeIntervalSince(lastNotifiedAt) < AlertReNotificationPolicy.cooldown
+                    : true {
+                isNewOrEscalated = false
+            }
+
+            let willNotify = isNewOrEscalated
+                && finding.severity != .info
+                && !AlertLocalOverridePolicy.isAcknowledged(override)
+            if willNotify {
+                notifiedSeverity = finding.severity
+                lastNotifiedAt = now
+            }
             newFiring[finding.id] = FiringAlert(
                 ruleID: finding.ruleID,
                 title: finding.title,
-                severity: finding.severity
+                severity: finding.severity,
+                notifiedSeverity: notifiedSeverity,
+                lastNotifiedAt: lastNotifiedAt
             )
 
-            guard
-                isNewOrEscalated,
-                finding.severity != .info,
-                !AlertLocalOverridePolicy.isAcknowledged(override)
-            else { continue }
+            guard willNotify else { continue }
             notify.append(finding)
         }
 
         let recovered = previouslyFiring.filter {
             !currentIDs.contains($0.key) && !skippedRuleIDs.contains($0.value.ruleID)
+        }
+
+        // Remember recoveries for the cooldown; forget findings firing again and
+        // memories that outlived it.
+        var newRecentlyRecovered = recentlyRecovered.filter {
+            !currentIDs.contains($0.key)
+                && now.timeIntervalSince($0.value.recoveredAt) < AlertReNotificationPolicy.cooldown
+        }
+        for (id, alert) in recovered {
+            guard let notifiedAt = alert.lastNotifiedAt else { continue }
+            newRecentlyRecovered[id] = RecoveredAlertMemory(
+                notifiedSeverity: alert.notifiedSeverity ?? alert.severity,
+                lastNotifiedAt: notifiedAt, recoveredAt: now)
         }
 
         var newOverrides: [UUID: AlertLocalOverrideState] = [:]
@@ -404,7 +504,8 @@ public enum AlertDeliveryPolicy {
             notify: notify,
             recovered: recovered,
             newFiring: newFiring,
-            newOverrides: newOverrides
+            newOverrides: newOverrides,
+            newRecentlyRecovered: newRecentlyRecovered
         )
     }
 }
@@ -442,13 +543,32 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
     /// so the UI must report this per-server time, not the global one.
     public var lastCheckedAt: [UUID: Date]
     public var lastRunAt: Date?
+    /// Findings that recovered within the re-notification cooldown, per server.
+    public var recentlyRecovered: [UUID: [String: RecoveredAlertMemory]]
+
+    private enum CodingKeys: String, CodingKey {
+        case firing, overrides, lastCheckedAt, lastRunAt, recentlyRecovered
+    }
+
+    /// Decodes state stored before `recentlyRecovered` existed (missing fields default).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        firing = try c.decodeIfPresent([UUID: [String: FiringAlert]].self, forKey: .firing) ?? [:]
+        overrides = try c.decodeIfPresent([UUID: [UUID: AlertLocalOverrideState]].self, forKey: .overrides) ?? [:]
+        lastCheckedAt = try c.decodeIfPresent([UUID: Date].self, forKey: .lastCheckedAt) ?? [:]
+        lastRunAt = try c.decodeIfPresent(Date.self, forKey: .lastRunAt)
+        recentlyRecovered = try c.decodeIfPresent(
+            [UUID: [String: RecoveredAlertMemory]].self, forKey: .recentlyRecovered) ?? [:]
+    }
 
     public init(
         firing: [UUID: [String: FiringAlert]] = [:],
         overrides: [UUID: [UUID: AlertLocalOverrideState]] = [:],
         lastCheckedAt: [UUID: Date] = [:],
-        lastRunAt: Date? = nil
+        lastRunAt: Date? = nil,
+        recentlyRecovered: [UUID: [String: RecoveredAlertMemory]] = [:]
     ) {
+        self.recentlyRecovered = recentlyRecovered
         self.firing = firing
         self.overrides = overrides
         self.lastCheckedAt = lastCheckedAt

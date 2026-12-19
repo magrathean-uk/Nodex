@@ -613,8 +613,11 @@ extension AppViewModel {
             unavailable = .probeFailed
         }
         guard !Task.isCancelled, selectedServerID == host.id else { return nil }
+        let firing = AlertReNotificationPolicy.firingSeverities(
+            BackgroundAlertStore.loadState().firing[host.id] ?? [:])
         return ForegroundHealthEvaluator.evaluate(
-            rules: enabled, facts: facts, coverage: coverage, unavailable: unavailable, checkedAt: .now)
+            rules: enabled, facts: facts, coverage: coverage, unavailable: unavailable, checkedAt: .now,
+            firing: firing)
     }
 
     func importSSHConfigHosts(_ candidates: [SSHConfigHostCandidate]) -> Int {

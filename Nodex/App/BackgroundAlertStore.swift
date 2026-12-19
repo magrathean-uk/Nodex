@@ -69,6 +69,7 @@ enum BackgroundAlertStore {
         if !enabled {
             update { state in
                 state.firing[serverID] = nil
+                state.recentlyRecovered[serverID] = nil
                 state.overrides[serverID] = nil
             }
         }
@@ -160,6 +161,8 @@ enum BackgroundAlertStore {
                 heldRules = Set(decision.notify.map(\.ruleID))
             }
             state.firing[serverID] = firing.isEmpty ? nil : firing
+            state.recentlyRecovered[serverID] =
+                decision.newRecentlyRecovered.isEmpty ? nil : decision.newRecentlyRecovered
             // Only an evaluation that changed this server's firing state outdates a
             // pending post or recovery; a no-op evaluation (a foreground check that
             // still sees the same fault while the background one saw it recover)
@@ -198,6 +201,7 @@ enum BackgroundAlertStore {
             previouslyFiring: seenState.firing[serverID] ?? [:],
             overrides: seenOverrides,
             skippedRuleIDs: foregroundSkippedRuleIDs(rules: rules, hasServiceListing: hasServiceListing),
+            recentlyRecovered: seenState.recentlyRecovered[serverID] ?? [:],
             now: now
         )
         if !decision.recovered.isEmpty { clearDelivered(Array(decision.recovered.keys)) }
