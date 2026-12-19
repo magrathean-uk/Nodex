@@ -11,7 +11,6 @@ struct OverviewView: View {
     @State var overviewRefreshInProgress = false
     @State var showInstructions = false
     @State var metricsStore = MetricsStore.shared
-    @State var fleetFilterSelection: FleetSnapshotFilter = .all
 
     var body: some View {
         List {

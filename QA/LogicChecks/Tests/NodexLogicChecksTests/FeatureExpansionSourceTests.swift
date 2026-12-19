@@ -302,17 +302,13 @@ struct FeatureExpansionSourceTests {
             contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift"),
             encoding: .utf8
         )
-        let root = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Dashboard/OverviewView.swift"),
-            encoding: .utf8
-        )
 
         #expect(overview.contains("FleetSnapshotFilter"))
         #expect(overview.contains("Favorites Snapshot"))
-        #expect(overview.contains("Ungrouped"))
+        #expect(overview.contains("No group"))
         #expect(overview.contains("\"#\\(tag)\""))
-        #expect(overview.contains("fleetFilterOptions"))
-        #expect(root.contains("fleetFilterSelection"))
+        #expect(overview.contains("filterOptions"))
+        #expect(overview.contains("filterSelection"))
     }
 
     @Test

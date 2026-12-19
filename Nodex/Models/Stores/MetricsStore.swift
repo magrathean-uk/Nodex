@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import NodexCore
 import SwiftUI
 import SwiftData
 import os
@@ -232,6 +233,10 @@ final class MetricsStore {
     
     private var recordsByServer: [UUID: [MetricRecord]] = [:]
     private var loadedServers: Set<UUID> = []
+    /// Newest measured value per field per server. Small and separate from `recordsByServer`, so a fleet
+    /// summary never needs retained history. Filled live by `addRecord` and cold by `loadLatestReadings`.
+    private(set) var latestReadings: [UUID: FleetLatestReadings] = [:]
+    private var latestLoaded: Set<UUID> = []
     
     private let storageKey = "com.nodex.metrics.history"
     private var saveTask: Task<Void, Never>?
@@ -250,6 +255,11 @@ final class MetricsStore {
         bucket = MetricsRetention.apply(bucket)
         recordsByServer[record.serverId] = bucket
         loadedServers.insert(record.serverId)
+        var latest = latestReadings[record.serverId] ?? FleetLatestReadings()
+        latest.record(
+            timestamp: record.timestamp, cpu: record.cpuUsage, memory: record.memoryUsage,
+            disk: record.diskUsage, diskObservedAt: record.diskObservedAt)
+        if latest != latestReadings[record.serverId] { latestReadings[record.serverId] = latest }
         pendingRecords[record.id] = record
         
         scheduleSave()
@@ -312,10 +322,56 @@ final class MetricsStore {
         }
     }
 
-    func latestRecords(for serverIDs: [UUID]) -> [MetricRecord] {
-        serverIDs.compactMap { id in
-            ensureLoaded(id)
-            return recordsByServer[id]?.last
+    /// Loads the latest-reading index for servers not yet in it, using four one-row queries per server
+    /// instead of the retained history. A failed read leaves the server unloaded so the next call retries.
+    func loadLatestReadings(for serverIDs: [UUID]) {
+        for id in serverIDs where !latestLoaded.contains(id) {
+            guard let loaded = fetchLatestReadings(for: id) else { continue }
+            var merged = latestReadings[id] ?? FleetLatestReadings()
+            merged.merge(loaded)
+            if merged != latestReadings[id] { latestReadings[id] = merged }
+            latestLoaded.insert(id)
+        }
+    }
+
+    private func fetchLatestReadings(for serverId: UUID) -> FleetLatestReadings? {
+        guard let context = modelContext else {
+            // No persistent store: the fallback decodes everything once, so use the normal loader.
+            ensureLoaded(serverId)
+            var result = FleetLatestReadings()
+            for record in recordsByServer[serverId] ?? [] {
+                result.record(
+                    timestamp: record.timestamp, cpu: record.cpuUsage, memory: record.memoryUsage,
+                    disk: record.diskUsage, diskObservedAt: record.diskObservedAt)
+            }
+            return result
+        }
+        let cutoff = MetricsRetention.cutoff(now: Date())
+        func newest(_ predicate: Predicate<MetricRecordData>) throws -> MetricRecordData? {
+            var descriptor = FetchDescriptor<MetricRecordData>(
+                predicate: predicate, sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
+            descriptor.fetchLimit = 1
+            return try context.fetch(descriptor).first
+        }
+        do {
+            var result = FleetLatestReadings()
+            let any = try newest(#Predicate { $0.serverId == serverId && $0.timestamp >= cutoff })
+            let cpu = try newest(#Predicate { $0.serverId == serverId && $0.timestamp >= cutoff && $0.cpuMeasured != false })
+            let memory = try newest(#Predicate { $0.serverId == serverId && $0.timestamp >= cutoff && $0.memoryMeasured != false })
+            let disk = try newest(#Predicate { $0.serverId == serverId && $0.timestamp >= cutoff && $0.diskMeasured != false })
+            for row in [any, cpu, memory, disk].compactMap({ $0 }) {
+                let record = row.toMetricRecord()
+                result.record(
+                    timestamp: record.timestamp,
+                    cpu: row === cpu ? record.cpuUsage : nil,
+                    memory: row === memory ? record.memoryUsage : nil,
+                    disk: row === disk ? record.diskUsage : nil,
+                    diskObservedAt: record.diskObservedAt)
+            }
+            return result
+        } catch {
+            Logger.metrics.error("Latest reading fetch failed: \(error, privacy: .public)")
+            return nil
         }
     }
     
@@ -378,6 +434,8 @@ final class MetricsStore {
         saveTask = nil
         recordsByServer.removeValue(forKey: serverId)
         loadedServers.remove(serverId)
+        latestReadings.removeValue(forKey: serverId)
+        latestLoaded.remove(serverId)
         pendingRecords = pendingRecords.filter { $0.value.serverId != serverId }
         if let context = modelContext {
             let serverIdValue = serverId
@@ -400,6 +458,8 @@ final class MetricsStore {
         saveTask = nil
         recordsByServer.removeAll()
         loadedServers.removeAll()
+        latestReadings.removeAll()
+        latestLoaded.removeAll()
         pendingRecords.removeAll()
         if let context = modelContext {
             // C1: bulk delete via SQL — avoids materializing every row.
@@ -418,6 +478,8 @@ final class MetricsStore {
         saveTask = nil
         recordsByServer.removeAll()
         loadedServers.removeAll()
+        latestReadings.removeAll()
+        latestLoaded.removeAll()
         pendingRecords.removeAll()
 
         if let context = modelContext {
@@ -447,6 +509,8 @@ final class MetricsStore {
         lastThinned.removeAll()
         loadedServers.removeAll()
         recordsByServer.removeAll()
+        latestReadings.removeAll()
+        latestLoaded.removeAll()
     }
     
     /// Writes the queued samples now; the 5 second timer calls this, and tests call it directly.
@@ -569,6 +633,8 @@ final class MetricsStore {
             recordsByServer[serverId] = MetricsRetention.apply(data.map { $0.toMetricRecord() }, now: now)
         } catch {
             Logger.metrics.error("Metric history fetch failed: \(error, privacy: .public)")
+            // Not loaded: the next read retries instead of treating an empty cache as empty history.
+            loadedServers.remove(serverId)
         }
     }
 }

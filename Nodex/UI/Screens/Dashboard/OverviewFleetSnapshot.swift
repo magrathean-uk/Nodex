@@ -5,248 +5,234 @@
 import NodexCore
 import SwiftUI
 
-enum FleetSnapshotFilter: Hashable, Sendable {
-    case all
-    case favorites
-    case group(String)
-    case tag(String)
+typealias FleetSnapshotFilter = FleetFilter
 
+extension FleetFilter {
     var label: String {
         switch self {
-        case .all:
-            return "All"
-        case .favorites:
-            return "Favorites"
-        case .group(let name):
-            return name
-        case .tag(let tag):
-            return "#\(tag)"
+        case .all: return "All"
+        case .favorites: return "Favorites"
+        case .noGroup: return "No group"
+        case .group(let name): return name
+        case .tag(let tag): return "#\(tag)"
         }
     }
 
     var icon: String {
         switch self {
-        case .all:
-            return "square.grid.2x2"
-        case .favorites:
-            return "star.fill"
-        case .group:
-            return "folder.fill"
-        case .tag:
-            return "tag.fill"
+        case .all: return "square.grid.2x2"
+        case .favorites: return "star.fill"
+        case .noGroup, .group: return "folder.fill"
+        case .tag: return "tag.fill"
+        }
+    }
+
+    var summaryTitle: String {
+        switch self {
+        case .all: return "Fleet Snapshot"
+        case .favorites: return "Favorites Snapshot"
+        case .noGroup: return "No group Snapshot"
+        case .group(let name): return "\(name) Snapshot"
+        case .tag(let tag): return "#\(tag) Snapshot"
         }
     }
 }
-
-private struct FleetSnapshotGroup: Identifiable {
-    let title: String
-    let servers: [HostConfig]
-    let records: [MetricRecord]
-
-    var id: String { title }
-}
-
-// MARK: - Fleet Snapshot
 
 extension OverviewView {
+    /// The fleet board is its own view so it reads only server metadata and the latest-reading index;
+    /// unrelated live properties of the polling view do not rebuild it.
     @ViewBuilder
     var fleetSnapshotSection: some View {
+        FleetBoardSection()
+    }
+}
+
+// MARK: - Fleet Board
+
+private struct FleetBoardSection: View {
+    @Environment(AppViewModel.self) private var viewModel
+    @State private var metricsStore = MetricsStore.shared
+    @State private var filterSelection: FleetFilter = .all
+    @State private var index = FleetSummaryIndex()
+
+    var body: some View {
         if viewModel.servers.count > 1 {
-            let filter = activeFleetFilter
-            let scopedServers = fleetScopedServers(for: filter)
-            let records = metricsStore.latestRecords(for: scopedServers.map(\.id))
-            let groups = fleetSnapshotGroups(servers: scopedServers, records: records)
-
-            fleetSummaryCard(
-                filter: filter,
-                servers: scopedServers,
-                records: records
-            )
-
-            ForEach(groups) { group in
-                fleetGroupCard(group)
-            }
+            board
         }
     }
 
-    private var fleetFilterPicker: some View {
-        Picker(selection: Binding(
-            get: { activeFleetFilter },
-            set: { option in
-                withAnimation(DS.springSnappy) {
-                    fleetFilterSelection = option
-                }
-            }
-        )) {
-            ForEach(fleetFilterOptions, id: \.self) { option in
-                Label(option.label, systemImage: option.icon).tag(option)
-            }
-        } label: {
-            Label("Show", systemImage: "line.3.horizontal.decrease.circle")
-        }
-        .pickerStyle(.menu)
-    }
-
-    @ViewBuilder
-    private func fleetSummaryCard(
-        filter: FleetSnapshotFilter,
-        servers: [HostConfig],
-        records: [MetricRecord]
-    ) -> some View {
-        Card(title: "Fleet Board") {
-            if fleetFilterOptions.count > 1 {
-                fleetFilterPicker
-            }
-            if servers.isEmpty {
-                CardRow(
-                    title: "No matching servers",
-                    subtitle: "Change filter to see another slice.",
-                    leadingIcon: "line.3.horizontal.decrease.circle",
-                    leadingIconColor: DS.textSecondary
-                )
-            } else if records.isEmpty {
-                CardRow(
-                    title: fleetSummaryTitle(for: filter),
-                    subtitle: "Switch to each server once to populate snapshot metrics.",
-                    leadingIcon: "clock.badge.questionmark",
-                    leadingIconColor: DS.textSecondary
-                )
-            } else {
-                CardRow(
-                    title: fleetSummaryTitle(for: filter),
-                    subtitle: "\(records.count) of \(servers.count) reporting",
-                    leadingIcon: "server.rack",
-                    leadingIconColor: DS.accentPrimary
-                )
-                fleetMetricChips(serverIDs: servers.map(\.id))
-                if let hottest = metricsStore.latestValues(for: servers.map(\.id), { $0.cpuUsage }).max(by: { $0.value < $1.value }) {
-                    CardRow(
-                        title: "Highest CPU",
-                        subtitle: viewModel.servers.first(where: { $0.id == hottest.serverId })?.displayName
-                            ?? "Unknown Server",
-                        value: String(format: "%.0f%%", hottest.value),
-                        leadingIcon: "flame.fill",
-                        leadingIconColor: DS.warning,
-                        isMonospaced: true
-                    )
-                }
-            }
+    private var members: [FleetMember] {
+        viewModel.serversSortedForSwitcher.map {
+            FleetMember(
+                id: $0.id, name: $0.displayName, groupName: $0.groupName, tags: $0.tags,
+                isFavorite: viewModel.isFavoriteServer($0.id))
         }
     }
 
-    /// Fleet chips average the newest measured value per server; a metric nobody has measured shows a dash.
-    private func fleetMetricChips(serverIDs: [UUID]) -> some View {
-        let cpu = MetricReadingPolicy.mean(metricsStore.latestValues(for: serverIDs) { $0.cpuUsage }.map { Optional($0.value) })
-        let memory = MetricReadingPolicy.mean(metricsStore.latestValues(for: serverIDs) { $0.memoryUsage }.map { Optional($0.value) })
-        let disk = MetricReadingPolicy.mean(metricsStore.latestValues(for: serverIDs) { $0.diskUsage }.map { Optional($0.value) })
-        return HStack(spacing: AppSpacing.s) {
-            FleetMetricChip(
-                title: "CPU", value: cpu.map { String(format: "%.0f%%", $0) } ?? "–",
-                tint: cpu.map(cpuTint) ?? DS.textSecondary)
-            FleetMetricChip(
-                title: "Memory", value: memory.map { String(format: "%.0f%%", $0) } ?? "–",
-                tint: memory.map(tint(for:)) ?? DS.textSecondary)
-            FleetMetricChip(
-                title: "Disk", value: disk.map { String(format: "%.0f%%", $0) } ?? "–",
-                tint: disk.map(tint(for:)) ?? DS.textSecondary)
-        }
-    }
-
-    private func fleetGroupCard(_ group: FleetSnapshotGroup) -> some View {
-        Card {
-            if group.records.isEmpty {
-                CardRow(
-                    title: group.title,
-                    subtitle: "No history yet for \(group.servers.count) server(s).",
-                    leadingIcon: "tray",
-                    leadingIconColor: DS.textSecondary
-                )
-            } else {
-                CardRow(
-                    title: group.title,
-                    subtitle: "\(group.records.count) of \(group.servers.count) reporting",
-                    leadingIcon: "folder.fill",
-                    leadingIconColor: DS.textSecondary
-                )
-                fleetMetricChips(serverIDs: group.servers.map(\.id))
-                if let hottest = metricsStore.latestValues(for: group.servers.map(\.id), { $0.cpuUsage }).max(by: { $0.value < $1.value }) {
-                    CardRow(
-                        title: "Highest CPU in \(group.title)",
-                        subtitle: viewModel.servers.first(where: { $0.id == hottest.serverId })?.displayName
-                            ?? "Unknown Server",
-                        value: String(format: "%.0f%%", hottest.value),
-                        leadingIcon: "bolt.fill",
-                        leadingIconColor: cpuTint(hottest.value),
-                        isMonospaced: true
-                    )
-                }
-            }
-        }
-    }
-
-    private var fleetFilterOptions: [FleetSnapshotFilter] {
-        var options: [FleetSnapshotFilter] = [.all]
-
-        if !viewModel.favoriteServerIDs.isEmpty {
-            options.append(.favorites)
-        }
-
-        let groups = Set(viewModel.servers.compactMap(\.groupName))
+    private var filterOptions: [FleetFilter] {
+        var options: [FleetFilter] = [.all]
+        if !viewModel.favoriteServerIDs.isEmpty { options.append(.favorites) }
+        let names = Set(viewModel.servers.compactMap(\.groupName))
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        options.append(contentsOf: groups.map(FleetSnapshotFilter.group))
-
+        options.append(contentsOf: names.map(FleetFilter.group))
+        if !names.isEmpty, viewModel.servers.contains(where: { $0.groupName == nil }) {
+            options.append(.noGroup)
+        }
         let tags = Set(viewModel.servers.flatMap(\.tags))
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        options.append(contentsOf: tags.map(FleetSnapshotFilter.tag))
-
+        options.append(contentsOf: tags.map(FleetFilter.tag))
         return options
     }
 
-    private var activeFleetFilter: FleetSnapshotFilter {
-        fleetFilterOptions.contains(fleetFilterSelection) ? fleetFilterSelection : .all
-    }
+    @ViewBuilder
+    private var board: some View {
+        let options = filterOptions
+        let filter = options.contains(filterSelection) ? filterSelection : .all
+        let _ = syncIndex()
+        let board = index.board(
+            filter: filter, now: .now, pollInterval: viewModel.configuredPollInterval)
 
-    private func fleetScopedServers(for filter: FleetSnapshotFilter) -> [HostConfig] {
-        switch filter {
-        case .all:
-            return viewModel.serversSortedForSwitcher
-        case .favorites:
-            return viewModel.serversSortedForSwitcher.filter { viewModel.isFavoriteServer($0.id) }
-        case .group(let groupName):
-            return viewModel.serversSortedForSwitcher.filter { $0.groupName == groupName }
-        case .tag(let tag):
-            return viewModel.serversSortedForSwitcher.filter { $0.tags.contains(tag) }
+        summaryCard(filter: filter, options: options, board: board)
+            .task(id: viewModel.servers.map(\.id)) {
+                metricsStore.loadLatestReadings(for: viewModel.servers.map(\.id))
+            }
+            .onChange(of: options) { _, new in
+                // A removed group, tag or favourite resets the selection, not just the displayed counts.
+                if !new.contains(filterSelection) { filterSelection = .all }
+            }
+        // One group already is the summary above; repeating it adds nothing.
+        if board.groups.count > 1 {
+            ForEach(board.groups) { group in
+                groupCard(group)
+            }
         }
     }
 
-    private func fleetSnapshotGroups(
-        servers: [HostConfig],
-        records: [MetricRecord]
-    ) -> [FleetSnapshotGroup] {
-        let groupedServers = Dictionary(grouping: servers) { $0.groupName ?? "Ungrouped" }
-        return groupedServers.keys.sorted { lhs, rhs in
-            if lhs == "Ungrouped" { return false }
-            if rhs == "Ungrouped" { return true }
-            return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
-        }
-        .map { title in
-            let groupServers = groupedServers[title] ?? []
-            let ids = Set(groupServers.map(\.id))
-            let groupRecords = records.filter { ids.contains($0.serverId) }
-            return FleetSnapshotGroup(title: title, servers: groupServers, records: groupRecords)
+    /// Pushes metadata and the latest readings into the index; unchanged values are no-ops there.
+    private func syncIndex() {
+        index.updateMembers(members)
+        for member in index.members {
+            index.setReadings(metricsStore.latestReadings[member.id], for: member.id)
         }
     }
 
-    private func fleetSummaryTitle(for filter: FleetSnapshotFilter) -> String {
-        switch filter {
-        case .all:
-            return "Fleet Snapshot"
-        case .favorites:
-            return "Favorites Snapshot"
-        case .group(let groupName):
-            return "\(groupName) Snapshot"
-        case .tag(let tag):
-            return "#\(tag) Snapshot"
+    private func summaryCard(filter: FleetFilter, options: [FleetFilter], board: FleetBoard) -> some View {
+        let summary = board.total
+        return Card(
+            title: "Fleet Board",
+            footer: summary.serverCount == 0 ? nil
+                : "Averages use current readings only: n of N servers, and the age of the oldest reading."
+        ) {
+            if options.count > 1 {
+                Picker(selection: Binding(
+                    get: { filter },
+                    set: { option in withAnimation(DS.springSnappy) { filterSelection = option } }
+                )) {
+                    ForEach(options, id: \.self) { option in
+                        Label(option.label, systemImage: option.icon).tag(option)
+                    }
+                } label: {
+                    Label("Show", systemImage: "line.3.horizontal.decrease.circle")
+                }
+                .pickerStyle(.menu)
+            }
+            if summary.serverCount == 0 {
+                CardRow(
+                    title: "No matching servers",
+                    subtitle: "Nothing matches this filter.",
+                    leadingIcon: "line.3.horizontal.decrease.circle",
+                    leadingIconColor: DS.textSecondary
+                )
+                CardRow(title: "Show All Servers", leadingIcon: "arrow.counterclockwise", leadingIconColor: DS.accentPrimary) {
+                    withAnimation(DS.springSnappy) { filterSelection = .all }
+                }
+            } else {
+                CardRow(
+                    title: filter.summaryTitle,
+                    subtitle: coverageText(summary.coverage),
+                    leadingIcon: summary.coverage.hasFullCurrentCoverage ? "server.rack" : "exclamationmark.triangle",
+                    leadingIconColor: summary.coverage.hasFullCurrentCoverage ? DS.accentPrimary : DS.warning
+                )
+                if let oldest = summary.coverage.oldestSampleAt, summary.coverage.current < summary.serverCount {
+                    CardRow(
+                        title: "Latest evidence",
+                        subtitle: "Oldest stored reading",
+                        value: oldest.formatted(.relative(presentation: .named)),
+                        leadingIcon: "clock",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+                ForEach(summary.exceptions.prefix(5)) { exception in
+                    exceptionRow(exception)
+                }
+                if summary.exceptions.count > 5 {
+                    Text("\(summary.exceptions.count - 5) more exceptions in this view")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                }
+                chips(summary)
+            }
+        }
+    }
+
+    private func coverageText(_ c: FleetCoverage) -> String {
+        var parts = ["\(c.fresh) of \(c.total) reporting now"]
+        if c.delayed > 0 { parts.append("\(c.delayed) delayed") }
+        if c.stale > 0 { parts.append("\(c.stale) stale") }
+        if c.unavailable > 0 { parts.append("\(c.unavailable) unavailable") }
+        if c.neverObserved > 0 { parts.append("\(c.neverObserved) never observed") }
+        return parts.joined(separator: ", ")
+    }
+
+    private func exceptionRow(_ exception: FleetException) -> some View {
+        let critical = exception.severity == .critical
+        let color = critical ? DS.destructive : DS.warning
+        switch exception.kind {
+        case .notReporting:
+            return CardRow(
+                title: exception.serverName,
+                subtitle: "Not reporting",
+                value: exception.observedAt.map { "last \($0.formatted(.relative(presentation: .named)))" },
+                leadingIcon: "wifi.slash",
+                leadingIconColor: color
+            )
+        case .disk, .memory, .cpu:
+            let name = exception.kind == .disk ? "Disk" : exception.kind == .memory ? "Memory" : "CPU"
+            return CardRow(
+                title: exception.serverName,
+                subtitle: "\(critical ? "Critical" : "High") \(name.lowercased())",
+                value: exception.value.map { String(format: "%.0f%%", $0) },
+                leadingIcon: critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill",
+                leadingIconColor: color,
+                isMonospaced: true
+            )
+        }
+    }
+
+    /// Each average says how many servers it covers and how old its oldest reading is.
+    private func chips(_ summary: FleetSummary) -> some View {
+        HStack(spacing: AppSpacing.s) {
+            FleetMetricChip(title: "CPU", average: summary.cpu, of: summary.serverCount)
+            FleetMetricChip(title: "Memory", average: summary.memory, of: summary.serverCount)
+            FleetMetricChip(title: "Disk", average: summary.disk, of: summary.serverCount)
+        }
+    }
+
+    private func groupCard(_ group: FleetGroupSummary) -> some View {
+        let summary = group.summary
+        return Card {
+            CardRow(
+                title: group.title,
+                subtitle: coverageText(summary.coverage),
+                leadingIcon: "folder.fill",
+                leadingIconColor: DS.textSecondary
+            )
+            if let top = summary.exceptions.first {
+                exceptionRow(top)
+            }
+            if summary.coverage.current > 0 {
+                chips(summary)
+            }
         }
     }
 }
@@ -255,10 +241,19 @@ extension OverviewView {
 
 private struct FleetMetricChip: View {
     let title: String
-    let value: String
-    let tint: Color
+    let average: FleetAverage
+    let of total: Int
+
+    private var tint: Color {
+        switch average.value ?? 0 {
+        case ..<60: return average.value == nil ? DS.textSecondary : DS.success
+        case ..<85: return DS.warning
+        default: return DS.destructive
+        }
+    }
 
     var body: some View {
+        let value = average.value.map { String(format: "%.0f%%", $0) } ?? "–"
         VStack(spacing: AppSpacing.xxs) {
             Text(title)
                 .font(DS.rowSubtitleFont)
@@ -268,6 +263,11 @@ private struct FleetMetricChip: View {
                 .foregroundStyle(tint)
                 .contentTransition(.numericText())
                 .animation(DS.valueChange, value: value)
+            if let oldest = average.oldestObservedAt {
+                Text("\(average.contributing) of \(total), \(oldest.formatted(.relative(presentation: .numeric, unitsStyle: .narrow)))")
+                    .font(DS.rowSubtitleFont)
+                    .foregroundStyle(DS.textSecondary)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, AppSpacing.s)

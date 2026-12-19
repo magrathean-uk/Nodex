@@ -1,0 +1,370 @@
+import Foundation
+
+/// A value with the time it was actually observed.
+public struct FleetTimedValue: Equatable, Sendable {
+    public var value: Double
+    public var observedAt: Date
+    public init(value: Double, observedAt: Date) {
+        self.value = value
+        self.observedAt = observedAt
+    }
+}
+
+/// The newest measured value per field for one server, kept apart from detailed history.
+public struct FleetLatestReadings: Equatable, Sendable {
+    public var cpu: FleetTimedValue?
+    public var memory: FleetTimedValue?
+    public var disk: FleetTimedValue?
+    /// When the newest stored sample of any kind was taken, measured or not.
+    public var lastSampleAt: Date?
+
+    public init(
+        cpu: FleetTimedValue? = nil, memory: FleetTimedValue? = nil,
+        disk: FleetTimedValue? = nil, lastSampleAt: Date? = nil
+    ) {
+        self.cpu = cpu
+        self.memory = memory
+        self.disk = disk
+        self.lastSampleAt = lastSampleAt
+    }
+
+    /// Folds one sample in. A field only moves forward in time, so out-of-order samples and cold loads
+    /// that arrive after a live sample cannot replace a newer reading. Nil fields leave the old value.
+    public mutating func record(
+        timestamp: Date, cpu: Double?, memory: Double?, disk: Double?, diskObservedAt: Date? = nil
+    ) {
+        if lastSampleAt.map({ timestamp > $0 }) ?? true { lastSampleAt = timestamp }
+        Self.advance(&self.cpu, cpu, at: timestamp)
+        Self.advance(&self.memory, memory, at: timestamp)
+        Self.advance(&self.disk, disk, at: diskObservedAt ?? timestamp)
+    }
+
+    /// Keeps the newer of each field, so a cold load cannot replace a reading recorded live meanwhile.
+    public mutating func merge(_ other: FleetLatestReadings) {
+        if let theirs = other.lastSampleAt, lastSampleAt.map({ theirs > $0 }) ?? true { lastSampleAt = theirs }
+        for (slot, value) in [(\FleetLatestReadings.cpu, other.cpu), (\.memory, other.memory), (\.disk, other.disk)] {
+            guard let value else { continue }
+            if let mine = self[keyPath: slot], mine.observedAt >= value.observedAt { continue }
+            self[keyPath: slot] = value
+        }
+    }
+
+    private static func advance(_ slot: inout FleetTimedValue?, _ value: Double?, at date: Date) {
+        guard let value, value.isFinite else { return }
+        if let current = slot, current.observedAt > date { return }
+        slot = FleetTimedValue(value: value, observedAt: date)
+    }
+}
+
+public enum FleetCoverageState: Equatable, Sendable {
+    case fresh, delayed, stale, unavailable, neverObserved
+}
+
+public struct FleetCoverage: Equatable, Sendable {
+    public var fresh = 0
+    public var delayed = 0
+    public var stale = 0
+    public var unavailable = 0
+    public var neverObserved = 0
+    public var total: Int { fresh + delayed + stale + unavailable + neverObserved }
+    /// Servers whose latest evidence is current enough to describe now.
+    public var current: Int { fresh + delayed }
+    public var hasFullCurrentCoverage: Bool { total > 0 && fresh == total }
+    /// Newest sample age of the oldest reporting server, so historical evidence keeps its age.
+    public var oldestSampleAt: Date?
+
+    public init() {}
+
+    mutating func add(_ state: FleetCoverageState) {
+        switch state {
+        case .fresh: fresh += 1
+        case .delayed: delayed += 1
+        case .stale: stale += 1
+        case .unavailable: unavailable += 1
+        case .neverObserved: neverObserved += 1
+        }
+    }
+
+    mutating func merge(_ other: FleetCoverage) {
+        fresh += other.fresh
+        delayed += other.delayed
+        stale += other.stale
+        unavailable += other.unavailable
+        neverObserved += other.neverObserved
+        if let theirs = other.oldestSampleAt, oldestSampleAt.map({ theirs < $0 }) ?? true {
+            oldestSampleAt = theirs
+        }
+    }
+}
+
+public struct FleetAverage: Equatable, Sendable {
+    public var sum = 0.0
+    /// Servers whose current reading is in the average.
+    public var contributing = 0
+    /// Oldest observation time among the contributors.
+    public var oldestObservedAt: Date?
+    public var value: Double? { contributing > 0 ? sum / Double(contributing) : nil }
+
+    public init() {}
+
+    mutating func add(_ reading: FleetTimedValue) {
+        sum += reading.value
+        contributing += 1
+        if oldestObservedAt.map({ reading.observedAt < $0 }) ?? true { oldestObservedAt = reading.observedAt }
+    }
+
+    mutating func merge(_ other: FleetAverage) {
+        sum += other.sum
+        contributing += other.contributing
+        if let theirs = other.oldestObservedAt, oldestObservedAt.map({ theirs < $0 }) ?? true {
+            oldestObservedAt = theirs
+        }
+    }
+}
+
+public struct FleetException: Equatable, Identifiable, Sendable {
+    public enum Kind: Int, Sendable { case disk, memory, cpu, notReporting }
+    public enum Severity: Int, Comparable, Sendable {
+        case warning, critical
+        public static func < (lhs: Severity, rhs: Severity) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    public var serverID: UUID
+    public var serverName: String
+    public var kind: Kind
+    public var severity: Severity
+    /// Percent for resource exceptions; nil for connectivity.
+    public var value: Double?
+    public var observedAt: Date?
+
+    public var id: String { "\(serverID.uuidString)-\(kind.rawValue)" }
+}
+
+public struct FleetSummary: Equatable, Sendable {
+    public var serverCount = 0
+    public var coverage = FleetCoverage()
+    public var cpu = FleetAverage()
+    public var memory = FleetAverage()
+    public var disk = FleetAverage()
+    /// Confirmed exceptions, most urgent first.
+    public var exceptions: [FleetException] = []
+    public init() {}
+}
+
+public struct FleetMember: Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var groupName: String?
+    public var tags: [String]
+    public var isFavorite: Bool
+    public init(id: UUID, name: String, groupName: String?, tags: [String] = [], isFavorite: Bool = false) {
+        self.id = id
+        self.name = name
+        self.groupName = groupName
+        self.tags = tags
+        self.isFavorite = isFavorite
+    }
+}
+
+public enum FleetFilter: Hashable, Sendable {
+    case all, favorites, noGroup
+    case group(String)
+    case tag(String)
+}
+
+/// Stable identity of a group. A real group named "Ungrouped" is never the missing-group bucket.
+public enum FleetGroupID: Hashable, Sendable {
+    case named(String)
+    case none
+}
+
+public struct FleetGroupSummary: Equatable, Identifiable, Sendable {
+    public var id: FleetGroupID
+    public var summary: FleetSummary
+    public var title: String {
+        switch id {
+        case .named(let name): return name
+        case .none: return "No group"
+        }
+    }
+}
+
+public struct FleetBoard: Equatable, Sendable {
+    public var total: FleetSummary
+    public var groups: [FleetGroupSummary]
+}
+
+public enum FleetSummaryPolicy {
+    public static let warningPercent = 80.0
+    public static let criticalPercent = 90.0
+
+    /// A reading older than this no longer describes the server now. Slow readings (disk) arrive about
+    /// once a minute, so the window never drops below the cached-reading limit.
+    public static func confirmedWindow(pollInterval: TimeInterval) -> TimeInterval {
+        max(max(1, pollInterval) * 3, MetricReadingPolicy.staleAfter)
+    }
+
+    public static func coverageState(
+        _ readings: FleetLatestReadings?, now: Date, pollInterval: TimeInterval
+    ) -> FleetCoverageState {
+        guard let sampleAt = readings?.lastSampleAt, let readings else { return .neverObserved }
+        let age = max(0, now.timeIntervalSince(sampleAt))
+        switch PollingLifecyclePolicy.freshnessState(lastUpdatedAge: age, expectedInterval: pollInterval) {
+        case .stale, .unavailable:
+            return .stale
+        case .live, .delayed:
+            let window = confirmedWindow(pollInterval: pollInterval)
+            let hasCurrent = [readings.cpu, readings.memory, readings.disk]
+                .contains { $0.map { now.timeIntervalSince($0.observedAt) <= window } ?? false }
+            guard hasCurrent else { return .unavailable }
+            return age <= max(1, pollInterval) * 1.5 ? .fresh : .delayed
+        }
+    }
+
+    public static func summarise(
+        _ members: [FleetMember], readings: [UUID: FleetLatestReadings], now: Date, pollInterval: TimeInterval
+    ) -> FleetSummary {
+        var summary = FleetSummary()
+        summary.serverCount = members.count
+        let window = confirmedWindow(pollInterval: pollInterval)
+        func current(_ value: FleetTimedValue?) -> FleetTimedValue? {
+            value.flatMap { now.timeIntervalSince($0.observedAt) <= window ? $0 : nil }
+        }
+        for member in members {
+            let latest = readings[member.id]
+            let state = coverageState(latest, now: now, pollInterval: pollInterval)
+            summary.coverage.add(state)
+            if let sampleAt = latest?.lastSampleAt,
+               summary.coverage.oldestSampleAt.map({ sampleAt < $0 }) ?? true {
+                summary.coverage.oldestSampleAt = sampleAt
+            }
+            if state == .stale, let sampleAt = latest?.lastSampleAt {
+                summary.exceptions.append(FleetException(
+                    serverID: member.id, serverName: member.name, kind: .notReporting,
+                    severity: .warning, value: nil, observedAt: sampleAt))
+            }
+            guard let latest else { continue }
+            for (kind, reading, average) in [
+                (FleetException.Kind.cpu, current(latest.cpu), \FleetSummary.cpu),
+                (.memory, current(latest.memory), \FleetSummary.memory),
+                (.disk, current(latest.disk), \FleetSummary.disk),
+            ] {
+                guard let reading else { continue }
+                summary[keyPath: average].add(reading)
+                if reading.value >= warningPercent {
+                    summary.exceptions.append(FleetException(
+                        serverID: member.id, serverName: member.name, kind: kind,
+                        severity: reading.value >= criticalPercent ? .critical : .warning,
+                        value: reading.value, observedAt: reading.observedAt))
+                }
+            }
+        }
+        summary.exceptions.sort(by: ranked)
+        return summary
+    }
+
+    static func ranked(_ lhs: FleetException, _ rhs: FleetException) -> Bool {
+        if lhs.severity != rhs.severity { return lhs.severity > rhs.severity }
+        let lv = lhs.value ?? -1, rv = rhs.value ?? -1
+        if lv != rv { return lv > rv }
+        if lhs.kind != rhs.kind { return lhs.kind.rawValue < rhs.kind.rawValue }
+        return lhs.serverName.localizedCaseInsensitiveCompare(rhs.serverName) == .orderedAscending
+    }
+
+    public static func contains(_ filter: FleetFilter, _ member: FleetMember) -> Bool {
+        switch filter {
+        case .all: return true
+        case .favorites: return member.isFavorite
+        case .noGroup: return member.groupName == nil
+        case .group(let name): return member.groupName == name
+        case .tag(let tag): return member.tags.contains(tag)
+        }
+    }
+}
+
+/// Fleet membership and cached group summaries. Membership (grouping and ordering) is derived only when
+/// metadata changes; a reading change drops only the cached groups that contain that server.
+public final class FleetSummaryIndex {
+    private struct CacheKey: Hashable {
+        var filter: FleetFilter
+        var group: FleetGroupID
+    }
+    private struct CacheEntry {
+        var summary: FleetGroupSummary
+        var memberIDs: Set<UUID>
+        var bucket: Int
+    }
+
+    public private(set) var members: [FleetMember] = []
+    public private(set) var membershipBuildCount = 0
+    public private(set) var groupComputeCount = 0
+    private var groupOrder: [FleetGroupID] = []
+    private var groupMembers: [FleetGroupID: [FleetMember]] = [:]
+    private var readings: [UUID: FleetLatestReadings] = [:]
+    private var cache: [CacheKey: CacheEntry] = [:]
+    private var cachedPollInterval: TimeInterval = 0
+
+    public init(members: [FleetMember] = []) {
+        updateMembers(members)
+    }
+
+    /// Callers pass members in display order. Identical metadata is a no-op.
+    public func updateMembers(_ new: [FleetMember]) {
+        guard new != members || membershipBuildCount == 0 else { return }
+        members = new
+        membershipBuildCount += 1
+        groupMembers = Dictionary(grouping: new) { $0.groupName.map(FleetGroupID.named) ?? .none }
+        groupOrder = groupMembers.keys.sorted { lhs, rhs in
+            switch (lhs, rhs) {
+            case (.none, _): return false
+            case (_, .none): return true
+            case (.named(let a), .named(let b)): return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
+            }
+        }
+        let known = Set(new.map(\.id))
+        readings = readings.filter { known.contains($0.key) }
+        cache.removeAll()
+    }
+
+    /// Sets or clears one server's readings. Unchanged readings invalidate nothing.
+    public func setReadings(_ value: FleetLatestReadings?, for id: UUID) {
+        guard readings[id] != value else { return }
+        readings[id] = value
+        cache = cache.filter { !$0.value.memberIDs.contains(id) }
+    }
+
+    public func board(filter: FleetFilter, now: Date, pollInterval: TimeInterval) -> FleetBoard {
+        if pollInterval != cachedPollInterval {
+            cachedPollInterval = pollInterval
+            cache.removeAll()
+        }
+        let bucket = Int(now.timeIntervalSinceReferenceDate / 15)
+        var total = FleetSummary()
+        var groups: [FleetGroupSummary] = []
+        for id in groupOrder {
+            let scoped = (groupMembers[id] ?? []).filter { FleetSummaryPolicy.contains(filter, $0) }
+            guard !scoped.isEmpty else { continue }
+            let key = CacheKey(filter: filter, group: id)
+            let group: FleetGroupSummary
+            if let hit = cache[key], hit.bucket == bucket {
+                group = hit.summary
+            } else {
+                groupComputeCount += 1
+                group = FleetGroupSummary(
+                    id: id,
+                    summary: FleetSummaryPolicy.summarise(
+                        scoped, readings: readings, now: now, pollInterval: pollInterval))
+                cache[key] = CacheEntry(summary: group, memberIDs: Set(scoped.map(\.id)), bucket: bucket)
+            }
+            groups.append(group)
+            total.serverCount += group.summary.serverCount
+            total.coverage.merge(group.summary.coverage)
+            total.cpu.merge(group.summary.cpu)
+            total.memory.merge(group.summary.memory)
+            total.disk.merge(group.summary.disk)
+            total.exceptions += group.summary.exceptions
+        }
+        total.exceptions.sort(by: FleetSummaryPolicy.ranked)
+        return FleetBoard(total: total, groups: groups)
+    }
+}
