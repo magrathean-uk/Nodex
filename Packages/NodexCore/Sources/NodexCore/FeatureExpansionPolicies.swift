@@ -766,6 +766,9 @@ public enum ActionTranscriptOutcome: String, Codable, Equatable, Sendable {
 
 public struct ActionTranscriptEntry: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
+    /// The server the action ran on. `nil` for older entries recorded before servers were tracked; those are never
+    /// matched to any server.
+    public var serverID: UUID?
     public var feature: String
     public var target: String
     public var command: String
@@ -778,6 +781,7 @@ public struct ActionTranscriptEntry: Identifiable, Codable, Equatable, Sendable 
 
     public init(
         id: UUID = UUID(),
+        serverID: UUID? = nil,
         feature: String,
         target: String,
         command: String,
@@ -789,6 +793,7 @@ public struct ActionTranscriptEntry: Identifiable, Codable, Equatable, Sendable 
         duration: TimeInterval
     ) {
         self.id = id
+        self.serverID = serverID
         self.feature = feature
         self.target = target
         self.command = command
@@ -799,6 +804,44 @@ public struct ActionTranscriptEntry: Identifiable, Codable, Equatable, Sendable 
         self.timestamp = timestamp
         self.duration = duration
     }
+}
+
+public enum ActionTranscriptScope {
+    /// Newest-first entries recorded for `serverID`, optionally narrowed to one resource and feature.
+    /// Entries without a server identity are never returned, so older history is not guessed onto a server.
+    public static func entries(
+        _ all: [ActionTranscriptEntry],
+        serverID: UUID,
+        target: String? = nil,
+        feature: String? = nil,
+        limit: Int = 12
+    ) -> [ActionTranscriptEntry] {
+        let filtered = all.filter { entry in
+            guard entry.serverID == serverID else { return false }
+            if let target, entry.target != target { return false }
+            if let feature, entry.feature != feature { return false }
+            return true
+        }
+        return Array(filtered.suffix(max(0, limit)).reversed())
+    }
+}
+
+/// Tracks the latest share-report attempt so an older or superseded result is never offered as the new one.
+public struct ShareRequestTracker: Equatable, Sendable {
+    public struct Token: Equatable, Sendable {
+        public let serverID: UUID?
+        fileprivate let sequence: Int
+    }
+
+    private var latest = 0
+    public init() {}
+
+    public mutating func begin(serverID: UUID?) -> Token {
+        latest += 1
+        return Token(serverID: serverID, sequence: latest)
+    }
+
+    public func isCurrent(_ token: Token) -> Bool { token.sequence == latest }
 }
 
 public struct ActionTranscriptRecorder: Sendable {

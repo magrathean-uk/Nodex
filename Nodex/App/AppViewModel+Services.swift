@@ -339,6 +339,7 @@ extension AppViewModel {
         minutesBack: Int,
         windowEnd: Date? = nil
     ) async -> [ContainerActivityTimelineEntry] {
+        let originServerID = hostConfig.id
         let journalText: String
         if isDemoMode {
             journalText = """
@@ -368,7 +369,7 @@ extension AppViewModel {
 
         return ServiceIncidentTimelinePolicy.merge(
             journalLines: journalText,
-            actionTranscripts: recentActionTranscripts(for: serviceName, limit: 12),
+            actionTranscripts: recentActionTranscripts(for: serviceName, serverID: originServerID, limit: 12),
             maxEntries: 24
         )
     }
@@ -450,6 +451,7 @@ extension AppViewModel {
             triggerHaptic(.success)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "service.\(action.rawValue)",
                     target: serviceName,
                     command: action.command(for: serviceName),
@@ -488,6 +490,7 @@ extension AppViewModel {
             let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "service.\(action.rawValue)",
                     target: serviceName,
                     command: command,
@@ -504,6 +507,7 @@ extension AppViewModel {
             triggerHaptic(.error)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "service.\(action.rawValue)",
                     target: serviceName,
                     command: command,
@@ -534,6 +538,7 @@ extension AppViewModel {
              processes.removeAll { $0.pid == pid }
              appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "process.kill",
                     target: String(pid),
                     command: "kill \(signal.flag) \(pid)",
@@ -568,6 +573,7 @@ extension AppViewModel {
             triggerHaptic(.success)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "process.kill",
                     target: String(pid),
                     command: base,
@@ -585,6 +591,7 @@ extension AppViewModel {
             let base = "kill \(signal.flag) \(pid)"
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "process.kill",
                     target: String(pid),
                     command: base,
@@ -614,6 +621,7 @@ extension AppViewModel {
             triggerHaptic(.success)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "server.\(action.rawValue)",
                     target: hostConfig.displayName,
                     command: action.command,
@@ -641,6 +649,7 @@ extension AppViewModel {
             triggerHaptic(.success)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "server.\(action.rawValue)",
                     target: hostConfig.displayName,
                     command: action.command,
@@ -660,6 +669,7 @@ extension AppViewModel {
             // password, a command never sent, or a timed-out answer (outcome unknown) is an error below.
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "server.\(action.rawValue)",
                     target: hostConfig.displayName,
                     command: action.command,
@@ -677,6 +687,7 @@ extension AppViewModel {
             triggerHaptic(.error)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "server.\(action.rawValue)",
                     target: hostConfig.displayName,
                     command: action.command,

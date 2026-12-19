@@ -628,7 +628,9 @@ extension AppViewModel {
     }
 
     func createSupportBundle(includeDocker: Bool) async throws -> URL {
-        guard isDemoMode || connectionState == .connected else {
+        let host = hostConfig
+        let demo = isDemoMode
+        guard demo || connectionState == .connected else {
             throw NSError(
                 domain: "Nodex",
                 code: 1,
@@ -637,11 +639,11 @@ extension AppViewModel {
         }
 
         let remoteArchiveData: Data?
-        if isDemoMode {
+        if demo {
             remoteArchiveData = nil
         } else {
             let base64 = try await monitoringService.fetchSupportBundleBase64(
-                host: hostConfig,
+                host: host,
                 includeDocker: includeDocker
             )
             guard let decoded = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else {
@@ -654,12 +656,18 @@ extension AppViewModel {
             remoteArchiveData = decoded
         }
 
-        let diagnostics = await localDiagnosticsReport()
+        guard let diagnostics = await localDiagnosticsReport(forServer: host.id) else {
+            throw NSError(
+                domain: "Nodex",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "The selected server changed while the bundle was prepared. Create it again."]
+            )
+        }
         let attachments = SupportBundleAttachmentPolicy.attachments(
             diagnosticsReport: diagnostics,
-            actionTranscripts: actionTranscripts
+            actionTranscripts: Array(ActionTranscriptScope.entries(actionTranscripts, serverID: host.id, limit: maxActionTranscriptEntries).reversed())
         )
-        let fileName = "nodex-support-\(safeFilenameComponent(hostConfig.displayName)).nodexbundle"
+        let fileName = "nodex-support-\(safeFilenameComponent(host.displayName))-\(host.id.uuidString.prefix(8)).nodexbundle"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName, isDirectory: true)
         try assembleSupportBundle(
             destinationURL: url,
@@ -670,7 +678,14 @@ extension AppViewModel {
     }
 
     func localDiagnosticsReport() async -> String {
+        await localDiagnosticsReport(forServer: hostConfig.id) ?? ""
+    }
+
+    /// Returns `nil` when the selected server is no longer `serverID` once the metrics arrive, so a report can
+    /// never mix one server's label with another server's contents.
+    func localDiagnosticsReport(forServer serverID: UUID) async -> String? {
         let metrics = await sshClient.commandMetricsSnapshot()
+        guard hostConfig.id == serverID else { return nil }
         let sshDiagnostics = SSHDiagnosticLog.shared.dump(for: hostConfig)
         let averageDuration =
             metrics.isEmpty ? 0 : metrics.map(\.duration).reduce(0, +) / Double(metrics.count)
@@ -679,7 +694,7 @@ extension AppViewModel {
         let recentMetrics = metrics.suffix(20).map {
             "\($0.timestamp.formatted(date: .abbreviated, time: .standard)) \($0.label) \(String(format: "%.2fs", $0.duration)) \($0.outputBytes)b fallback=\($0.fallbackUsed)"
         }.joined(separator: "\n")
-        let recentActions = actionTranscripts.suffix(20).map(ActionTranscriptFormatter.renderLine).joined(separator: "\n")
+        let recentActions = ActionTranscriptScope.entries(actionTranscripts, serverID: serverID, limit: 20).reversed().map(ActionTranscriptFormatter.renderLine).joined(separator: "\n")
 
         let report = """
         Nodex Diagnostics
@@ -917,12 +932,9 @@ extension AppViewModel {
         }
     }
 
-    func recentActionTranscripts(for target: String? = nil, limit: Int = 12) -> [ActionTranscriptEntry] {
-        let filtered = actionTranscripts.filter { entry in
-            guard let target else { return true }
-            return entry.target == target
-        }
-        return Array(filtered.suffix(limit).reversed())
+    /// History for one server only. Entries recorded without a server identity are never returned.
+    func recentActionTranscripts(for target: String? = nil, serverID: UUID, limit: Int = 12) -> [ActionTranscriptEntry] {
+        ActionTranscriptScope.entries(actionTranscripts, serverID: serverID, target: target, limit: limit)
     }
 
     func acknowledgeAlert(_ alert: AlertItem, now: Date = .now) {

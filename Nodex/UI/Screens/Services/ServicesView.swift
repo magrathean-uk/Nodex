@@ -750,7 +750,7 @@ private struct ServiceDetailView: View {
     }
 
     private var recordedEvidence: [ActionTranscriptEntry] {
-        viewModel.recentActionTranscripts(for: service.name)
+        viewModel.recentActionTranscripts(for: service.name, serverID: viewModel.hostConfig.id)
     }
 
     private func recordedEvidenceRow(_ entry: ActionTranscriptEntry) -> some View {

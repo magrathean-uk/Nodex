@@ -976,6 +976,7 @@ private struct SupportBundleToolView: View {
     @State private var bundleURL: URL?
     @State private var statusMessage: String?
     @State private var isWorking = false
+    @State private var requests = ShareRequestTracker()
 
     init(
         settings: SettingsState,
@@ -1037,12 +1038,20 @@ private struct SupportBundleToolView: View {
     }
 
     private func createBundle() async {
+        // A new attempt retires any earlier share, and only this attempt may publish a result.
+        let token = requests.begin(serverID: settings.selectedServerID)
+        let serverName = settings.servers.first { $0.id == token.serverID }?.displayName ?? "the selected server"
+        bundleURL = nil
+        statusMessage = nil
         isWorking = true
-        defer { isWorking = false }
+        defer { if requests.isCurrent(token) { isWorking = false } }
         do {
-            bundleURL = try await settings.createSupportBundle(includeDocker: includeDocker)
-            statusMessage = "Bundle ready."
+            let url = try await settings.createSupportBundle(includeDocker: includeDocker)
+            guard requests.isCurrent(token) else { return }
+            bundleURL = url
+            statusMessage = "Bundle ready for \(serverName)."
         } catch {
+            guard requests.isCurrent(token) else { return }
             statusMessage = "Failed: \(error.localizedDescription)"
         }
     }

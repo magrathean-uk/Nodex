@@ -113,6 +113,7 @@ extension AppViewModel {
             triggerHaptic(.success)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "docker.\(action.rawValue)",
                     target: containerID,
                     command: command,
@@ -134,6 +135,7 @@ extension AppViewModel {
             let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "docker.\(action.rawValue)",
                     target: containerID,
                     command: command,
@@ -153,6 +155,7 @@ extension AppViewModel {
         } catch {
             appendActionTranscript(
                 ActionTranscriptEntry(
+                    serverID: expectedServerID,
                     feature: "docker.\(action.rawValue)",
                     target: containerID,
                     command: command,
@@ -224,7 +227,7 @@ extension AppViewModel {
             logText = ""
         }
 
-        let actionEntries = recentActionTranscripts(for: containerID, limit: 12)
+        let actionEntries = recentActionTranscripts(for: containerID, serverID: host.id, limit: 12)
         return ContainerIncidentTimelinePolicy.merge(
             events: events.map {
                 ContainerIncidentEvent(
