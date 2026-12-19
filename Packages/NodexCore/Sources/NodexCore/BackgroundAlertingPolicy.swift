@@ -278,16 +278,22 @@ public struct FiringAlert: Codable, Equatable, Sendable {
     public var notifiedSeverity: HealthRuleSeverity?
     /// When this alert last notified (nil in older stored state: no cooldown applies).
     public var lastNotifiedAt: Date?
+    /// True when this run re-fired inside the cooldown and never notified: its
+    /// notification state was inherited from the previous run's recovery, whose
+    /// recovery was already announced, so this run recovers silently.
+    public var inheritedFromRecovery: Bool?
 
     public init(
         ruleID: UUID, title: String, severity: HealthRuleSeverity,
-        notifiedSeverity: HealthRuleSeverity? = nil, lastNotifiedAt: Date? = nil
+        notifiedSeverity: HealthRuleSeverity? = nil, lastNotifiedAt: Date? = nil,
+        inheritedFromRecovery: Bool? = nil
     ) {
         self.ruleID = ruleID
         self.title = title
         self.severity = severity
         self.notifiedSeverity = notifiedSeverity
         self.lastNotifiedAt = lastNotifiedAt
+        self.inheritedFromRecovery = inheritedFromRecovery
     }
 }
 
@@ -431,12 +437,14 @@ public enum AlertDeliveryPolicy {
             // from the memory of its recovery.
             var notifiedSeverity = prior?.notifiedSeverity
             var lastNotifiedAt = prior?.lastNotifiedAt
+            var inherited = prior?.inheritedFromRecovery ?? false
             if let prior {
                 if prior.lastNotifiedAt != nil, notifiedSeverity == nil { notifiedSeverity = prior.severity }
             } else if let memory = recentlyRecovered[finding.id],
                 now.timeIntervalSince(memory.recoveredAt) < AlertReNotificationPolicy.cooldown {
                 notifiedSeverity = memory.notifiedSeverity
                 lastNotifiedAt = memory.lastNotifiedAt
+                inherited = true
             }
             if isNewOrEscalated, !snoozeLapsed,
                 let notifiedSeverity, let lastNotifiedAt,
@@ -453,13 +461,15 @@ public enum AlertDeliveryPolicy {
             if willNotify {
                 notifiedSeverity = finding.severity
                 lastNotifiedAt = now
+                inherited = false
             }
             newFiring[finding.id] = FiringAlert(
                 ruleID: finding.ruleID,
                 title: finding.title,
                 severity: finding.severity,
                 notifiedSeverity: notifiedSeverity,
-                lastNotifiedAt: lastNotifiedAt
+                lastNotifiedAt: lastNotifiedAt,
+                inheritedFromRecovery: inherited ? true : nil
             )
 
             guard willNotify else { continue }
@@ -483,7 +493,7 @@ public enum AlertDeliveryPolicy {
             // announced. Keep the original recovery time, so the cooldown runs
             // from the first recovery and a flapping rule re-notifies at most
             // once per cooldown instead of being suppressed indefinitely.
-            if let memory = newRecentlyRecovered[id], memory.lastNotifiedAt == notifiedAt {
+            if alert.inheritedFromRecovery == true {
                 silentRecoveryIDs.insert(id)
                 continue
             }

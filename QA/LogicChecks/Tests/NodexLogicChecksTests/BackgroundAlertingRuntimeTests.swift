@@ -147,7 +147,8 @@ struct BackgroundAlertingRuntimeTests {
             """)
         #expect(output.contains("remembered 1"), "\(output)")
         #expect(output.contains("posts 1 1 0 [\"CPU\"]"), "\(output)")
-        #expect(output.contains("memory 0"), "\(output)")
+        // The memory stays for the rest of the cooldown, so this run's recovery is silent.
+        #expect(output.contains("memory 1"), "\(output)")
     }
 
     /// 1: two findings are ready and the task is cancelled after the first post.
