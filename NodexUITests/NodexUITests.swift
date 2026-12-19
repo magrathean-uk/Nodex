@@ -445,6 +445,9 @@ final class NodexUITests: XCTestCase {
         includeSudoPassword: Bool = true
     ) {
         liveConnectViaKey(app, live, includeSudoPassword: includeSudoPassword)
+        // Let onboarding hand over to the main interface before switching tabs, as the tour does.
+        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 30).exists)
+        settleConnectedScreen(in: app, seconds: 3)
         openRootTab("Services", in: app)
         settleConnectedScreen(in: app, seconds: 12)
 
