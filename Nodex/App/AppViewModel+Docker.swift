@@ -186,54 +186,39 @@ extension AppViewModel {
         }
     }
 
-    func fetchDockerEvents(containerID: String, sinceMinutes: Int, windowEnd: Date? = nil) async -> [DockerContainerEvent] {
-        guard connectionState == .connected else { return [] }
+    /// One acquisition of a frozen interval: the events list and the merged timeline come from the same read.
+    func fetchDockerTimeline(containerID: String, window: ActivityWindow) async -> DockerActivityResult {
+        guard connectionState == .connected else { return DockerActivityResult(events: [], outcome: .interrupted) }
         let host = hostConfig
-        do {
-            return try await monitoringService.fetchDockerEvents(
-                host: host,
-                containerID: containerID,
-                sinceMinutes: sinceMinutes,
-                windowEnd: windowEnd
-            )
-        } catch {
-            return []
-        }
-    }
-
-    func fetchDockerTimeline(containerID: String, sinceMinutes: Int, windowEnd: Date? = nil) async -> [ContainerActivityTimelineEntry] {
-        guard connectionState == .connected else { return [] }
-        let host = hostConfig
+        let minutes = Int((window.end.timeIntervalSince(window.start) / 60).rounded())
 
         let events: [DockerContainerEvent]
+        let logText: String
         do {
             events = try await monitoringService.fetchDockerEvents(
                 host: host,
                 containerID: containerID,
-                sinceMinutes: sinceMinutes,
-                windowEnd: windowEnd
+                sinceMinutes: minutes,
+                windowEnd: window.end
             )
-        } catch {
-            events = []
-        }
-
-        let logText: String
-        do {
             logText = try await monitoringService.fetchDockerLogExplorer(
                 host: host,
                 containerID: containerID,
                 lines: 120,
-                sinceMinutes: sinceMinutes,
+                sinceMinutes: minutes,
                 search: nil,
-                windowEnd: windowEnd
+                windowEnd: window.end
             )
         } catch {
-            logText = ""
+            return DockerActivityResult(events: [], outcome: .interrupted)
         }
+        // A server switch during the read makes the result foreign to the screen that asked.
+        guard host.id == hostConfig.id else { return DockerActivityResult(events: [], outcome: .interrupted) }
 
-        let actionEntries = recentActionTranscripts(for: containerID, serverID: host.id, limit: 12)
-        return ContainerIncidentTimelinePolicy.merge(
-            events: events.map {
+        let inWindow = events.filter { window.contains($0.timestamp) }
+        let actionEntries = recentActionTranscripts(for: containerID, serverID: host.id, window: window, limit: 12)
+        let entries = ContainerIncidentTimelinePolicy.merge(
+            events: inWindow.map {
                 ContainerIncidentEvent(
                     timestamp: $0.timestamp,
                     action: $0.action,
@@ -243,7 +228,14 @@ extension AppViewModel {
             },
             logText: logText,
             actionTranscripts: actionEntries,
+            window: window,
             maxEntries: 24
         )
+        return DockerActivityResult(events: inWindow, outcome: .loaded(entries))
     }
+}
+
+struct DockerActivityResult: Sendable {
+    var events: [DockerContainerEvent]
+    var outcome: ActivityReadOutcome
 }

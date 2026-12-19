@@ -334,11 +334,8 @@ extension AppViewModel {
         )
     }
 
-    func fetchServiceTimeline(
-        serviceName: String,
-        minutesBack: Int,
-        windowEnd: Date? = nil
-    ) async -> [ContainerActivityTimelineEntry] {
+    /// Reads one frozen interval. A failed or skipped read is `.interrupted`, never an empty period.
+    func fetchServiceTimeline(serviceName: String, window: ActivityWindow) async -> ActivityReadOutcome {
         let originServerID = hostConfig.id
         let journalText: String
         if isDemoMode {
@@ -347,31 +344,39 @@ extension AppViewModel {
             2026-05-31T12:00:05+0000 systemd[1]: Started \(serviceName).
             """
         } else if connectionState != .connected {
-            journalText = ""
+            return .interrupted
         } else {
             do {
                 journalText = try await monitoringService.fetchLogExplorer(
                     host: hostConfig,
                     request: LogExplorerRequest(
-                        minutesBack: minutesBack,
+                        minutesBack: Int((window.end.timeIntervalSince(window.start) / 60).rounded()),
                         lines: 120,
                         severity: nil,
                         service: serviceName,
                         search: nil,
-                        windowEnd: windowEnd
+                        windowEnd: window.end
                     ),
                     useRoot: journalUseRoot
                 )
             } catch {
-                journalText = ""
+                return .interrupted
             }
         }
+        // The server may have changed while the read ran; its journal then belongs to the old server.
+        guard originServerID == hostConfig.id else { return .interrupted }
 
-        return ServiceIncidentTimelinePolicy.merge(
+        return .loaded(ServiceIncidentTimelinePolicy.merge(
             journalLines: journalText,
-            actionTranscripts: recentActionTranscripts(for: serviceName, serverID: originServerID, limit: 12),
+            actionTranscripts: recentActionTranscripts(for: serviceName, serverID: originServerID, window: window, limit: 12),
+            window: demoAwareWindow(window, isDemo: isDemoMode),
             maxEntries: 24
-        )
+        ))
+    }
+
+    /// Demo journal lines carry fixed 2026 dates, so the demo list is not narrowed by the live interval.
+    private func demoAwareWindow(_ window: ActivityWindow, isDemo: Bool) -> ActivityWindow? {
+        isDemo ? nil : window
     }
 
     /// Demo listings have no server to re-read, so an action moves the simulated row itself.

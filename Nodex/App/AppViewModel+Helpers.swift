@@ -960,8 +960,13 @@ extension AppViewModel {
     }
 
     /// History for one server only. Entries recorded without a server identity are never returned.
-    func recentActionTranscripts(for target: String? = nil, serverID: UUID, limit: Int = 12) -> [ActionTranscriptEntry] {
-        ActionTranscriptScope.entries(actionTranscripts, serverID: serverID, target: target, limit: limit)
+    func recentActionTranscripts(
+        for target: String? = nil,
+        serverID: UUID,
+        window: ActivityWindow? = nil,
+        limit: Int = 12
+    ) -> [ActionTranscriptEntry] {
+        ActionTranscriptScope.entries(actionTranscripts, serverID: serverID, target: target, window: window, limit: limit)
     }
 
     func acknowledgeAlert(_ alert: AlertItem, now: Date = .now) {

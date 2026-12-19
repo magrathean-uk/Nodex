@@ -500,10 +500,8 @@ private struct ServiceDetailView: View {
     @State private var pendingActionConfirmation: PendingServiceConfirmation?
     @State private var isPerformingAction = false
     @State private var actionHistory: [ServiceActionLogEntry] = []
-    @State private var activityTimeline: [ContainerActivityTimelineEntry] = []
-    @State private var timelineWindowMinutes = 180
-    @State private var timelineWindowEnd: Date?
-    @State private var isLoadingTimeline = true
+    @State private var timelineSelection = ActivitySelection()
+    @State private var timelineModel = ActivityTimelineModel()
     private let maxActionHistory = 12
 
     var body: some View {
@@ -517,8 +515,11 @@ private struct ServiceDetailView: View {
         .navigationTitle(service.name)
         .task(id: service.id) {
             await loadDetails()
-            await loadTimeline()
             armPendingShortcutActionIfNeeded()
+        }
+        // Every selection change (including a repeat refresh) reads its own frozen interval; the newest wins.
+        .task(id: TimelineLoadKey(serviceID: service.id, selection: timelineSelection)) {
+            await loadTimeline()
         }
         // A repeated Shortcut for a detail that is already open sets a new route: arm it again.
         .onChange(of: viewModel.pendingServiceRoute) { _, _ in
@@ -644,17 +645,43 @@ private struct ServiceDetailView: View {
     }
 
     private var activityTimelineSection: some View {
-        Card(title: "Activity Timeline", footer: timelineWindowSummary) {
-            timelineControls
-            if activityTimeline.isEmpty && !isLoadingTimeline {
+        let shown = timelineModel.presentation
+        return Card(title: "Activity Timeline", footer: timelineFooter(shown)) {
+            timelineControls(isLoading: shown.status == .loading)
+            switch shown.status {
+            case .loading where shown.entries.isEmpty:
+                LabeledContent("Loading activity…") { ProgressView() }
+            case .interrupted where shown.entries.isEmpty:
                 CardRow(
-                    title: "No recent activity",
-                    subtitle: timelineWindowSummary,
+                    title: "Could not read activity",
+                    subtitle: "The read for \(timelineSummary(shown.requestedWindow)) did not finish. This is not an empty period.",
+                    leadingIcon: "exclamationmark.triangle",
+                    leadingIconColor: DS.warning
+                )
+            case .empty:
+                CardRow(
+                    title: "No activity in this period",
+                    subtitle: timelineSummary(shown.shownWindow),
                     leadingIcon: "clock.arrow.circlepath",
                     leadingIconColor: DS.textSecondary
                 )
-            } else if !activityTimeline.isEmpty {
-                ForEach(activityTimeline) { entry in
+            default:
+                if shown.isCachedAfterFailure {
+                    CardRow(
+                        title: "Showing an earlier read",
+                        subtitle: "The latest read for \(timelineSummary(shown.requestedWindow)) failed. Entries are from \(timelineSummary(shown.shownWindow)).",
+                        leadingIcon: "externaldrive.badge.exclamationmark",
+                        leadingIconColor: DS.warning
+                    )
+                } else if shown.isShowingEarlierSelection {
+                    CardRow(
+                        title: "Updating",
+                        subtitle: "Entries are from \(timelineSummary(shown.shownWindow)) until the new selection loads.",
+                        leadingIcon: "arrow.triangle.2.circlepath",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+                ForEach(shown.entries) { entry in
                     CardRow(
                         title: entry.title,
                         subtitle: entry.detail,
@@ -666,34 +693,34 @@ private struct ServiceDetailView: View {
         }
     }
 
+    private func timelineFooter(_ shown: ActivityTimelineModel.Presentation) -> String {
+        timelineSummary(shown.shownWindow ?? shown.requestedWindow ?? timelineSelection.window(now: Date()))
+    }
+
     @ViewBuilder
-    private var timelineControls: some View {
+    private func timelineControls(isLoading: Bool) -> some View {
         HStack(spacing: AppSpacing.s) {
             Button("Older") {
-                shiftTimelineOlder()
-                Task { await loadTimeline() }
+                timelineSelection = timelineSelection.older(now: Date())
             }
-            .disabled(isLoadingTimeline)
 
             Button("Latest") {
-                timelineWindowEnd = nil
-                Task { await loadTimeline() }
+                timelineSelection.end = nil
             }
-            .disabled(isLoadingTimeline || timelineWindowEnd == nil)
+            .disabled(timelineSelection.isLatest)
 
             Button("Newer") {
-                shiftTimelineNewer()
-                Task { await loadTimeline() }
+                timelineSelection = timelineSelection.newer(now: Date())
             }
-            .disabled(isLoadingTimeline || timelineWindowEnd == nil)
+            .disabled(timelineSelection.isLatest)
 
             Spacer()
 
-            if isLoadingTimeline {
+            if isLoading {
                 ProgressView()
             } else {
                 Button {
-                    Task { await loadTimeline() }
+                    timelineSelection = timelineSelection.reloaded()
                 } label: {
                     Label("Refresh service timeline", systemImage: "arrow.clockwise")
                         .labelStyle(.iconOnly)
@@ -703,11 +730,16 @@ private struct ServiceDetailView: View {
         .buttonStyle(.bordered)
         .controlSize(.small)
 
-        Stepper("Window \(timelineWindowMinutes) minutes", value: $timelineWindowMinutes, in: 30...720, step: 30)
+        Stepper(
+            "Window \(timelineSelection.minutes) minutes",
+            value: $timelineSelection.minutes,
+            in: ActivitySelection.minuteRange,
+            step: ActivitySelection.minuteStep
+        )
             .contentTransition(.numericText())
-            .animation(DS.valueChange, value: timelineWindowMinutes)
+            .animation(DS.valueChange, value: timelineSelection.minutes)
     }
-    
+
     private var commandOutputSection: some View {
         Card(title: "Command Output") {
             if actionHistory.isEmpty && recordedEvidence.isEmpty {
@@ -986,28 +1018,10 @@ private struct ServiceDetailView: View {
         isLoadingDetails = false
     }
 
-    private var effectiveTimelineWindowEnd: Date {
-        timelineWindowEnd ?? Date()
-    }
-
-    private var timelineWindowSummary: String {
-        let end = effectiveTimelineWindowEnd
-        let start = end.addingTimeInterval(-Double(timelineWindowMinutes * 60))
-        return "\(timelineTime(start)) to \(timelineTime(end))"
-    }
-
-    private func timelineTime(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
-    }
-
-    private func shiftTimelineOlder() {
-        timelineWindowEnd = effectiveTimelineWindowEnd.addingTimeInterval(-Double(timelineWindowMinutes * 60))
-    }
-
-    private func shiftTimelineNewer() {
-        guard let timelineWindowEnd else { return }
-        let candidate = timelineWindowEnd.addingTimeInterval(Double(timelineWindowMinutes * 60))
-        self.timelineWindowEnd = candidate >= Date() ? nil : candidate
+    private func timelineSummary(_ window: ActivityWindow?) -> String {
+        guard let window else { return "the selected period" }
+        let format = Date.FormatStyle(date: .abbreviated, time: .shortened)
+        return "\(window.start.formatted(format)) to \(window.end.formatted(format))"
     }
 
     private func timelineIcon(_ kind: ContainerActivityTimelineKind) -> String {
@@ -1033,13 +1047,15 @@ private struct ServiceDetailView: View {
     }
 
     private func loadTimeline() async {
-        isLoadingTimeline = true
-        activityTimeline = await viewModel.fetchServiceTimeline(
-            serviceName: service.name,
-            minutesBack: timelineWindowMinutes,
-            windowEnd: timelineWindowEnd
-        )
-        isLoadingTimeline = false
+        let window = timelineSelection.window(now: Date())
+        let request = timelineModel.begin(window: window)
+        let outcome = await viewModel.fetchServiceTimeline(serviceName: service.name, window: window)
+        // A cancelled task is a superseded selection: leave the shown result alone.
+        guard !Task.isCancelled else {
+            timelineModel.abandon(request)
+            return
+        }
+        timelineModel.finish(request, outcome: outcome, now: Date())
     }
 
     @MainActor
@@ -1106,4 +1122,10 @@ private struct ServiceDetailView: View {
             || lower.contains("password")
             || lower.contains("authentication")
     }
+}
+
+/// Identifies one timeline read so the view's task restarts on any selection change.
+private struct TimelineLoadKey: Hashable {
+    let serviceID: String
+    let selection: ActivitySelection
 }

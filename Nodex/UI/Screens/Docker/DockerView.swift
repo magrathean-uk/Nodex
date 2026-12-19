@@ -465,12 +465,10 @@ struct DockerContainerDetailView: View {
     @State private var lastSucceededAction: DockerCommandAction?
     @State private var actionInProgress: DockerCommandAction? = nil
     @State private var pendingDestructiveAction: DestructiveDockerAction?
+    /// Events and timeline come from one read per refresh and are applied together (issue #51).
     @State private var recentEvents: [DockerContainerEvent] = []
-    @State private var activityTimeline: [ContainerActivityTimelineEntry] = []
-    @State private var eventWindowMinutes = 180
-    @State private var eventWindowEnd: Date?
-    @State private var isLoadingEvents = true
-    @State private var isLoadingTimeline = true
+    @State private var activitySelection = ActivitySelection()
+    @State private var activityModel = ActivityTimelineModel()
     @State private var shortcutActionConfirmation: DockerCommandAction?
     @State private var actionFailure: String?
     @Environment(\.dismiss) private var dismiss
@@ -519,7 +517,8 @@ struct DockerContainerDetailView: View {
                     Button(role: .close) { dismiss() }
                 }
             }
-            .sheet(isPresented: $showingLogs) {
+            // Logs push onto this detail's stack, so Back returns to the same activity selection.
+            .navigationDestination(isPresented: $showingLogs) {
                 DockerLogsView(container: container)
             }
             // A server change or a removed container invalidates any pending confirmation (issue #37).
@@ -530,8 +529,11 @@ struct DockerContainerDetailView: View {
                 dismiss()
             }
             .task(id: container.id) {
-                await loadActivity()
                 armPendingShortcutActionIfNeeded()
+            }
+            // Each selection change reads its own frozen interval; the newest request wins.
+            .task(id: ActivityLoadKey(containerID: container.id, selection: activitySelection)) {
+                await loadActivity()
             }
             // A repeated Shortcut for a detail that is already open sets a new route: arm it again.
             .onChange(of: viewModel.pendingContainerRoute) { _, _ in
@@ -636,17 +638,25 @@ struct DockerContainerDetailView: View {
     }
 
     private var eventsCard: some View {
-        Card(title: "Events", footer: eventWindowSummary) {
-            eventsControls
-            if recentEvents.isEmpty && !isLoadingEvents {
+        let shown = activityModel.presentation
+        let rows = Array(zip(ActivityIdentity.disambiguate(recentEvents.map(\.id)), recentEvents))
+        return Card(title: "Events", footer: activitySummary(shown.shownWindow ?? shown.requestedWindow)) {
+            eventsControls(isLoading: shown.status == .loading)
+            switch shown.status {
+            case .loading where recentEvents.isEmpty:
+                LabeledContent("Loading events…") { ProgressView() }
+            case .interrupted where recentEvents.isEmpty:
+                interruptedRow(shown)
+            case .empty:
                 CardRow(
-                    title: "No recent events",
-                    subtitle: eventWindowSummary,
+                    title: "No events in this period",
+                    subtitle: activitySummary(shown.shownWindow),
                     leadingIcon: "clock.arrow.circlepath",
                     leadingIconColor: DS.textSecondary
                 )
-            } else if !recentEvents.isEmpty {
-                ForEach(recentEvents) { event in
+            default:
+                activityNotice(shown)
+                ForEach(rows, id: \.0) { _, event in
                     CardRow(
                         title: event.action.capitalized,
                         subtitle: eventSubtitle(event),
@@ -658,34 +668,58 @@ struct DockerContainerDetailView: View {
         }
     }
 
+    private func interruptedRow(_ shown: ActivityTimelineModel.Presentation) -> some View {
+        CardRow(
+            title: "Could not read activity",
+            subtitle: "The read for \(activitySummary(shown.requestedWindow)) did not finish. This is not an empty period.",
+            leadingIcon: "exclamationmark.triangle",
+            leadingIconColor: DS.warning
+        )
+    }
+
     @ViewBuilder
-    private var eventsControls: some View {
+    private func activityNotice(_ shown: ActivityTimelineModel.Presentation) -> some View {
+        if shown.isCachedAfterFailure {
+            CardRow(
+                title: "Showing an earlier read",
+                subtitle: "The latest read for \(activitySummary(shown.requestedWindow)) failed. Entries are from \(activitySummary(shown.shownWindow)).",
+                leadingIcon: "externaldrive.badge.exclamationmark",
+                leadingIconColor: DS.warning
+            )
+        } else if shown.isShowingEarlierSelection {
+            CardRow(
+                title: "Updating",
+                subtitle: "Entries are from \(activitySummary(shown.shownWindow)) until the new selection loads.",
+                leadingIcon: "arrow.triangle.2.circlepath",
+                leadingIconColor: DS.textSecondary
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func eventsControls(isLoading: Bool) -> some View {
         HStack(spacing: AppSpacing.s) {
             Button("Older") {
-                shiftEventsOlder()
-                Task { await loadActivity() }
+                activitySelection = activitySelection.older(now: Date())
             }
-            .disabled(isLoadingEvents)
 
             Button("Latest") {
-                eventWindowEnd = nil
-                Task { await loadActivity() }
+                activitySelection.end = nil
             }
-            .disabled(isLoadingEvents || eventWindowEnd == nil)
+            .disabled(activitySelection.isLatest)
 
             Button("Newer") {
-                shiftEventsNewer()
-                Task { await loadActivity() }
+                activitySelection = activitySelection.newer(now: Date())
             }
-            .disabled(isLoadingEvents || eventWindowEnd == nil)
+            .disabled(activitySelection.isLatest)
 
             Spacer()
 
-            if isLoadingEvents {
+            if isLoading {
                 ProgressView()
             } else {
                 Button {
-                    Task { await loadActivity() }
+                    activitySelection = activitySelection.reloaded()
                 } label: {
                     Label("Refresh container activity", systemImage: "arrow.clockwise")
                         .labelStyle(.iconOnly)
@@ -695,26 +729,34 @@ struct DockerContainerDetailView: View {
         .buttonStyle(.bordered)
         .controlSize(.small)
 
-        Stepper("Window \(eventWindowMinutes) minutes", value: $eventWindowMinutes, in: 30...720, step: 30)
+        Stepper(
+            "Window \(activitySelection.minutes) minutes",
+            value: $activitySelection.minutes,
+            in: ActivitySelection.minuteRange,
+            step: ActivitySelection.minuteStep
+        )
             .contentTransition(.numericText())
-            .animation(DS.valueChange, value: eventWindowMinutes)
+            .animation(DS.valueChange, value: activitySelection.minutes)
     }
 
     private var activityTimelineCard: some View {
-        Card(title: "Activity Timeline") {
-            if isLoadingTimeline && activityTimeline.isEmpty {
-                LabeledContent("Loading activity…") {
-                    ProgressView()
-                }
-            } else if activityTimeline.isEmpty {
+        let shown = activityModel.presentation
+        return Card(title: "Activity Timeline", footer: activitySummary(shown.shownWindow ?? shown.requestedWindow)) {
+            switch shown.status {
+            case .loading where shown.entries.isEmpty:
+                LabeledContent("Loading activity…") { ProgressView() }
+            case .interrupted where shown.entries.isEmpty:
+                interruptedRow(shown)
+            case .empty:
                 CardRow(
-                    title: "No recent activity",
-                    subtitle: eventWindowSummary,
+                    title: "No activity in this period",
+                    subtitle: activitySummary(shown.shownWindow),
                     leadingIcon: "clock.arrow.circlepath",
                     leadingIconColor: DS.textSecondary
                 )
-            } else {
-                ForEach(activityTimeline) { entry in
+            default:
+                activityNotice(shown)
+                ForEach(shown.entries) { entry in
                     CardRow(
                         title: entry.title,
                         subtitle: entry.detail,
@@ -869,45 +911,25 @@ struct DockerContainerDetailView: View {
         return trimmed
     }
 
-    private var effectiveEventWindowEnd: Date {
-        eventWindowEnd ?? Date()
-    }
-
-    private var eventWindowSummary: String {
-        let end = effectiveEventWindowEnd
-        let start = end.addingTimeInterval(-Double(eventWindowMinutes * 60))
-        return "\(eventTime(start)) to \(eventTime(end))"
-    }
-
-    private func eventTime(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
-    }
-
-    private func shiftEventsOlder() {
-        eventWindowEnd = effectiveEventWindowEnd.addingTimeInterval(-Double(eventWindowMinutes * 60))
-    }
-
-    private func shiftEventsNewer() {
-        guard let eventWindowEnd else { return }
-        let candidate = eventWindowEnd.addingTimeInterval(Double(eventWindowMinutes * 60))
-        self.eventWindowEnd = candidate >= Date() ? nil : candidate
+    private func activitySummary(_ window: ActivityWindow?) -> String {
+        guard let window else { return "the selected period" }
+        let format = Date.FormatStyle(date: .abbreviated, time: .shortened)
+        return "\(window.start.formatted(format)) to \(window.end.formatted(format))"
     }
 
     private func loadActivity() async {
-        isLoadingEvents = true
-        isLoadingTimeline = true
-        recentEvents = await viewModel.fetchDockerEvents(
-            containerID: container.id,
-            sinceMinutes: eventWindowMinutes,
-            windowEnd: eventWindowEnd
-        )
-        activityTimeline = await viewModel.fetchDockerTimeline(
-            containerID: container.id,
-            sinceMinutes: eventWindowMinutes,
-            windowEnd: eventWindowEnd
-        )
-        isLoadingEvents = false
-        isLoadingTimeline = false
+        let window = activitySelection.window(now: Date())
+        let request = activityModel.begin(window: window)
+        let result = await viewModel.fetchDockerTimeline(containerID: container.id, window: window)
+        guard !Task.isCancelled else {
+            activityModel.abandon(request)
+            return
+        }
+        // Events change only when their timeline is accepted, so the two cards never disagree.
+        if activityModel.finish(request, outcome: result.outcome, now: Date()),
+           case .loaded = result.outcome {
+            recentEvents = result.events
+        }
     }
 
     @MainActor
@@ -1001,10 +1023,10 @@ struct DockerLogsView: View {
     @State private var windowEnd: Date?
     @State private var isLoading = true
     @State private var loadGeneration = 0
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        // Pushed from the container detail: the navigation bar's Back button returns to the same selection.
+        Group {
             ScreenScaffold {
                 controlsCard
                 savedSearchesCard
@@ -1025,9 +1047,6 @@ struct DockerLogsView: View {
             .navigationTitle("\(container.name) Logs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }
-                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Task { await loadLogs() }
@@ -1041,7 +1060,6 @@ struct DockerLogsView: View {
                 await loadLogs()
             }
         }
-        .presentationDetents([.large])
     }
 
     private func loadLogs() async {
@@ -1208,4 +1226,10 @@ struct DockerLogsView: View {
         windowEnd = nil
         Task { await loadLogs() }
     }
+}
+
+/// Identifies one activity read so the task restarts on any selection change.
+private struct ActivityLoadKey: Hashable {
+    let containerID: String
+    let selection: ActivitySelection
 }

@@ -833,10 +833,13 @@ public enum ActionTranscriptScope {
         serverID: UUID,
         target: String? = nil,
         feature: String? = nil,
+        window: ActivityWindow? = nil,
         limit: Int = 12
     ) -> [ActionTranscriptEntry] {
         let filtered = all.filter { entry in
             guard entry.serverID == serverID else { return false }
+            // The interval is applied before the limit, so a busy later period cannot push an earlier one out.
+            if let window, !window.contains(entry.timestamp) { return false }
             if let target, entry.target != target { return false }
             if let feature, entry.feature != feature { return false }
             return true
@@ -934,14 +937,29 @@ public struct ContainerActivityTimelineEntry: Identifiable, Equatable, Sendable 
     }
 }
 
+/// Gives repeats a stable identity in source order, sorts newest first and then applies the limit.
+private func limited(_ entries: [ContainerActivityTimelineEntry], maxEntries: Int) -> [ContainerActivityTimelineEntry] {
+    let ids = ActivityIdentity.disambiguate(entries.map(\.id))
+    var unique = entries
+    for index in unique.indices { unique[index].id = ids[index] }
+    // Stable sort: equal timestamps keep source order, so the same input always yields the same list.
+    let ordered = unique.enumerated().sorted { lhs, rhs in
+        lhs.element.timestamp != rhs.element.timestamp
+            ? lhs.element.timestamp > rhs.element.timestamp
+            : lhs.offset < rhs.offset
+    }
+    return Array(ordered.map(\.element).prefix(max(1, maxEntries)))
+}
+
 public enum ContainerIncidentTimelinePolicy {
     public static func merge(
         events: [ContainerIncidentEvent],
         logText: String,
         actionTranscripts: [ActionTranscriptEntry],
+        window: ActivityWindow? = nil,
         maxEntries: Int = 40
     ) -> [ContainerActivityTimelineEntry] {
-        let eventEntries = events.map { event in
+        let eventEntries = events.filter { window?.contains($0.timestamp) ?? true }.map { event in
             ContainerActivityTimelineEntry(
                 id: "event|\(event.timestamp.timeIntervalSince1970)|\(event.action)|\(event.actorName)",
                 kind: .event,
@@ -951,9 +969,9 @@ public enum ContainerIncidentTimelinePolicy {
             )
         }
 
-        let logEntries = parseDockerLogs(logText)
+        let logEntries = parseDockerLogs(logText).filter { window?.contains($0.timestamp) ?? true }
         let actionEntries = actionTranscripts
-            .filter { $0.feature.hasPrefix("docker.") }
+            .filter { $0.feature.hasPrefix("docker.") && (window?.contains($0.timestamp) ?? true) }
             .map { entry in
                 ContainerActivityTimelineEntry(
                     id: "action|\(entry.id.uuidString)",
@@ -964,11 +982,7 @@ public enum ContainerIncidentTimelinePolicy {
                 )
             }
 
-        return Array(
-            (eventEntries + logEntries + actionEntries)
-                .sorted { $0.timestamp > $1.timestamp }
-                .prefix(max(1, maxEntries))
-        )
+        return limited(eventEntries + logEntries + actionEntries, maxEntries: maxEntries)
     }
 
     private static func parseDockerLogs(_ raw: String) -> [ContainerActivityTimelineEntry] {
@@ -1021,11 +1035,12 @@ public enum ServiceIncidentTimelinePolicy {
     public static func merge(
         journalLines: String,
         actionTranscripts: [ActionTranscriptEntry],
+        window: ActivityWindow? = nil,
         maxEntries: Int = 40
     ) -> [ContainerActivityTimelineEntry] {
-        let logs = parseJournalLines(journalLines)
+        let logs = parseJournalLines(journalLines).filter { window?.contains($0.timestamp) ?? true }
         let actions = actionTranscripts
-            .filter { $0.feature.hasPrefix("service.") }
+            .filter { $0.feature.hasPrefix("service.") && (window?.contains($0.timestamp) ?? true) }
             .map { entry in
                 ContainerActivityTimelineEntry(
                     id: "service-action|\(entry.id.uuidString)",
@@ -1036,11 +1051,7 @@ public enum ServiceIncidentTimelinePolicy {
                 )
             }
 
-        return Array(
-            (actions + logs)
-                .sorted { $0.timestamp > $1.timestamp }
-                .prefix(max(1, maxEntries))
-        )
+        return limited(actions + logs, maxEntries: maxEntries)
     }
 
     private static func parseJournalLines(_ raw: String) -> [ContainerActivityTimelineEntry] {

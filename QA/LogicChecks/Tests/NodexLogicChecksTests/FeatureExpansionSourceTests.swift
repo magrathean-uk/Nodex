@@ -410,7 +410,7 @@ struct FeatureExpansionSourceTests {
         )
 
         #expect(docker.contains("Card(title: \"Events\""))
-        #expect(docker.contains("fetchDockerEvents"))
+        #expect(docker.contains("fetchDockerTimeline"))
         #expect(docker.contains("Older"))
         #expect(docker.contains("Latest"))
         #expect(docker.contains("Newer"))
