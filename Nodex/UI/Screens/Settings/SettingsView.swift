@@ -49,7 +49,6 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showingOnboarding) {
             OnboardingView(
-                draft: ServerDraft.prefilled(),
                 onComplete: { result in
                 let decision = settings.addServer(result)
                 if decision.shouldConnect {

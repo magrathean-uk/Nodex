@@ -809,8 +809,7 @@ struct OverviewMetrics: Equatable, Sendable {
     // Other filesystems
     var volumes: [DiskVolume]
 
-    // Processes / uptime
-    var processCount: Int
+    // Uptime
     var uptimeSeconds: Int64
 
     // Availability (#32). Defaults keep every existing initialiser valid.

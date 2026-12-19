@@ -598,7 +598,6 @@ struct OnboardingFlow: View {
 
 struct OnboardingView: View {
     @Environment(AppViewModel.self) private var viewModel
-    let draft: ServerDraft
     let onComplete: (ServerSetupResult) -> Void
     var onCancel: (() -> Void)?
 

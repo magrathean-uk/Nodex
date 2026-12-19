@@ -293,9 +293,7 @@ struct ActionOutcomeRuntimeTests {
             var isDemoMode = false
             var transcript: [ActionTranscriptEntry] = []
             var disconnects = 0
-            var processes: [ProcessInfo] = []
             func refreshServices() async {}
-            func refreshTopProcesses() async {}
             func applySimulatedServiceState<A>(_ serviceName: String, action: A) {}
             /// Simulates an Open Server Shortcut landing while the action is between its two checks.
             init(sshClient: SSHClient) { self.sshClient = sshClient }
@@ -438,7 +436,7 @@ struct ActionOutcomeRuntimeTests {
             "func manageService(", in: "Nodex/App/AppViewModel+Services.swift")
         let kill = try ConnectionLifecycleRuntimeTests.declaration(
             "func killProcess(", in: "Nodex/App/AppViewModel+Services.swift")
-        let extra = "struct ProcessInfo: Sendable { var pid: Int }\n" + Self.viewModel + models + "\n" + signal
+        let extra = Self.viewModel + models + "\n" + signal
             + "\n\nextension AppViewModel {\n" + manage + "\n\n" + kill + "\n}\n"
         let refusal = "fail:The active server changed. Nothing was sent."
         Self.expect(try Self.run(extra: extra, scenarios: Self.serviceScenarios), [

@@ -19,7 +19,6 @@ struct RootTabView: View {
             Group {
                 if viewModel.servers.isEmpty {
                     OnboardingView(
-                        draft: ServerDraft.prefilled(),
                         onComplete: handleOnboardingComplete
                     )
                 } else {

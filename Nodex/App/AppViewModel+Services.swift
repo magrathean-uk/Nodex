@@ -437,28 +437,6 @@ extension AppViewModel {
         return await refreshServices()
     }
 
-    func refreshTopProcesses() async {
-        if isDemoMode {
-            await MainActor.run {
-                processes = [
-                    ProcessInfo(id: 1, pid: 1, ppid: 0, user: "root", cpuPercent: 0.1, memPercent: 0.5, command: "systemd"),
-                    ProcessInfo(id: 234, pid: 234, ppid: 1, user: "root", cpuPercent: 12.5, memPercent: 4.2, command: "python3 backend.py"),
-                    ProcessInfo(id: 456, pid: 456, ppid: 1, user: "www-data", cpuPercent: 5.2, memPercent: 8.1, command: "nginx worker"),
-                    ProcessInfo(id: 789, pid: 789, ppid: 1, user: "postgres", cpuPercent: 2.1, memPercent: 15.3, command: "postgres")
-                ]
-            }
-            return
-        }
-        let host = hostConfig
-        do {
-            let fetchedProcesses = try await monitoringService.fetchTopProcesses(host: host)
-            guard mayApplyResult(for: host.id) else { return }
-            processes = fetchedProcesses
-        } catch {
-            // log error
-        }
-    }
-
     // MARK: - Actions (Service, Process, Power)
 
     /// Runs only on the server the confirmation named: `expectedServerID` is checked on entry and again right before
@@ -559,8 +537,6 @@ extension AppViewModel {
         if isDemoMode {
              try? await Task.sleep(nanoseconds: 500_000_000)
              triggerHaptic(.success)
-            // remove from list manually
-             processes.removeAll { $0.pid == pid }
              appendActionTranscript(
                 ActionTranscriptEntry(
                     serverID: expectedServerID,
@@ -594,7 +570,6 @@ extension AppViewModel {
                 ),
                 sudoPassword: hasSudo ? (sudoPassword ?? "") : nil
             )
-            await refreshTopProcesses()
             triggerHaptic(.success)
             appendActionTranscript(
                 ActionTranscriptEntry(

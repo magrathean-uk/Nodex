@@ -261,15 +261,6 @@ actor MonitoringService {
         )
     }
 
-    func fetchTopProcesses(host: HostConfig) async throws -> [ProcessInfo] {
-        let command = "ps -eo pid,ppid,user,%cpu,%mem,comm --sort=-%cpu | head -n 11"
-        let raw = try await sshClient.execute(
-            on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 15, readOnly: true)
-        )
-        return Parsers.parseTopProcesses(psRaw: raw)
-    }
-
     func fetchTemperatures(host: HostConfig) async throws -> SystemTemperatures {
         let raw = try await sshClient.execute(on: host, plan: SSHCommand.temperature.plan(timeout: 15, readOnly: true))
         return Parsers.parseTemperatures(from: raw)

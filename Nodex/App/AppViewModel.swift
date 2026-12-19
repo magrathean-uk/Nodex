@@ -41,7 +41,6 @@ final class AppViewModel {
     var network: [NetworkInterfaceSample] = []
     var services: [ServiceInfo] = []
     var alerts: [AlertItem] = []
-    var processes: [ProcessInfo] = []
     var logEvents: [LogEvent] = []
     var sshLogs: [SSHLogEntry] = []
     var actionTranscripts: [ActionTranscriptEntry] = []

@@ -1085,7 +1085,6 @@ extension AppViewModel {
         hasServiceListing = false
         alerts = []
         alertsCheck = AlertsCheckStatus()
-        processes = []
         lastNetworkFrameAt = nil
         // A failed capability check belongs to that connection; a new one checks again.
         capabilityDetectionError = nil
@@ -1205,7 +1204,6 @@ extension AppViewModel {
             rootUsedBytes: 0,
             rootTotalBytes: 0,
             volumes: [],
-            processCount: 0,
             uptimeSeconds: 0,
             cpuIsWaiting: true,
             rootObservedAt: nil
@@ -1380,7 +1378,7 @@ extension AppViewModel {
     }
 
     func overviewFromSnapshot(
-        _ snapshot: SystemSnapshot, processesCount: Int, cpuTemp: Double?, cpuIsWaiting: Bool = false
+        _ snapshot: SystemSnapshot, cpuTemp: Double?, cpuIsWaiting: Bool = false
     ) -> OverviewMetrics {
         let rootVolume = snapshot.mounts.first(where: { $0.mountPoint == "/" })
         let volumes = snapshot.mounts.map {
@@ -1413,7 +1411,6 @@ extension AppViewModel {
             rootUsedBytes: rootVolume?.usedBytes ?? 0,
             rootTotalBytes: rootVolume?.totalBytes ?? 0,
             volumes: volumes,
-            processCount: processesCount,
             uptimeSeconds: Int64(snapshot.cpu.uptimeSeconds),
             cpuIsWaiting: cpuIsWaiting,
             rootObservedAt: rootVolume == nil ? nil : Date()

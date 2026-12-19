@@ -77,10 +77,7 @@
 		B1C400092F91000000000001 /* OnboardingConnectionAuthStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C400042F91000000000001 /* OnboardingConnectionAuthStep.swift */; };
 		B1C500092F92000000000001 /* ServerDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500012F92000000000001 /* ServerDetailView.swift */; };
 		B1C5000A2F92000000000001 /* SettingsAppearanceSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500022F92000000000001 /* SettingsAppearanceSection.swift */; };
-		B1C5000B2F92000000000001 /* SettingsConnectionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500032F92000000000001 /* SettingsConnectionSection.swift */; };
-		B1C5000C2F92000000000001 /* SettingsInsightsSecuritySection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */; };
 		B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500052F92000000000001 /* SettingsLegalResetSection.swift */; };
-		B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500062F92000000000001 /* SettingsPollingSection.swift */; };
 		B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500072F92000000000001 /* SettingsServerSection.swift */; };
 		B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500112F92000000000001 /* SettingsMonitoringSection.swift */; };
 		B1C500192F92000000000001 /* SettingsToolsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500122F92000000000001 /* SettingsToolsSection.swift */; };
@@ -236,10 +233,7 @@
 		B1C400042F91000000000001 /* OnboardingConnectionAuthStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Onboarding/OnboardingConnectionAuthStep.swift; sourceTree = SOURCE_ROOT; };
 		B1C500012F92000000000001 /* ServerDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/ServerDetailView.swift; sourceTree = SOURCE_ROOT; };
 		B1C500022F92000000000001 /* SettingsAppearanceSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsAppearanceSection.swift; sourceTree = SOURCE_ROOT; };
-		B1C500032F92000000000001 /* SettingsConnectionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsConnectionSection.swift; sourceTree = SOURCE_ROOT; };
-		B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsInsightsSecuritySection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500052F92000000000001 /* SettingsLegalResetSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsLegalResetSection.swift; sourceTree = SOURCE_ROOT; };
-		B1C500062F92000000000001 /* SettingsPollingSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsPollingSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500072F92000000000001 /* SettingsServerSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsServerSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500112F92000000000001 /* SettingsMonitoringSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsMonitoringSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500122F92000000000001 /* SettingsToolsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsToolsSection.swift; sourceTree = SOURCE_ROOT; };
@@ -644,10 +638,7 @@
 				50A0000A2F00000000000001 /* SettingsView.swift */,
 				B1C500012F92000000000001 /* ServerDetailView.swift */,
 				B1C500022F92000000000001 /* SettingsAppearanceSection.swift */,
-				B1C500032F92000000000001 /* SettingsConnectionSection.swift */,
-				B1C500042F92000000000001 /* SettingsInsightsSecuritySection.swift */,
 				B1C500052F92000000000001 /* SettingsLegalResetSection.swift */,
-				B1C500062F92000000000001 /* SettingsPollingSection.swift */,
 				B1C500072F92000000000001 /* SettingsServerSection.swift */,
 				B1C500112F92000000000001 /* SettingsMonitoringSection.swift */,
 				B1C500122F92000000000001 /* SettingsToolsSection.swift */,
@@ -974,10 +965,7 @@
 				4E58430C0000000000000001 /* ServerSetupCoordinator.swift in Sources */,
 				B1C500092F92000000000001 /* ServerDetailView.swift in Sources */,
 				B1C5000A2F92000000000001 /* SettingsAppearanceSection.swift in Sources */,
-				B1C5000B2F92000000000001 /* SettingsConnectionSection.swift in Sources */,
-				B1C5000C2F92000000000001 /* SettingsInsightsSecuritySection.swift in Sources */,
 				B1C5000D2F92000000000001 /* SettingsLegalResetSection.swift in Sources */,
-				B1C5000E2F92000000000001 /* SettingsPollingSection.swift in Sources */,
 				B1C5000F2F92000000000001 /* SettingsServerSection.swift in Sources */,
 				B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */,
 				B1C500192F92000000000001 /* SettingsToolsSection.swift in Sources */,

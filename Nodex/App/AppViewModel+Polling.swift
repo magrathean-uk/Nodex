@@ -362,7 +362,7 @@ extension AppViewModel {
         )
 
         var newOverview = overviewFromSnapshot(
-            fullSnapshot, processesCount: processes.count, cpuTemp: temperatures.cpu?.currentCelsius,
+            fullSnapshot, cpuTemp: temperatures.cpu?.currentCelsius,
             cpuIsWaiting: cpuIsWaiting
         )
         // fastPollCore omits [DF], so mounts come only from the static poll every ~60s.
@@ -565,7 +565,6 @@ extension AppViewModel {
         switch scope {
         case .overview:
             await refreshMetricsNow()
-            await refreshTopProcesses()
             // An open Overview disclosure asked for alerts; refreshing the page refreshes them too.
             if monitorSession.requestedFeatures.contains(.alerts) { await refreshAlertsNow() }
         case .network:
@@ -579,7 +578,6 @@ extension AppViewModel {
             await refreshDockerNow()
         case .all:
             await refreshMetricsNow()
-            await refreshTopProcesses()
             await refreshServices()
             await refreshAlertsNow()
         }
@@ -674,7 +672,7 @@ extension AppViewModel {
                 )
             }
             let overview = overviewFromSnapshot(
-                fullSnapshot, processesCount: 0, cpuTemp: temps.cpu?.currentCelsius, cpuIsWaiting: true)
+                fullSnapshot, cpuTemp: temps.cpu?.currentCelsius, cpuIsWaiting: true)
             let publicIP: String?
             if config.publicIPEnabled {
                 publicIP = try? await monitoringService.fetchPublicIP(host: config)

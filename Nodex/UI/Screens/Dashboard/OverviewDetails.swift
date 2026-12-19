@@ -22,9 +22,6 @@ struct CpuDetailView: View {
             coreSection
         }
         .navigationTitle("CPU Detail")
-        .task {
-            await viewModel.refreshTopProcesses()
-        }
     }
 
     private var summarySection: some View {

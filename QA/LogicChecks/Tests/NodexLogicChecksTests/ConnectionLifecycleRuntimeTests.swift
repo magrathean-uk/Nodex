@@ -78,7 +78,6 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Services.swift", "func stopAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServices()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServicesForPolling()"),
-        ("Nodex/App/AppViewModel+Services.swift", "func refreshTopProcesses()"),
         ("Nodex/App/AppViewModel+Docker.swift", "func startDockerPolling()"),
         ("Nodex/App/AppViewModel+Docker.swift", "func stopDockerPolling()"),
     ]
@@ -686,13 +685,6 @@ struct ConnectionLifecycleRuntimeTests {
         func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
     }
 
-    struct ProcessInfo {
-        var id: Int, pid: Int, ppid: Int
-        var user: String
-        var cpuPercent: Double, memPercent: Double
-        var command: String
-    }
-
     /// Remote reads run on the view model's gated client, as MonitoringService does, so each one
     /// reaches the host only through it. The core poll and the Services poll take scripted outcomes (the
     /// next core poll can be held until the test answers it); discovery reports Podman on a.example and
@@ -748,10 +740,6 @@ struct ConnectionLifecycleRuntimeTests {
                 await withCheckedContinuation { heldServicesResult = $0 }
             }
             return ["sshd"]
-        }
-        func fetchTopProcesses(host: HostConfig) async throws -> [ProcessInfo] {
-            try await reach(host, "top-processes")
-            return []
         }
         func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
             try await reach(host, "capabilities")
@@ -844,7 +832,6 @@ struct ConnectionLifecycleRuntimeTests {
         var servers: [HostConfig] = []
         var selectedServerID: UUID?
         var services: [String] = ["seeded"]
-        var processes: [ProcessInfo] = []
         var servicesError: String?
         var lastServicesUpdated: Date?
         var lastServicesListed: Date?
