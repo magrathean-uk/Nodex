@@ -95,7 +95,7 @@ extension OverviewView {
 extension OverviewView {
     @ViewBuilder
     var metricsInstructionsSection: some View {
-        let missing = missingPackages()
+        let guidance = viewModel.capabilityGuidance
         if viewModel.connectionState != .connected {
             Card {
                 CardRow(
@@ -105,61 +105,117 @@ extension OverviewView {
                     leadingIconColor: DS.textSecondary
                 )
             }
-        } else if viewModel.capabilitiesReady && missing.isEmpty {
-            // When all tools are installed, hide the section entirely.
+        } else if !guidance.showsGuidance {
+            // Confirmed complete coverage: nothing to suggest.
             EmptyView()
         } else {
-            // Show the server tools needed to enable additional metrics.
-            Card {
-                DisclosureGroup(isExpanded: $showInstructions) {
-                    ToolsChecklistView(capabilities: viewModel.capabilities)
+            switch guidance.status {
+            case .pending:
+                Card {
+                    CardRow(
+                        title: "Enhanced tools",
+                        subtitle: "Checking which utilities are installed",
+                        leadingIcon: "bolt.horizontal",
+                        leadingIconColor: DS.textSecondary,
+                        accessory: { ProgressView().controlSize(.small) }
+                    )
+                }
+            case .failed(let message):
+                Card {
+                    CardRow(
+                        title: "Couldn't check installed tools",
+                        subtitle: message,
+                        leadingIcon: "exclamationmark.triangle.fill",
+                        leadingIconColor: DS.warning,
+                        accessory: {
+                            Button("Retry") { retryCapabilityCheck() }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    )
+                }
+            default:
+                toolsGuidanceCard(guidance)
+            }
+        }
+    }
+
+    private func retryCapabilityCheck() {
+        guard !capabilitiesRefreshInProgress else { return }
+        capabilitiesRefreshInProgress = true
+        Task {
+            await viewModel.refreshCapabilities()
+            capabilitiesRefreshInProgress = false
+        }
+    }
+
+    /// Restricted access and confirmed missing utilities, from one set of confirmed facts.
+    private func toolsGuidanceCard(_ guidance: CapabilityGuidance) -> some View {
+        Card {
+            DisclosureGroup(isExpanded: $showInstructions) {
+                ToolsChecklistView(rows: guidance.checklist)
+                if !guidance.restrictedMeasurements.isEmpty {
+                    Text("Limited without sudo: " + guidance.restrictedMeasurements.joined(separator: ", ") + ". Other readings stay available.")
+                        .font(.subheadline)
+                        .foregroundStyle(DS.textSecondary)
+                    Button {
+                        viewModel.openSelectedServerSettings()
+                    } label: {
+                        Label("Open server settings", systemImage: "gearshape")
+                    }
+                }
+                if !guidance.missingPackages.isEmpty {
                     VStack(alignment: .leading, spacing: AppSpacing.s) {
                         Text("Run on your server to install missing:")
                             .font(.subheadline)
                             .foregroundStyle(DS.textSecondary)
-                        Text(installCommand(for: missing))
+                        Text(installCommand(for: guidance.missingPackages))
                             .font(DS.codeFont)
                             .textSelection(.enabled)
                     }
-                    ShareLink(item: installCommand(for: missing)) {
+                    ShareLink(item: installCommand(for: guidance.missingPackages)) {
                         Label("Share command", systemImage: "square.and.arrow.up")
                     }
                     .simultaneousGesture(
                         TapGesture().onEnded {
                             viewModel.triggerHaptic(.selection)
                         })
-                    Button {
-                        capabilitiesRefreshInProgress = true
-                        Task {
-                            await viewModel.refreshCapabilities()
-                            capabilitiesRefreshInProgress = false
+                }
+                Button {
+                    retryCapabilityCheck()
+                } label: {
+                    LabeledContent {
+                        if capabilitiesRefreshInProgress {
+                            ProgressView()
                         }
                     } label: {
-                        LabeledContent {
-                            if capabilitiesRefreshInProgress {
-                                ProgressView()
-                            }
-                        } label: {
-                            Label("Refresh detection", systemImage: "arrow.clockwise")
-                        }
+                        Label("Refresh detection", systemImage: "arrow.clockwise")
                     }
-                    .disabled(capabilitiesRefreshInProgress)
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                            Text("More Metrics Available")
-                                .foregroundStyle(DS.textPrimary)
-                            Text("Install server utilities for thermal, NUMA, and advanced disk metrics")
-                                .font(.subheadline)
-                                .foregroundStyle(DS.textSecondary)
-                        }
-                    } icon: {
-                        Image(systemName: "lock.open.fill")
-                            .foregroundStyle(DS.accentPrimary)
+                }
+                .disabled(capabilitiesRefreshInProgress)
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                        Text(guidance.missingPackages.isEmpty ? "Some Readings Are Limited" : "More Metrics Available")
+                            .foregroundStyle(DS.textPrimary)
+                        Text(guidanceSubtitle(guidance))
+                            .font(.subheadline)
+                            .foregroundStyle(DS.textSecondary)
                     }
+                } icon: {
+                    Image(systemName: "lock.open.fill")
+                        .foregroundStyle(DS.accentPrimary)
                 }
             }
         }
+    }
+
+    private func guidanceSubtitle(_ guidance: CapabilityGuidance) -> String {
+        let missing = guidance.checklist.filter { $0.isInstallable && $0.state == .missing }.map(\.measurement)
+        var parts: [String] = []
+        if !missing.isEmpty { parts.append("Install utilities for " + missing.joined(separator: ", ").lowercased()) }
+        if !guidance.restrictedMeasurements.isEmpty { parts.append("sudo access is not set up") }
+        return parts.joined(separator: "; ")
     }
 
     private var enhancedToolsSubtitle: String {
@@ -174,9 +230,7 @@ extension OverviewView {
     }
 
     fileprivate func installCommand(for packages: [String]) -> String {
-        let pkgs =
-            packages.isEmpty
-            ? "sysstat lm-sensors ethtool" : packages.joined(separator: " ")
+        let pkgs = packages.joined(separator: " ")
         let manager = viewModel.capabilities?.packageManager ?? viewModel.hostConfig.distro.packageManager
         switch manager {
         case .apt: return "sudo apt update && sudo apt install -y \(pkgs)"
@@ -190,26 +244,22 @@ extension OverviewView {
 // MARK: - Tools Checklist
 
 private struct ToolsChecklistView: View {
-    let capabilities: ServerCapabilities?
+    let rows: [CapabilityChecklistRow]
 
     var body: some View {
-        toolRow(name: "systemctl", isInstalled: capabilities?.hasSystemctl == true)
-        toolRow(name: "journalctl", isInstalled: capabilities?.hasJournalctl == true)
-        toolRow(name: "sudo", isInstalled: capabilities?.hasSudo == true)
-        toolRow(name: "sysstat", isInstalled: capabilities?.hasSysstat == true)
-        toolRow(name: "lm-sensors", isInstalled: capabilities?.hasSensors == true)
-        toolRow(name: "ethtool", isInstalled: capabilities?.hasEthtool == true)
-        toolRow(name: "tmux", isInstalled: capabilities?.tmuxWorks == true)
-    }
-
-    private func toolRow(name: String, isInstalled: Bool) -> some View {
-        LabeledContent(name) {
-            if isInstalled {
-                Label("Installed", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(DS.success)
-            } else {
-                Label("Missing", systemImage: "xmark.circle.fill")
-                    .foregroundStyle(DS.destructive)
+        ForEach(rows, id: \.name) { row in
+            LabeledContent(row.name) {
+                switch row.state {
+                case .installed:
+                    Label("Installed", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(DS.success)
+                case .missing:
+                    Label("Missing", systemImage: "xmark.circle.fill")
+                        .foregroundStyle(DS.destructive)
+                case .unverified:
+                    Label("Not checked", systemImage: "questionmark.circle")
+                        .foregroundStyle(DS.textSecondary)
+                }
             }
         }
     }

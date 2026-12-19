@@ -59,6 +59,8 @@ final class AppViewModel {
     var capabilities: ServerCapabilities?
     var capabilitiesReady: Bool = false
     var capabilityDetectionError: String?
+    /// A capability check is running now (a first check, a retry or a refresh).
+    var capabilitiesCheckInFlight = false
     var connectionQuality: ConnectionQuality = .unknown
     var lastPingLatency: TimeInterval?
     var isReconnecting: Bool = false
@@ -87,7 +89,12 @@ final class AppViewModel {
     var dockerStatsUpdatedAt: Date?
 
     var journalUseRoot: Bool = false
+    /// The live stream was requested. Whether it is delivering is `lastNetworkFrameAt`, never this flag alone.
     var isNetworkStreaming: Bool = false
+    /// When the live stream last delivered a valid frame; nil until the first one.
+    var lastNetworkFrameAt: Date?
+    /// The last public address lookups: the cached address, its age, and whether the newest attempt failed.
+    var publicIPRecord = PublicIPRecord()
     var hapticTrigger: Int = 0
     var hapticEvent: HapticEvent = .selection
 
@@ -270,6 +277,35 @@ final class AppViewModel {
         hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || journalUseRoot
     }
 
+    /// What the capability check means for the Enhanced tools section, from confirmed facts only.
+    var capabilityGuidance: CapabilityGuidance {
+        let facts: CapabilityToolFacts?
+        if isDemoMode {
+            facts = CapabilityToolFacts(
+                hasSystemctl: true, hasJournalctl: true, hasSudo: true, hasSysstat: true, hasSensors: true,
+                hasNvme: true, hasEthtool: true, tmuxWorks: true)
+        } else if capabilitiesReady, let caps = capabilities {
+            facts = CapabilityToolFacts(
+                hasSystemctl: caps.hasSystemctl, hasJournalctl: caps.hasJournalctl, hasSudo: caps.hasSudo,
+                hasSysstat: caps.hasSysstat, hasSensors: caps.hasSensors, hasNvme: caps.hasNvme,
+                hasEthtool: caps.hasEthtool, tmuxWorks: caps.tmuxWorks)
+        } else {
+            facts = nil
+        }
+        return CapabilityGuidancePolicy.guidance(
+            facts: facts,
+            isChecking: capabilitiesCheckInFlight,
+            failure: capabilityDetectionError,
+            privilegedAccessConfigured: hasSudoAccess || hostConfig.username.lowercased() == "root",
+            tmuxEnabled: hostConfig.tmuxEnabled)
+    }
+
+    /// Opens the selected server's settings, where its sudo option lives.
+    func openSelectedServerSettings() {
+        pendingServerDetailID = hostConfig.id
+        shouldNavigateToSettings = true
+    }
+
     /// False while capabilities are unknown: that is "still checking", never "no runtime".
     var dockerCapabilitiesKnown: Bool {
         isDemoMode || hostConfig.capabilities != nil
@@ -354,6 +390,8 @@ final class AppViewModel {
     }
 
     var shouldNavigateToSettings: Bool = false
+    /// Open this server's detail when Settings appears (the sudo banner). Armed for the selected server only.
+    var pendingServerDetailID: UUID?
     var pendingSettingsToolRoute: SettingsToolRoute?
     /// An explanation for a shortcut or notification open that could not run or whose alert is gone (issue #35).
     var intentRouteNotice: IntentRouteNotice?

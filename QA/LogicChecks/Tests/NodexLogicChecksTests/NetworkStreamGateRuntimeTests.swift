@@ -68,6 +68,7 @@ struct NetworkStreamGateRuntimeTests {
             var connectionState: ConnectionState = .connected
             var network: [NetworkInterfaceSample] = []
             var isNetworkStreaming = false
+            var lastNetworkFrameAt: Date?
             var networkStreamTask: Task<Void, Never>?
             var networkStreamToken = UUID()
             var stops: [(serverID: UUID, error: Error)] = []

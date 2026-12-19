@@ -32,6 +32,11 @@ final class SettingsState {
         set { viewModel.selectedServerID = newValue }
     }
 
+    var pendingServerDetailID: UUID? {
+        get { viewModel.pendingServerDetailID }
+        set { viewModel.pendingServerDetailID = newValue }
+    }
+
     var pendingSettingsToolRoute: AppViewModel.SettingsToolRoute? {
         get { viewModel.pendingSettingsToolRoute }
         set { viewModel.pendingSettingsToolRoute = newValue }

@@ -16,6 +16,7 @@ struct StaticPollResult: Sendable {
     let mounts: [DiskMount]
     let addrMap: [String: (String?, String?)]
     let speedMap: [String: String]
+    let linkStateMap: [String: NetworkLinkState]
     let defaultRouteIface: String?
     let thermalTemp: Double?
 }
@@ -39,6 +40,7 @@ internal enum Parsers {
             mounts: parseMounts(dfRaw: sections["DF"] ?? ""),
             addrMap: parseIpAddrMap(sections["IP_ADDR"] ?? ""),
             speedMap: (sections["NET_SPEED"]).map { parseNetworkSpeeds(from: $0) } ?? [:],
+            linkStateMap: NetworkLinkState.parseOperstates(sections["NET_STATE"] ?? ""),
             defaultRouteIface: parseDefaultRoute(from: sections["IP_ROUTE"] ?? ""),
             thermalTemp: parseRawThermalTemp(raw: sections["THERMAL"] ?? "")
         )
@@ -287,12 +289,14 @@ internal enum Parsers {
         netDevRaw: String,
         ipAddrRaw: String,
         netSpeedRaw: String? = nil,
+        netStateRaw: String? = nil,
         previousNetDevRaw: String?,
         intervalSeconds: TimeInterval,
         defaultRouteIface: String?
     ) -> [NetworkInterfaceSample] {
         let addrMap = parseIpAddrMap(ipAddrRaw)
         let speedMap = netSpeedRaw.map { parseNetworkSpeeds(from: $0) } ?? [:]
+        let stateMap = netStateRaw.map { NetworkLinkState.parseOperstates($0) } ?? [:]
         let current = parseNetDevCounters(netDevRaw)
         let previous = parseNetDevCounters(previousNetDevRaw ?? "")
         var interfaces: [NetworkInterfaceSample] = []
@@ -313,9 +317,10 @@ internal enum Parsers {
                 txBytesPerSec: txRate,
                 rxTotalBytes: counters.rxBytes,
                 txTotalBytes: counters.txBytes,
-                isUp: true,
+                isUp: stateMap[name] == .up,
                 isDefaultRoute: defaultRouteIface == name,
-                speed: speedMap[name]
+                speed: speedMap[name],
+                linkState: stateMap[name] ?? .notReported
             )
             interfaces.append(iface)
         }

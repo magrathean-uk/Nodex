@@ -78,14 +78,34 @@ final class PollingService {
                 txBytesPerSec: interface.txBytesPerSec,
                 rxTotalBytes: interface.rxTotalBytes,
                 txTotalBytes: interface.txTotalBytes,
-                isUp: interface.isUp,
+                isUp: interface.linkState == .notReported ? (previousSample?.isUp ?? interface.isUp) : interface.isUp,
                 isDefaultRoute: interface.isDefaultRoute || (previousSample?.isDefaultRoute ?? false),
                 speed: interface.speed ?? previousSample?.speed,
                 rxHistory: rxHist,
-                txHistory: txHist
+                txHistory: txHist,
+                // Fast polls carry no link state; keep what the static poll reported.
+                linkState: interface.linkState == .notReported ? (previousSample?.linkState ?? .notReported) : interface.linkState
             )
             updatedInterfaces.append(sample)
         }
         return updatedInterfaces
+    }
+
+    /// While the live stream owns the active rates, a core poll adds only metadata: every interface keeps the
+    /// rates and history it already has, so an older poll never replaces a newer stream reading.
+    nonisolated static func keepingRates(
+        of current: [NetworkInterfaceSample], in polled: [NetworkInterfaceSample]
+    ) -> [NetworkInterfaceSample] {
+        let currentByName = Dictionary(current.map { ($0.name, $0) }, uniquingKeysWith: { _, last in last })
+        return polled.map { sample in
+            guard let existing = currentByName[sample.name] else { return sample }
+            return NetworkInterfaceSample(
+                id: sample.id, name: sample.name, ipv4: sample.ipv4 ?? existing.ipv4,
+                ipv6: sample.ipv6 ?? existing.ipv6,
+                rxBytesPerSec: existing.rxBytesPerSec, txBytesPerSec: existing.txBytesPerSec,
+                rxTotalBytes: sample.rxTotalBytes, txTotalBytes: sample.txTotalBytes,
+                isUp: sample.isUp, isDefaultRoute: sample.isDefaultRoute, speed: sample.speed,
+                rxHistory: existing.rxHistory, txHistory: existing.txHistory, linkState: sample.linkState)
+        }
     }
 }

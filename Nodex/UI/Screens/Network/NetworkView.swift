@@ -3,6 +3,7 @@
 //  Nodex
 //
 
+import NodexCore
 import SwiftUI
 
 struct NetworkView: View {
@@ -19,6 +20,10 @@ struct NetworkView: View {
         .listStyle(.insetGrouped)
         .monitoringTitle("Network")
         .animation(DS.springSnappy, value: viewModel.connectionState)
+        .onDisappear {
+            // Leaving the view ends the stream; it never keeps running unseen.
+            Task { await viewModel.stopNetworkStreaming() }
+        }
         .hapticRefreshable {
             if viewModel.connectionState == .connected {
                 await viewModel.refreshMetricsNow()
@@ -38,8 +43,8 @@ private extension NetworkView {
             && !viewModel.hasSudoAccess
             && viewModel.hostConfig.username.lowercased() != "root"
         {
-            SudoSuggestionBanner {
-                viewModel.shouldNavigateToSettings = true
+            SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
+                viewModel.openSelectedServerSettings()
             }
         }
     }
@@ -52,10 +57,11 @@ private extension NetworkView {
             case .disconnected:
                 connectionBanner(
                     title: "Not connected",
-                    subtitle: "Select a server and tap Connect in Settings",
+                    subtitle: "Connect to this server to see live network data",
                     color: DS.textSecondary,
                     icon: "wifi.slash",
-                    showRetry: true
+                    showRetry: true,
+                    actionTitle: "Connect"
                 )
             case .connecting:
                 connectionBanner(
@@ -80,7 +86,7 @@ private extension NetworkView {
         }
     }
 
-    func connectionBanner(title: String, subtitle: String, color: Color, icon: String, showRetry: Bool = false, showProgress: Bool = false) -> some View {
+    func connectionBanner(title: String, subtitle: String, color: Color, icon: String, showRetry: Bool = false, showProgress: Bool = false, actionTitle: String = "Retry") -> some View {
         Card {
             CardRow(
                 title: title,
@@ -91,7 +97,7 @@ private extension NetworkView {
                     if showProgress {
                         ProgressView().controlSize(.small)
                     } else if showRetry {
-                        Button("Retry") {
+                        Button(actionTitle) {
                             Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) }
                         }
                         .buttonStyle(.bordered)
@@ -105,58 +111,96 @@ private extension NetworkView {
     // MARK: - Live streaming card
 
     var streamingCard: some View {
-        Card {
-            Toggle(isOn: Binding(
-                get: { viewModel.isNetworkStreaming },
-                set: { start in
-                    if start {
-                        viewModel.startNetworkStreaming()
-                    } else {
-                        Task { await viewModel.stopNetworkStreaming() }
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let status = NetworkStreamPolicy.status(
+                isConnected: viewModel.connectionState == .connected,
+                requested: viewModel.isNetworkStreaming,
+                lastFrameAt: viewModel.lastNetworkFrameAt,
+                now: context.date)
+            Card {
+                Toggle(isOn: Binding(
+                    get: { status.isOn },
+                    set: { start in
+                        if start {
+                            viewModel.startNetworkStreaming()
+                        } else {
+                            Task { await viewModel.stopNetworkStreaming() }
+                        }
+                    }
+                )) {
+                    Label {
+                        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                            Text("Live streaming")
+                            Text(status.detail)
+                                .font(.subheadline)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                    } icon: {
+                        Image(systemName: streamIcon(status.phase))
+                            .symbolEffect(.pulse, isActive: status.phase == .starting || status.phase == .receiving)
                     }
                 }
-            )) {
-                Label {
-                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                        Text("Live streaming")
-                        Text(viewModel.isNetworkStreaming ? "Live network data" : "Showing the last snapshot")
-                            .font(.subheadline)
-                            .foregroundStyle(DS.textSecondary)
-                    }
-                } icon: {
-                    Image(systemName: viewModel.isNetworkStreaming ? "waveform.path.ecg" : "play.circle")
-                        .symbolEffect(.pulse, isActive: viewModel.isNetworkStreaming)
-                }
+                .disabled(!status.isToggleEnabled)
+                .animation(DS.springSnappy, value: status.phase)
             }
-            .animation(DS.springSnappy, value: viewModel.isNetworkStreaming)
+        }
+    }
+
+    func streamIcon(_ phase: NetworkStreamPhase) -> String {
+        switch phase {
+        case .receiving: return "waveform.path.ecg"
+        case .interrupted: return "exclamationmark.triangle"
+        case .starting: return "hourglass"
+        case .offline, .off: return "play.circle"
         }
     }
 
     // MARK: - Public IP card
 
     var publicIPCard: some View {
-        Card {
+        let display = PublicIPPolicy.display(
+            enabled: viewModel.hostConfig.publicIPEnabled,
+            isConnected: viewModel.connectionState == .connected,
+            lookupPaused: Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled,
+            record: viewModel.publicIPRecord)
+        return Card {
             CardRow(
                 title: "Public IP",
-                value: publicIPValue,
+                subtitle: publicIPSubtitle(display),
+                value: publicIPValue(display),
                 leadingIcon: "network",
                 leadingIconColor: DS.textSecondary,
-                isMonospaced: publicIPIsResolved
+                isMonospaced: publicIPIsResolved(display)
             )
         }
     }
 
-    var publicIPValue: String {
-        guard viewModel.hostConfig.publicIPEnabled else { return "Disabled" }
-        if let ip = viewModel.publicIP, !ip.isEmpty { return ip }
-        if viewModel.pollingService.lastPublicIPUpdated == nil { return "Fetching…" }
-        return "Unavailable"
+    func publicIPValue(_ display: PublicIPDisplay) -> String {
+        switch display {
+        case .disabled: return "Disabled"
+        case .waiting: return "Waiting"
+        case .fetching: return "Fetching…"
+        case .unavailable: return "Unavailable"
+        case .fresh(let ip), .cached(let ip, _): return ip
+        }
     }
 
-    var publicIPIsResolved: Bool {
-        guard viewModel.hostConfig.publicIPEnabled,
-              let ip = viewModel.publicIP, !ip.isEmpty else { return false }
-        return true
+    func publicIPSubtitle(_ display: PublicIPDisplay) -> String? {
+        switch display {
+        case .waiting(let reason): return reason
+        case .cached(_, let fetchedAt):
+            let age = RelativeDateTimeFormatter().localizedString(for: fetchedAt, relativeTo: Date())
+            return "Cached, last looked up \(age)"
+        case .unavailable: return "The last lookup failed"
+        default: return nil
+        }
+    }
+
+    func publicIPIsResolved(_ display: PublicIPDisplay) -> Bool {
+        switch display {
+        case .fresh, .cached: return true
+        default: return false
+        }
     }
 
     // MARK: - Interfaces section
@@ -172,7 +216,7 @@ private extension NetworkView {
             } else {
                 ForEach(displayInterfaces) { iface in
                     NavigationLink {
-                        InterfaceDetail(interface: iface)
+                        InterfaceDetail(serverID: viewModel.hostConfig.id, interfaceName: iface.name)
                     } label: {
                         NetworkInterfaceRow(interface: iface)
                     }
@@ -188,29 +232,51 @@ private extension NetworkView {
 
 // MARK: - Interface Detail
 
+/// Bound to the server and interface name of the row that opened it, and read from the live list on every
+/// update, so it agrees with the row and says so when the interface disappears.
 private struct InterfaceDetail: View {
-    let interface: NetworkInterface
+    @Environment(AppViewModel.self) private var viewModel
+    let serverID: UUID
+    let interfaceName: String
+
+    private var resolution: InterfaceDetailResolution {
+        InterfaceDetailResolution.resolve(
+            boundServerID: serverID, selectedServerID: viewModel.hostConfig.id,
+            boundName: interfaceName, availableNames: viewModel.network.map(\.name))
+    }
 
     var body: some View {
-        ScreenScaffold {
-            linkStatusSection
-            addressSection
-            currentTrafficSection
-            totalTrafficSection
+        Group {
+            if resolution == .found, let interface = viewModel.network.first(where: { $0.name == interfaceName }) {
+                ScreenScaffold {
+                    linkStatusSection(interface)
+                    addressSection(interface)
+                    currentTrafficSection(interface)
+                    totalTrafficSection(interface)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Interface not available",
+                    systemImage: "network.slash",
+                    description: Text(
+                        resolution == .otherServer
+                            ? "This interface belongs to a different server."
+                            : "\(interfaceName) is no longer reported by the server."))
+            }
         }
-        .navigationTitle(interface.name)
+        .navigationTitle(interfaceName)
         .navigationTitleDisplayMode(.inline)
     }
 
-    private var linkStatusSection: some View {
+    private func linkStatusSection(_ interface: NetworkInterface) -> some View {
         Card(title: "Link Status") {
             CardRow(title: "Name", value: interface.name)
             CardRow(
                 title: "Status",
                 accessory: {
                     DSChip(
-                        text: interface.isUp ? "Up" : "Down",
-                        style: interface.isUp ? .statusSuccess : .statusDanger
+                        text: interface.linkState.label,
+                        style: linkStyle(interface.linkState)
                     )
                 }
             )
@@ -219,21 +285,29 @@ private struct InterfaceDetail: View {
         }
     }
 
-    private var addressSection: some View {
+    private func addressSection(_ interface: NetworkInterface) -> some View {
         Card(title: "Addresses") {
             CardRow(title: "IPv4", value: interface.ipv4Address ?? "—", isMonospaced: true)
             CardRow(title: "IPv6", value: interface.ipv6Address ?? "—", isMonospaced: true)
         }
     }
 
-    private var currentTrafficSection: some View {
+    private func currentTrafficSection(_ interface: NetworkInterface) -> some View {
         Card(title: "Current Traffic") {
             CardRow(title: "RX Rate", value: formatBytesPerSecond(Int64(interface.rxRate)), isMonospaced: true)
             CardRow(title: "TX Rate", value: formatBytesPerSecond(Int64(interface.txRate)), isMonospaced: true)
         }
     }
 
-    private var totalTrafficSection: some View {
+    private func linkStyle(_ state: NetworkLinkState) -> DSChipStyle {
+        switch state {
+        case .up: return .statusSuccess
+        case .down: return .statusDanger
+        case .unknown, .notReported: return .statusNeutral
+        }
+    }
+
+    private func totalTrafficSection(_ interface: NetworkInterface) -> some View {
         Card(title: "Total Traffic") {
             CardRow(title: "Total RX", value: ByteFormatter.bytes(interface.rxBytes), isMonospaced: true)
             CardRow(title: "Total TX", value: ByteFormatter.bytes(interface.txBytes), isMonospaced: true)
@@ -252,7 +326,7 @@ private struct NetworkInterfaceRow: View {
                 Chip(text: "Loopback", color: DS.textTertiary)
             } else if interface.isDefaultRoute {
                 Chip(text: "Default", color: DS.textSecondary)
-            } else if interface.isUp {
+            } else if interface.linkState == .up {
                 Chip(text: "Active", color: DS.textSecondary)
             }
         }

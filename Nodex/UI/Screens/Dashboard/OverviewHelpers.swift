@@ -44,22 +44,11 @@ extension OverviewView {
     func refreshCapabilitiesIfNeeded() async {
         guard viewModel.connectionState == .connected,
               !viewModel.capabilitiesReady,
+              viewModel.capabilityDetectionError == nil,
               !capabilitiesRefreshInProgress else { return }
         capabilitiesRefreshInProgress = true
         await viewModel.refreshCapabilities()
         capabilitiesRefreshInProgress = false
-    }
-
-    func missingPackages() -> [String] {
-        guard viewModel.capabilitiesReady else { return [] }
-        guard let caps = viewModel.capabilities else { return [] }
-        var packages: [String] = []
-        if !caps.hasSysstat { packages.append("sysstat") }
-        if !caps.hasSensors { packages.append("lm-sensors") }
-        if !caps.hasNvme { packages.append("nvme-cli") }
-        if !caps.hasEthtool { packages.append("ethtool") }
-        if viewModel.hostConfig.tmuxEnabled && !caps.tmuxWorks { packages.append("tmux") }
-        return packages
     }
 
     func average(_ values: [Double]) -> Double {

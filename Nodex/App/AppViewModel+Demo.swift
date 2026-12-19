@@ -173,7 +173,7 @@ extension AppViewModel {
             id: "eth0", name: "eth0", ipv4: "192.168.1.50", ipv6: nil,
             rxBytesPerSec: rx, txBytesPerSec: tx,
             rxTotalBytes: 1000000, txTotalBytes: 1000000,
-            isUp: true, isDefaultRoute: true, speed: "1000"
+            isUp: true, isDefaultRoute: true, speed: "1000", linkState: .up
         )
         
         // Disks
@@ -204,8 +204,7 @@ extension AppViewModel {
         
         // Demo public IP
         if publicIP == nil {
-            publicIP = "203.0.113.42"
-            pollingService.lastPublicIPUpdated = Date()
+            recordPublicIPResult("203.0.113.42", at: Date())
         }
         
         // Mock Services if empty

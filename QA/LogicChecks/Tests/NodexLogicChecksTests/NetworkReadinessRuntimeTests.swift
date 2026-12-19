@@ -1,0 +1,129 @@
+import Foundation
+import Testing
+
+/// Issues #48 and #54: the app's own interface parser, the rate/metadata merges and the stream monitor's
+/// frame rule are cut from the app source by name and run on synthetic output.
+struct NetworkReadinessRuntimeTests {
+    static let output: Result<[String], any Error> = Result {
+        func decl(_ start: String, in path: String) throws -> String {
+            try ConnectionLifecycleRuntimeTests.declaration(start, in: path)
+        }
+        let parsers = "Nodex/Services/SSH/Parsers/Parsers.swift"
+        let members = try [
+            "static func parseNetworkSpeeds(", "static func parseInterfaces(", "static func parseNetDevCounters(",
+            "static func parseIpAddrMap(",
+        ].map { try decl($0, in: parsers) }
+        let polling = "Nodex/App/PollingService.swift"
+        let pollMembers = try ["nonisolated static func rateAwareNetwork(", "nonisolated static func keepingRates("]
+            .map { try decl($0, in: polling) }
+        let sample = try decl("struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
+        let program = """
+            import Foundation
+            import NodexCore
+            \(sample)
+            enum Parsers {
+            \(members.joined(separator: "\n\n"))
+            }
+            enum PollingService {
+            \(pollMembers.joined(separator: "\n\n"))
+            }
+            \(scenarios)
+            """
+        let result = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
+        return result.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    static let scenarios = #"""
+    let netDev = """
+    Inter-|   Receive                                                |  Transmit
+     face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+        lo: 1000 10 0 0 0 0 0 0 1000 10 0 0 0 0 0 0
+      eth0: 5000 50 0 0 0 0 0 0 7000 70 0 0 0 0 0 0
+      eth1: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+    """
+    let states = """
+    /sys/class/net/eth0/operstate:up
+    /sys/class/net/eth1/operstate:down
+    /sys/class/net/lo/operstate:unknown
+    """
+    func label(_ list: [NetworkInterfaceSample], _ name: String) -> String {
+        list.first(where: { $0.name == name })?.linkState.label ?? "none"
+    }
+    let withState = Parsers.parseInterfaces(
+        netDevRaw: netDev, ipAddrRaw: "", netSpeedRaw: nil, netStateRaw: states,
+        previousNetDevRaw: nil, intervalSeconds: 1, defaultRouteIface: nil)
+    print("withState eth0=\(label(withState, "eth0")) eth1=\(label(withState, "eth1")) lo=\(label(withState, "lo"))")
+    print("withState eth1.isUp=\(withState.first(where: { $0.name == "eth1" })?.isUp ?? true)")
+    let noState = Parsers.parseInterfaces(
+        netDevRaw: netDev, ipAddrRaw: "", netSpeedRaw: nil, previousNetDevRaw: nil, intervalSeconds: 1,
+        defaultRouteIface: nil)
+    print("noState eth0=\(label(noState, "eth0")) isUp=\(noState.first(where: { $0.name == "eth0" })?.isUp ?? true)")
+
+    // A fast poll (no link state) keeps what the static poll reported.
+    let kept = PollingService.rateAwareNetwork(from: noState, previous: withState)
+    print("fastPoll eth0=\(label(kept, "eth0")) eth1=\(label(kept, "eth1"))")
+
+    // A core poll during streaming keeps the stream's newer rates and takes the poll's metadata.
+    func sample(_ rx: Double, speed: String?) -> NetworkInterfaceSample {
+        NetworkInterfaceSample(
+            id: "eth0", name: "eth0", ipv4: nil, ipv6: nil, rxBytesPerSec: rx, txBytesPerSec: rx,
+            rxTotalBytes: Int64(rx), txTotalBytes: Int64(rx), isUp: true, isDefaultRoute: false, speed: speed,
+            rxHistory: [rx])
+    }
+    let streamed = [sample(900, speed: nil)]
+    let polled = [sample(100, speed: "1000")]
+    let merged = PollingService.keepingRates(of: streamed, in: polled)
+    print("merge rx=\(merged[0].rxBytesPerSec) speed=\(merged[0].speed ?? "nil") history=\(merged[0].rxHistory)")
+    """#
+
+    @Test func linkStateComesFromReportedOperstate() throws {
+        let lines = try Self.output.get()
+        #expect(lines.contains("withState eth0=Up eth1=Down lo=Unknown"))
+        #expect(lines.contains("withState eth1.isUp=false"))
+        // Presence alone is never "Up".
+        #expect(lines.contains("noState eth0=Detected isUp=false"))
+    }
+
+    @Test func fastPollKeepsReportedLinkState() throws {
+        let lines = try Self.output.get()
+        #expect(lines.contains("fastPoll eth0=Up eth1=Down"))
+    }
+
+    @Test func corePollDuringStreamingKeepsNewerRatesAndTakesMetadata() throws {
+        let lines = try Self.output.get()
+        #expect(lines.contains("merge rx=900.0 speed=1000 history=[900.0]"))
+    }
+
+    @Test func streamOnlyCountsFramesWithAReadableInterface() throws {
+        let source = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/Stores.swift"), encoding: .utf8)
+        let body = try ConnectionLifecycleRuntimeTests.declaration("private func processSnapshot(", in: "Nodex/Models/Stores/Stores.swift")
+        #expect(!source.isEmpty)
+        #expect(body.contains("guard sawInterface else { return }"))
+    }
+
+    @Test func guidanceAndStreamStateAreWiredThroughTheViews() throws {
+        func text(_ path: String) throws -> String {
+            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        }
+        let network = try text("Nodex/UI/Screens/Network/NetworkView.swift")
+        #expect(network.contains("NetworkStreamPolicy.status("))
+        #expect(network.contains("PublicIPPolicy.display("))
+        #expect(network.contains("InterfaceDetailResolution.resolve("))
+        #expect(network.contains(".onDisappear"))
+        let grid = try text("Nodex/UI/Screens/Dashboard/OverviewMetricsGrid.swift")
+        #expect(grid.contains("viewModel.capabilityGuidance"))
+        let banner = try text("Nodex/UI/Common/SudoSuggestionBanner.swift")
+        #expect(banner.contains("limitedMeasurements"))
+        for path in ["Nodex/UI/Screens/Network/NetworkView.swift", "Nodex/UI/Screens/Services/ServicesView.swift",
+                     "Nodex/UI/Screens/Dashboard/OverviewView.swift"] {
+            let view = try text(path)
+            #expect(view.contains("openSelectedServerSettings()"), "\(path) must keep the selected server")
+        }
+        let polling = try text("Nodex/App/AppViewModel+Polling.swift")
+        let refresh = try ConnectionLifecycleRuntimeTests.declaration("func refreshCapabilities() async {", in: "Nodex/App/AppViewModel+Polling.swift")
+        #expect(!polling.isEmpty)
+        // A failed check is not marked ready.
+        #expect(!refresh.components(separatedBy: "} catch {").last!.contains("capabilitiesReady = true"))
+    }
+}

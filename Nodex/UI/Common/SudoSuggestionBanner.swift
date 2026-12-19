@@ -8,16 +8,25 @@ import SwiftUI
 /// Uses the warning palette since unconfigured sudo measurably degrades
 /// what the app can read (services, journal, full process stats).
 struct SudoSuggestionBanner: View {
+    /// The measurements limited without sudo, when the capability check has confirmed them.
+    var limitedMeasurements: [String] = []
     let onGoToSettings: () -> Void
 
     var body: some View {
         Section {
             LabeledContent {
-                Button("Settings", action: onGoToSettings)
+                Button("Server settings", action: onGoToSettings)
                     .buttonStyle(.borderless)
             } label: {
                 Label {
-                    Text("Enable sudo for full stats")
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                        Text("Enable sudo for full stats")
+                        if !limitedMeasurements.isEmpty {
+                            Text("Limited: " + limitedMeasurements.joined(separator: ", "))
+                                .font(.subheadline)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                    }
                 } icon: {
                     Image(systemName: "lock.shield")
                         .foregroundStyle(DS.warning)

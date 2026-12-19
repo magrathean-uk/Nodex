@@ -38,6 +38,7 @@ enum SSHCommand {
         printf '\\n[DF]\\n';          df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';     cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n';   grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
+        printf '\\n[NET_STATE]\\n';   grep -H "" /sys/class/net/*/operstate 2>/dev/null || true;
         """
     case .fastPollCore:
       return """
@@ -57,6 +58,7 @@ enum SSHCommand {
         printf '\\n[DF]\\n';        df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';   cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n'; grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
+        printf '\\n[NET_STATE]\\n'; grep -H "" /sys/class/net/*/operstate 2>/dev/null || true;
         """
     case .slowPoll:
       return """

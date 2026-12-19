@@ -326,7 +326,7 @@ extension AppViewModel {
     func seedPublicIPIfNeeded(for config: HostConfig) {
         guard pollingService.lastPublicIPUpdated == nil, publicIPTask == nil else { return }
         guard config.publicIPEnabled else {
-            publicIP = nil
+            clearPublicIP()
             return
         }
         let token = UUID()
@@ -346,8 +346,7 @@ extension AppViewModel {
                 ip = nil
             }
             guard self.mayApplyResult(for: config.id) else { return }
-            self.publicIP = ip
-            self.pollingService.lastPublicIPUpdated = Date()
+            self.recordPublicIPResult(ip, at: Date())
         }
     }
 

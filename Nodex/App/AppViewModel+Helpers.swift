@@ -180,8 +180,7 @@ extension AppViewModel {
         else { return }
 
         if previous.publicIPEnabled != server.publicIPEnabled {
-            publicIP = nil
-            pollingService.lastPublicIPUpdated = nil
+            clearPublicIP()
             pollingService.lastSlowPollDate = nil
         }
 
@@ -1089,13 +1088,13 @@ extension AppViewModel {
         alerts = []
         alertsCheck = AlertsCheckStatus()
         processes = []
-        publicIP = nil
+        lastNetworkFrameAt = nil
         lastUpdated = nil
         // Latency belongs to the server it was measured on.
         lastPingLatency = nil
         lastServicesUpdated = nil
         lastServicesListed = nil
-        pollingService.lastPublicIPUpdated = nil
+        clearPublicIP()
         lastMetricPersistedAt = nil
         lastMetricPersistenceSnapshot = nil
         cpuHistory = []
@@ -1106,11 +1105,25 @@ extension AppViewModel {
         dockerStatsUpdatedAt = nil
     }
 
+    /// Records one lookup. A failed lookup keeps the cached address and its age; it only dates the attempt.
+    func recordPublicIPResult(_ ip: String?, at date: Date) {
+        publicIPRecord.record(result: ip, at: date)
+        publicIP = publicIPRecord.address
+        pollingService.lastPublicIPUpdated = date
+    }
+
+    func clearPublicIP() {
+        publicIPRecord = PublicIPRecord()
+        publicIP = nil
+        pollingService.lastPublicIPUpdated = nil
+    }
+
     func stopNetworkStreaming() async {
         networkStreamTask?.cancel()
         networkStreamTask = nil
         networkStreamToken = UUID()
         isNetworkStreaming = false
+        lastNetworkFrameAt = nil
         await networkMonitor.stopMonitoring()
     }
 
@@ -1120,6 +1133,7 @@ extension AppViewModel {
         let token = UUID()
         networkStreamToken = token
         isNetworkStreaming = true
+        lastNetworkFrameAt = nil
         // The server selected now: a start that runs after a switch still streams, and reports, this one (D46).
         let host = hostConfig
         let serverID = host.id
@@ -1137,12 +1151,15 @@ extension AppViewModel {
                 Task { @MainActor in
                     guard self.networkStreamToken == token else { return }
                     self.isNetworkStreaming = false
+                    self.lastNetworkFrameAt = nil
                     self.networkStreamTask = nil
                 }
             }
 
             for await rates in updates {
-                guard self.mayApplyResult(for: serverID) else { break }
+                guard self.mayApplyResult(for: serverID), self.networkStreamToken == token else { break }
+                // Every update is one valid frame; the first only sets the baseline and carries no rates.
+                self.lastNetworkFrameAt = Date()
 
                 // Re-map the network array to apply updates
                 self.network = self.network.map { sample in
@@ -1160,7 +1177,8 @@ extension AppViewModel {
                         isDefaultRoute: sample.isDefaultRoute,
                         speed: sample.speed,
                         rxHistory: sample.rxHistory,
-                        txHistory: sample.txHistory
+                        txHistory: sample.txHistory,
+                        linkState: sample.linkState
                     )
                 }
             }

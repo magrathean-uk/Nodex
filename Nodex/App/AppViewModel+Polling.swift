@@ -70,7 +70,8 @@ extension AppViewModel {
                     }
                     hasConnectedOnce = true
 
-                    if !capabilitiesReady {
+                    // A failed check waits for Retry instead of repeating on every poll.
+                    if !capabilitiesReady && capabilityDetectionError == nil {
                         await refreshCapabilities()
                     }
                 } catch {
@@ -202,8 +203,7 @@ extension AppViewModel {
                     }
                     let ip = try? await self.monitoringService.fetchPublicIP(host: config)
                     guard self.mayApplyResult(for: config.id) else { return }
-                    self.publicIP = ip ?? self.publicIP
-                    self.pollingService.lastPublicIPUpdated = Date()
+                    self.recordPublicIPResult(ip, at: Date())
                 }
             }
         }
@@ -237,7 +237,8 @@ extension AppViewModel {
         let speedMap = parsed.speedMap
         let defaultRouteIface = parsed.defaultRouteIface
 
-        if !addrMap.isEmpty || !speedMap.isEmpty || defaultRouteIface != nil {
+        let linkStates = parsed.linkStateMap
+        if !addrMap.isEmpty || !speedMap.isEmpty || defaultRouteIface != nil || !linkStates.isEmpty {
             network = network.map { iface in
                 let addrs = addrMap[iface.name]
                 let mergedIpv4 = addrs?.0 ?? iface.ipv4
@@ -254,11 +255,12 @@ extension AppViewModel {
                     txBytesPerSec: iface.txBytesPerSec,
                     rxTotalBytes: iface.rxTotalBytes,
                     txTotalBytes: iface.txTotalBytes,
-                    isUp: iface.isUp,
+                    isUp: linkStates[iface.name].map { $0 == .up } ?? iface.isUp,
                     isDefaultRoute: mergedDefaultRoute,
                     speed: mergedSpeed,
                     rxHistory: iface.rxHistory,
-                    txHistory: iface.txHistory
+                    txHistory: iface.txHistory,
+                    linkState: linkStates[iface.name] ?? iface.linkState
                 )
             }
         }
@@ -328,7 +330,14 @@ extension AppViewModel {
                 now: fastStart, window: 30 * 60, maxCount: 1800)
         }
 
-        network = computed.0
+        // While the live stream is delivering frames it owns the active rates; this poll then adds metadata only.
+        if NetworkStreamPolicy.streamOwnsRates(
+            requested: isNetworkStreaming, lastFrameAt: lastNetworkFrameAt, now: Date())
+        {
+            network = PollingService.keepingRates(of: network, in: computed.0)
+        } else {
+            network = computed.0
+        }
         pollingService.previousNetDevRaw = netDevRaw
         pollingService.previousDiskstatsRaw = diskstatsRaw
         lastFastPollDate = fastStart
@@ -455,6 +464,8 @@ extension AppViewModel {
 
         guard connectionState == .connected else { return }
         let config = hostConfig
+        capabilitiesCheckInFlight = true
+        defer { capabilitiesCheckInFlight = false }
         do {
             let caps = try await monitoringService.fetchCapabilities(host: config)
             guard mayApplyResult(for: config.id) else { return }
@@ -466,7 +477,8 @@ extension AppViewModel {
             capabilityDetectionError = nil
         } catch {
             guard mayApplyResult(for: config.id) else { return }
-            capabilitiesReady = true
+            // A failed check is not a finished one: the guidance shows the failure and a retry, no list.
+            capabilitiesReady = false
             capabilityDetectionError = error.localizedDescription
         }
     }
@@ -587,8 +599,7 @@ extension AppViewModel {
             if config.publicIPEnabled, publicIP == nil {
                 let ip = try? await monitoringService.fetchPublicIP(host: config)
                 guard mayApplyResult(for: config.id) else { return }
-                publicIP = ip
-                pollingService.lastPublicIPUpdated = Date()
+                recordPublicIPResult(ip, at: Date())
             }
         } catch {
             if Task.isCancelled { return }
@@ -697,8 +708,7 @@ extension AppViewModel {
         pollingService.previousDiskstatsRaw = prefetch.diskstatsRaw
         lastFastPollDate = prefetch.timestamp
         if hostConfig.publicIPEnabled {
-            publicIP = prefetch.publicIP
-            pollingService.lastPublicIPUpdated = prefetch.timestamp
+            recordPublicIPResult(prefetch.publicIP, at: prefetch.timestamp)
             if prefetch.publicIP != nil {
                 pollingService.lastSlowPollDate = prefetch.timestamp
             }

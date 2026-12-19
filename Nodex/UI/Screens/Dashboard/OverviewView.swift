@@ -36,7 +36,9 @@ struct OverviewView: View {
             let before = viewModel.lastUpdated
             if wasConnected {
                 await viewModel.refreshMetricsNow()
-                if !viewModel.capabilitiesReady && !capabilitiesRefreshInProgress {
+                if !viewModel.capabilitiesReady && viewModel.capabilityDetectionError == nil
+                    && !capabilitiesRefreshInProgress
+                {
                     capabilitiesRefreshInProgress = true
                     await viewModel.refreshCapabilities()
                     capabilitiesRefreshInProgress = false
@@ -55,6 +57,7 @@ struct OverviewView: View {
         }
         .onChange(of: viewModel.connectionState) { _, newState in
             if newState == .connected && !viewModel.capabilitiesReady
+                && viewModel.capabilityDetectionError == nil
                 && !capabilitiesRefreshInProgress
             {
                 capabilitiesRefreshInProgress = true
@@ -172,8 +175,8 @@ extension OverviewView {
             && !viewModel.hasSudoAccess
             && viewModel.hostConfig.username.lowercased() != "root"
         {
-            SudoSuggestionBanner {
-                viewModel.shouldNavigateToSettings = true
+            SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
+                viewModel.openSelectedServerSettings()
             }
         }
     }

@@ -1018,6 +1018,8 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
     let speed: String?
     var rxHistory: [Double] = []
     var txHistory: [Double] = []
+    /// What the kernel reported for the link; `.notReported` when only the counters were read.
+    var linkState: NetworkLinkState = .notReported
 
     var ipv4Address: String? { ipv4 }
     var ipv6Address: String? { ipv6 }

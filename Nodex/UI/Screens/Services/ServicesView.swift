@@ -98,8 +98,8 @@ struct ServicesView: View {
             && !viewModel.hasSudoAccess
             && viewModel.hostConfig.username.lowercased() != "root"
         {
-            SudoSuggestionBanner {
-                viewModel.shouldNavigateToSettings = true
+            SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
+                viewModel.openSelectedServerSettings()
             }
         }
     }

@@ -186,6 +186,7 @@ actor MonitoringService {
             netDevRaw: netDevRaw,
             ipAddrRaw: staticSections?["IP_ADDR"] ?? sections["IP_ADDR"] ?? "",
             netSpeedRaw: netSpeedRaw,
+            netStateRaw: staticSections?["NET_STATE"] ?? sections["NET_STATE"],
             previousNetDevRaw: previousNetDevRaw,
             intervalSeconds: max(0.1, interval),
             defaultRouteIface: defaultRoute
@@ -790,6 +791,7 @@ actor NetworkMonitorService {
     private func processSnapshot(_ raw: String) async {
         let now = Date()
         var newRates: [String: (rx: Int64, tx: Int64)] = [:]
+        var sawInterface = false
 
         let lines = raw.components(separatedBy: .newlines)
         for line in lines {
@@ -806,6 +808,7 @@ actor NetworkMonitorService {
                 let rxBytes = Int64(stats[0]),
                 let txBytes = Int64(stats[8])
             else { continue }
+            sawInterface = true
 
             if let previous = lastSnapshot[name] {
                 let timeDiff = now.timeIntervalSince(previous.timestamp)
@@ -825,6 +828,8 @@ actor NetworkMonitorService {
             lastSnapshot[name] = (rx: rxBytes, tx: txBytes, timestamp: now)
         }
 
+        // A frame without a single readable interface is not a reading, so it never counts as live.
+        guard sawInterface else { return }
         // Broadcast updates
         for continuation in continuations.values {
             continuation.yield(newRates)

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State var showDemoModeAlert = false
     @State var showResetConfirmation = false
     @State private var toolRoute: AppViewModel.SettingsToolRoute?
+    @State private var serverDetailLink: ServerDetailLink?
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("com.nodex.theme") var themeSelection: Int = 0
 
@@ -28,6 +29,11 @@ struct SettingsView: View {
         }
         .navigationDestination(for: ServerDetailRoute.self) { route in
             if let server = settings.servers.first(where: { $0.id == route.serverID }) {
+                ServerDetailView(server: server, settings: settings)
+            }
+        }
+        .navigationDestination(item: $serverDetailLink) { link in
+            if let server = settings.servers.first(where: { $0.id == link.serverID }) {
                 ServerDetailView(server: server, settings: settings)
             }
         }
@@ -70,10 +76,22 @@ struct SettingsView: View {
         }
         .task {
             consumePendingToolRoute()
+            consumePendingServerDetail()
         }
         .onChange(of: settings.pendingSettingsToolRoute) { _, _ in
             consumePendingToolRoute()
         }
+        .onChange(of: settings.pendingServerDetailID) { _, _ in
+            consumePendingServerDetail()
+        }
+    }
+
+    /// Opens the server the banner named, only while it is still the selected one.
+    private func consumePendingServerDetail() {
+        guard let pending = settings.pendingServerDetailID else { return }
+        settings.pendingServerDetailID = nil
+        guard IntentRouteArming.isCurrent(routeServerID: pending, selected: settings.selectedServerID) else { return }
+        serverDetailLink = ServerDetailLink(serverID: pending)
     }
 
     private func consumePendingToolRoute() {
@@ -120,6 +138,11 @@ extension SettingsView {
 }
 
 /// A pushed server detail, resolved from the saved servers when the row is opened.
+struct ServerDetailLink: Hashable, Identifiable {
+    let serverID: UUID
+    var id: UUID { serverID }
+}
+
 struct ServerDetailRoute: Hashable {
     let serverID: UUID
 }
