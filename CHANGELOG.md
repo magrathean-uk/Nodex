@@ -3,12 +3,11 @@
 Nodex uses calendar versions from 2026.12.0. App Store "What's New" copy is approved separately and kept
 with the release metadata, not here.
 
-## Unreleased
+## 2027.1.0 (build 7), in review
 
-- Services counts and filters only units with a live process as running. A finished one-shot
-  (systemd `active (exited)`) now shows as Exited instead of Running.
-
-## 2027.1.0 (build 6), in review
+- Build 7 replaces approved build 6 and adds two things: Services counts and filters only units with a live
+  process as running, so a finished one-shot (systemd `active (exited)`) shows as Exited instead of Running;
+  and the listing gains an iPhone app preview video (`marketing/app-store/previews/en-GB/iphone`).
 
 - Crash reports go to Magrathean's own crash server (sentry-cocoa sending to a self-hosted GlitchTip) with
   no user, install or device identifier and no IP address. Crash reports and usage counts are always on and
