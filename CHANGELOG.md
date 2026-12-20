@@ -3,7 +3,7 @@
 Nodex uses calendar versions from 2026.12.0. App Store "What's New" copy is approved separately and kept
 with the release metadata, not here.
 
-## 2027.1.0 (build 7), in review
+## 2027.1.0 (build 7), in review (submitted 20 December 2026)
 
 - Build 7 replaces approved build 6 and adds two things: Services counts and filters only units with a live
   process as running, so a finished one-shot (systemd `active (exited)`) shows as Exited instead of Running;
