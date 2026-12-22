@@ -151,7 +151,7 @@ struct AlertsView: View {
             if filteredAlerts.isEmpty {
                 ContentUnavailableView {
                     Label {
-                        Text(alertsCheckIsCurrent ? "No Active Alerts" : "Not Checked")
+                        Text(emptyAlertsTitle)
                     } icon: {
                         Image(systemName: alertsCheckIsCurrent ? "checkmark.shield.fill" : "questionmark.circle")
                             .foregroundStyle(alertsCheckIsCurrent ? DS.success : DS.textSecondary)
@@ -256,8 +256,15 @@ struct AlertsView: View {
         viewModel.alertsCheck.lastSuccess != nil && viewModel.alertsCheck.failure == nil
     }
 
+    private var emptyAlertsTitle: String {
+        if alertsCheckIsCurrent { return "No Active Alerts" }
+        return viewModel.alertsCheck.isChecking ? "Checking…" : "Not Checked"
+    }
+
     private var emptyAlertsSubtitle: String {
         guard alertsCheckIsCurrent else {
+            // The last failure stays stored until a check succeeds, so a running check comes first.
+            if viewModel.alertsCheck.isChecking { return "Checking the server journal…" }
             if let failure = viewModel.alertsCheck.failure { return "Alerts could not be checked: \(failure)" }
             return "Alerts have not been checked yet."
         }

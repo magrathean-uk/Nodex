@@ -118,6 +118,51 @@ struct AlertCoverageRuntimeTests {
             of: #"onChange\(of: viewModel\.selectedServerID\)[^}]*rootPrompt = nil"#, options: .regularExpression) != nil)
     }
 
+    /// Runs the view's own empty-state text: a retry reads as a running check, not as the failure before it.
+    @Test func theEmptyAlertsListSaysWhenACheckIsRunning() throws {
+        let path = "Nodex/UI/Common/AlertsView.swift"
+        let filter = try ConnectionLifecycleRuntimeTests.declaration("private enum AlertFilter:", in: path)
+        let members = try [
+            "private var alertsCheckIsCurrent: Bool {", "private var emptyAlertsTitle: String {",
+            "private var emptyAlertsSubtitle: String {",
+        ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: path) }
+        let program = "import Foundation\nimport NodexCore\n" + filter + #"""
+
+            struct ViewModel { let alertsCheck: AlertsCheckStatus }
+            private struct EmptyState {
+                let viewModel: ViewModel
+                let alertFilter = AlertFilter.all
+                func show(_ label: String) { print("\(label): \(emptyAlertsTitle) | \(emptyAlertsSubtitle)") }
+
+            """# + members.joined(separator: "\n") + #"""
+
+            }
+            func show(_ label: String, _ status: AlertsCheckStatus) {
+                EmptyState(viewModel: ViewModel(alertsCheck: status)).show(label)
+            }
+            let earlier = Date()
+            show("unchecked", AlertsCheckStatus())
+            show("first", AlertsCheckStatus(isChecking: true))
+            show("failed", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, failure: "Timed out"))
+            show("retry", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, failure: "Timed out", isChecking: true))
+            show("clear", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60))
+            show("refresh", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, isChecking: true))
+            """#
+        let lines = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
+            .split(whereSeparator: \.isNewline).map(String.init)
+        for expected in [
+            "unchecked: Not Checked | Alerts have not been checked yet.",
+            "first: Checking… | Checking the server journal…",
+            "failed: Not Checked | Alerts could not be checked: Timed out",
+            "retry: Checking… | Checking the server journal…",
+            "clear: No Active Alerts | Nothing found in the checked window.",
+            "refresh: No Active Alerts | Nothing found in the checked window.",
+        ] {
+            #expect(lines.contains(expected), "missing \(expected) in \(lines)")
+        }
+        #expect(try Self.code(path).contains("Text(emptyAlertsTitle)"))
+    }
+
     @Test func theFullAlertsListIsReachableWithFewAlerts() throws {
         let path = "Nodex/UI/Common/AlertsExpandableSection.swift"
         let list = try ConnectionLifecycleRuntimeTests.declaration("private var alertsList: some View {", in: path)
