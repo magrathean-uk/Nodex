@@ -392,7 +392,12 @@ actor PTYCommandRunner {
             // Sudo may consume queued PTY input. Keep its command and status
             // marker on one shell line; for ticket priming, the next line is
             // then the password rather than another part of our wrapper.
-            return "\(quiet); printf '%s\\n' '\(begin)'; \(command); _ns=$?; printf '%s:%d\\n' '\(end)' \"$_ns\""
+            // A command ending in `;` or `&` cannot be followed by our `;`, and a comment would swallow the
+            // marker: eval takes such a command as one quoted word.
+            let last = command.last(where: { !$0.isWhitespace })
+            let needsEval = last == ";" || last == "&" || command.contains("#")
+            let step = needsEval ? "eval \(TmuxWorkspacePolicyLogic.shellQuoted(command))" : command
+            return "\(quiet); printf '%s\\n' '\(begin)'; \(step); _ns=$?; printf '%s:%d\\n' '\(end)' \"$_ns\""
         }
         return "\(quiet); printf '%s\\n' '\(begin)'\n\(command)\n_ns=$?\nprintf '%s:%d\\n' '\(end)' \"$_ns\""
     }

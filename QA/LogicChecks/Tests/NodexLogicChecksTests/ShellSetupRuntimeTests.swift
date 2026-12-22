@@ -62,6 +62,49 @@ struct ShellSetupRuntimeTests {
         return (text, errorText)
     }
 
+    static func installedShells() -> [(String, [String])] {
+        let shells = [
+            ("/bin/sh", ["-c"]), ("/bin/bash", ["-c"]), ("/bin/zsh", ["-f", "-c"]), ("/bin/dash", ["-c"]),
+            ("/bin/ksh", ["-c"]), ("/bin/busybox", ["ash", "-c"]),
+        ]
+        return shells.filter { FileManager.default.isExecutableFile(atPath: $0.0) }
+    }
+
+    static let sudoEndingScenarios = #"""
+        let shell = FakeShell { _ in .exit(0, "") }
+        let runner = PTYCommandRunner { PTYShellSession(shell: shell) }
+        let commands = [
+            "sudo echo ran", "sudo echo ran;", "sudo sh -c 'exit 7' ; ", "sudo true &", "sudo echo ran # note",
+            "sudo echo \\;",
+        ]
+        for command in commands { _ = try await runner.run(command: command, timeout: 5) }
+        for line in await shell.received where line.contains("sudo") { print(line, terminator: "") }
+        await runner.close()
+        """#
+
+    /// A sudo command is typed as one line with its end marker, however the command ends: a trailing `;` or `&`,
+    /// or a comment, neither breaks that line nor hides the marker, and the command's own status is reported.
+    @Test(.timeLimit(.minutes(5)))
+    func sudoCommandReportsItsStatusHoweverItEnds() throws {
+        let lines = try ActionOutcomeRuntimeTests.run(scenarios: Self.sudoEndingScenarios)
+        let expected = [
+            "BEGIN\nran\nEND:0\n", "BEGIN\nran\nEND:0\n", "BEGIN\nEND:7\n", "BEGIN\nEND:0\n", "BEGIN\nran\nEND:0\n",
+            "BEGIN\n;\nEND:0\n",
+        ]
+        try #require(lines.count == expected.count, "\(lines)")
+        let shells = Self.installedShells()
+        #expect(!shells.isEmpty)
+        for (path, arguments) in shells {
+            for (line, output) in zip(lines, expected) {
+                // A stand-in for sudo that runs its arguments as they are.
+                let result = try Self.runShell(path, arguments + ["sudo() { \"$@\"; }\n" + line])
+                let printed = result.output.replacingOccurrences(
+                    of: "__NODEX_(BEGIN|END)__[0-9A-F-]+__", with: "$1", options: .regularExpression)
+                #expect(printed == output, "\(path): \(line)\n\(result.errors)")
+            }
+        }
+    }
+
     /// The first line typed into a shell turns its history off, prints nothing of its own and runs to its end in
     /// every shell installed here. The sudo probe takes no terminal input and is one line with its end marker.
     @Test(.timeLimit(.minutes(5)))
@@ -73,10 +116,7 @@ struct ShellSetupRuntimeTests {
         let begin = try #require(first.range(of: "__NODEX_BEGIN__"))
         let marker = String(first[begin.lowerBound...].prefix { $0 != "'" })
 
-        let shells = [
-            ("/bin/sh", ["-c"]), ("/bin/bash", ["-c"]), ("/bin/zsh", ["-f", "-c"]), ("/bin/dash", ["-c"]),
-            ("/bin/ksh", ["-c"]), ("/bin/busybox", ["ash", "-c"]),
-        ].filter { FileManager.default.isExecutableFile(atPath: $0.0) }
+        let shells = Self.installedShells()
         #expect(!shells.isEmpty)
         for (path, arguments) in shells {
             let result = try Self.runShell(path, arguments + [first + "\nprintf '%s\\n' \"file=${HISTFILE-none}\""])
