@@ -735,7 +735,14 @@ internal enum Parsers {
     /// The CPU temperature from the poll's `type:millidegrees` lines. Nil when no zone is named like a CPU:
     /// the first zone is often the board sensor, and nil lets the lm-sensors fallback run.
     internal static func parseRawThermalTemp(raw: String) -> Double? {
-        parseThermalZones(raw: raw).first(where: { isCPUZoneName($0.sensorName) })?.currentCelsius
+        cpuZoneReading(in: parseThermalZones(raw: raw))?.currentCelsius
+    }
+
+    /// The first zone named like a CPU. Rockchip's `soc-thermal` covers the whole chip, so it counts only when no
+    /// zone is named closer (some boards list it before their core zones).
+    static func cpuZoneReading(in zones: [TemperatureReading]) -> TemperatureReading? {
+        zones.first(where: { isCPUZoneName($0.sensorName) })
+            ?? zones.first(where: { $0.sensorName.lowercased() == "soc-thermal" })
     }
 
     /// Thermal zones carry looser names than hwmon devices (cpu-thermal, cpu0-thermal).
@@ -756,7 +763,7 @@ internal enum Parsers {
             temps.all.append(contentsOf: readings)
 
             // Find CPU temperature
-            if let cpuReading = readings.first(where: { isCPUZoneName($0.sensorName) }) {
+            if let cpuReading = cpuZoneReading(in: readings) {
                 temps.cpu = cpuReading
             }
             // No first-reading fallback: an unnamed zone is not known to be the CPU.

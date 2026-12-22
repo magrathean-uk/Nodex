@@ -138,6 +138,8 @@ struct HostileServerOutputRuntimeTests {
         print("thermal acpitz-only=\(polled("acpitz:27800"))")
         print("thermal unnamed=\(polled("27800"))")
         print("thermal arm=\(polled("gpu-thermal:50000\ncpu-thermal:52000"))")
+        print("thermal soc=\(polled("soc-thermal:47000\ngpu-thermal:50000"))")
+        print("thermal soc-then-cpu=\(polled("soc-thermal:47000\ncpu-thermal:52000"))")
         let sensors = #"{"coretemp-isa-0000":{"Package id 0":{"temp1_input":61.0}}}"#
         let fallback = Parsers.parseTemperatures(from: "[SENSORS]\n\(sensors)\n[THERMAL_ZONES]\nacpitz:30000\nx86_pkg_temp:\n")
         print("thermal unreadable-zone=\(fallback.cpu.map { "\($0.currentCelsius)" } ?? "none")")
@@ -202,7 +204,7 @@ struct HostileServerOutputRuntimeTests {
     func onlyACPUZoneIsTheCPUTemperature() throws {
         try expectLines([
             "thermal acpitz-first=61.0", "thermal acpitz-only=none", "thermal unnamed=none", "thermal arm=52.0",
-            "thermal unreadable-zone=61.0",
+            "thermal soc=47.0", "thermal soc-then-cpu=52.0", "thermal unreadable-zone=61.0",
         ])
     }
 
