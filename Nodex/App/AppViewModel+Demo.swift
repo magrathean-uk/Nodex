@@ -107,6 +107,8 @@ extension AppViewModel {
         UserDefaults.standard.synchronize()
 
         autoConnect = true
+        // The store keeps its favourites when its rows could not be deleted; the next toggle would copy them back.
+        serverStore.clearFavorites()
         favoriteServerIDs = []
         savedLogSearchesByServerID = [:]
         updateSystemSurfaceCatalog()

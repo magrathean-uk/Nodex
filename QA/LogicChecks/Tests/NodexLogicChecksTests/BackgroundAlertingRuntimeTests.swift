@@ -472,6 +472,126 @@ struct BackgroundAlertingRuntimeTests {
         #expect(reset.components(separatedBy: "HealthWidgetCacheWriter.shared").count == 2)
     }
 
+    /// Reset App with a refused row deletion keeps the servers but forgets every favourite, in the store
+    /// too: the next toggle brings back only its own server. The app's resetAppData, toggleFavoriteServer
+    /// and the store's favourite functions are cut from their source by name; the rest are stand-ins,
+    /// UserDefaults included, so this never touches the settings domain the harness programs share.
+    @Test func favouriteToggleAfterARefusedResetBringsBackNoOldFavourite() throws {
+        func cut(_ starts: [String], from path: String) throws -> String {
+            try starts.map { try ConnectionLifecycleRuntimeTests.declaration($0, in: path) }.joined(separator: "\n\n")
+        }
+        let store = try cut(
+            ["func toggleFavorite(", "func clearFavorites(", "private func saveFavorites("],
+            from: "Nodex/Models/Stores/ServerPersistenceStore.swift")
+        let reset = try cut(["func resetAppData("], from: "Nodex/App/AppViewModel+Demo.swift")
+        let toggle = try cut(["func toggleFavoriteServer("], from: "Nodex/App/AppViewModel+Helpers.swift")
+        let program = #"""
+            import Foundation
+
+            @MainActor final class UserDefaults {
+                static let standard = UserDefaults()
+                private var values: [String: Any] = [:]
+                func set(_ value: Any?, forKey key: String) { values[key] = value }
+                func removeObject(forKey key: String) { values[key] = nil }
+                func removePersistentDomain(forName name: String) { values = [:] }
+                @discardableResult func synchronize() -> Bool { true }
+            }
+            struct HostConfig: Equatable, Sendable { var id = UUID() }
+            struct SystemTemperatures {}
+            enum ConnectionState { case disconnected }
+            enum HapticEvent { case warning }
+            enum KeychainHelper { static func deleteAll() {} }
+            @MainActor final class MetricsStore {
+                static let shared = MetricsStore()
+                func resetAll() -> Bool { true }
+            }
+            @MainActor final class SSHKeyStore {
+                static let shared = SSHKeyStore()
+                func reload() {}
+            }
+            actor HealthWidgetCacheWriter {
+                static let shared = HealthWidgetCacheWriter()
+                func retainOnly(serverIDs: Set<UUID>, at date: Date) {}
+            }
+
+            /// Its rows cannot be deleted, so reset() keeps the servers and favourites, as the app's store does.
+            @MainActor final class ServerPersistenceStore {
+                var servers: [HostConfig] = []
+                var favoriteServerIDs: Set<UUID> = []
+                let loadFailed = false
+                let userDefaultsFavoriteServersKey = "com.nodex.favoriteServers"
+                func reset() -> Bool { false }
+            }
+            extension ServerPersistenceStore {
+            \#(store)
+            }
+
+            @MainActor final class AppViewModel {
+                static let demoServerConfig = HostConfig()
+                let serverStore = ServerPersistenceStore()
+                let minimumPollInterval: TimeInterval = 2
+                let userDefaultsServersKey = "com.nodex.servers"
+                let userDefaultsAutoConnectKey = "autoConnect"
+                let userDefaultsFavoriteServersKey = "com.nodex.favoriteServers"
+                let userDefaultsSavedLogSearchesKey = "savedLogSearches"
+                var servers: [HostConfig] = []
+                var selectedServerID: UUID?
+                var favoriteServerIDs: Set<UUID> = []
+                var savedLogSearchesByServerID: [UUID: [String]] = [:]
+                var alertHistoryByServerID: [UUID: [String]] = [:]
+                var connectionState = ConnectionState.disconnected
+                var isManuallyDisconnected = false
+                var isReconnecting = false
+                var reconnectAttempt = 0
+                var consecutiveFailures = 0
+                var latencyHistory: [TimeInterval] = []
+                var lastPollInterval: TimeInterval = 2
+                var lastJournalTimestamp: Date?
+                var journalUseRoot = false
+                var logEvents: [String] = []
+                var sshLogs: [String] = []
+                var temperatures = SystemTemperatures()
+                var distroDetectionAttempted = false
+                var hasConnectedOnce = false
+                var capabilities: Int?
+                var capabilitiesReady = false
+                var capabilityDetectionError: String?
+                var isDemoMode = false
+                var autoConnect = true
+                func disconnect() {}
+                func cancelAllTasks() {}
+                func resetLiveData() {}
+                func resetConnectionState() {}
+                func releaseHostKeyHolds(ofDeleted server: HostConfig) {}
+                func updateSystemSurfaceCatalog() {}
+                func triggerHaptic(_ event: HapticEvent) {}
+            }
+            extension AppViewModel {
+            \#(reset)
+
+            \#(toggle)
+            }
+
+            @MainActor func scenario() async {
+                let old = HostConfig(), other = HostConfig()
+                let model = AppViewModel()
+                model.serverStore.servers = [old, other]
+                model.servers = [old, other]
+                model.toggleFavoriteServer(old.id)
+                print("before", model.favoriteServerIDs == [old.id])
+                let deleted = model.resetAppData()
+                print("reset", deleted, model.servers.count, model.favoriteServerIDs.count, model.serverStore.favoriteServerIDs.count)
+                model.toggleFavoriteServer(other.id)
+                print("toggled", model.favoriteServerIDs == [other.id], model.serverStore.favoriteServerIDs == [other.id])
+            }
+            await scenario()
+            """#
+        let output = try SourceHarness.run(sourceFiles: [], program: program)
+        #expect(output.contains("before true"), "\(output)")
+        #expect(output.contains("reset false 2 0 0"), "\(output)")
+        #expect(output.contains("toggled true true"), "\(output)")
+    }
+
     // MARK: - 19 redirects
 
     /// Every URL is keyed by its absolute string: a 302 to the listed location, a

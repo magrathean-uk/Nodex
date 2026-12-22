@@ -310,6 +310,12 @@ final class ServerPersistenceStore {
         saveFavorites()
     }
 
+    /// Forgets the favourites in memory; Reset App calls it because a refused reset() keeps them, and the
+    /// next toggle would save them again. Reset App removes the saved copy with its other preferences.
+    func clearFavorites() {
+        favoriteServerIDs = []
+    }
+
     var serversSortedForSwitcher: [HostConfig] {
         servers.sorted { lhs, rhs in
             let leftFavorite = favoriteServerIDs.contains(lhs.id)
