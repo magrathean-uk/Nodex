@@ -89,11 +89,12 @@ enum BackgroundAlertStore {
 
     /// Evaluation order, in this process (the background task and the foreground
     /// reconciliation both run here). Each evaluation takes a stamp when it reads
-    /// the state; `evaluationStamps` holds, per server, the stamp of the evaluation
-    /// that last wrote it. A write carrying an older stamp is skipped, so a check
-    /// that was suspended in a post cannot undo what a newer evaluation recorded.
+    /// the state; `evaluationStamps` holds, per server and finding, the stamp of the
+    /// evaluation that last changed that firing entry. A write carrying an older stamp
+    /// is skipped, so a check that was suspended in a post cannot undo what a newer
+    /// evaluation recorded.
     private nonisolated(unsafe) static var evaluationCounter: UInt64 = 0
-    private nonisolated(unsafe) static var evaluationStamps: [UUID: UInt64] = [:]
+    private nonisolated(unsafe) static var evaluationStamps: [UUID: [String: UInt64]] = [:]
 
     /// Call with the state lock held.
     private static func bumpStamp() -> UInt64 {
@@ -101,9 +102,12 @@ enum BackgroundAlertStore {
         return evaluationCounter
     }
 
-    private static func isStale(_ stamp: UInt64?, serverID: UUID) -> Bool {
-        guard let stamp else { return false }
-        return (evaluationStamps[serverID] ?? 0) > stamp
+    /// Whether a newer evaluation changed `findingID`'s firing entry, or any entry of the
+    /// server when no finding is given (a write that replaces them all).
+    private static func isStale(_ stamp: UInt64?, serverID: UUID, findingID: String? = nil) -> Bool {
+        guard let stamp, let stamps = evaluationStamps[serverID] else { return false }
+        let latest = findingID == nil ? stamps.values.max() : findingID.flatMap { stamps[$0] }
+        return (latest ?? 0) > stamp
     }
 
     /// Starts an evaluation: its stamp and the state it decides from, atomically.
@@ -151,7 +155,7 @@ enum BackgroundAlertStore {
             guard loadConfig().serverIDs.contains(serverID) else { return }
             let mine = stamp ?? bumpStamp()
             guard !isStale(mine, serverID: serverID) else { return }
-            let firingBefore = state.firing[serverID]
+            let firingBefore = state.firing[serverID] ?? [:]
             var firing = decision.newFiring
             var heldRules: Set<UUID> = []
             if postsPending {
@@ -163,11 +167,13 @@ enum BackgroundAlertStore {
             state.firing[serverID] = firing.isEmpty ? nil : firing
             state.recentlyRecovered[serverID] =
                 decision.newRecentlyRecovered.isEmpty ? nil : decision.newRecentlyRecovered
-            // Only an evaluation that changed this server's firing state outdates a
-            // pending post or recovery; a no-op evaluation (a foreground check that
-            // still sees the same fault while the background one saw it recover)
-            // must not block their completion writes (D85).
-            if state.firing[serverID] != firingBefore { evaluationStamps[serverID] = mine }
+            // Only an evaluation that changed a finding's firing entry outdates that
+            // finding's pending post or recovery; a no-op evaluation (a foreground check
+            // that still sees the same fault while the background one saw it recover)
+            // or a change to another finding must not block their completion writes (D85).
+            for id in Set(firingBefore.keys).union(firing.keys) where firingBefore[id] != firing[id] {
+                evaluationStamps[serverID, default: [:]][id] = mine
+            }
             var overrides = state.overrides[serverID] ?? [:]
             for (ruleID, seen) in seenOverrides where overrides[ruleID] == seen && !heldRules.contains(ruleID) {
                 overrides[ruleID] = decision.newOverrides[ruleID]
@@ -236,13 +242,15 @@ enum BackgroundAlertStore {
     /// After `finding` was submitted: records it as firing and consumes the
     /// override the decision expired for its rule (unless the user changed it
     /// since). Does nothing if alerts for the server are now off, or a newer
-    /// evaluation (than `stamp`) has written the server since.
+    /// evaluation (than `stamp`) has changed this finding's entry since.
     static func markPosted(
         serverID: UUID, finding: HealthFinding, decision: BackgroundAlertDecision,
         seenOverrides: [UUID: AlertLocalOverrideState], stamp: UInt64? = nil
     ) {
         update { state in
-            guard loadConfig().serverIDs.contains(serverID), !isStale(stamp, serverID: serverID) else { return }
+            guard loadConfig().serverIDs.contains(serverID),
+                !isStale(stamp, serverID: serverID, findingID: finding.id)
+            else { return }
             state.firing[serverID, default: [:]][finding.id] = decision.newFiring[finding.id]
             var overrides = state.overrides[serverID] ?? [:]
             if overrides[finding.ruleID] == seenOverrides[finding.ruleID] {
@@ -254,10 +262,10 @@ enum BackgroundAlertStore {
 
     /// After a recovered finding's delivered notification was cleared (and its
     /// recovery notice submitted): removes its firing entry, unless a newer
-    /// evaluation (than `stamp`) has written the server since.
+    /// evaluation (than `stamp`) has changed that entry since.
     static func markRecovered(serverID: UUID, findingID: String, stamp: UInt64? = nil) {
         update { state in
-            guard !isStale(stamp, serverID: serverID) else { return }
+            guard !isStale(stamp, serverID: serverID, findingID: findingID) else { return }
             state.firing[serverID]?[findingID] = nil
             if state.firing[serverID]?.isEmpty == true { state.firing[serverID] = nil }
         }

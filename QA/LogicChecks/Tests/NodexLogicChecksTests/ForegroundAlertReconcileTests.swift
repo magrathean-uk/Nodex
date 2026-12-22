@@ -16,8 +16,11 @@ struct ForegroundAlertReconcileTests {
             func finding(_ rule: UUID, _ title: String) -> HealthFinding {
                 HealthFinding(ruleID: rule, title: title, message: "m", severity: .critical)
             }
-            /// One background check; returns the titles it posted.
-            @MainActor func background(_ findings: [HealthFinding]) async -> [String] {
+            /// One background check; returns the titles it posted. `duringDelivery` runs while each
+            /// alert or recovery is being posted.
+            @MainActor func background(
+                _ findings: [HealthFinding], duringDelivery: @MainActor () -> Void = {}
+            ) async -> [String] {
                 let (stamp, state) = BackgroundAlertStore.beginEvaluation()
                 let seen = state.overrides[server] ?? [:]
                 let decision = AlertDeliveryPolicy.decide(
@@ -27,7 +30,11 @@ struct ForegroundAlertReconcileTests {
                 await BackgroundAlertStore.deliver(
                     serverID: server, decision: decision, seenOverrides: seen, notifyRecoveries: true,
                     isCancelled: { false }, stamp: stamp,
-                    post: { posted.append($0.title) }, clearDelivered: { _ in }, postRecovery: { _ in })
+                    post: { finding in
+                        posted.append(finding.title)
+                        duringDelivery()
+                    },
+                    clearDelivered: { _ in }, postRecovery: { _ in duringDelivery() })
                 return posted
             }
             @MainActor func foreground(_ findings: [HealthFinding], unevaluated: Set<UUID> = []) -> [String] {
@@ -88,6 +95,35 @@ struct ForegroundAlertReconcileTests {
             """)
         #expect(output.contains("cleared true firing [\"GPU\"]"), "\(output)")
         #expect(output.contains("acknowledged true"), "\(output)")
+    }
+
+    @Test func anotherAlertRecoveringInTheAppDoesNotLoseTheOneBeingPosted() throws {
+        let output = try runStore("""
+            let memory = finding(UUID(), "Memory"), disk = finding(UUID(), "Disk")
+            _ = await background([memory])
+            let first = await background([memory, disk], duringDelivery: {
+                print("cleared", foreground([disk]) == [memory.id])
+            })
+            print("first", first, "firing", firingTitles())
+            let second = await background([disk])
+            print("second", second)
+            """)
+        #expect(output.contains("cleared true"), "\(output)")
+        #expect(output.contains("first [\"Disk\"] firing [\"Disk\"]"), "\(output)")
+        #expect(output.contains("second []"), "\(output)")
+    }
+
+    @Test func anotherAlertRecoveringInTheAppDoesNotUndoTheRecoveryBeingPosted() throws {
+        let output = try runStore("""
+            let memory = finding(UUID(), "Memory"), disk = finding(UUID(), "Disk")
+            _ = await background([memory, disk])
+            _ = await background([memory], duringDelivery: {
+                print("cleared", foreground([disk]) == [memory.id])
+            })
+            print("firing", firingTitles())
+            """)
+        #expect(output.contains("cleared true"), "\(output)")
+        #expect(output.contains("firing []"), "\(output)")
     }
 
     /// `AppViewModel` cannot be compiled by the harness, so its wiring is checked in the source.

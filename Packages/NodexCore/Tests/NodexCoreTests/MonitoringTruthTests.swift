@@ -16,12 +16,12 @@ struct MonitoringTruthTests {
 
     /// One reachable check through the real evaluator and delivery policy, as the wake cycle runs it.
     private func check(
-        _ rule: HealthRule, facts: HealthFacts?, firing: inout [String: FiringAlert],
+        _ rules: HealthRule..., facts: HealthFacts?, firing: inout [String: FiringAlert],
         previous: HealthWidgetRow?, at time: Date
     ) -> HealthWidgetRow {
         let outcome = BackgroundProbeOutcome(sshReachable: true)
         let result = BackgroundCheckEvaluator.evaluate(
-            serverDisplayName: "s", rules: [rule], plan: BackgroundProbePlanner.plan(for: [rule]),
+            serverDisplayName: "s", rules: rules, plan: BackgroundProbePlanner.plan(for: rules),
             outcome: outcome, onHostFacts: facts)
         firing = AlertDeliveryPolicy.decide(
             findings: result.findings, previouslyFiring: firing, overrides: [:],
@@ -53,6 +53,42 @@ struct MonitoringTruthTests {
         row = check(rule, facts: HealthFacts(diskUsage: 10), firing: &firing, previous: row, at: later)
         #expect(row.notRechecked == nil)
         #expect(summary([row], at: later).display == .allClear)
+    }
+
+    @Test func faultMeasuredBesideAnOlderMilderOneKeepsItsOwnTime() {
+        let disk = HealthRule.threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+        let memory = HealthRule.threshold(id: UUID(), metric: .memory, warning: 80, critical: 95, enabled: true)
+        let t1 = t0.addingTimeInterval(1200)
+        var firing: [String: FiringAlert] = [:]
+        var row = check(
+            disk, memory, facts: HealthFacts(memoryUsage: 85, diskUsage: 10), firing: &firing, previous: nil, at: t0)
+        // The disk is measured critical while the memory warning is only carried.
+        row = check(disk, memory, facts: HealthFacts(diskUsage: 97), firing: &firing, previous: row, at: t1)
+        #expect(row.status == .critical && row.notRechecked == .warning && row.notRecheckedSince == t0)
+
+        for minutes in [20.0, 40.0] {
+            let time = t1.addingTimeInterval(minutes * 60)
+            row = check(disk, memory, facts: nil, firing: &firing, previous: row, at: time)
+            #expect(row.notRechecked == .critical)
+            #expect(summary([row], at: time).unconfirmedSince == t1, "the disk's time, not the memory warning's")
+        }
+    }
+
+    @Test func milderFaultDoesNotTakeTheTimeOfAWorseOneThatCleared() {
+        let disk = HealthRule.threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+        let memory = HealthRule.threshold(id: UUID(), metric: .memory, warning: 80, critical: 95, enabled: true)
+        var firing: [String: FiringAlert] = [:]
+        var row = check(
+            disk, memory, facts: HealthFacts(memoryUsage: 10, diskUsage: 97), firing: &firing, previous: nil, at: t0)
+        row = check(
+            disk, memory, facts: HealthFacts(memoryUsage: 85), firing: &firing, previous: row,
+            at: t0.addingTimeInterval(1200))
+        #expect(row.notRechecked == .critical && row.notRecheckedSince == t0)
+        // The disk is measured healthy; only the memory warning is left unconfirmed.
+        row = check(
+            disk, memory, facts: HealthFacts(diskUsage: 10), firing: &firing, previous: row,
+            at: t0.addingTimeInterval(2400))
+        #expect(row.notRechecked == .warning && row.notRecheckedSince == nil)
     }
 
     @Test func staleFaultBesideAFreshClearServerIsStillKnown() {

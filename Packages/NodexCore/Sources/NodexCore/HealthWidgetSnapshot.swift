@@ -117,14 +117,15 @@ public struct HealthWidgetRow: Codable, Equatable, Sendable {
         }
     }
 
-    /// Dates `notRechecked` from the row this one replaces: the time that row already carried, or
-    /// its own check when that check measured the fault. Otherwise the time stays unknown.
+    /// Dates `notRechecked` from the row this one replaces: the time that row already carried for a
+    /// fault this severe, or its own check when it carried only milder ones, so that check measured
+    /// the fault. Otherwise the time stays unknown: a worse fault's time says nothing about this one.
     public func keepingMeasuredTime(from previous: HealthWidgetRow) -> HealthWidgetRow {
         guard let notRechecked else { return self }
         var row = self
-        if previous.notRechecked != nil {
+        if previous.notRechecked == notRechecked {
             row.notRecheckedSince = previous.notRecheckedSince
-        } else if previous.status >= notRechecked {
+        } else if (previous.notRechecked ?? .clear) < notRechecked, previous.status >= notRechecked {
             row.notRecheckedSince = previous.checkedAt
         }
         return row
