@@ -19,6 +19,9 @@ final class ServerPersistenceStore {
 
     private(set) var servers: [HostConfig] = []
     private(set) var favoriteServerIDs: Set<UUID> = []
+    /// The last load could not read the saved rows, so an empty `servers` does not mean there are none.
+    /// Nothing is saved or pruned until a load succeeds, because a save replaces every row.
+    private(set) var loadFailed = false
 
     private var modelContext: ModelContext?
     private let credentialVault: any CredentialVault
@@ -43,17 +46,20 @@ final class ServerPersistenceStore {
 
     // MARK: - Load
 
-    func load() {
+    func load(
+        fetch: (ModelContext) throws -> [ServerConfigRecord] = {
+            try $0.fetch(FetchDescriptor<ServerConfigRecord>(sortBy: [SortDescriptor(\.createdAt)]))
+        }
+    ) {
         if let context = modelContext {
-            let descriptor = FetchDescriptor<ServerConfigRecord>(
-                sortBy: [SortDescriptor(\.createdAt)]
-            )
-
             do {
-                let records = try context.fetch(descriptor)
+                let records = try fetch(context)
                 servers = records.map { $0.toHostConfig() }
+                loadFailed = false
             } catch {
                 logger.error("Server load failed: \(error.localizedDescription)")
+                loadFailed = true
+                return
             }
         } else {
             // Fallback to UserDefaults if context not available
@@ -96,6 +102,7 @@ final class ServerPersistenceStore {
 
     /// Replaces the context's server rows with `servers`; written by the next successful save.
     private func stage(_ servers: [HostConfig], in context: ModelContext) throws {
+        guard !loadFailed else { throw ServerPersistenceStoreError.notLoaded }
         for record in try context.fetch(FetchDescriptor<ServerConfigRecord>()) {
             context.delete(record)
         }
@@ -104,10 +111,47 @@ final class ServerPersistenceStore {
         }
     }
 
+    // MARK: - Reset
+
+    /// Reset App: deletes the server, trusted host key, host key audit and key library rows in one save,
+    /// and forgets the servers and favourites. Returns false, with the servers still listed because their
+    /// rows remain, when it could not be saved; running it again is safe.
+    func reset(save: (ModelContext) throws -> Void = { try $0.save() }) -> Bool {
+        if let context = modelContext {
+            do {
+                // Rows a refused save left staged here would otherwise be autosaved after the reset.
+                if context.hasChanges { try context.save() }
+                try StorePersistence.commitThrowing(context, changes: { scratch in
+                    try deleteRows(ServerConfigRecord.self, in: scratch)
+                    try deleteRows(KnownHostKeyRecord.self, in: scratch)
+                    try deleteRows(KnownHostTrustEventRecord.self, in: scratch)
+                    try deleteRows(SSHKeyRecord.self, in: scratch)
+                }, save: save)
+            } catch {
+                logger.error("Reset failed, rows kept: \(error.localizedDescription)")
+                return false
+            }
+        }
+        servers = []
+        favoriteServerIDs = []
+        loadFailed = false
+        return true
+    }
+
+    private func deleteRows<Model: PersistentModel>(_: Model.Type, in context: ModelContext) throws {
+        for row in try context.fetch(FetchDescriptor<Model>()) {
+            context.delete(row)
+        }
+    }
+
     // MARK: - CRUD
 
+    /// After a failed load the saved rows are read once more first; the server is not added while they
+    /// still cannot be read.
     @discardableResult
     func add(_ server: HostConfig) -> UUID {
+        if loadFailed { load() }
+        guard !loadFailed else { return server.id }
         guard !servers.contains(where: { $0.id == server.id }) else { return server.id }
         servers.append(server)
         save()
@@ -227,7 +271,7 @@ final class ServerPersistenceStore {
             return saved == fixture
         }
         add(fixture)
-        return true
+        return server(for: fixture.id) == fixture
     }
 
     /// Removes the saved copy of `fixture` (on Exit from demo mode, and on load for strays
@@ -315,6 +359,7 @@ final class ServerPersistenceStore {
     }
 
     private func saveFavorites() {
+        guard !loadFailed else { return }
         if let data = try? JSONEncoder().encode(Array(favoriteServerIDs)) {
             UserDefaults.standard.set(data, forKey: userDefaultsFavoriteServersKey)
         }
@@ -378,6 +423,16 @@ final class ServerPersistenceStore {
             return try credentialVault.migrateSecret(from: oldID, to: newID) == newID
         } catch {
             return false
+        }
+    }
+}
+
+enum ServerPersistenceStoreError: LocalizedError {
+    case notLoaded
+
+    var errorDescription: String? {
+        switch self {
+        case .notLoaded: return "The saved servers could not be read, so nothing was changed."
         }
     }
 }

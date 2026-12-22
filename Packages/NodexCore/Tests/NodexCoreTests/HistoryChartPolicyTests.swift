@@ -42,7 +42,7 @@ struct HistoryChartPolicyTests {
 
     @Test func summaryAndLabels() throws {
         let summary = try #require(HistorySeriesSummary(series([10, 30, 20])))
-        #expect(summary.average == 20 && summary.peak == 30 && summary.latest.value == 20)
+        #expect(summary.average == 22.5 && summary.peak == 30 && summary.latest.value == 20)
         #expect(summary.isOlder(than: t0.addingTimeInterval(7200)))
         #expect(HistoryPeriodPolicy.shortLabel(hours: 168) == "7d")
         #expect(HistoryPeriodPolicy.shortLabel(hours: 24) == "24h")

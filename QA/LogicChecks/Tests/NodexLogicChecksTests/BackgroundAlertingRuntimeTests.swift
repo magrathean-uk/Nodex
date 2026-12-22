@@ -464,7 +464,7 @@ struct BackgroundAlertingRuntimeTests {
     @Test func resetAppClearsTheWidgetRowsAfterTheServerRecords() throws {
         let demo = try stripped("Nodex/App/AppViewModel+Demo.swift")
         let reset = try body(of: "resetAppData()", in: demo)
-        let records = try position(of: "context.save()", in: reset)
+        let records = try position(of: "serverStore.reset()", in: reset)
         let clear = try position(of: "HealthWidgetCacheWriter.shared.retainOnly(", in: reset)
         #expect(records < clear, "rows are cleared after the server records")
         let args = try arguments(of: "HealthWidgetCacheWriter.shared.retainOnly(", in: reset)

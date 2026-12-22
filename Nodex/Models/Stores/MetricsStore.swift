@@ -66,7 +66,8 @@ extension MetricRecord {
 
 /// One retention rule for metric history, used by the in-memory bucket and by both stores on disk
 /// (SwiftData and the UserDefaults fallback): everything from the newest 24 hours, then at most one
-/// sample per 5 minute window out to 7 days, nothing older. That caps a server near 2880 + 1728 records.
+/// sample of each reading per 5 minute window out to 7 days, nothing older. Core and slow readings arrive
+/// in separate rows, so a window normally keeps one row of each kind.
 enum MetricsRetention {
     static let fullResolutionWindow: TimeInterval = 24 * 60 * 60
     static let maxAge: TimeInterval = 7 * 24 * 60 * 60
@@ -76,14 +77,35 @@ enum MetricsRetention {
         now.addingTimeInterval(-maxAge)
     }
 
-    /// Returns the retained records oldest first. The sample kept for a thinned window is its earliest,
-    /// so a record's fate does not change as newer ones arrive and applying this twice changes nothing.
+    private struct Fields: OptionSet {
+        let rawValue: Int
+        static let cpu = Fields(rawValue: 1 << 0)
+        static let memory = Fields(rawValue: 1 << 1)
+        static let disk = Fields(rawValue: 1 << 2)
+        static let temperature = Fields(rawValue: 1 << 3)
+        static let network = Fields(rawValue: 1 << 4)
+    }
+
+    private static func measuredFields(_ record: MetricRecord) -> Fields {
+        var fields: Fields = []
+        if record.cpuUsage?.isFinite == true { fields.insert(.cpu) }
+        if record.memoryUsage?.isFinite == true { fields.insert(.memory) }
+        if record.diskUsage?.isFinite == true { fields.insert(.disk) }
+        if record.cpuTemperature?.isFinite == true { fields.insert(.temperature) }
+        if record.networkRxBytes != nil || record.networkTxBytes != nil { fields.insert(.network) }
+        return fields
+    }
+
+    /// Returns the retained records oldest first. A thinned window keeps the earliest record that carries
+    /// each reading and never rewrites one, so a record's fate does not change as newer ones arrive and
+    /// applying this twice changes nothing.
     static func apply(_ records: [MetricRecord], now: Date = Date()) -> [MetricRecord] {
         let oldest = cutoff(now: now)
         let fullResolutionStart = now.addingTimeInterval(-fullResolutionWindow)
         var kept: [MetricRecord] = []
         kept.reserveCapacity(records.count)
         var lastWindow: Int64?
+        var covered: Fields = []
         // Stored history is normally ordered already, so only an out-of-order batch pays for a sort.
         let ordered = HistoryOrdering.isOrdered(records, by: \.timestamp)
             ? records : records.sorted(by: { $0.timestamp < $1.timestamp })
@@ -94,69 +116,16 @@ enum MetricsRetention {
                 continue
             }
             let window = Int64((record.timestamp.timeIntervalSince1970 / thinningInterval).rounded(.down))
-            if window == lastWindow { continue }
-            lastWindow = window
+            if window != lastWindow {
+                lastWindow = window
+                covered = []
+            }
+            let fields = measuredFields(record)
+            if covered.isSuperset(of: fields) { continue }
+            covered.formUnion(fields)
             kept.append(record)
         }
         return kept
-    }
-}
-
-// MARK: - Aggregation (D68)
-
-/// Averages for History and the summary tiles. Thinning keeps one sample per 5 minutes after 24 hours, so a
-/// plain mean would over-weight the newest day; each sample counts for the time it represents instead.
-enum MetricsAggregation {
-    /// Each sample covers half the gap to each neighbour, each half capped so a polling gap does not stretch
-    /// one sample over hours.
-    static let maxHalfGap: TimeInterval = 10 * 60
-
-    /// Time-weighted mean of the finite values; nil when there are none.
-    static func timeWeightedMean(_ points: [(date: Date, value: Double)]) -> Double? {
-        // Ties on the timestamp are ordered by value so the mean does not depend on the input order.
-        let finite = points.filter { $0.value.isFinite }.sorted {
-            $0.date == $1.date ? $0.value < $1.value : $0.date < $1.date
-        }
-        guard !finite.isEmpty else { return nil }
-        var weightedSum = 0.0
-        var totalWeight = 0.0
-        for (index, point) in finite.enumerated() {
-            var weight = 0.0
-            if index > 0 {
-                weight += min(point.date.timeIntervalSince(finite[index - 1].date) / 2, maxHalfGap)
-            }
-            if index + 1 < finite.count {
-                weight += min(finite[index + 1].date.timeIntervalSince(point.date) / 2, maxHalfGap)
-            }
-            weightedSum += point.value * weight
-            totalWeight += weight
-        }
-        if totalWeight > 0 { return weightedSum / totalWeight }
-        return finite.map(\.value).reduce(0, +) / Double(finite.count)
-    }
-
-    static func aggregate(_ data: [MetricRecord], period: String) -> MetricsStore.AggregatedMetrics? {
-        guard !data.isEmpty else { return nil }
-        func series(_ value: (MetricRecord) -> Double?) -> [(date: Date, value: Double)] {
-            data.compactMap { record in
-                value(record).flatMap { $0.isFinite ? (date: record.timestamp, value: $0) : nil }
-            }
-        }
-        let cpu = series { $0.cpuUsage }
-        let memory = series { $0.memoryUsage }
-        let disk = series { $0.diskUsage }
-        let temperature = series { $0.cpuTemperature }
-        return MetricsStore.AggregatedMetrics(
-            period: period,
-            avgCpu: timeWeightedMean(cpu) ?? 0,
-            maxCpu: cpu.map(\.value).max() ?? 0,
-            avgMemory: timeWeightedMean(memory) ?? 0,
-            maxMemory: memory.map(\.value).max() ?? 0,
-            avgDisk: timeWeightedMean(disk) ?? 0,
-            avgTemperature: timeWeightedMean(temperature),
-            hasCpu: !cpu.isEmpty,
-            hasMemory: !memory.isEmpty
-        )
     }
 }
 
@@ -438,25 +407,6 @@ final class MetricsStore {
         return records(for: serverId, since: since)
     }
     
-    // MARK: - Aggregated Data
-    
-    struct AggregatedMetrics {
-        let period: String
-        let avgCpu: Double
-        let maxCpu: Double
-        let avgMemory: Double
-        let maxMemory: Double
-        let avgDisk: Double
-        let avgTemperature: Double?
-        /// False when no sample in the period measured it; the averages above are then placeholders, not zeroes to show.
-        var hasCpu = true
-        var hasMemory = true
-    }
-    
-    func aggregatedMetrics(for serverId: UUID, last hours: Int) -> AggregatedMetrics? {
-        MetricsAggregation.aggregate(records(for: serverId, lastHours: hours), period: "\(hours)h")
-    }
-    
     // MARK: - Export
     
     func exportCSV(for serverId: UUID, since date: Date) -> String {
@@ -518,7 +468,9 @@ final class MetricsStore {
         }
     }
 
-    func resetAll() {
+    /// False when the stored rows could not be deleted.
+    @discardableResult
+    func resetAll() -> Bool {
         saveTask?.cancel()
         saveTask = nil
         for id in recordsByServer.keys { bumpRevision(id) }
@@ -531,11 +483,12 @@ final class MetricsStore {
 
         if let context = modelContext {
             // C1: same bulk-delete optimization as `clearAllRecords`.
-            StorePersistence.commit(context, "Reset metric history", logger: .metrics, changes: { scratch in
+            return StorePersistence.commit(context, "Reset metric history", logger: .metrics, changes: { scratch in
                 try scratch.delete(model: MetricRecordData.self)
             })
         } else {
             UserDefaults.standard.removeObject(forKey: storageKey)
+            return true
         }
     }
     
@@ -583,8 +536,8 @@ final class MetricsStore {
         let now = Date()
         // Age prune: bulk delete by predicate on the timestamp index, O(1) Swift-side memory.
         let cutoff = MetricsRetention.cutoff(now: now)
-        // Thinning (D66): rows from 24 h to 7 d keep one per 5 minutes on disk too, so a cold fetch reads
-        // about 4600 rows per server. Per server at most once per thinning interval (always on the first save).
+        // Thinning (D66): rows from 24 h to 7 d keep one sample of each reading per 5 minutes on disk too, so
+        // a cold fetch stays bounded. Per server at most once per thinning interval (always on the first save).
         let toThin = Set(recordsToPersist.map(\.serverId)).filter { id in
             lastThinned[id].map { now.timeIntervalSince($0) >= MetricsRetention.thinningInterval } ?? true
         }
