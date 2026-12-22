@@ -66,6 +66,39 @@ struct RepositorySecurityChecksTests {
         return !["alice", "user", "example"].contains(account)
     }
 
+    /// An App Store Connect key file name holds the key ID, so Markdown must not name one, with or without a folder.
+    @Test
+    func trackedMarkdownNamesNoAppStoreConnectKeyFiles() throws {
+        let matches = try gitGrep("AuthKey_[A-Za-z0-9._-]*")
+        // The invented bare name below always matches, so its absence means that the search is broken.
+        #expect(
+            matches.contains { $0.hasSuffix(":AuthKey_ABC123.p8") },
+            "git grep missed the synthetic key name; the guard would be vacuous"
+        )
+
+        for match in matches where Self.isMarkdownMatch(match) {
+            let location = match.split(separator: ":").prefix(2).joined(separator: ":")
+            Issue.record("\(location) names an App Store Connect key file")
+        }
+    }
+
+    @Test(arguments: [
+        ("README.md:12:AuthKey_ABC123.p8", true),
+        ("docs/SETUP.MD:3:AuthKey_", true),
+        // Git quotes paths that hold non-ASCII characters.
+        (#""docs/caf\303\251.md":7:AuthKey_ABC123.p8"#, true),
+        ("Tests/Example.swift:5:AuthKey_ABC123.p8", false),
+    ] as [(String, Bool)])
+    func keyFileGuardCoversMarkdownOnly(match: String, isMarkdown: Bool) {
+        #expect(Self.isMarkdownMatch(match) == isMarkdown)
+    }
+
+    /// Whether a `path:line:match` result comes from a Markdown file.
+    private static func isMarkdownMatch(_ match: String) -> Bool {
+        let path = match.split(separator: ":").first.map(String.init) ?? ""
+        return path.trimmingCharacters(in: CharacterSet(charactersIn: "\"")).lowercased().hasSuffix(".md")
+    }
+
     /// `path:line:match` for every match in the tracked text files.
     private func gitGrep(_ pattern: String) throws -> [String] {
         let process = Process()
