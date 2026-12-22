@@ -133,7 +133,8 @@ public enum SensorsOutputParser {
 
             for (index, match) in matches.enumerated() {
                 if let range = Range(match.range(at: 1), in: valuePart) {
-                    let tempValue = Double(valuePart[range])
+                    // A few hundred digits read as infinity, which is no temperature; the JSON path skips it too.
+                    let tempValue = Double(valuePart[range]).flatMap { $0.isFinite ? $0 : nil }
                     if index == 0 {
                         current = tempValue
                     } else if valuePart.lowercased().contains("high") && index == 1 {

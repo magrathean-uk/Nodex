@@ -145,6 +145,20 @@ struct HostileServerOutputRuntimeTests {
         print("thermal unreadable-zone=\(fallback.cpu.map { "\($0.currentCelsius)" } ?? "none")")
     }
 
+    // Plain `sensors` text: 400 digits fit in one line but not in a Double.
+    func plainSensors() {
+        let digits = String(repeating: "9", count: 400)
+        let readings = SensorsOutputParser.parse(
+            "coretemp-isa-0000\nPackage id 0: +\(digits).0°C  (high = +80.0°C)\n"
+                + "Core 0: +49.0°C  (high = +\(digits).0°C, crit = +100.0°C)\n")
+        print("sensors-text count=\(readings.count)")
+        for reading in readings {
+            let high = reading.highCelsius.map { "\($0)" } ?? "none"
+            let critical = reading.criticalCelsius.map { "\($0)" } ?? "none"
+            print("sensors-text \(reading.label)=\(reading.currentCelsius) high=\(high) crit=\(critical)")
+        }
+    }
+
     func journal(_ label: String, _ raw: String) {
         do {
             let events = try Parsers.parseJournalEvents(from: raw)
@@ -173,6 +187,7 @@ struct HostileServerOutputRuntimeTests {
     sizes()
     await viewModel()
     temperatures()
+    plainSensors()
     journals()
     """#
 
@@ -206,6 +221,11 @@ struct HostileServerOutputRuntimeTests {
             "thermal acpitz-first=61.0", "thermal acpitz-only=none", "thermal unnamed=none", "thermal arm=52.0",
             "thermal soc=47.0", "thermal soc-then-cpu=52.0", "thermal unreadable-zone=61.0",
         ])
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func anOverflowingPlainTextSensorValueIsNotATemperature() throws {
+        try expectLines(["sensors-text count=1", "sensors-text Core 0=49.0 high=none crit=100.0"])
     }
 
     @Test(.timeLimit(.minutes(5)))
