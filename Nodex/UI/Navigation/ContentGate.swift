@@ -181,7 +181,12 @@ struct ContentGate: View {
                     // A route queued by someone who could not authenticate must not run at the next unlock.
                     // An interruption by the system is no such refusal and keeps it.
                     switch (authError as? LAError)?.code {
-                    case .userCancel, .authenticationFailed:
+                    case .userCancel:
+                        // An opened alert only shows its server and finding, so it waits for a retry.
+                        if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {
+                            NodexIntentRouteStore.queue(route)
+                        }
+                    case .authenticationFailed:
                         _ = NodexIntentRouteStore.consume()
                     default:
                         break

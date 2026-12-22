@@ -22,6 +22,24 @@ struct AppLockWiringTests {
         #expect(root.components(separatedBy: "NodexIntentRouteStore.consume()").count == 2)
     }
 
+    /// Shortcut routes can act on a server, so a refusal discards them; an opened alert waits for the retry.
+    @Test func aCancelledPromptKeepsOnlyAnOpenedAlert() throws {
+        let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
+        let unlock = try body(of: "authenticateAppLock", in: gate)
+        let cancelled = try #require(unlock.range(of: "case .userCancel:"))
+        let failed = try #require(unlock.range(of: "case .authenticationFailed:"))
+        let others = try #require(unlock.range(of: "default:"))
+        try #require(cancelled.upperBound < failed.lowerBound && failed.upperBound < others.lowerBound)
+
+        let onCancel = unlock[cancelled.upperBound..<failed.lowerBound]
+        #expect(onCancel.contains("if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {"))
+        #expect(onCancel.components(separatedBy: "NodexIntentRouteStore.queue(route)").count == 2)
+
+        let onFailure = unlock[failed.upperBound..<others.lowerBound]
+        #expect(onFailure.contains("_ = NodexIntentRouteStore.consume()"))
+        #expect(!onFailure.contains("NodexIntentRouteStore.queue("))
+    }
+
     @Test func launchAndReturnConnectOnlyAfterTheCoverClears() throws {
         let root = try source("Nodex/UI/Navigation/RootTabView.swift")
         #expect(root.contains(".task(id: appLock.isCovered) { if !appLock.isCovered { resumeAfterCover() } }"))
