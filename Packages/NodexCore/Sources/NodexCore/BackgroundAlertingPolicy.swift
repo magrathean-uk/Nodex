@@ -699,15 +699,17 @@ public enum BackgroundHostFactsPolicy {
                 // failure, so httpCheck never false-fires on a host without
                 // curl/wget. curl's error text is dropped: in the PTY it would land
                 // between the name and the word 'fail', and the line would not parse.
-                // No certificate can be valid for a loopback address, so -k is used
-                // there only (the traffic never leaves the host).
-                let curlFlags = isLoopbackHTTPS(check.url) ? "-kfsS" : "-fsS"
+                // No certificate can be valid for a loopback address, so certificate
+                // checks are off there only (the traffic never leaves the host).
+                let isLoopback = isLoopbackHTTPS(check.url)
+                let curlFlags = isLoopback ? "-kfsS" : "-fsS"
+                let wgetFlags = "-q --timeout=5 --spider" + (isLoopback ? " --no-check-certificate" : "")
                 command += """
                 printf '%s\\t' \(try ShellArgument.quote(check.name))
                 if command -v curl >/dev/null 2>&1; then
                   curl \(curlFlags) --connect-timeout 3 --max-time 5 \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
                 elif command -v wget >/dev/null 2>&1; then
-                  wget -q --timeout=5 --spider \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
+                  wget \(wgetFlags) \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
                 else
                   printf 'unavailable\\n'
                 fi

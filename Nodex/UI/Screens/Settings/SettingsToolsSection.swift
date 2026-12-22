@@ -391,7 +391,8 @@ private struct TmuxWorkspaceView: View {
         let command = commandText
         let serverID = settings.selectedServerID
         await runAction { await settings.sendToTmuxWorkspace(command) }
-        commandText = ""
+        // Text typed while this was being sent, possibly for another server, is not the sent command.
+        if commandText == command { commandText = "" }
         try? await Task.sleep(nanoseconds: 300_000_000)
         guard settings.selectedServerID == serverID else { return }
         await refreshCapture()
@@ -878,6 +879,8 @@ private struct HealthRulesToolView: View {
                 let serverID = settings.selectedServerID
                 Task {
                     let result = await settings.setBackgroundAlerts(enabled: newValue, for: serverID)
+                    // After a server switch the switch and note belong to the new server (reloadRules).
+                    guard settings.selectedServerID == serverID else { return }
                     backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: serverID)
                     switch result {
                     case .applied: backgroundAlertsNote = .none

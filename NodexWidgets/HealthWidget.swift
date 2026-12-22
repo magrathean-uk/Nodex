@@ -39,6 +39,16 @@ enum HealthWidgetContent: Equatable, Sendable {
             self = .unchecked(servers: summary.uncheckedCount)
         case .allClear:
             self = .allClear(servers: summary.freshCount(.clear), lastChecked: summary.latestCheckedAt)
+        case .stale where summary.worstUnconfirmedStatus != nil:
+            // Every row is too old, but a fault one of them found is still known: keep showing it with
+            // its own time. No row is fresh, so nothing fresh is counted.
+            self = .attention(
+                Attention(
+                    worst: .clear, fresh: [:],
+                    staleCount: summary.staleCount, partialCount: summary.partialCount,
+                    uncheckedCount: summary.uncheckedCount, coverageUnknown: !summary.coverageKnown,
+                    lastChecked: summary.latestCheckedAt, unconfirmed: summary.worstUnconfirmedStatus,
+                    unconfirmedCount: summary.unconfirmedCount, unconfirmedSince: summary.unconfirmedSince))
         case .stale:
             self = .stale(
                 servers: summary.staleCount, partial: summary.partialCount,

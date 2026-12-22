@@ -104,6 +104,22 @@ struct MonitoringTruthTests {
         #expect(summary([clear, rows[1]], at: t0).worstUnconfirmedStatus == nil)
     }
 
+    /// The widget reads the fault from here when no row is fresh, instead of only saying "out of date".
+    @Test func faultIsStillKnownWithItsTimeWhenEveryRowIsStale() {
+        let measured = t0.addingTimeInterval(-7200)
+        let rows = [
+            HealthWidgetRow(serverID: UUID(), checkedAt: measured, status: .critical, partial: false),
+            HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(-5400), status: .clear, partial: false),
+        ]
+        let shown = summary(rows, at: t0)
+        #expect(shown.display == .stale)
+        #expect(shown.worstUnconfirmedStatus == .critical && shown.unconfirmedCount == 1)
+        #expect(shown.unconfirmedSince == measured)
+        // Without a fault there is nothing to keep: the widget stays "out of date".
+        let clear = summary([rows[1]], at: t0)
+        #expect(clear.display == .stale && clear.worstUnconfirmedStatus == nil)
+    }
+
     @Test func rowsWrittenBeforeFaultsWereKeptStillDecodeAndNewOnesRoundTrip() throws {
         let old = #"{"schemaVersion":1,"access":{"kind":"unknown"},"rows":[{"serverID":"\#(server.uuidString)","checkedAt":1,"status":"critical","partial":true}]}"#
         let decoded = try #require(HealthWidgetSnapshot.decode(Data(old.utf8)))
@@ -120,21 +136,26 @@ struct MonitoringTruthTests {
 
     // MARK: On-host HTTP check
 
-    /// Runs the real probe with a stub `curl`, with stderr merged into stdout as a PTY does.
     private func runProbe(url: String, curlStub: String) throws -> [String: Bool] {
+        try runProbe(url: url, tool: "curl", stub: curlStub)
+    }
+
+    /// Runs the real probe with a stub HTTP client, with stderr merged into stdout as a PTY does. PATH holds
+    /// only the stub, so the test machine's own curl cannot answer in place of a stub `wget`.
+    private func runProbe(url: String, tool: String, stub body: String) throws -> [String: Bool] {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-http-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let stub = dir.appendingPathComponent("curl")
-        try "#!/bin/sh\n\(curlStub)\n".write(to: stub, atomically: true, encoding: .utf8)
+        let stub = dir.appendingPathComponent(tool)
+        try "#!/bin/sh\n\(body)\n".write(to: stub, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
 
         let rule = HealthRule.httpCheck(id: UUID(), name: "site", url: url, severity: .critical, enabled: true)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", try #require(try BackgroundHostFactsPolicy.command(for: [rule]))]
-        process.environment = ["PATH": "\(dir.path):/usr/bin:/bin"]
+        process.environment = ["PATH": dir.path]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -156,6 +177,12 @@ struct MonitoringTruthTests {
         let stub = "case \"$1\" in *k*) exit 0 ;; *) exit 60 ;; esac"
         #expect(try runProbe(url: "https://127.0.0.1/", curlStub: stub) == ["site": true])
         #expect(try runProbe(url: "https://app.internal/", curlStub: stub) == ["site": false])
+    }
+
+    @Test func certificateChecksAreSkippedForLoopbackOnlyWhenTheHostHasJustWget() throws {
+        let stub = "case \"$*\" in *--no-check-certificate*) exit 0 ;; *) exit 5 ;; esac"
+        #expect(try runProbe(url: "https://127.0.0.1/", tool: "wget", stub: stub) == ["site": true])
+        #expect(try runProbe(url: "https://app.internal/", tool: "wget", stub: stub) == ["site": false])
     }
 
     // MARK: Fleet Board
