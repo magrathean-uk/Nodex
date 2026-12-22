@@ -85,6 +85,22 @@ struct HostileServerOutputTests {
         #expect(stopped.attentionCount == 1)
     }
 
+    /// The Containers screen passes the rows a search or filter leaves, so the failing container may be hidden.
+    @Test func aFailingContainerHiddenByAFilterStillCountsForItsGroup() throws {
+        let members = [
+            ContainerGroupMember(
+                id: "ok", name: "ok", image: "img", composeProject: "site", isRunning: true, health: .healthy),
+            ContainerGroupMember(
+                id: "failing", name: "failing", image: "img", composeProject: "site", isRunning: true,
+                health: .unhealthy),
+        ]
+        let group = try #require(ContainerGroupingPolicy.summarize(members, visibleIDs: ["ok"]).first)
+        #expect(group.visibleMemberIDs == ["ok"])
+        #expect(group.health == .partial)
+        #expect(group.runningCount == 2)
+        #expect(group.attentionCount == 1)
+    }
+
     // MARK: - Sensors
 
     @Test func longDigitRunsDoNotHoldTheSensorsParser() {
