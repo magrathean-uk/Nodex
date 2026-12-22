@@ -301,6 +301,38 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
+    func unreachableCheckDoesNotDateAWidgetFaultItCouldNotMeasure() {
+        let start = Date(timeIntervalSince1970: 2_000)
+        let serverID = UUID()
+        let ruleID = UUID()
+        func blindRow(minutes: Double, reachable: Bool, firing severity: HealthRuleSeverity) -> HealthWidgetRow {
+            HealthWidgetRow.make(
+                serverID: serverID,
+                checkedAt: start.addingTimeInterval(minutes * 60),
+                outcome: BackgroundProbeOutcome(sshReachable: reachable),
+                findings: [],
+                skippedRuleIDs: [ruleID],
+                firing: ["disk": FiringAlert(ruleID: ruleID, title: "Disk", severity: severity)]
+            )
+        }
+
+        let measured = HealthWidgetRow(serverID: serverID, checkedAt: start, status: .warning, partial: false)
+        let unreachable = blindRow(minutes: 20, reachable: false, firing: .warning).keepingMeasuredTime(from: measured)
+        #expect(unreachable.status == .unreachable)
+        #expect(unreachable.notRechecked == .warning)
+        #expect(unreachable.notRecheckedSince == start)
+
+        // The same fault keeps its own time across the unreachable check.
+        let unchanged = blindRow(minutes: 40, reachable: true, firing: .warning).keepingMeasuredTime(from: unreachable)
+        #expect(unchanged.notRecheckedSince == start)
+
+        // An acknowledged fault raised in the foreground since was not measured by the unreachable check.
+        let raised = blindRow(minutes: 40, reachable: true, firing: .critical).keepingMeasuredTime(from: unreachable)
+        #expect(raised.notRechecked == .critical)
+        #expect(raised.notRecheckedSince == nil)
+    }
+
+    @Test
     func appLockPolicyLocksAfterBackgroundGrace() {
         let now = Date(timeIntervalSince1970: 2_000)
         #expect(!AppLockPolicy.shouldLock(enabled: false, backgroundedAt: now.addingTimeInterval(-600), now: now))
