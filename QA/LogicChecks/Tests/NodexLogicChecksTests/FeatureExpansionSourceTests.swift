@@ -39,7 +39,7 @@ struct FeatureExpansionSourceTests {
         )
 
         #expect(text.contains("LocalAuthentication"))
-        #expect(text.contains("AppLockPolicy"))
+        #expect(text.contains("AppLockState"))
         #expect(!text.contains("Sentry"))
     }
 
