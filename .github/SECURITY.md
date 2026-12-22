@@ -29,9 +29,37 @@ The primary security-relevant areas are:
 - SSH agent forwarding is present as dormant infrastructure but is not wired
   into a production channel pipeline. Any activation requires an explicit
   security review.
-- The app describes its normal connection path as direct SSH with no cloud
-  relay or telemetry. User-configured health checks can still make network
-  requests from the device to their configured endpoints.
+- The device connects to a server directly over SSH, with no cloud relay.
+  User-configured health checks can also make network requests from the device
+  to their configured endpoints.
+
+## Telemetry
+
+Nodex sends anonymous usage events to `data.magrathean.uk` and crash reports to
+`crash.magrathean.uk`. Both are always on and there is no setting for them. The
+only gate is a remote switch, `https://data.magrathean.uk/config.json`, which the
+app reads at launch and when it returns to the foreground. It fails closed:
+without a recent answer that allows it, nothing is sent. Nodex puts no server
+names, addresses, user names, service names or command output in either.
+
+Usage events wait on the device until at least the next day (UTC). These are all
+of them:
+
+- Active, once a day: app version, iOS or iPadOS major version, device class,
+  language and region.
+- First launch: app version.
+- Main tabs opened, and failed connections, each with a rough count per day.
+- Setup, once a day: number of servers as a range, whether they use a password, a
+  key or both, and the fixed value `linux`.
+- Appearance setting, once a day: system, light or dark.
+- Metric view opened: CPU, memory, disk or history.
+- Service action: start, stop, restart or status, without the service name.
+
+Crashes, terminations for memory use and the diagnostics that iOS collects
+through MetricKit are reported. A report holds stack traces, the app version and
+build, and technical facts about the device, such as its model and system
+version. User, install and device identifiers are removed, and free text passes
+through a redactor before the report is stored for upload.
 
 ## Reporting a Vulnerability
 
@@ -59,7 +87,7 @@ No safe harbour covers phishing, credential stuffing, accessing private producti
 ## Scope Notes
 
 Potential weaknesses in host-key handling, credential storage, secret
-redaction, command construction, server access controls, or unauthorised access to
+redaction, command construction, telemetry content, server access controls, or unauthorised access to
 user-configured hosts are in scope for review. The security posture of remote
 hosts, their installed software, their networks, and user-supplied endpoint
 configuration is outside the application code's control. A report that shows

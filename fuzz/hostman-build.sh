@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds every Nodex fuzz target with -sanitize=fuzzer,address and copies the binaries to $FZ/bin/<target>.
-# Run from anywhere inside the synced source tree: on hm-build-2 through hostman-run (x86_64), or inside a
-# swift:6.4-noble container on AIRR (aarch64). Idempotent.
+# Run from anywhere inside the source tree, on a Linux build machine or inside a swift:6.4-noble container
+# (x86_64 or aarch64). Idempotent.
 #
 #   FZ                 output root        (default /work/fuzz-nodex)
 #   FUZZ_SWIFT_ROOT    toolchain install  (default /work/fuzz-swift-toolchain, shared with the termex campaign)

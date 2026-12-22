@@ -1,7 +1,6 @@
 #!/bin/sh
 # Local fast checks for Nodex. Hosted CI is off (G, 27 Nov 2026: "nodex: no more ci.").
 # Usage: QA/fast-checks.sh [--guards-only]
-# On the maintainer's Mac the swift shim routes builds through the hostload gate.
 set -eu
 cd "$(dirname "$0")/.."
 

@@ -7,15 +7,19 @@
 <p align="center">Monitor Linux servers from an iPhone or iPad over direct SSH, with nothing installed on the host.</p>
 
 <p align="center">
+  <a href="https://apps.apple.com/app/id6759264620">App Store</a> ·
   <a href="https://magrathean.uk/solutions/nodex/">Website</a> ·
   <a href="https://github.com/magrathean-uk/Nodex/tree/main/docs">Documentation</a> ·
   <a href="https://magrathean.uk/solutions/nodex/privacy/">Privacy</a>
 </p>
 
-- Native **iOS** app in Swift and SwiftUI.
+- Native **iOS** app in Swift and SwiftUI. Requires iOS or iPadOS 26.
 - **Agentless**: it reads metrics, services, logs and container state by running SSH commands on the host.
 - Server settings and credentials stay on the device; credentials sit in the Keychain.
 - Free, with every feature available and no subscription or in-app purchase.
+- Sends anonymous usage events (the next day at the earliest) and crash reports to Magrathean's own servers.
+  They are always on, behind a remote switch, and hold no server names, addresses, user names or command
+  output. [SECURITY.md](.github/SECURITY.md#telemetry) lists what is sent.
 
 ## Documentation
 
@@ -26,12 +30,18 @@ the source map, remote host requirements and authorised use. Rules for contribut
 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) and support in
 [.github/SUPPORT.md](.github/SUPPORT.md).
 
-Getting started, from the repository root:
+## Build and test
+
+From the repository root, with Xcode 27:
 
 ```sh
 swift test --package-path Packages/NodexCore
 swift test --package-path QA/LogicChecks
+swift test --package-path QA/SSHRuntimeChecks
 ```
+
+`QA/fast-checks.sh` runs the repository guards and all three suites. The app build command is in
+[.github/CONTRIBUTING.md](.github/CONTRIBUTING.md#simulator-build).
 
 ## Features
 

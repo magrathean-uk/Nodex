@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Reference values for `NODEX_FUZZ_KAT=selftest <bin>/openssh-key`: bcrypt_pbkdf and AES-256-CTR, computed with the
-python `bcrypt` and `cryptography` packages (present on hm-build-2). Prints MATCH or DIFFER per line.
+python `bcrypt` and `cryptography` packages, which must be installed. Prints MATCH or DIFFER per line.
 Usage: NODEX_FUZZ_KAT=selftest /work/fuzz-nodex/bin/openssh-key | python3 -I fuzz/kat-ref.py
 """
 import sys

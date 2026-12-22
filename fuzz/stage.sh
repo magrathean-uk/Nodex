@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the small git repo that hostman-run ships to the box (--src). Usage: fuzz/stage.sh <stage-dir>
+# Builds a small git repo to copy to a build machine without a full checkout. Usage: fuzz/stage.sh <stage-dir>
 # Copies only what the fuzz build needs from the worktree: fuzz/, the three packages whose sources it compiles, and the
 # few app files it compiles unchanged (Nodex/Services/SSH/{Encryption,Agent,Parsers} and Nodex/Models/Models.swift).
 set -euo pipefail
