@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+@testable import NodexCore
+
+/// A fault that is known, or a server nobody asked, must not be shown as something else.
+struct MonitoringTruthTests {
+    private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let server = UUID()
+
+    // MARK: Widget row and summary
+
+    private func summary(_ rows: [HealthWidgetRow], at now: Date) -> HealthWidgetSummary {
+        HealthWidgetSummary(
+            snapshot: HealthWidgetSnapshot(access: .unknown, rows: rows, expectedServerCount: rows.count), now: now)
+    }
+
+    /// One reachable check through the real evaluator and delivery policy, as the wake cycle runs it.
+    private func check(
+        _ rule: HealthRule, facts: HealthFacts?, firing: inout [String: FiringAlert],
+        previous: HealthWidgetRow?, at time: Date
+    ) -> HealthWidgetRow {
+        let outcome = BackgroundProbeOutcome(sshReachable: true)
+        let result = BackgroundCheckEvaluator.evaluate(
+            serverDisplayName: "s", rules: [rule], plan: BackgroundProbePlanner.plan(for: [rule]),
+            outcome: outcome, onHostFacts: facts)
+        firing = AlertDeliveryPolicy.decide(
+            findings: result.findings, previouslyFiring: firing, overrides: [:],
+            skippedRuleIDs: result.skippedRuleIDs, now: time
+        ).newFiring
+        let row = HealthWidgetRow.make(
+            serverID: server, checkedAt: time, outcome: outcome, findings: result.findings,
+            skippedRuleIDs: result.skippedRuleIDs, firing: firing)
+        return previous.map(row.keepingMeasuredTime) ?? row
+    }
+
+    @Test func criticalFaultStaysKnownWhileLaterRunsHaveNoHostFactsAndClearsOnceMeasured() {
+        let rule = HealthRule.threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+        var firing: [String: FiringAlert] = [:]
+        var row = check(rule, facts: HealthFacts(diskUsage: 97), firing: &firing, previous: nil, at: t0)
+        #expect(row.status == .critical && row.notRechecked == nil)
+
+        for minutes in [20.0, 40.0] {
+            let time = t0.addingTimeInterval(minutes * 60)
+            row = check(rule, facts: nil, firing: &firing, previous: row, at: time)
+            #expect(row.partial && row.status == .clear)
+            let shown = summary([row], at: time)
+            #expect(shown.worstUnconfirmedStatus == .critical)
+            #expect(shown.unconfirmedCount == 1)
+            #expect(shown.unconfirmedSince == t0, "the time of the measurement, not of the blind check")
+        }
+
+        let later = t0.addingTimeInterval(3600)
+        row = check(rule, facts: HealthFacts(diskUsage: 10), firing: &firing, previous: row, at: later)
+        #expect(row.notRechecked == nil)
+        #expect(summary([row], at: later).display == .allClear)
+    }
+
+    @Test func staleFaultBesideAFreshClearServerIsStillKnown() {
+        let rows = [
+            HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(-7200), status: .critical, partial: false),
+            HealthWidgetRow(serverID: UUID(), checkedAt: t0, status: .clear, partial: false),
+        ]
+        let shown = summary(rows, at: t0)
+        #expect(shown.worstUnconfirmedStatus == .critical)
+        #expect(shown.unconfirmedSince == t0.addingTimeInterval(-7200))
+        // An old clear row is not a fault.
+        let clear = HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(-7200), status: .clear, partial: false)
+        #expect(summary([clear, rows[1]], at: t0).worstUnconfirmedStatus == nil)
+    }
+
+    @Test func rowsWrittenBeforeFaultsWereKeptStillDecodeAndNewOnesRoundTrip() throws {
+        let old = #"{"schemaVersion":1,"access":{"kind":"unknown"},"rows":[{"serverID":"\#(server.uuidString)","checkedAt":1,"status":"critical","partial":true}]}"#
+        let decoded = try #require(HealthWidgetSnapshot.decode(Data(old.utf8)))
+        #expect(decoded.rows.first?.status == .critical)
+        #expect(decoded.rows.first?.notRechecked == nil)
+
+        let kept = HealthWidgetSnapshot(access: .unknown, rows: [
+            HealthWidgetRow(
+                serverID: server, checkedAt: t0, status: .clear, partial: true,
+                notRechecked: .critical, notRecheckedSince: t0.addingTimeInterval(-60))
+        ])
+        #expect(HealthWidgetSnapshot.decode(try kept.encode()) == kept)
+    }
+
+    // MARK: On-host HTTP check
+
+    /// Runs the real probe with a stub `curl`, with stderr merged into stdout as a PTY does.
+    private func runProbe(url: String, curlStub: String) throws -> [String: Bool] {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nodex-http-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let stub = dir.appendingPathComponent("curl")
+        try "#!/bin/sh\n\(curlStub)\n".write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+
+        let rule = HealthRule.httpCheck(id: UUID(), name: "site", url: url, severity: .critical, enabled: true)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", try #require(try BackgroundHostFactsPolicy.command(for: [rule]))]
+        process.environment = ["PATH": "\(dir.path):/usr/bin:/bin"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return BackgroundHostFactsPolicy.parse(String(decoding: data, as: UTF8.self)).facts.httpResults
+    }
+
+    @Test func failingCurlThatPrintsAnErrorIsAFailedCheck() throws {
+        let probe = try runProbe(
+            url: "http://app.internal/", curlStub: "echo 'curl: (7) Failed to connect' >&2; exit 7")
+        #expect(probe == ["site": false])
+        #expect(try runProbe(url: "http://app.internal/", curlStub: "exit 0") == ["site": true])
+    }
+
+    @Test func certificateChecksAreSkippedForLoopbackOnly() throws {
+        // The stub succeeds only when certificate checks are off.
+        let stub = "case \"$1\" in *k*) exit 0 ;; *) exit 60 ;; esac"
+        #expect(try runProbe(url: "https://127.0.0.1/", curlStub: stub) == ["site": true])
+        #expect(try runProbe(url: "https://app.internal/", curlStub: stub) == ["site": false])
+    }
+
+    // MARK: Fleet Board
+
+    private func readings(age: TimeInterval) -> FleetLatestReadings {
+        var r = FleetLatestReadings()
+        r.record(timestamp: t0.addingTimeInterval(-age), cpu: 10, memory: 20, disk: 30)
+        return r
+    }
+
+    @Test func aServerTheAppDoesNotPollIsNotConnectedRatherThanNotReporting() {
+        let open = FleetMember(id: UUID(), name: "alpha", groupName: nil)
+        let other = FleetMember(id: UUID(), name: "bravo", groupName: nil)
+        let index = FleetSummaryIndex(members: [open, other])
+        index.setReadings(readings(age: 2), for: open.id)
+        index.setReadings(readings(age: 7200), for: other.id)
+
+        let board = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [open.id]).total
+        #expect(board.exceptions.isEmpty)
+        #expect(board.coverage.fresh == 1 && board.coverage.notConnected == 1 && board.coverage.stale == 0)
+        #expect(!board.coverage.isMissingPolledReading)
+        #expect(board.notConnected.map(\.lastSampleAt) == [t0.addingTimeInterval(-7200)])
+
+        // After a switch the cached summary must not keep the earlier answer.
+        let switched = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [other.id]).total
+        #expect(switched.exceptions.map(\.serverID) == [other.id])
+        #expect(switched.coverage.isMissingPolledReading)
+    }
+}

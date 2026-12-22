@@ -189,21 +189,31 @@ enum BackgroundAlertStore {
     }
 
     /// The foreground catch-up: decides from the findings the app can see, clears the delivered
-    /// notifications of recovered findings and persists the result. Posts nothing.
+    /// notifications of recovered findings and persists the result. Posts nothing, so a finding that
+    /// is due a notification stays as persisted and the next background check posts it.
+    /// `unevaluatedRuleIDs` are rules whose reading was not gathered: they keep their stored state.
     static func reconcileForeground(
         serverID: UUID, rules: [HealthRule], findings: [HealthFinding], hasServiceListing: Bool,
+        unevaluatedRuleIDs: Set<UUID> = [],
         now: Date = .now, clearDelivered: ([String]) -> Void
     ) {
         let (stamp, seenState) = beginEvaluation()
         let seenOverrides = seenState.overrides[serverID] ?? [:]
-        let decision = AlertDeliveryPolicy.decide(
+        var decision = AlertDeliveryPolicy.decide(
             findings: findings,
             previouslyFiring: seenState.firing[serverID] ?? [:],
             overrides: seenOverrides,
-            skippedRuleIDs: foregroundSkippedRuleIDs(rules: rules, hasServiceListing: hasServiceListing),
+            skippedRuleIDs: foregroundSkippedRuleIDs(rules: rules, hasServiceListing: hasServiceListing)
+                .union(unevaluatedRuleIDs),
             recentlyRecovered: seenState.recentlyRecovered[serverID] ?? [:],
             now: now
         )
+        // Nobody was told about these yet. Recording them as notified would silence the next
+        // background check, so the firing entry and a lapsed snooze both stay as they were.
+        for finding in decision.notify {
+            decision.newFiring[finding.id] = seenState.firing[serverID]?[finding.id]
+            decision.newOverrides[finding.ruleID] = seenOverrides[finding.ruleID]
+        }
         if !decision.recovered.isEmpty { clearDelivered(Array(decision.recovered.keys)) }
         applyEvaluation(
             serverID: serverID, decision: decision, seenOverrides: seenOverrides, checkedAt: nil, stamp: stamp)

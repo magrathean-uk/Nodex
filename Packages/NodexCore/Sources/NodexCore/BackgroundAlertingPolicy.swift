@@ -697,11 +697,15 @@ public enum BackgroundHostFactsPolicy {
             for check in httpChecks {
                 // 'unavailable' (no HTTP client) is parsed as "unknown", not a
                 // failure, so httpCheck never false-fires on a host without
-                // curl/wget.
+                // curl/wget. curl's error text is dropped: in the PTY it would land
+                // between the name and the word 'fail', and the line would not parse.
+                // No certificate can be valid for a loopback address, so -k is used
+                // there only (the traffic never leaves the host).
+                let curlFlags = isLoopbackHTTPS(check.url) ? "-kfsS" : "-fsS"
                 command += """
                 printf '%s\\t' \(try ShellArgument.quote(check.name))
                 if command -v curl >/dev/null 2>&1; then
-                  curl -fsS --connect-timeout 3 --max-time 5 \(try ShellArgument.quote(check.url)) >/dev/null && printf 'ok\\n' || printf 'fail\\n'
+                  curl \(curlFlags) --connect-timeout 3 --max-time 5 \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
                 elif command -v wget >/dev/null 2>&1; then
                   wget -q --timeout=5 --spider \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
                 else
@@ -722,6 +726,13 @@ public enum BackgroundHostFactsPolicy {
         }
 
         return command
+    }
+
+    private static func isLoopbackHTTPS(_ urlString: String) -> Bool {
+        guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)),
+            url.scheme?.lowercased() == "https", let host = url.host?.lowercased()
+        else { return false }
+        return ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
     }
 
     public static func parse(_ raw: String) -> (facts: HealthFacts, coverage: BackgroundFactCoverage) {

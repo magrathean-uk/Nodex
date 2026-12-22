@@ -16,6 +16,10 @@ enum HealthWidgetContent: Equatable, Sendable {
         /// Coverage was not recorded (older snapshot), so clear cannot be called complete.
         let coverageUnknown: Bool
         let lastChecked: Date?
+        /// The worst fault no fresh check has confirmed, how many servers have it, and since when.
+        let unconfirmed: HealthWidgetStatus?
+        let unconfirmedCount: Int
+        let unconfirmedSince: Date?
     }
 
     case unavailable
@@ -49,7 +53,8 @@ enum HealthWidgetContent: Equatable, Sendable {
                     worst: worst, fresh: fresh,
                     staleCount: summary.staleCount, partialCount: summary.partialCount,
                     uncheckedCount: summary.uncheckedCount, coverageUnknown: !summary.coverageKnown,
-                    lastChecked: summary.latestCheckedAt))
+                    lastChecked: summary.latestCheckedAt, unconfirmed: summary.worstUnconfirmedStatus,
+                    unconfirmedCount: summary.unconfirmedCount, unconfirmedSince: summary.unconfirmedSince))
         }
     }
 }
@@ -63,7 +68,8 @@ struct HealthWidgetEntry: TimelineEntry {
         date: Date(timeIntervalSinceReferenceDate: 0),
         content: .attention(
             .init(worst: .warning, fresh: [.clear: 3, .warning: 1], staleCount: 0, partialCount: 0,
-                uncheckedCount: 0, coverageUnknown: false, lastChecked: nil)))
+                uncheckedCount: 0, coverageUnknown: false, lastChecked: nil,
+                unconfirmed: nil, unconfirmedCount: 0, unconfirmedSince: nil)))
 }
 
 struct HealthWidgetProvider: TimelineProvider {
