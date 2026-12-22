@@ -132,19 +132,22 @@ struct AlertsExpandableSection: View {
             .foregroundStyle(DS.textSecondary)
             alertRows
         }
+        // Always reachable: snooze, acknowledge, journal access and service journals live there.
+        NavigationLink {
+            AlertsView()
+        } label: {
+            Label(
+                AlertsDisclosurePolicy.needsSeeAll(total: alerts.count)
+                    ? "See all \(alerts.count) alerts" : "Alerts and journal",
+                systemImage: "list.bullet"
+            )
+        }
     }
 
     @ViewBuilder
     private var alertRows: some View {
         ForEach(alerts.prefix(AlertsDisclosurePolicy.inlineLimit)) { alert in
             alertRow(alert: alert)
-        }
-        if AlertsDisclosurePolicy.needsSeeAll(total: alerts.count) {
-            NavigationLink {
-                AlertsView()
-            } label: {
-                Label("See all \(alerts.count) alerts", systemImage: "list.bullet")
-            }
         }
     }
 

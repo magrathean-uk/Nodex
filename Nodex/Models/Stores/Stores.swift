@@ -8,8 +8,16 @@ struct AlertEngine: Sendable {
         services: [ServiceInfo],
         lookbackMinutes: Int
     ) -> [AlertItem] {
+        let listedServices = Set(services.map(\.name))
+        let failedServices = Set(services.filter { $0.state == .failed }.map(\.name))
+        var failedServiceEvents: [String: [LogEvent]] = [:]
         var grouped: [String: [LogEvent]] = [:]
         for event in events {
+            if let source = event.sourceService, listedServices.contains(source) {
+                // A failed service gets one critical alert below, with its log lines attached.
+                if failedServices.contains(source) { failedServiceEvents[source, default: []].append(event) }
+                continue
+            }
             let key = "\(event.sourceService ?? "system")|\(event.message)"
             grouped[key, default: []].append(event)
         }
@@ -20,57 +28,37 @@ struct AlertEngine: Sendable {
             guard let last = groupedEvents.max(by: { $0.timestamp < $1.timestamp }) else {
                 continue
             }
-            let serviceName = groupedEvents.compactMap { $0.sourceService }.first
-            let state = serviceState(for: serviceName, services: services)
             let severity = highestSeverity(in: groupedEvents)
-            // Only surface journal alerts for failed services; keep high-severity system logs.
-            if serviceName != nil && state != .failed {
-                continue
-            }
-            if serviceName == nil && severity == .info {
+            // Sources that are not a listed service: keep critical entries, and the warnings of the kernel, which
+            // logs out-of-memory kills and disk errors below critical.
+            let keepsWarnings = last.sourceService == nil || last.sourceService == "kernel"
+            guard severity == .critical || (severity == .warning && keepsWarnings) else {
                 continue
             }
             let firstSeen = groupedEvents.compactMap { $0.timestamp }.min() ?? last.timestamp
             let lastSeen = groupedEvents.compactMap { $0.timestamp }.max() ?? last.timestamp
-            let rawLog =
-                groupedEvents
-                .sorted(by: { $0.timestamp < $1.timestamp })
-                .map {
-                    "[\($0.timestamp.formatted(date: .abbreviated, time: .standard))] \($0.message)"
-                }
-                .joined(separator: "\n")
-            let relatedLogs =
-                groupedEvents
-                .sorted(by: { $0.timestamp < $1.timestamp })
-                .suffix(10)
-                .map {
-                    "\($0.timestamp.formatted(date: .omitted, time: .standard)) — \($0.message)"
-                }
-
-            let title = last.sourceService != nil ? last.message : last.message
-
             let item = AlertItem(
                 id: UUID(),
-                title: title,
-                serviceName: serviceName,
+                title: last.message,
+                // Not a service: a name here would be looked up in the service list and read as inactive.
+                serviceName: nil,
                 severity: severity,
-                category: last.category,
+                category: last.category == .service ? .system : last.category,
                 timestamp: last.timestamp,
                 message: last.message,
-                rawLog: rawLog,
-                currentServiceState: state,
+                rawLog: rawLog(of: groupedEvents),
+                currentServiceState: .other("unknown"),
                 firstSeen: firstSeen,
                 lastSeen: lastSeen,
                 occurrenceCount: groupedEvents.count,
-                relatedLogs: Array(relatedLogs)
+                relatedLogs: relatedLogs(of: groupedEvents)
             )
             items.append(item)
         }
 
-        // Add explicit failed services that may not have emitted logs recently
+        // Every failed service is critical, whatever it logged
         for service in services where service.state == .failed {
-            let exists = items.contains { $0.serviceName == service.name }
-            guard !exists else { continue }
+            let serviceEvents = failedServiceEvents[service.name] ?? []
             let now = Date()
             let item = AlertItem(
                 id: UUID(),
@@ -80,12 +68,12 @@ struct AlertEngine: Sendable {
                 category: .service,
                 timestamp: now,
                 message: service.description.isEmpty ? "Service failed" : service.description,
-                rawLog: service.description,
+                rawLog: serviceEvents.isEmpty ? service.description : rawLog(of: serviceEvents),
                 currentServiceState: .failed,
                 firstSeen: now,
                 lastSeen: now,
                 occurrenceCount: 1,
-                relatedLogs: []
+                relatedLogs: relatedLogs(of: serviceEvents)
             )
             items.append(item)
         }
@@ -101,12 +89,22 @@ struct AlertEngine: Sendable {
         return .info
     }
 
-    private func serviceState(for serviceName: String?, services: [ServiceInfo]) -> ServiceState {
-        guard let name = serviceName else { return .other("unknown") }
-        guard let match = services.first(where: { $0.name == name }) else {
-            return .other("unknown")
-        }
-        return match.state
+    private func rawLog(of events: [LogEvent]) -> String {
+        events
+            .sorted(by: { $0.timestamp < $1.timestamp })
+            .map {
+                "[\($0.timestamp.formatted(date: .abbreviated, time: .standard))] \($0.message)"
+            }
+            .joined(separator: "\n")
+    }
+
+    private func relatedLogs(of events: [LogEvent]) -> [String] {
+        events
+            .sorted(by: { $0.timestamp < $1.timestamp })
+            .suffix(10)
+            .map {
+                "\($0.timestamp.formatted(date: .omitted, time: .standard)) — \($0.message)"
+            }
     }
 }
 
@@ -400,7 +398,7 @@ actor MonitoringService {
         let validatedUnit = try SystemdUnitName(service, requireService: true).rawValue
         let safeLines = try BoundedRemoteInt.serviceLogLines(lines).value
         let baseCommand =
-            "journalctl -u \(try ShellArgument.quote(validatedUnit)) --output=json --no-pager --lines=\(safeLines)"
+            "\(HardenedCommandBuilder.journalctl) -u \(try ShellArgument.quote(validatedUnit)) --output=json --no-pager --lines=\(safeLines)"
         let command = useRoot ? "sudo -n sh -c \(try ShellArgument.quote(baseCommand))" : baseCommand
         let raw = try await sshClient.execute(
             on: host,
@@ -433,7 +431,8 @@ actor MonitoringService {
     }
 
     func fetchLogExplorer(host: HostConfig, request: LogExplorerRequest, useRoot: Bool) async throws -> String {
-        var command = try LogExplorerPolicy.command(for: request)
+        // The policy's command starts with journalctl; colour codes would end up in the log text.
+        var command = "SYSTEMD_COLORS=0 " + (try LogExplorerPolicy.command(for: request))
         if useRoot {
             command = "sudo -n sh -c \(try ShellArgument.quote(command))"
         }
@@ -779,6 +778,12 @@ actor NetworkMonitorService {
         }
     }
 
+    /// Clamped: counters come from the server, and a rate above Int64.max would trap on conversion.
+    private static func bytesPerSecond(_ bytes: Int64, over seconds: TimeInterval) -> Int64 {
+        let rate = Double(bytes) / seconds
+        return rate < 9.2e18 ? Int64(rate) : Int64.max
+    }
+
     private func processSnapshot(_ raw: String) async {
         let now = Date()
         var newRates: [String: (rx: Int64, tx: Int64)] = [:]
@@ -797,7 +802,8 @@ actor NetworkMonitorService {
 
             guard stats.count >= 9,
                 let rxBytes = Int64(stats[0]),
-                let txBytes = Int64(stats[8])
+                let txBytes = Int64(stats[8]),
+                rxBytes >= 0, txBytes >= 0
             else { continue }
             sawInterface = true
 
@@ -809,8 +815,8 @@ actor NetworkMonitorService {
 
                     if rxDiff >= 0 && txDiff >= 0 {
                         // Calculate rate per second
-                        let rxRate = Int64(Double(rxDiff) / timeDiff)
-                        let txRate = Int64(Double(txDiff) / timeDiff)
+                        let rxRate = Self.bytesPerSecond(rxDiff, over: timeDiff)
+                        let txRate = Self.bytesPerSecond(txDiff, over: timeDiff)
                         newRates[name] = (rx: rxRate, tx: txRate)
                     }
                 }

@@ -56,8 +56,7 @@ public enum SSHRuntimePolicyLogic {
     }
 
     public static func sudoWrapped(_ command: String) -> String {
-        let escaped = command.replacingOccurrences(of: "'", with: "'\"'\"'")
-        return "sudo -n sh -c '\(escaped)'"
+        "sudo -n sh -c \(ShellArgument.quoteScalars(command))"
     }
 
     /// What the shell runner reports for a command still in its queue, never written, when the shell closed (D46).
