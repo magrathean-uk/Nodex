@@ -32,9 +32,10 @@ final class PTYShellSession: @unchecked Sendable {
         try await channel.writeAndFlush(data).get()
     }
 
+    /// Does not wait: the close completes only when the server answers it, which an unreachable one never does.
     func close() async {
         outputBox.finish()
-        try? await channel.close(mode: .all).get()
+        channel.close(mode: .all, promise: nil)
     }
 
     func resize(columns: Int, rows: Int) {

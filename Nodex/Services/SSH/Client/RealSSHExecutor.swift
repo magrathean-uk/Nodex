@@ -579,6 +579,15 @@ actor SSHClient {
     }
 
 
+    /// NIO wraps the failure of each address it tried in one opaque error; the user needs the socket's own.
+    /// A refusal comes first: only it shows that the host answered.
+    private static func connectCause(_ error: Error) -> Error {
+        guard let failed = error as? NIOConnectionError else { return error }
+        let causes = failed.connectionErrors.map(\.error)
+        return causes.first { ($0 as? IOError)?.errnoCode == ECONNREFUSED } ?? causes.first
+            ?? SSHError.connectionFailed("The server name could not be looked up.")
+    }
+
     func performConnect(
         to server: HostConfig,
         group: MultiThreadedEventLoopGroup,
@@ -636,7 +645,7 @@ actor SSHClient {
             diagnostics.log("performConnect: TCP connected, waiting for SSH auth...")
         } catch {
             diagnostics.log("performConnect: TCP connect FAILED — \(error)")
-            throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
+            throw SSHConnectionErrorMapper.map(Self.connectCause(error), server: server, authTracker: authTracker)
         }
 
         // The authentication of the attempt that won the connection race, never another attempt's (D42).

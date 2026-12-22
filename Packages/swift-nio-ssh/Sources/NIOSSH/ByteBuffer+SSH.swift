@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: writes the length placeholder of a composite string instead of moving the writer index past the capacity.
 
 import NIOCore
 
@@ -205,7 +206,8 @@ extension ByteBuffer {
     mutating func writeCompositeSSHString(_ compositeFunction: (inout ByteBuffer) throws -> Int) rethrows -> Int {
         // Reserve 4 bytes for the length.
         let originalWriterIndex = self.writerIndex
-        self.moveWriterIndex(forwardBy: 4)
+        // Writing the placeholder grows a full buffer; moving the writer index past the capacity traps.
+        self.writeInteger(UInt32(0))
 
         var writtenLength: Int
         do {

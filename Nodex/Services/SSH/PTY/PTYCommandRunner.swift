@@ -17,14 +17,27 @@ actor PTYCommandRunner {
         let command: String
         let timeout: TimeInterval
         let input: String?
+        /// Nil only for the runner's own setup command.
         let continuation: CheckedContinuation<PTYCommandResult, Error>?
     }
 
     /// What a command still queued, never written, fails with when the shell closes (D46).
     private static let notSent = SSHError.connectionFailed(SSHRuntimePolicyLogic.notSentMessage)
 
+    /// What the commands waiting behind the setup fail with when the shell never answers it. The "Not sent:"
+    /// prefix marks them as never written, so a read-only one may use a direct channel instead.
+    private static let shellNotReady = SSHError.connectionFailed(
+        "Not sent: the shell on the server did not become ready; nothing ran.")
+
+    private let setupTimeout: TimeInterval
     private let openSession: () async throws -> PTYShellSession
     private let setupCommand = "set +e; stty -echo 2>/dev/null; set +v +x 2>/dev/null; set +o verbose +o xtrace 2>/dev/null; unsetopt verbose xtrace 2>/dev/null; export PS1=''; export PS2=''; export PROMPT=''; export RPROMPT=''; export PROMPT_COMMAND=''; export TERM=xterm-256color"
+
+    /// Starts the first line typed into a new shell, so the shell saves none of the runner's lines and leaves the
+    /// user's history file alone. The leading space keeps that line out where the shell ignores such lines. Only
+    /// bash gets `set +o history`: dash and ash drop the rest of the line on an option they do not know.
+    private let historyOff =
+        " unset HISTFILE 2>/dev/null; [ -n \"${BASH_VERSION-}\" ] && { set +o history; history -c; } 2>/dev/null; "
 
     private var session: PTYShellSession?
     private var sessionTask: Task<PTYShellSession, Error>?
@@ -44,7 +57,8 @@ actor PTYCommandRunner {
     private var collecting = false
     private var activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
 
-    init(openSession: @escaping () async throws -> PTYShellSession) {
+    init(setupTimeout: TimeInterval = 15, openSession: @escaping () async throws -> PTYShellSession) {
+        self.setupTimeout = setupTimeout
         self.openSession = openSession
     }
 
@@ -160,7 +174,7 @@ actor PTYCommandRunner {
             let setup = PendingCommand(
                 id: UUID().uuidString,
                 command: setupCommand,
-                timeout: 5,
+                timeout: setupTimeout,
                 input: nil,
                 continuation: nil
             )
@@ -186,7 +200,7 @@ actor PTYCommandRunner {
             let setup = PendingCommand(
                 id: UUID().uuidString,
                 command: setupCommand,
-                timeout: 5,
+                timeout: setupTimeout,
                 input: nil,
                 continuation: nil
             )
@@ -199,7 +213,8 @@ actor PTYCommandRunner {
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
 
-        let wrapped = wrap(command: next.command, id: next.id, expectsInput: next.input != nil)
+        let wrapped = (next.continuation == nil ? historyOff : "")
+            + wrap(command: next.command, id: next.id, expectsInput: next.input != nil)
         do {
             try await session.send(wrapped + "\n")
             guard active?.id == next.id, self.session === session else { return }
@@ -231,6 +246,8 @@ actor PTYCommandRunner {
             guard self.active?.id == expectedID, self.session === timedOutSession else { return }
         }
         finishActive(result: .failure(SSHError.timeout), startNext: false)
+        // Another shell would most likely stall the same way: fail the waiting commands, do not retry for ever.
+        if active.continuation == nil { failQueue(error: Self.shellNotReady) }
         await resetSession()
         await startNextIfIdle()
     }
@@ -371,7 +388,7 @@ actor PTYCommandRunner {
         let begin = "__NODEX_BEGIN__\(id)__"
         let end = "__NODEX_END__\(id)__"
         let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null"
-        if expectsInput || (command.hasPrefix("sudo -n sh -c ") && !command.contains("\n")) {
+        if expectsInput || (SSHRuntimePolicyLogic.runsSudo(command) && !command.contains("\n")) {
             // Sudo may consume queued PTY input. Keep its command and status
             // marker on one shell line; for ticket priming, the next line is
             // then the password rather than another part of our wrapper.

@@ -35,6 +35,9 @@ struct SSHDiagnostic: Sendable {
         if let e = error as? ChannelError {
             return fromChannel(e)
         }
+        if let e = error as? IOError {
+            return fromPOSIX(NSError(domain: NSPOSIXErrorDomain, code: Int(e.errnoCode)))
+        }
         let nsError = error as NSError
         if nsError.domain == NSPOSIXErrorDomain {
             return fromPOSIX(nsError)
@@ -221,7 +224,7 @@ struct SSHDiagnostic: Sendable {
             return .init(
                 title: "Connection Closed",
                 summary: "The server closed the connection.",
-                suggestion: "Try reconnecting. Check /var/log/auth.log on the server for clues.",
+                suggestion: "Try reconnecting. Check the SSH service's log on the server for clues.",
                 rawMessage: desc
             )
         }
@@ -250,7 +253,7 @@ struct SSHDiagnostic: Sendable {
             return .init(
                 title: "Connection Closed",
                 summary: "The server closed the connection.",
-                suggestion: "Try reconnecting. Check /var/log/auth.log on the server for clues.",
+                suggestion: "Try reconnecting. Check the SSH service's log on the server for clues.",
                 rawMessage: "ChannelError.eof"
             )
         case .ioOnClosedChannel, .alreadyClosed:
