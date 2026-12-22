@@ -52,9 +52,7 @@ private func single(_ index: Int, _ text: String) {
     case 17: _ = Parsers.parseDockerStats(raw: text)
     case 18: _ = Parsers.parseDockerEvents(raw: text)
     case 19:
-        // Known product leniency: bytes(fromSizeString:) accepts a leading minus ("-2", "--2") and returns a negative size.
-        // The assertion is only made under FUZZ_STRICT=1 so it does not stop a worker (KNOWN-CRASHES.md).
-        if let bytes = Parsers.bytes(fromSizeString: text), bytes < 0, strictMode { fatalError("negative size \(bytes)") }
+        if let bytes = Parsers.bytes(fromSizeString: text), bytes < 0 { fatalError("negative size \(bytes)") }
     case 20: _ = Parsers.tokenizeKeyValueLine(text)
     case 21: _ = Parsers.parseNetDevCounters(text)
     case 22: _ = Parsers.parseIpAddrMap(text)
@@ -66,79 +64,10 @@ private func single(_ index: Int, _ text: String) {
     }
 }
 
-// Known product defect, reported in fuzz/README.md and kept as crashes-smoke/nodex-parsers/*: Parsers.swift converts
-// numbers taken from remote output to Int64 with checked arithmetic and traps when they are huge (`Int64(Double)` in
-// bytes(fromSizeString:), `value * 1024` in parseMemory, sums and differences in parseMemory/parseMounts). One trap
-// ends a fuzzing process, so unless FUZZ_ALLOW_BIG_NUMBERS=1 the harness skips inputs that carry a number of 16 or more
-// digits, an exponent form (`1e30`) or a number of 7 or more digits with a K/M/G/T unit (`9000000T`). It also skips inputs that contain "nan" or "inf" in any letter case
-// (`Double("inf")` and `Double("nan")` parse, then `Int64(Double)` traps in bytes(fromSizeString:), Parsers.swift:827), and hex
-// floats (`0x1p70`). Everything else is fuzzed normally. FUZZ_STRICT=1 (or the older FUZZ_ALLOW_BIG_NUMBERS=1) switches the
-// guards off to reproduce the defects. Listed in KNOWN-CRASHES.md.
-private let strictMode = ProcessInfo.processInfo.environment["FUZZ_STRICT"] == "1"
-private let allowBigNumbers = strictMode || ProcessInfo.processInfo.environment["FUZZ_ALLOW_BIG_NUMBERS"] == "1"
-
-private func carriesNonFinite(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
-    var i = 0
-    while i < bytes.count {
-        let c = bytes[i] | 0x20  // ASCII lower case
-        if i + 2 < bytes.count {
-            let d = bytes[i + 1] | 0x20, e = bytes[i + 2] | 0x20
-            if (c == 0x6e && d == 0x61 && e == 0x6e) || (c == 0x69 && d == 0x6e && e == 0x66) { return true }  // nan, inf
-        }
-        if c == 0x78, i > 0, bytes[i - 1] == 0x30 { return true }  // 0x: hex float
-        i += 1
-    }
-    return false
-}
-
-private func carriesBigNumber(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
-    var run = 0
-    var i = 0
-    while i < bytes.count {
-        let c = bytes[i]
-        if c >= 0x30 && c <= 0x39 {
-            run += 1
-            if run >= 16 { return true }
-            if i + 1 < bytes.count, bytes[i + 1] | 0x20 == 0x65 {  // digit followed by e/E
-                var j = i + 2
-                if j < bytes.count, bytes[j] == 0x2b || bytes[j] == 0x2d { j += 1 }
-                if j < bytes.count, bytes[j] >= 0x30 && bytes[j] <= 0x39 { return true }
-            }
-        } else {
-            // `1.e30` (a period straight before the exponent) also reaches Int64(Double) (AIRR segment 0: `0737313.E24`).
-            if c == 0x2e, run > 0, i + 1 < bytes.count, bytes[i + 1] | 0x20 == 0x65 {
-                var j = i + 2
-                if j < bytes.count, bytes[j] == 0x2b || bytes[j] == 0x2d { j += 1 }
-                if j < bytes.count, bytes[j] >= 0x30 && bytes[j] <= 0x39 { return true }
-            }
-            // A 7+ digit number followed (after an optional fraction) by a K/M/G/T unit overflows Int64 in
-            // bytes(fromSizeString:): "9000000T" is 9.9e18 (found on aarch64, KNOWN-CRASHES.md #3).
-            if run >= 7 {
-                var j = i
-                if j < bytes.count, bytes[j] == 0x2e {
-                    j += 1
-                    while j < bytes.count, bytes[j] >= 0x30 && bytes[j] <= 0x39 { j += 1 }
-                }
-                if j < bytes.count, [0x6b, 0x6d, 0x67, 0x74].contains(bytes[j] | 0x20) { return true }
-            }
-            run = 0
-        }
-        i += 1
-    }
-    return false
-}
-
 @_cdecl("LLVMFuzzerTestOneInput")
 public func fuzzOneInput(_ data: UnsafePointer<UInt8>?, _ size: Int) -> CInt {
     guard let data, size >= 1, size <= 8192 else { return 0 }
     let selector = Int(data[0])
-    // JSON-only parsers (journal, public IP, services JSON, severity/timestamp helpers) take 16-digit microsecond
-    // timestamps legitimately and never do checked Int64 arithmetic on them, so they are not screened.
-    let screened = ![9, 10, 24, 26].contains(selector)
-    if screened, !allowBigNumbers {
-        let all = UnsafeBufferPointer(start: data, count: size)
-        if carriesBigNumber(all) || carriesNonFinite(all) { return 0 }
-    }
     let text = String(decoding: UnsafeBufferPointer(start: data + 1, count: size - 1), as: UTF8.self)
 
     switch selector {

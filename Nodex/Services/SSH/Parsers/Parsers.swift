@@ -55,8 +55,10 @@ internal enum Parsers {
         let load5 = Double(loadParts[safe: 1] ?? "") ?? 0
         let load15 = Double(loadParts[safe: 2] ?? "") ?? 0
 
-        let uptimeSeconds =
+        let reportedUptime =
             Double(uptimeRaw.split(whereSeparator: { $0.isWhitespace }).first ?? "") ?? 0
+        // Double() also reads "inf", "nan" and "1e30"; anything beyond a century counts as not reported.
+        let uptimeSeconds = (0...3_200_000_000).contains(reportedUptime) ? reportedUptime : 0
         let previousTotals = previous?.rawTotals ?? [:]
 
         let rows = cpuStatRaw.split(separator: "\n")
@@ -146,14 +148,20 @@ internal enum Parsers {
 
     // MARK: - Memory
     static func parseMemory(from meminfoRaw: String) -> MemoryInfo {
+        let usedKeys: Set<String> = [
+            "MemTotal", "MemFree", "MemAvailable", "Buffers", "Cached", "SReclaimable", "SwapTotal", "SwapFree",
+        ]
+        // A quarter of the range each, so that no sum of these fields can overflow, here or in a view.
+        let largest = Int64.max / 4
         var map: [String: Int64] = [:]
         for line in meminfoRaw.split(separator: "\n") {
             let parts = line.split(separator: ":")
             guard parts.count >= 2 else { continue }
             let key = parts[0].trimmingCharacters(in: .whitespaces)
+            guard usedKeys.contains(key) else { continue }
             let valueString = parts[1].split(whereSeparator: { $0.isWhitespace }).first ?? "0"
-            let value = Int64(valueString) ?? 0
-            map[key] = value * 1024
+            guard let value = Int64(valueString), value >= 0 else { continue }
+            map[key] = min(SaturatingArithmetic.multiply(value, 1024), largest)
         }
 
         let total = map["MemTotal"] ?? 0
@@ -400,26 +408,64 @@ internal enum Parsers {
 
     // MARK: - Journal / Alerts (existing functionality)
     static func parseJournalEvents(from raw: String) throws -> [LogEvent] {
-        struct JournalEntryJSON: Codable {
-            let MESSAGE: String?
-            let PRIORITY: String?
-            let _SYSTEMD_UNIT: String?
-            let SYSLOG_IDENTIFIER: String?
-            let __REALTIME_TIMESTAMP: String?
+        /// journalctl prints a field as a string, as an array of byte values when it is not printable UTF-8
+        /// (colour codes are enough), as an array of those when the field repeats, or as null when it is too long.
+        struct JournalField: Decodable {
+            let values: [String]
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if container.decodeNil() {
+                    values = []
+                } else if let text = try? container.decode(String.self) {
+                    values = [Self.plain(text)]
+                } else if let bytes = try? container.decode([UInt8].self) {
+                    values = [Self.plain(String(decoding: bytes, as: UTF8.self))]
+                } else {
+                    values = try container.decode([JournalField].self).flatMap(\.values)
+                }
+            }
+
+            static func plain(_ text: String) -> String {
+                guard text.unicodeScalars.contains("\u{1B}") else { return text }
+                return text.replacingOccurrences(
+                    of: "\u{1B}(\\[[0-?]*[ -/]*[@-~]|[@-Z\\\\-_])", with: "", options: .regularExpression)
+            }
+        }
+        struct JournalEntryJSON: Decodable {
+            let MESSAGE: JournalField?
+            let PRIORITY: JournalField?
+            let _SYSTEMD_UNIT: JournalField?
+            let SYSLOG_IDENTIFIER: JournalField?
+            let __REALTIME_TIMESTAMP: JournalField?
         }
 
         let decoder = JSONDecoder()
         var events: [LogEvent] = []
+        var unreadableEntries = 0
+        var otherLines = 0
+        var saysNoEntries = false
         let lines = raw.split(separator: "\n")
         for line in lines {
             guard let data = line.data(using: .utf8),
                 let entry = try? decoder.decode(JournalEntryJSON.self, from: data)
-            else { continue }
-            let message = entry.MESSAGE ?? "(no message)"
-            let source = entry._SYSTEMD_UNIT ?? entry.SYSLOG_IDENTIFIER
-            let severity = severity(from: entry.PRIORITY)
+            else {
+                let text = line.trimmingCharacters(in: .whitespaces)
+                if text.hasPrefix("{") {
+                    unreadableEntries += 1
+                } else if text.contains("-- No entries --") {
+                    saysNoEntries = true
+                } else if !text.isEmpty {
+                    otherLines += 1
+                }
+                continue
+            }
+            let messageParts = entry.MESSAGE?.values ?? []
+            let message = messageParts.isEmpty ? "(no message)" : messageParts.joined(separator: "\n")
+            let source = entry._SYSTEMD_UNIT?.values.first ?? entry.SYSLOG_IDENTIFIER?.values.first
+            let severity = severity(from: entry.PRIORITY?.values.first)
             let category = category(from: message, source: source)
-            let timestamp = timestamp(from: entry.__REALTIME_TIMESTAMP)
+            let timestamp = timestamp(from: entry.__REALTIME_TIMESTAMP?.values.first)
             events.append(
                 LogEvent(
                     id: UUID(),
@@ -429,6 +475,17 @@ internal enum Parsers {
                     message: message,
                     sourceService: source
                 ))
+        }
+        // An unreadable journal must not pass for an empty one, which journalctl announces in words.
+        if events.isEmpty, unreadableEntries > 0 || (otherLines > 0 && !saysNoEntries) {
+            throw NSError(
+                domain: "Nodex",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "The server's journal could not be read."]
+            )
+        }
+        if unreadableEntries > 0 {
+            Logger.ssh.warning("Skipped \(unreadableEntries) unreadable journal entries")
         }
         return events
     }
@@ -446,6 +503,9 @@ internal enum Parsers {
             let sectorsWritten = Int64(parts[9]) ?? 0
             let writeTime = Int64(parts[10]) ?? 0
             let ioMs = Int64(parts[12]) ?? 0
+            // Counters are never negative; without this the difference of two samples can overflow.
+            guard [reads, sectorsRead, readTime, writes, sectorsWritten, writeTime, ioMs].allSatisfy({ $0 >= 0 })
+            else { continue }
             result[name] = DiskstatSnapshot(
                 reads: reads,
                 writes: writes,
@@ -488,7 +548,8 @@ internal enum Parsers {
                 Int64($0)
             }
 
-            guard numbers.count >= 9 else { continue }
+            // Counters are never negative; without this the difference of two samples can overflow.
+            guard numbers.count >= 9, numbers[0] >= 0, numbers[8] >= 0 else { continue }
             result[String(name)] = (rxBytes: numbers[0], txBytes: numbers[8])
         }
         return result
@@ -671,18 +732,15 @@ internal enum Parsers {
         return readings
     }
 
-    /// Parse raw thermal zone temperatures (just numeric values from /sys/class/thermal/thermal_zone*/temp)
+    /// The CPU temperature from the poll's `type:millidegrees` lines. Nil when no zone is named like a CPU:
+    /// the first zone is often the board sensor, and nil lets the lm-sensors fallback run.
     internal static func parseRawThermalTemp(raw: String) -> Double? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = trimmed.split(separator: "\n")
+        parseThermalZones(raw: raw).first(where: { isCPUZoneName($0.sensorName) })?.currentCelsius
+    }
 
-        // Get the first valid temperature reading
-        for line in lines {
-            if let milliCelsius = Int(line.trimmingCharacters(in: .whitespaces)) {
-                return Double(milliCelsius) / 1000.0
-            }
-        }
-        return nil
+    /// Thermal zones carry looser names than hwmon devices (cpu-thermal, cpu0-thermal).
+    static func isCPUZoneName(_ name: String) -> Bool {
+        ["cpu", "core", "package"].contains(where: name.lowercased().contains) || isCPUSensorName(name)
     }
 
     /// Parse lm-sensors output (JSON format preferred)
@@ -698,12 +756,7 @@ internal enum Parsers {
             temps.all.append(contentsOf: readings)
 
             // Find CPU temperature
-            if let cpuReading = readings.first(where: {
-                $0.sensorName.lowercased().contains("cpu")
-                    || $0.sensorName.lowercased().contains("core")
-                    || $0.sensorName.lowercased().contains("package")
-                    || isCPUSensorName($0.sensorName)
-            }) {
+            if let cpuReading = readings.first(where: { isCPUZoneName($0.sensorName) }) {
                 temps.cpu = cpuReading
             }
             // No first-reading fallback: an unnamed zone is not known to be the CPU.
@@ -714,10 +767,9 @@ internal enum Parsers {
             let sensorsReadings = parseSensorsOutput(raw: sensorsRaw)
 
             // Merge sensors readings, avoiding duplicates
-            for reading in sensorsReadings {
-                if !temps.all.contains(where: { $0.id == reading.id }) {
-                    temps.all.append(reading)
-                }
+            var knownIDs = Set(temps.all.map(\.id))
+            for reading in sensorsReadings where knownIDs.insert(reading.id).inserted {
+                temps.all.append(reading)
             }
 
             // Update CPU temp if we found a better reading
@@ -826,19 +878,23 @@ internal enum Parsers {
     }
 
     static func bytes(fromSizeString value: String) -> Int64? {
+        // "nan", "inf" and negative numbers parse as Double but are not sizes.
+        func size(_ number: Double) -> Int64? {
+            number.isFinite && number >= 0 ? SaturatingArithmetic.int64(number) : nil
+        }
         guard !value.isEmpty else { return nil }
         if let numeric = Double(value) {
-            return Int64(numeric)
+            return size(numeric)
         }
         let suffix = value.last
         let numberString = value.dropLast()
         guard let number = Double(numberString) else { return nil }
         switch suffix?.uppercased() {
-        case "K": return Int64(number * 1024)
-        case "M": return Int64(number * 1024 * 1024)
-        case "G": return Int64(number * 1024 * 1024 * 1024)
-        case "T": return Int64(number * 1024 * 1024 * 1024 * 1024)
-        default: return Int64(number)
+        case "K": return size(number * 1024)
+        case "M": return size(number * 1024 * 1024)
+        case "G": return size(number * 1024 * 1024 * 1024)
+        case "T": return size(number * 1024 * 1024 * 1024 * 1024)
+        default: return size(number)
         }
     }
 
@@ -870,7 +926,8 @@ internal enum Parsers {
                 composeService: c.composeService,
                 podName: c.podName,
                 createdAt: c.createdAt,
-                command: c.command
+                command: c.command,
+                health: c.health
             )
         }
     }

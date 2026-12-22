@@ -13,7 +13,7 @@ struct CPUTemperatureParserTests {
         let parsers = "Nodex/Services/SSH/Parsers/Parsers.swift"
         var members = try [
             "static func splitSections(", "static func parseThermalZones(", "static func parseRawThermalTemp(",
-            "static func parseSensorsOutput(", "static func parseTemperatures(",
+            "static func parseSensorsOutput(", "static func parseTemperatures(", "static func isCPUZoneName(",
         ].map { try decl($0, in: parsers) }
         // Helpers that identify a CPU hwmon device; absent before the fix.
         members += ["static func isCPUSensorName(", "static func parseHwmonCPUTemperature(", "static func isGPUReading("].compactMap {

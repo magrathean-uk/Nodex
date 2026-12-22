@@ -58,7 +58,8 @@ public enum MetricFormatPolicy {
     /// Compact places (rows, chips) show whole numbers.
     public static func compactPercent(_ value: Double) -> String {
         guard value.isFinite else { return "–" }
-        return "\(Int(value.rounded()))%"
+        // A server can report a used size far above the total; Int() traps on what does not fit.
+        return "\(Int(min(max(value.rounded(), -999_999), 999_999)))%"
     }
 
     /// Detail screens show one decimal.
@@ -106,9 +107,12 @@ public enum DFLineParser {
         let mount = rest.drop(while: { $0.isWhitespace })
         guard !mount.isEmpty else { return nil }
         let mountPoint = String(mount).trimmingCharacters(in: .whitespacesAndNewlines)
+        let total = Int64(head[2]) ?? 0
+        let used = Int64(head[3]) ?? 0
+        guard total >= 0, used >= 0 else { return nil }
         return Fields(
             device: String(head[0]), fsType: String(head[1]),
-            totalBytes: Int64(head[2]) ?? 0, usedBytes: Int64(head[3]) ?? 0,
+            totalBytes: total, usedBytes: used,
             mountPoint: mountPoint)
     }
 }

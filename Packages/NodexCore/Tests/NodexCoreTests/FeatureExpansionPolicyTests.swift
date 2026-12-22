@@ -182,7 +182,7 @@ struct FeatureExpansionPolicyTests {
         #expect(groups[0].totalCount == 2)
         #expect(groups[0].subtitle.contains("Compose stack"))
         #expect(groups[1].title == "edge")
-        #expect(groups[1].health == .healthy)
+        #expect(groups[1].health == .running)
         #expect(groups[1].distinctImages == 2)
         #expect(groups[1].subtitle.contains("Pod"))
         #expect(groups[2].title == "Standalone")
