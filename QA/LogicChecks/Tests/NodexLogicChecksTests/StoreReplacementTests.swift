@@ -81,18 +81,15 @@ struct StoreReplacementTests {
     }
 
     @Test(.timeLimit(.minutes(5)))
-    func twoStoresSetAsideInOneSecondGetFoldersOfTheirOwn() throws {
+    func theWriteAheadLogMovesWithItsStore() throws {
         let lines = try Self.run("""
-                let now = Date()
                 try Data("wal".utf8).write(to: URL(fileURLWithPath: store.path + "-wal"))
-                let one = try DataContainer.setStoreAside(store, now: now)
-                let wal = bytes(one.appendingPathComponent("Nodex.store-wal")) == Data("wal".utf8)
-                print("wal=\\(wal) left=\\(files.fileExists(atPath: store.path + "-wal"))")
-                try Data("second".utf8).write(to: store)
-                let two = try DataContainer.setStoreAside(store, now: now)
-                print("folders=\\(setAside().count) one=\\(kept(one.lastPathComponent) == damaged) two=\\(kept(two.lastPathComponent) == Data("second".utf8))")
+                try DataContainer.setStoreAside(store)
+                let folder = try DataContainer.keepStoreSetAside(store)
+                let wal = bytes(folder.appendingPathComponent("Nodex.store-wal")) == Data("wal".utf8)
+                print("wal=\\(wal) left=\\(files.fileExists(atPath: store.path + "-wal")) folders=\\(setAside().count)")
         """)
-        #expect(lines == ["wal=true left=false", "folders=2 one=true two=true"])
+        #expect(lines == ["wal=true left=false folders=1"])
     }
 
     /// The new store does not open and the old files cannot go back either: Retry must not open an empty store.
@@ -121,7 +118,7 @@ struct StoreReplacementTests {
                 print("retry attempts=\\(openedWithoutTheOldFile) back=\\(bytes(store) == damaged) folders=\\(setAside().count)")
 
                 // The same after a launch that finds the store set aside and none in its place.
-                _ = try DataContainer.setStoreAside(store)
+                try DataContainer.setStoreAside(store)
                 let relaunched = PersistentStoreController(open: { throw Boom() }, storeURL: store)
                 relaunched.load()
                 print("relaunch back=\\(bytes(store) == damaged) folders=\\(setAside().count)")

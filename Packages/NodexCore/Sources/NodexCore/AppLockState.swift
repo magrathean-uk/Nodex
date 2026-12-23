@@ -17,15 +17,21 @@ public struct AppLockState: Equatable, Sendable {
     }
 
     /// True while the content must be hidden: locked, or away from the active state (app switcher picture).
-    public var isCovered: Bool { isLocked || awaySince != nil }
+    public var isCovered: Bool { isLocked || (isEnabled && awaySince != nil) }
 
-    public mutating func setEnabled(_ enabled: Bool) {
-        self = AppLockState(enabled: enabled)
+    /// The setting is turned on after an authentication in one window. A window in use stays open; one in the
+    /// background locks, because whoever returns to it later has not authenticated.
+    public mutating func setEnabled(_ enabled: Bool, at now: ContinuousClock.Instant) {
+        guard enabled != isEnabled else { return }
+        isEnabled = enabled
+        isLocked = enabled && wasInBackground
+        // The time that authentication took is not time away.
+        if awaySince != nil { awaySince = now }
     }
 
-    /// The return passes through inactive again, so only the first change of an absence sets the time.
+    /// The return passes through inactive again, so only the first change of an absence sets the time. An
+    /// absence counts with App Lock off too: another window may turn it on meanwhile.
     public mutating func sceneDidLeaveActive(toBackground: Bool, at now: ContinuousClock.Instant) {
-        guard isEnabled else { return }
         awaySince = awaySince ?? now
         if toBackground { wasInBackground = true }
     }

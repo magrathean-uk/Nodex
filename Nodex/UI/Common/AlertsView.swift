@@ -17,6 +17,8 @@ private struct ServerBound<Item: Identifiable>: Identifiable {
 
 struct AlertsView: View {
     @Environment(AppViewModel.self) private var viewModel
+    /// One per view: with two windows, closing one must not stop the poll of the other.
+    @State private var pollOwner = UUID().uuidString
     @State private var selectedAlert: ServerBound<AlertItem>?
     @State private var selectedService: ServerBound<ServiceInfo>?
     @State private var searchText = ""
@@ -102,12 +104,12 @@ struct AlertsView: View {
             await viewModel.refreshServices()
         }
         .onAppear {
-            viewModel.requestAlertsPolling(owner: "alertsScreen")
-            viewModel.requestServicesPolling(owner: "alertsScreen")
+            viewModel.requestAlertsPolling(owner: pollOwner)
+            viewModel.requestServicesPolling(owner: pollOwner)
         }
         .onDisappear {
-            viewModel.releaseAlertsPolling(owner: "alertsScreen")
-            viewModel.releaseServicesPolling(owner: "alertsScreen")
+            viewModel.releaseAlertsPolling(owner: pollOwner)
+            viewModel.releaseServicesPolling(owner: pollOwner)
         }
     }
 

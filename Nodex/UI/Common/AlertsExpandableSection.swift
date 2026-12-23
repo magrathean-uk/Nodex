@@ -10,7 +10,8 @@ struct AlertsExpandableSection: View {
     @State private var isExpanded: Bool = false
     @State private var expandedAlertID: UUID? = nil
 
-    private static let owner = "overviewAlertsDisclosure"
+    /// One per view: with two windows, closing one must not stop the poll of the other.
+    @State private var pollOwner = UUID().uuidString
 
     private var alerts: [AlertItem] { viewModel.listedAlerts }
     private var snoozedCount: Int { viewModel.snoozedAlerts.count }
@@ -51,18 +52,18 @@ struct AlertsExpandableSection: View {
         }
         .onChange(of: isExpanded) { _, expanded in
             if expanded {
-                viewModel.requestAlertsPolling(owner: Self.owner)
+                viewModel.requestAlertsPolling(owner: pollOwner)
                 Task { await viewModel.refreshAlertsIfDue() }
             } else {
-                viewModel.releaseAlertsPolling(owner: Self.owner)
+                viewModel.releaseAlertsPolling(owner: pollOwner)
             }
         }
         .onDisappear {
-            if isExpanded { viewModel.releaseAlertsPolling(owner: Self.owner) }
+            if isExpanded { viewModel.releaseAlertsPolling(owner: pollOwner) }
         }
         .onAppear {
             if isExpanded {
-                viewModel.requestAlertsPolling(owner: Self.owner)
+                viewModel.requestAlertsPolling(owner: pollOwner)
                 Task { await viewModel.refreshAlertsIfDue() }
             }
         }
