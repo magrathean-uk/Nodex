@@ -57,10 +57,18 @@ struct NavigationAndMotionWiringTests {
     /// The short readings of the other servers go through the gate, ask the user nothing and never use sudo.
     @Test func fleetCheckUsesTheGateWithoutPromptsOrSudo() throws {
         let check = try source("Nodex/App/AppViewModel+FleetCheck.swift")
-        #expect(check.contains("HostKeyTrustMode.$mayPrompt.withValue(false)"))
-        #expect(check.contains("try await gated(host)"))
-        #expect(check.contains("plan.privilege == .user") && !check.lowercased().contains("sudo"))
-        #expect(check.contains("!sshClient.isHeld(server.id)") && check.contains("sshClient.hold(host.id, after: error)"))
+        #expect(check.contains("AppViewModel.signInAndRead(") && !check.lowercased().contains("sudo"))
+        #expect(check.contains("sshClient.heldRefusal(for: server.id)") && check.contains("applySignIn(reading, to: host)"))
+        let shared = "Nodex/App/AppViewModel+BackgroundAlerts.swift"
+        let signIn = try ConnectionLifecycleRuntimeTests.declaration("nonisolated static func signInAndRead(", in: shared)
+        #expect(signIn.contains("client.backgroundReading("))
+        let reading = try SourceScan.stripComments(
+            ConnectionLifecycleRuntimeTests.declaration("func backgroundReading(", in: shared))
+        #expect(reading.contains("HostKeyTrustMode.$mayPrompt.withValue(false)"))
+        #expect(reading.contains("try await gated(host)"))
+        #expect(reading.contains("plan.privilege == .user") && !reading.lowercased().contains("sudo"))
+        let apply = try ConnectionLifecycleRuntimeTests.declaration("func applySignIn(", in: shared)
+        #expect(apply.contains("sshClient.hold(host.id, after: failure)"))
         let view = try source("Nodex/UI/Screens/Dashboard/OverviewView.swift")
         #expect(view.contains("scenePhase == .active && !appLock.isCovered"))
     }

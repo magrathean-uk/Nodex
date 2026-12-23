@@ -66,6 +66,8 @@ final class AppViewModel {
     var isReconnecting: Bool = false
     /// The short readings of the servers the app is not connected to (the Fleet Board).
     var fleetCheck = FleetCheckTracker()
+    /// The one run of those readings, whichever screen asked for it.
+    @ObservationIgnored var fleetCheckTask: Task<Void, Never>?
     /// When the next reconnect attempt starts; the retry countdown is derived from it.
     var reconnectDeadline: Date?
     var reconnectAttempt: Int = 0
