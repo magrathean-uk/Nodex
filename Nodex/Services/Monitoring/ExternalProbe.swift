@@ -51,7 +51,7 @@ enum ExternalProbe {
     /// Dials the server's SSH endpoint and waits for the server's greeting. The open port alone proves little:
     /// the kernel answers for a hung server, and a proxy for one that is off. Nothing is sent. A refused or
     /// unanswered connection both count as unreachable: either way the monitored service entry point
-    /// is down from this vantage. See `BackgroundDialOutcome.judgesServer` for the rest.
+    /// is down from this vantage. See `BackgroundDialOutcome` for the rest.
     static func sshProbe(host: String, port: Int, timeout: TimeInterval) async -> BackgroundDialOutcome {
         guard port > 0, port <= 65_535, let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             return .timedOut
@@ -82,7 +82,8 @@ enum ExternalProbe {
                         case .ready:
                             pendingReason.withLock { $0 = .sshNotAnswering }
                             guard let connection else { return }
-                            ExternalProbe.readGreeting(from: connection, received: Data(), finish: finish)
+                            ExternalProbe.readGreeting(
+                                from: connection, openedAt: ContinuousClock.now, received: Data(), finish: finish)
                         case .cancelled:
                             finish(.cancelled)
                         case .failed(let error):
@@ -125,7 +126,8 @@ enum ExternalProbe {
     /// Reads until the greeting is recognised, the server closes or too much else has arrived. A fault on the
     /// phone's side (its network went away) stays that, and is not blamed on the server.
     private static func readGreeting(
-        from connection: NWConnection, received: Data, finish: @escaping @Sendable (BackgroundDialOutcome) -> Void
+        from connection: NWConnection, openedAt: ContinuousClock.Instant, received: Data,
+        finish: @escaping @Sendable (BackgroundDialOutcome) -> Void
     ) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { data, _, isComplete, error in
             let all = received + (data ?? Data())
@@ -135,9 +137,10 @@ enum ExternalProbe {
                 let outcome = ExternalProbe.dialOutcome(for: error)
                 finish(outcome.judgesServer ? .sshNotAnswering : outcome)
             } else if isComplete {
-                finish(.sshNotAnswering)
+                let seconds = (ContinuousClock.now - openedAt) / .seconds(1)
+                finish(SSHGreetingPolicy.dialOutcome(closedAfter: seconds, received: all))
             } else {
-                readGreeting(from: connection, received: all, finish: finish)
+                readGreeting(from: connection, openedAt: openedAt, received: all, finish: finish)
             }
         }
     }
