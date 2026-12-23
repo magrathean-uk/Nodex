@@ -50,7 +50,8 @@ enum HostKeyHoldCheck {
 /// that comes back after a hold was set is discarded (HostKeyHoldRefusal), so no screen, poll or later
 /// step of a refresh can raise another trust prompt or mismatch alert (#8). Only the user's Connect or
 /// Retry for the server releases a hold (connect(releasingHoldFor:)), just before its own attempt,
-/// whose handshake is the trust flow. The presenter and the main-actor apply sites enforce what the user
+/// whose handshake is the trust flow, or their edit of its host or port, because a hold belongs to the
+/// address that was asked. The presenter and the main-actor apply sites enforce what the user
 /// sees on top of this (D36): HostKeyPromptCenter shows no alert or prompt for a held host, and
 /// AppViewModel.mayApplyResult drops a held server's late result.
 final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {

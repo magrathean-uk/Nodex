@@ -59,8 +59,8 @@ extension AppViewModel {
     }
 
     /// `releasingHoldFor` is set only by the user's Connect or Retry, to the server it was tapped for (its
-    /// handshake is the trust flow): the one thing that releases a host-key hold, and only that server's;
-    /// once another server is selected it does nothing (D36). Automatic callers (Auto-connect, the
+    /// handshake is the trust flow): besides an edit of its address the one thing that releases a host-key
+    /// hold, and only that server's; once another server is selected it does nothing (D36). Automatic callers (Auto-connect, the
     /// reconnect after an edit, Shortcuts) never release: for a held server they keep the message on screen
     /// and contact nothing, checked here when they run, not when they were queued (D35).
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false, releasingHoldFor tapped: UUID? = nil)
@@ -220,7 +220,7 @@ extension AppViewModel {
 
     /// A deleted server's host-key holds go with it (D37): the gate's, and the presenter's for its host,
     /// so a server added later for the same host and port shows its first trust prompt. Only deletion
-    /// calls this.
+    /// calls this, also that of an address: an edit of the host or port drops the old one.
     func releaseHostKeyHolds(ofDeleted server: HostConfig) {
         sshClient.release(server.id)
         HostKeyPromptCenter.shared.releasePresentation(for: server.id, host: server.hostname, port: server.port)
@@ -426,6 +426,7 @@ extension AppViewModel {
         guard case .error = connectionState else { return }
         cancelReconnectAttempt()
         connectionState = .connected
+        backgroundSignInWorked(for: hostConfig.id)
         if pollTask == nil {
             consecutiveFailures = 0
             reconnectAttempt = 0
@@ -582,6 +583,7 @@ extension AppViewModel {
                     previousCPUSummary = nil
                     lastPingLatency = nil
                     connectionState = .connected
+                    backgroundSignInWorked(for: serverID)
 
                     seedServicesIfNeeded(for: target)
                     seedPublicIPIfNeeded(for: target)

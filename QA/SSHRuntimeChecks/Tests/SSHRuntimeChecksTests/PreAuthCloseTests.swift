@@ -176,6 +176,30 @@ struct PreAuthCloseTests {
         #expect(result.mapped == .hostKey)
     }
 
+    /// A background check that stops waiting asks the tracker how far the sign-in got. A credential that was
+    /// accepted is not one without an answer, and a replacement socket starts anew.
+    @Test
+    func trackerKeepsAnAcceptedCredentialApartFromAnUnansweredOne() throws {
+        let id = "auth-\(UUID().uuidString)"
+        try AppCredentialStore.live.saveString("example", id: id)
+        defer { AppCredentialStore.live.clearAuthSecret(id: id) }
+        let host = HostConfig(authMethod: .password(keychainID: id))
+        let tracker = try #require(SSHAuthenticationCoordinator.makeTracker(for: host))
+        let socket = try Self.socket(for: host, tracker: tracker)
+        #expect(!tracker.credentialOffered)
+        try socket.offerCredential()
+        #expect(tracker.credentialOffered && !tracker.credentialAccepted)
+        socket.channel.pipeline.fireUserInboundEventTriggered(UserAuthSuccessEvent())
+        socket.channel.embeddedEventLoop.run()
+        #expect(tracker.credentialAccepted)
+        socket.serverCloses()
+        #expect(tracker.failureReason == nil)
+
+        let replacement = try Self.socket(for: host, tracker: tracker)
+        #expect(!tracker.credentialOffered && !tracker.credentialAccepted)
+        replacement.serverCloses()
+    }
+
     /// Round-2 medium 5 (D40): the offer belongs to one socket. A replacement socket opened through the
     /// cached connection after the earlier one offered its credential starts with none, so its close before
     /// authentication (MaxStartups) is a retryable connection failure.

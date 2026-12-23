@@ -30,5 +30,8 @@ enum HealthRuleStorage {
         HealthRuleStore.save(rules, for: [serverID])
         let outdated = BackgroundAlertStore.rulesChanged(serverID: serverID, from: previous, to: rules)
         NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: outdated)
+        guard HealthRuleChange.needsCheck(from: previous, to: rules) else { return }
+        let now = Date()
+        Task { await HealthWidgetCacheWriter.shared.markPartial(checkedBy: [serverID: now]) }
     }
 }
