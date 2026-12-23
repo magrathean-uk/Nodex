@@ -48,6 +48,10 @@ extension AppViewModel {
             if keyPath.isEmpty {
                 return "SSH key reference is missing. Re-import it in Settings."
             }
+            // Earlier versions saved the path from an imported ssh_config, which names a file on a computer.
+            if !FileManager.default.fileExists(atPath: keyPath) {
+                return "The SSH key file is not on this device. Add the key in Settings."
+            }
         }
 
         return nil
