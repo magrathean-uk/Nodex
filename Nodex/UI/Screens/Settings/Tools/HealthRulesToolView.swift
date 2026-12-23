@@ -17,6 +17,9 @@ struct HealthRulesToolView: View {
     @State private var backgroundAlertsNote: BackgroundAlertsNote = .none
     /// Set while iOS allows no background check, whatever the switch says.
     @State private var backgroundRefreshProblem: String?
+    /// Set while iOS shows no notification from Nodex; read again on each return to the app.
+    @State private var notificationProblem: String?
+    @State private var alertsWhenPrivateHostIsSilent = false
 
     private enum BackgroundAlertsNote: Equatable {
         case none
@@ -75,15 +78,7 @@ struct HealthRulesToolView: View {
                     }
                 )
                 if backgroundAlertsEnabled {
-                    CardRow(
-                        title: "Server reachability",
-                        subtitle: "Checked from this device — works even while it is locked.",
-                        leadingIcon: "dot.radiowaves.left.and.right",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            DSChip(text: "Any time", style: .tagSecondary)
-                        }
-                    )
+                    reachabilityRows
                 }
             }
 
@@ -113,6 +108,7 @@ struct HealthRulesToolView: View {
         }
         .task {
             reloadRules()
+            notificationProblem = await AppViewModel.backgroundNotificationProblem()
             guard initialAutoRun, !didAutoRun else { return }
             didAutoRun = true
             await evaluate()
@@ -129,6 +125,9 @@ struct HealthRulesToolView: View {
         ) { _ in
             backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { notificationProblem = await AppViewModel.backgroundNotificationProblem() }
+        }
         .confirmationDialog(
             pendingPack.map { "Apply \($0.title)" } ?? "Apply Pack",
             isPresented: $showingApplyDialog,
@@ -144,6 +143,45 @@ struct HealthRulesToolView: View {
                 Text("Applies baseline plus \(pendingPack.title.lowercased()) rules locally.")
             }
         }
+    }
+
+    @ViewBuilder
+    private var reachabilityRows: some View {
+        let dependsOnNetwork = settings.backgroundChecksDependOnNetwork(for: settings.selectedServerID)
+        CardRow(
+            title: "Server reachability",
+            subtitle: dependsOnNetwork
+                ? "Checked from this device. This address only works on its own network or VPN: elsewhere the server "
+                    + "counts as not checked, and no alert appears."
+                : "Checked from this device, even while it is locked.",
+            leadingIcon: "dot.radiowaves.left.and.right",
+            leadingIconColor: DS.textSecondary,
+            accessory: {
+                DSChip(text: "Any time", style: .tagSecondary)
+            }
+        )
+        if dependsOnNetwork {
+            CardRow(
+                title: "Alert When Silent",
+                subtitle: "Report the server as unreachable whenever it does not answer, also from another network.",
+                leadingIcon: "house",
+                leadingIconColor: DS.textSecondary,
+                accessory: {
+                    Toggle("Alert When Silent", isOn: privateHostBinding)
+                        .labelsHidden()
+                }
+            )
+        }
+    }
+
+    private var privateHostBinding: Binding<Bool> {
+        Binding(
+            get: { alertsWhenPrivateHostIsSilent },
+            set: { newValue in
+                alertsWhenPrivateHostIsSilent = newValue
+                settings.setAlertsWhenPrivateHostIsSilent(newValue, for: settings.selectedServerID)
+            }
+        )
     }
 
     @ViewBuilder
@@ -310,6 +348,7 @@ struct HealthRulesToolView: View {
         backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: settings.selectedServerID)
         backgroundAlertsNote = .none
         backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
+        alertsWhenPrivateHostIsSilent = settings.alertsWhenPrivateHostIsSilent(for: settings.selectedServerID)
     }
 
     private var backgroundAlertsBinding: Binding<Bool> {
@@ -336,6 +375,7 @@ struct HealthRulesToolView: View {
                     case .authorizationDenied: backgroundAlertsNote = .authorizationDenied
                     case .unsupportedServer: backgroundAlertsNote = .unsupportedServer
                     }
+                    notificationProblem = await AppViewModel.backgroundNotificationProblem()
                 }
             }
         )
@@ -357,14 +397,14 @@ struct HealthRulesToolView: View {
             }
             return "Notify when checks fail, even with Nodex closed."
         }
+        if let notificationProblem { return notificationProblem }
         if let backgroundRefreshProblem { return backgroundRefreshProblem }
         if backgroundAlertsNote == .notScheduled {
             return "iOS did not schedule a check when alerts were turned on. Nodex asks again each time you leave the app."
         }
         let scope = serverName.map { "For \($0). " } ?? ""
-        if let lastCheck = settings.backgroundAlertsLastCheck(for: settings.selectedServerID) {
-            let relative = lastCheck.formatted(.relative(presentation: .named))
-            return "\(scope)Last checked \(relative)."
+        if let note = settings.backgroundCheckNote(for: settings.selectedServerID, rules: rules) {
+            return "\(scope)\(note)"
         }
         return "\(scope)Waiting for iOS to grant the first background check."
     }

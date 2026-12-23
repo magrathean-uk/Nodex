@@ -91,16 +91,25 @@ struct HostKeyPromptCenterAdapter: HostKeyPrompting {
     }
 }
 
+/// Whether the caller's connection may show the user something. A background check runs without the user, so it
+/// binds false: an unknown key then fails at once, with no prompt, hold or "rejected" entry.
+enum HostKeyTrustMode {
+    @TaskLocal static var mayPrompt: Bool = true
+}
+
 struct KnownHostsTrustAdapter: HostKeyTrusting {
     private let records: any HostKeyTrustRecordPersisting
     private let prompts: any HostKeyPrompting
+    private let mayPrompt: Bool
 
     init(
         records: any HostKeyTrustRecordPersisting = SwiftDataHostKeyTrustRecordAdapter(),
-        prompts: any HostKeyPrompting = HostKeyPromptCenterAdapter()
+        prompts: any HostKeyPrompting = HostKeyPromptCenterAdapter(),
+        mayPrompt: Bool = true
     ) {
         self.records = records
         self.prompts = prompts
+        self.mayPrompt = mayPrompt
     }
 
     @MainActor
@@ -137,12 +146,16 @@ struct KnownHostsTrustAdapter: HostKeyTrusting {
                 oldFingerprint: known.fingerprint,
                 newFingerprint: info.fingerprint
             )
-            prompts.reportMismatch(mismatch)
+            if mayPrompt { prompts.reportMismatch(mismatch) }
             throw SSHError.hostKeyMismatch(
                 host: host,
                 oldFingerprint: known.fingerprint,
                 newFingerprint: info.fingerprint
             )
+
+        case .promptRequired where !mayPrompt:
+            SSHDiagnosticLog.shared.log("HostKeyVerification: unknown host, and nobody to ask")
+            throw SSHError.hostKeyNotTrusted(host: host)
 
         case .promptRequired:
             SSHDiagnosticLog.shared.log("HostKeyVerification: unknown host — requesting user trust")

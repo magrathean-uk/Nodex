@@ -176,7 +176,7 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     /// the same check immediately before it opens a connection or sends a command; and an answer (result
     /// or error) that comes back after a hold was set is replaced by the refusal, so nothing flips to
     /// Connected and no late error counts as a new host-key failure (D35).
-    private func gated<T: Sendable>(_ server: HostConfig, _ call: () async throws -> T) async throws -> T {
+    func gated<T: Sendable>(_ server: HostConfig, _ call: () async throws -> T) async throws -> T {
         let serverID = server.id
         let generation = try admit(serverID)
         let check: @Sendable () throws -> Void = { [self] in
