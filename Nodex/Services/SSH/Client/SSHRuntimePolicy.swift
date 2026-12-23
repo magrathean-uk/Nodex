@@ -89,8 +89,9 @@ enum TmuxWorkspacePolicy {
         TmuxWorkspacePolicyLogic.captureCommand(sessionName: sessionName, lines: lines)
     }
 
-    static func sendLiteralCommand(sessionName: String, text: String) -> String {
-        TmuxWorkspacePolicyLogic.sendLiteralCommand(sessionName: sessionName, text: text)
+    static func sendTextCommand(sessionName: String, submit: Bool, clearingLine: Bool) -> String {
+        TmuxWorkspacePolicyLogic.sendTextCommand(
+            sessionName: sessionName, submit: submit, clearingLine: clearingLine)
     }
 
     static func sendEnterCommand(sessionName: String) -> String {
@@ -222,6 +223,29 @@ struct SudoSession {
 extension SSHClient {
     func sudoSession(for server: HostConfig) -> SudoSession {
         SudoSession(server: server, client: self)
+    }
+
+    /// Runs a command that reads one line of terminal input, for text that must not be an argument of a process on
+    /// the server. It is never sent again: a lost result ends with RemoteCommandOutcomeUnknown.
+    func execute(
+        on server: HostConfig,
+        rawCommand: String,
+        input: String,
+        timeout: TimeInterval = 10
+    ) async throws -> String {
+        do {
+            let result = try await executeWithStatus(
+                on: server, rawCommand: rawCommand, timeout: timeout, input: input)
+            guard result.exitCode == 0 else {
+                throw SSHError.commandFailed("Exit \(result.exitCode): \(result.output)")
+            }
+            return result.output
+        } catch {
+            if let unknown = SSHRuntimePolicy.outcomeUnknown(after: error) {
+                throw unknown
+            }
+            throw error
+        }
     }
 }
 

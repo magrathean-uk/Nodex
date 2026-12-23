@@ -178,6 +178,8 @@ final class AppViewModel {
     var seedTaskToken = UUID()
     /// The latest tmux send; the next one awaits it so a send's text and Enter stay together (D61).
     var tmuxSendTail: Task<Void, Never>?
+    /// Servers whose workspace got a text without Enter since: it may still be on the command line there.
+    var tmuxInsertedServerIDs: Set<UUID> = []
     var servicesSeedTask: Task<Void, Never>?
     var servicesSeedTaskToken = UUID()
     var publicIPTask: Task<Void, Never>?
