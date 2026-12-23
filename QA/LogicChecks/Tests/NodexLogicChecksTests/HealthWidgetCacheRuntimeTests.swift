@@ -135,6 +135,22 @@ struct HealthWidgetCacheRuntimeTests {
             """)
     }
 
+    /// A rule was added after the check of `a`, so its row is no full answer; a later check of `b` read it.
+    @Test func aRowOlderThanTheRulesIsPartial() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID()
+            await writer.upsert(row: row(a, .clear, at: 1_000))
+            await writer.upsert(row: row(b, .clear, at: 3_000))
+            let changed = Date(timeIntervalSinceReferenceDate: 2_000)
+            let before = reloads.count
+            await writer.markPartial(checkedBy: [a: changed, b: changed, UUID(): changed])
+            check(cache.load()?.rows == [row(a, .clear, at: 1_000, partial: true), row(b, .clear, at: 3_000)], "only the older row")
+            check(reloads.count == before + 1, "the widget shows it at once")
+            await writer.markPartial(checkedBy: [a: changed])
+            check(reloads.count == before + 1, "and is left alone when nothing changes")
+            """)
+    }
+
     @Test func corruptOrNewerFileReadsAsNilAndTheNextWriteReplacesIt() throws {
         _ = try runWriter("""
             let a = UUID()

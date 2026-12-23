@@ -67,6 +67,7 @@ extension AppViewModel {
                     consecutiveFailures = 0
                     if connectionState != .connected {
                         connectionState = .connected
+                        backgroundSignInWorked(for: serverID)
                     }
                     hasConnectedOnce = true
 

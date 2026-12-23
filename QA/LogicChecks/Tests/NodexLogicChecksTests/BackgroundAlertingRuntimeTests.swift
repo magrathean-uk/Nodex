@@ -29,13 +29,14 @@ struct BackgroundAlertingRuntimeTests {
             @MainActor func cycle(
                 _ server: UUID, _ findings: [HealthFinding], cancelAfterFirst: Bool = false,
                 refusesPosts: Bool = false, skipped: Set<UUID> = [],
-                afterDecision: () -> Void = {}, duringPost: (HealthFinding) -> Void = { _ in }
+                afterDecision: () -> Void = {}, duringPost: @MainActor (HealthFinding) -> Void = { _ in }
             ) async -> Outcome {
                 let (stamp, state) = BackgroundAlertStore.beginEvaluation()
                 let seen = state.overrides[server] ?? [:]
                 let decision = AlertDeliveryPolicy.decide(
                     findings: findings, previouslyFiring: state.firing[server] ?? [:], overrides: seen,
-                    skippedRuleIDs: skipped, recentlyRecovered: state.recentlyRecovered[server] ?? [:], now: Date())
+                    skippedRuleIDs: skipped, recentlyRecovered: state.recentlyRecovered[server] ?? [:],
+                    unannounced: state.unannounced[server] ?? [:], now: Date())
                 afterDecision()
                 var outcome = Outcome()
                 var cancelled = false
@@ -69,6 +70,9 @@ struct BackgroundAlertingRuntimeTests {
             }
             func firingTitles(_ server: UUID) -> [String] {
                 (BackgroundAlertStore.loadState().firing[server] ?? [:]).values.map { $0.title }.sorted()
+            }
+            func unannouncedTitles(_ server: UUID) -> [String] {
+                (BackgroundAlertStore.loadState().unannounced[server] ?? [:]).values.map { $0.title }.sorted()
             }
             \(body)
             """
@@ -210,19 +214,51 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("second [\"B\"] [\"A\", \"B\"]"), "\(output)")
     }
 
-    /// iOS shows nothing once the user has turned notifications off. A fault found then is not counted as
-    /// announced, so it is posted as soon as notifications are allowed again.
+    /// iOS shows nothing once the user has turned notifications off. A fault found then is known but not counted
+    /// as announced, so it is posted as soon as notifications are allowed again. When it ends first, nobody is
+    /// told that it recovered.
     @Test func aRefusedPostIsMadeAgainByTheNextCycle() throws {
         let output = try runStore("""
-            let server = UUID(), a = UUID()
+            let server = UUID(), a = UUID(), b = UUID()
             BackgroundAlertStore.setEnabled(true, serverID: server)
             let refused = await cycle(server, [finding(a, "A")], refusesPosts: true)
-            print("refused", refused.posted, firingTitles(server))
+            print("refused", refused.posted, firingTitles(server), unannouncedTitles(server))
+            _ = await cycle(server, [], skipped: [a])
+            foreground(server, [finding(a, "A")])
+            print("still", firingTitles(server), unannouncedTitles(server))
             let allowed = await cycle(server, [finding(a, "A")])
-            print("allowed", allowed.posted, firingTitles(server))
+            print("allowed", allowed.posted, firingTitles(server), unannouncedTitles(server))
+            _ = await cycle(server, [finding(a, "A"), finding(b, "B")], refusesPosts: true)
+            let gone = await cycle(server, [finding(a, "A")])
+            print("gone", gone.recovered, unannouncedTitles(server))
             """)
-        #expect(output.contains("refused [] []"), "\(output)")
-        #expect(output.contains("allowed [\"A\"] [\"A\"]"), "\(output)")
+        #expect(output.contains("refused [] [] [\"A\"]"), "\(output)")
+        #expect(output.contains("still [] [\"A\"]"), "\(output)")
+        #expect(output.contains("allowed [\"A\"] [\"A\"] []"), "\(output)")
+        #expect(output.contains("gone [] []"), "\(output)")
+    }
+
+    /// A rule is deleted while the first of two alerts is being posted: the old rules raise nothing any more. A
+    /// rule that is added makes the finished check an incomplete one.
+    @Test func rulesThatChangeDuringTheDeliveryRaiseNothingMore() throws {
+        let output = try runStore("""
+            let server = UUID(), disk = UUID(), named = UUID(), port = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let diskRule = HealthRule.threshold(id: disk, metric: .disk, warning: 80, critical: 95, enabled: true)
+            let old = [diskRule, .serviceFailed(id: named, serviceName: "nginx.service", severity: .warning, enabled: true)]
+            let run = await cycle(
+                server, [finding(disk, "DISK threshold"), finding(named, "Service failed: nginx.service", .warning)],
+                duringPost: { _ in _ = BackgroundAlertStore.rulesChanged(serverID: server, from: old, to: [diskRule]) })
+            print("posted", run.posted, firingTitles(server), unannouncedTitles(server))
+            func isComplete() -> Bool { BackgroundAlertStore.loadState().rulesCheckedAt[server] != nil }
+            print("removed", isComplete())
+            let added = [diskRule, HealthRule.portClosed(id: port, port: 443, severity: .warning, enabled: true)]
+            _ = BackgroundAlertStore.rulesChanged(serverID: server, from: [diskRule], to: added)
+            print("added", isComplete(), BackgroundAlertStore.loadState().lastCheckedAt[server] != nil)
+            """)
+        #expect(output.contains("posted [\"DISK threshold\"] [\"DISK threshold\"] []"), "\(output)")
+        #expect(output.contains("removed true"), "\(output)")
+        #expect(output.contains("added false true"), "\(output)")
     }
 
     /// A check that could not read the rules moves only the connection's time, not the rules'.
@@ -249,9 +285,12 @@ struct BackgroundAlertingRuntimeTests {
             func standing(_ marker: String) -> String {
                 BackgroundAlertStore.loadState().signInProblems[server]?.standingOutcome(for: marker)?.rawValue ?? "none"
             }
+            @discardableResult
+            func record(_ outcome: BackgroundSignInOutcome, _ marker: String = "old") -> BackgroundSignInProblem? {
+                BackgroundAlertStore.recordSignIn(outcome, marker: marker, host: "a.example", serverID: server)
+            }
             BackgroundAlertStore.setEnabled(true, serverID: server)
-            BackgroundAlertStore.recordSignIn(.credentialRejected, pausedFor: "old", serverID: server)
-            BackgroundAlertStore.recordSignIn(.notKnown, pausedFor: nil, serverID: server)
+            print("recorded", record(.credentialRejected)?.pausedFor ?? "none", record(.notKnown) == nil)
             print("standing", standing("old"), standing("new"))
             let rejected = BackgroundSignInRule.finding(
                 for: .credentialRejected, serverDisplayName: "alpha", host: "a.example")!
@@ -260,13 +299,18 @@ struct BackgroundAlertingRuntimeTests {
             print("posted", first.posted, second.posted)
             print("cleared", BackgroundAlertStore.signInWorked(serverID: server) == [rejected.id])
             print("after", standing("old"), firingTitles(server))
-            BackgroundAlertStore.recordSignIn(.hostKeyNotTrusted, pausedFor: nil, serverID: server)
+            print("cut off", record(.signInCutOff)?.pausedFor ?? "none", record(.signInCutOff)?.pausedFor ?? "none")
+            print("accepted", record(.accepted) == nil, standing("old"))
+            record(.hostKeyNotTrusted)
             print("untrusted", standing("old"), BackgroundAlertStore.loadState().signInProblems[server] != nil)
             BackgroundAlertStore.setEnabled(false, serverID: server)
-            BackgroundAlertStore.recordSignIn(.credentialRejected, pausedFor: "old", serverID: server)
+            record(.credentialRejected)
             print("off", BackgroundAlertStore.loadState().signInProblems.isEmpty)
             """)
+        #expect(output.contains("recorded old true"), "\(output)")
         #expect(output.contains("standing credentialRejected none"), "\(output)")
+        #expect(output.contains("cut off none old"), "\(output)")
+        #expect(output.contains("accepted true none"), "\(output)")
         #expect(output.contains("posted [\"Sign-in rejected\"] []"), "\(output)")
         #expect(output.contains("cleared true"), "\(output)")
         #expect(output.contains("after none []"), "\(output)")
@@ -531,11 +575,20 @@ struct BackgroundAlertingRuntimeTests {
         let deliver = try position(of: "BackgroundAlertStore.deliver(", in: complete)
         #expect(source.components(separatedBy: "HealthWidgetCacheWriter.shared.upsert(").count == 2, "one publish call")
         #expect(evaluate < publish && publish < deliver, "publish sits between evaluation and delivery")
+        // Lost in a merge once: without the rules in force a rule that is gone reads as resolved.
+        let decideArgs = try arguments(of: "AlertDeliveryPolicy.decide(", in: complete)
+        #expect(decideArgs.contains("configuredRuleIDs: AlertDeliveryPolicy.ruleIDsInForce(target.rules)"), "\(decideArgs)")
+        #expect(decideArgs.contains("unannounced: seenState.unannounced[serverID]"), "\(decideArgs)")
+        // Rules that changed meanwhile judge nothing, but a refused sign-in is kept all the same.
+        let currentRules = "hasCurrentRules(target) else { return }"
+        #expect(try position(of: "applySignIn(reading, to: host)", in: complete) < position(of: currentRules, in: complete))
+        #expect(try position(of: currentRules, in: complete) < evaluate)
         let current = "guard !Task.isCancelled, isStillChecked("
         #expect(try position(of: current, in: complete) < evaluate, "a cancelled or outdated check publishes nothing")
         let afterPublish = String(complete[complete.index(complete.startIndex, offsetBy: publish)...])
         #expect(try position(of: current, in: afterPublish) < position(of: "BackgroundAlertStore.deliver(", in: afterPublish),
                 "nor does it alert when the server changed while the row was written")
+        #expect(try position(of: currentRules, in: afterPublish) < position(of: "BackgroundAlertStore.deliver(", in: afterPublish))
         // The widget row's coverage comes from THIS evaluation, in the publish call itself: the
         // notification decision above also names skippedRuleIDs, so a whole-run search proves nothing.
         let makeArgs = try arguments(of: "row: HealthWidgetRow.make(", in: complete)
@@ -592,13 +645,52 @@ struct BackgroundAlertingRuntimeTests {
                 "removal covers every server, not only the selected one")
     }
 
-    /// A server whose name does not resolve costs a whole dial. Unless it moves back in the order, a few of them
-    /// use up every run before a server that can be checked.
-    @Test func aServerThatCouldNotBeCheckedGoesToTheBackOfTheOrder() throws {
+    /// The queue keeps the order fair between runs (tested in NodexCore). That only works when its turns are saved
+    /// after every step, also for a server whose name does not resolve, and read again by the next run.
+    @Test func theTurnsOfARunAreSavedAfterEveryStep() throws {
         let run = try body(of: "checkServers(", in: try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift"))
-        let skip = try #require(run.range(of: "guard probe.judgesServer("))
-        let branch = String(run[skip.upperBound...])
-        #expect(try position(of: "Self.recordLeadAttempt(serverID", in: branch) < position(of: "continue", in: branch))
+        #expect(try arguments(of: "BackgroundRunQueue(", in: run).contains("turns: Self.loadTurns()"))
+        let save = "Self.saveTurns(queue.turns)"
+        #expect(run.components(separatedBy: save).count == 4)
+        for (step, next) in [
+            ("queue.nextDial(", "group.addTask"), ("queue.nextMeasurement(", "group.addTask"),
+            ("case .dialled(", "guard probe.judgesServer("),
+        ] {
+            let start = try #require(run.range(of: step))
+            let rest = String(run[start.upperBound...])
+            #expect(try position(of: save, in: rest) < position(of: next, in: rest), "\(step)")
+        }
+    }
+
+    /// `AppViewModel` cannot be compiled by the harness. A credential that went out is remembered however the check
+    /// ends, and the app's own hold is never written down as an answer of the server.
+    @Test func aSignInIsRecordedOnlyWhenTheServerWasAsked() throws {
+        let source = try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift")
+        let measure = try body(of: "measure(", in: source)
+        #expect(measure.contains("tracker?.outcome(ranOutOfTime: !Task.isCancelled)"))
+        let run = try body(of: "checkServers(", in: source)
+        #expect(run.contains("for await step in group { keepSignIn(of: step) }"), "a run that iOS ends keeps them too")
+
+        let reading = try body(of: "backgroundReading(", in: source)
+        let start = try position(of: "as HostKeyHoldRefusal {", in: reading)
+        let refusal = String(reading.dropFirst(start))
+        #expect(!refusal[..<(try #require(refusal.range(of: "as SSHError {"))).lowerBound].contains("signInFailure"))
+        let apply = try body(of: "applySignIn(", in: source)
+        #expect(try position(of: "reading.signInFailure != nil else { return reading.signIn }", in: apply)
+                < position(of: "BackgroundAlertStore.recordSignIn(", in: apply))
+    }
+
+    /// Every way in which the user's own connection gets connected ends the pause of the background checks.
+    @Test func everyConnectionOfTheUsersEndsThePause() throws {
+        for (path, name) in [
+            ("Nodex/App/AppViewModel+Connection.swift", "reconnectWithBackoff()"),
+            ("Nodex/App/AppViewModel+Polling.swift", "pollLoop("),
+            ("Nodex/App/AppViewModel+Services.swift", "refreshServices()"),
+        ] {
+            let text = try body(of: name, in: try stripped(path))
+            let rest = String(text.dropFirst(try position(of: "connectionState = .connected", in: text)))
+            #expect(try position(of: "backgroundSignInWorked(for:", in: rest) < 200, "\(name)")
+        }
     }
 
     /// Without servers the app shows onboarding, which has no Reset App: the alert itself has to offer the retry.
@@ -753,11 +845,12 @@ struct BackgroundAlertingRuntimeTests {
     // MARK: - SSH probe
 
     /// Real listeners on the loopback address. One accepts and stays silent, as a hung server's kernel does;
-    /// one sends other text; one sends a line of text and then the SSH greeting.
+    /// one sends other text; one sends a line of text and then the SSH greeting. Two close at once, as sshd does
+    /// above MaxStartups, with and without its notice.
     @Test func onlyAnSSHGreetingCountsAsReachable() throws {
         let output = try runProbe("""
-            /// A listener that sends `reply` to each connection and keeps it open. Returns its port.
-            func startListener(_ reply: String) -> Int {
+            /// A listener that sends `reply` to each connection and keeps it open or closes it. Returns its port.
+            func startListener(_ reply: String, closes: Bool = false) -> Int {
                 let server = socket(AF_INET, SOCK_STREAM, 0)
                 var address = sockaddr_in()
                 address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -777,6 +870,7 @@ struct BackgroundAlertingRuntimeTests {
                         guard client >= 0 else { return }
                         let bytes = Array(reply.utf8)
                         if !bytes.isEmpty { _ = send(client, bytes, bytes.count, 0) }
+                        if closes { close(client) }
                     }
                 }
                 return Int(UInt16(bigEndian: address.sin_port))
@@ -787,10 +881,14 @@ struct BackgroundAlertingRuntimeTests {
             print("silent", await dial(startListener("")))
             print("text", await dial(startListener("220 mail ready\\r\\n")))
             print("greeting", await dial(startListener("Welcome\\r\\nSSH-2.0-test\\r\\n")))
+            print("busy", await dial(startListener("Exceeded MaxStartups\\r\\n", closes: true)))
+            print("closed", await dial(startListener("", closes: true)))
             """)
         #expect(output.contains("silent sshNotAnswering"), "\(output)")
         #expect(output.contains("text sshNotAnswering"), "\(output)")
         #expect(output.contains("greeting connected"), "\(output)")
+        #expect(output.contains("busy closedAtOnce"), "\(output)")
+        #expect(output.contains("closed closedAtOnce"), "\(output)")
     }
 
     // MARK: - 19 redirects

@@ -147,6 +147,9 @@ public enum BackgroundDialOutcome: Equatable, Sendable {
     case connected
     /// The port opened, but nothing on it spoke SSH: a hung server, or a proxy in front of one that is off.
     case sshNotAnswering
+    /// The port opened and closed again at once, before a greeting. That is what sshd does with a new connection
+    /// while too many others are signing in (MaxStartups), so it is no outage, but nothing was checked either.
+    case closedAtOnce
     case refused
     case timedOut
     case nameNotResolved
@@ -169,9 +172,18 @@ public enum BackgroundDialOutcome: Equatable, Sendable {
     /// nothing about the server, so it was not checked.
     public var judgesServer: Bool {
         switch self {
-        case .connected, .sshNotAnswering, .refused, .timedOut: return true
+        case .connected, .closedAtOnce, .sshNotAnswering, .refused, .timedOut: return true
         case .nameNotResolved, .noRoute, .cancelled: return false
         }
+    }
+
+    /// True when the server counts as reachable.
+    public var isReachable: Bool { self == .connected || self == .closedAtOnce }
+
+    /// The fixed rules this dial says nothing about: they keep their state. A proxy can close at once as well when
+    /// the server behind it is off, so an earlier outage is not over yet.
+    public var unjudgedRuleIDs: Set<UUID> {
+        self == .closedAtOnce ? [BackgroundReachabilityRule.ruleID] : []
     }
 
     /// The same for one address. Away from its network or VPN, a private address leads nowhere or to another
@@ -187,7 +199,7 @@ public enum BackgroundDialOutcome: Equatable, Sendable {
         case .refused: return "\(serverName): the SSH port refused the connection."
         case .sshNotAnswering: return "\(serverName): the SSH port is open, but SSH does not answer."
         case .timedOut: return "\(serverName): no answer from this device on the SSH endpoint."
-        case .connected, .nameNotResolved, .noRoute, .cancelled: return nil
+        case .connected, .closedAtOnce, .nameNotResolved, .noRoute, .cancelled: return nil
         }
     }
 }
@@ -365,6 +377,11 @@ public struct FiringAlert: Codable, Equatable, Sendable {
         self.lastNotifiedAt = lastNotifiedAt
         self.inheritedFromRecovery = inheritedFromRecovery
     }
+
+    /// A finding that has not notified.
+    init(_ finding: HealthFinding) {
+        self.init(ruleID: finding.ruleID, title: finding.title, severity: finding.severity)
+    }
 }
 
 /// What the policy remembers about a finding that recovered, so a breach that
@@ -427,6 +444,9 @@ public struct BackgroundAlertDecision: Equatable, Sendable {
     /// never notified), so a flapping rule cannot send a stream of recoveries; or
     /// their rule is gone, which says nothing about the fault.
     public var silentRecoveryIDs: Set<String>
+    /// Findings that no notification has reported yet: those in `notify` until they are posted, and earlier ones
+    /// that this cycle could not check again. They are known faults, but they do not count as firing.
+    public var newUnannounced: [String: FiringAlert]
 
     public init(
         notify: [HealthFinding],
@@ -434,7 +454,8 @@ public struct BackgroundAlertDecision: Equatable, Sendable {
         newFiring: [String: FiringAlert],
         newOverrides: [UUID: AlertLocalOverrideState],
         newRecentlyRecovered: [String: RecoveredAlertMemory] = [:],
-        silentRecoveryIDs: Set<String> = []
+        silentRecoveryIDs: Set<String> = [],
+        newUnannounced: [String: FiringAlert] = [:]
     ) {
         self.notify = notify
         self.recovered = recovered
@@ -442,6 +463,7 @@ public struct BackgroundAlertDecision: Equatable, Sendable {
         self.newOverrides = newOverrides
         self.newRecentlyRecovered = newRecentlyRecovered
         self.silentRecoveryIDs = silentRecoveryIDs
+        self.newUnannounced = newUnannounced
     }
 }
 
@@ -452,6 +474,13 @@ public enum AlertDeliveryPolicy {
         case .warning: return 1
         case .critical: return 2
         }
+    }
+
+    /// Every rule that can raise an alert for a server with these rules: its own and the fixed ones.
+    public static func ruleIDsInForce(_ rules: [HealthRule]) -> Set<UUID> {
+        Set(rules.map(\.id)).union([
+            BackgroundReachabilityRule.ruleID, BackgroundSignInRule.credentialRuleID, BackgroundSignInRule.hostKeyRuleID,
+        ])
     }
 
     /// Whether an acknowledgement of the finding's rule covers this finding. A rule can raise one finding per
@@ -483,6 +512,9 @@ public enum AlertDeliveryPolicy {
     /// - `skippedRuleIDs` are rules this cycle could not evaluate (missing
     ///   facts): they keep their firing state and acknowledgement and are
     ///   never reported recovered.
+    /// - `unannounced` are findings whose notification iOS has not shown. Each is
+    ///   still new, so it notifies again; when it is gone it is dropped without a
+    ///   recovery, because nobody was told about it.
     /// - Re-notification control (`AlertReNotificationPolicy`): a new finding
     ///   that recovered less than the cooldown ago, or an escalation back to a
     ///   severity already notified within the cooldown, tracks as firing but
@@ -494,9 +526,11 @@ public enum AlertDeliveryPolicy {
         skippedRuleIDs: Set<UUID> = [],
         configuredRuleIDs: Set<UUID>? = nil,
         recentlyRecovered: [String: RecoveredAlertMemory] = [:],
+        unannounced: [String: FiringAlert] = [:],
         now: Date = .now
     ) -> BackgroundAlertDecision {
         var notify: [HealthFinding] = []
+        var newUnannounced = unannounced.filter { skippedRuleIDs.contains($0.value.ruleID) }
         // Skipped rules keep their firing state.
         var newFiring = previouslyFiring.filter { skippedRuleIDs.contains($0.value.ruleID) }
         let currentIDs = Set(findings.map(\.id))
@@ -511,6 +545,7 @@ public enum AlertDeliveryPolicy {
                     kept.severity = finding.severity
                     newFiring[finding.id] = kept
                 }
+                if unannounced[finding.id] != nil { newUnannounced[finding.id] = FiringAlert(finding) }
                 continue
             }
 
@@ -563,6 +598,7 @@ public enum AlertDeliveryPolicy {
 
             guard willNotify else { continue }
             notify.append(finding)
+            newUnannounced[finding.id] = FiringAlert(finding)
         }
 
         let recovered = previouslyFiring.filter {
@@ -624,7 +660,8 @@ public enum AlertDeliveryPolicy {
             newFiring: newFiring,
             newOverrides: newOverrides,
             newRecentlyRecovered: newRecentlyRecovered,
-            silentRecoveryIDs: silentRecoveryIDs
+            silentRecoveryIDs: silentRecoveryIDs,
+            newUnannounced: newUnannounced
         )
     }
 }
@@ -669,9 +706,18 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
     public var rulesCheckedAt: [UUID: Date] = [:]
     /// Why the rules that need a sign-in are not being checked, per server.
     public var signInProblems: [UUID: BackgroundSignInProblem] = [:]
+    /// Findings per server that no notification has reported, because iOS shows none or the run ended first.
+    /// Kept apart from `firing`, so that the next check still announces them and none of them "recovers".
+    public var unannounced: [UUID: [String: FiringAlert]] = [:]
+
+    /// Every fault that is known for a server, announced or not, by finding ID.
+    public func knownFaults(of serverID: UUID) -> [String: FiringAlert] {
+        (firing[serverID] ?? [:]).merging(unannounced[serverID] ?? [:]) { $1 }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case firing, overrides, lastCheckedAt, lastRunAt, recentlyRecovered, rulesCheckedAt, signInProblems
+        case unannounced
     }
 
     /// Decodes state stored before the later fields existed (missing fields default).
@@ -686,6 +732,7 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
         rulesCheckedAt = try c.decodeIfPresent([UUID: Date].self, forKey: .rulesCheckedAt) ?? [:]
         signInProblems = try c.decodeIfPresent(
             [UUID: BackgroundSignInProblem].self, forKey: .signInProblems) ?? [:]
+        unannounced = try c.decodeIfPresent([UUID: [String: FiringAlert]].self, forKey: .unannounced) ?? [:]
     }
 
     /// Drops everything kept for a server whose alerts were switched off or that was deleted.
@@ -696,6 +743,7 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
         recentlyRecovered[serverID] = nil
         rulesCheckedAt[serverID] = nil
         signInProblems[serverID] = nil
+        unannounced[serverID] = nil
     }
 
     public init(
