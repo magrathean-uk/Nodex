@@ -291,20 +291,6 @@ final class MetricsStore {
         return Array(bucket[low...])
     }
 
-    func latestRecord(for serverId: UUID) -> MetricRecord? {
-        ensureLoaded(serverId)
-        return recordsByServer[serverId]?.last
-    }
-
-    /// The newest value of one field per server, skipping samples where it was not measured, so slow
-    /// readings (disk) survive the core-only samples recorded after them. Servers with none are omitted.
-    func latestValues(for serverIDs: [UUID], _ value: (MetricRecord) -> Double?) -> [(serverId: UUID, value: Double)] {
-        serverIDs.compactMap { id in
-            ensureLoaded(id)
-            return recordsByServer[id]?.reversed().lazy.compactMap(value).first.map { (serverId: id, value: $0) }
-        }
-    }
-
     /// Loads the latest-reading index for servers not yet in it, using four one-row queries per server
     /// instead of the retained history. A failed read leaves the server unloaded so the next call retries.
     func loadLatestReadings(for serverIDs: [UUID]) {
@@ -381,12 +367,6 @@ final class MetricsStore {
         return records(for: serverId, since: since)
     }
     
-    // MARK: - Export
-    
-    func exportCSV(for serverId: UUID, since date: Date) -> String {
-        HistoryCSVFormatter.render(historyObservations(for: serverId, since: date))
-    }
-
     /// Every qualifying observation as plain values, so a caller can format or reduce them off the main actor.
     func historyObservations(for serverId: UUID, since date: Date) -> [HistoryObservation] {
         records(for: serverId, since: date).map(\.observation)
@@ -427,28 +407,6 @@ final class MetricsStore {
         return true
     }
     
-    func clearAllRecords() {
-        saveTask?.cancel()
-        saveTask = nil
-        for id in recordsByServer.keys { bumpRevision(id) }
-        lastRetention.removeAll()
-        recordsByServer.removeAll()
-        loadedServers.removeAll()
-        latestReadings.removeAll()
-        latestLoaded.removeAll()
-        pendingRecords.removeAll()
-        if let context = modelContext {
-            // C1: bulk delete via SQL — avoids materializing every row.
-            // Previously: fetch-all + loop-delete (O(N) memory for O(N) rows).
-            // Now: O(1) memory, single SQL DELETE under SwiftData.
-            StorePersistence.commit(context, "Clear all metric history", logger: .metrics, changes: { scratch in
-                try scratch.delete(model: MetricRecordData.self)
-            })
-        } else {
-            UserDefaults.standard.removeObject(forKey: storageKey)
-        }
-    }
-
     /// False when the stored rows could not be deleted.
     @discardableResult
     func resetAll() -> Bool {
@@ -463,7 +421,7 @@ final class MetricsStore {
         pendingRecords.removeAll()
 
         if let context = modelContext {
-            // C1: same bulk-delete optimization as `clearAllRecords`.
+            // One bulk delete, so the rows are never read into memory.
             return StorePersistence.commit(context, "Reset metric history", logger: .metrics, changes: { scratch in
                 try scratch.delete(model: MetricRecordData.self)
             })

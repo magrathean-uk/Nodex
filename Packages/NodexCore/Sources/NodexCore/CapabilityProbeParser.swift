@@ -4,8 +4,6 @@ import Foundation
 public struct ParsedCapabilities: Equatable, Sendable {
     public var kernel: String?
     public var hasLsblk = false
-    public var hasLsblkJSON = false
-    public var hasIPJSON = false
     public var hasSystemctl = false
     public var hasJournalctl = false
     public var hasSudo = false
@@ -27,7 +25,7 @@ public struct ParsedCapabilities: Equatable, Sendable {
 
 public enum CapabilityProbeParser {
     /// Every line is trimmed, then its token (the text before any "=") must equal a marker exactly,
-    /// so no marker can swallow a longer one (HAS_LSBLK vs HAS_LSBLK_JSON).
+    /// so a longer marker never counts as the shorter one it begins with.
     public static func parse(_ raw: String) -> ParsedCapabilities {
         var caps = ParsedCapabilities()
         for line in raw.split(whereSeparator: \.isNewline) {
@@ -36,10 +34,6 @@ public enum CapabilityProbeParser {
             switch token {
             case "HAS_LSBLK":
                 caps.hasLsblk = true
-            case "HAS_LSBLK_JSON":
-                caps.hasLsblkJSON = true
-            case "HAS_IP_JSON":
-                caps.hasIPJSON = true
             case "HAS_SYSTEMCTL":
                 caps.hasSystemctl = true
             case "HAS_JOURNALCTL":

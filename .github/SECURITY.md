@@ -26,9 +26,6 @@ The primary security-relevant areas are:
 - SSH diagnostics pass through redaction helpers. Passwords, tokens, private
   key blocks, URL user-info credentials, cookie values, and AWS access-key IDs
   are covered by repository regression checks.
-- SSH agent forwarding is present as dormant infrastructure but is not wired
-  into a production channel pipeline. Any activation requires an explicit
-  security review.
 - The device connects to a server directly over SSH, with no cloud relay.
   User-configured health checks can also make network requests from the device
   to their configured endpoints.

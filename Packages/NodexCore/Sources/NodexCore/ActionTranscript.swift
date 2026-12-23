@@ -70,22 +70,6 @@ public enum ActionTranscriptScope {
     }
 }
 
-public struct ActionTranscriptRecorder: Sendable {
-    public private(set) var recent: [ActionTranscriptEntry] = []
-    private let maxEntries: Int
-
-    public init(maxEntries: Int = 100) {
-        self.maxEntries = max(1, maxEntries)
-    }
-
-    public mutating func record(_ entry: ActionTranscriptEntry) {
-        recent.append(entry)
-        if recent.count > maxEntries {
-            recent.removeFirst(recent.count - maxEntries)
-        }
-    }
-}
-
 public enum ActionTranscriptFormatter {
     public static func sanitize(_ raw: String, maxLength: Int = 1_200) -> String {
         let redacted = RedactionPolicy.redact(raw.trimmingCharacters(in: .whitespacesAndNewlines))

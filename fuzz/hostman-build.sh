@@ -15,7 +15,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FZ="${FZ:-/work/fuzz-nodex}"
 JOBS=$(( ${HOSTMAN_JOBS:-8} / 2 ))
 [ "$JOBS" -ge 1 ] || JOBS=1
-TARGETS="${FUZZ_TARGETS:-openssh-key ssh-agent nodex-parsers nodex-core-output nodex-core-input}"
+TARGETS="${FUZZ_TARGETS:-openssh-key nodex-parsers nodex-core-output nodex-core-input}"
 
 # --- toolchain: use a Swift 6.x already on PATH (container), else the shared swift.org install ---
 have_swift6() { command -v swiftc >/dev/null 2>&1 && swiftc --version 2>&1 | grep -Eq 'Swift version 6\.[2-9]'; }

@@ -211,32 +211,7 @@ internal enum Parsers {
         return nil
     }
 
-    // MARK: - Processes / services / public IP
-    static func parseTopProcesses(psRaw: String) -> [ProcessInfo] {
-        var processes: [ProcessInfo] = []
-        for line in psRaw.split(separator: "\n").dropFirst() {
-            let parts = line.split(whereSeparator: { $0.isWhitespace })
-            guard parts.count >= 6 else { continue }
-            let pid = Int(parts[0]) ?? 0
-            let ppid = Int(parts[1]) ?? 0
-            let user = String(parts[2])
-            let cpu = Double(parts[3]) ?? 0
-            let mem = Double(parts[4]) ?? 0
-            let command = String(parts[5])
-            processes.append(
-                ProcessInfo(
-                    id: pid,
-                    pid: pid,
-                    ppid: ppid,
-                    user: user,
-                    cpuPercent: cpu,
-                    memPercent: mem,
-                    command: command
-                ))
-        }
-        return processes
-    }
-
+    // MARK: - Services / public IP
     static func parseServices(allRaw: String, failedRaw: String? = nil) -> [ServiceInfo] {
         if let jsonServices = parseServicesJSON(allRaw) {
             return jsonServices
@@ -291,10 +266,6 @@ internal enum Parsers {
     }
 
     // MARK: - Journal / Alerts (existing functionality)
-    static func parseJournalEvents(from raw: String) throws -> [LogEvent] {
-        try parseJournal(from: raw).events
-    }
-
     static func parseJournal(from raw: String) throws -> JournalReading {
         /// journalctl prints a field as a string, as an array of byte values when it is not printable UTF-8
         /// (colour codes are enough), as an array of those when the field repeats, or as null when it is too long.
@@ -528,8 +499,6 @@ internal enum Parsers {
         let caps = ServerCapabilities(
             kernel: facts.kernel,
             hasLsblk: facts.hasLsblk,
-            hasLsblkJSON: facts.hasLsblkJSON,
-            hasIPJSON: facts.hasIPJSON,
             hasSystemctl: facts.hasSystemctl,
             hasJournalctl: facts.hasJournalctl,
             hasSudo: facts.hasSudo,

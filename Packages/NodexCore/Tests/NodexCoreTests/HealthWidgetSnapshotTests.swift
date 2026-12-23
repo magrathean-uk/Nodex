@@ -172,46 +172,18 @@ struct HealthWidgetSnapshotTests {
         #expect(summary(snapshot([], access: .inactive)).display == .empty)
     }
 
-    // MARK: Timeline boundary
+    // MARK: Freshness boundary
 
-    @Test func nextBoundaryUsesRowFreshnessRegardlessOfLegacyAccessStatus() {
-        let rows = [row(.clear, age: 600), row(.clear, age: 1800)]  // stale at +3000 and +1800
-        for access in [HealthWidgetAccess.unknown, .inactive, .until(t0.addingTimeInterval(100))] {
-            #expect(summary(snapshot(rows, access: access)).nextBoundary(after: t0) == t0.addingTimeInterval(1800))
-        }
-    }
-
-    @Test func nextBoundaryIsStrictlyInTheFuture() {
-        let snap = snapshot([row(.clear, age: hour)], access: .until(t0))  // both boundaries are exactly now
-        #expect(summary(snap).nextBoundary(after: t0) == nil)
-        let s = summary(snapshot([row(.clear, age: 3000)]))
-        #expect(s.nextBoundary(after: t0.addingTimeInterval(600)) == nil)
-        #expect(s.nextBoundary(after: t0.addingTimeInterval(599.5)) == t0.addingTimeInterval(600))
-    }
-
-    @Test func nextBoundaryIsNilWhenNothingWillChange() {
-        #expect(summary(nil).nextBoundary(after: t0) == nil)
-        #expect(summary(snapshot([])).nextBoundary(after: t0) == nil)
-        #expect(summary(snapshot([row(.clear, age: 7200)])).nextBoundary(after: t0) == nil)
-        #expect(summary(snapshot([row(.clear, age: 7200)], access: .until(t0.addingTimeInterval(-1)))).nextBoundary(after: t0) == nil)
-    }
-
-    @Test func legacyExpiredAccessDoesNotHideHealthOrStopFreshnessUpdates() {
+    @Test func legacyExpiredAccessDoesNotHideHealth() {
         let snap = snapshot([row(.critical)], access: .until(t0.addingTimeInterval(-1)))
         let current = HealthWidgetSummary(snapshot: snap, now: t0)
         #expect(current.display == .attention(.critical))
-        #expect(current.nextBoundary(after: t0) == t0.addingTimeInterval(3600))
-    }
-
-    @Test func nextBoundaryHonoursACustomStaleThreshold() {
-        let s = summary(snapshot([row(.clear, age: 60)]), staleAfter: 300)
-        #expect(s.nextBoundary(after: t0) == t0.addingTimeInterval(240))
     }
 
     @Test func displayAtTheBoundaryDiffersFromBeforeIt() {
         let snap = snapshot([row(.clear, age: 600)])
         let s = HealthWidgetSummary(snapshot: snap, now: t0)
-        let boundary = s.nextBoundary(after: t0)!
+        let boundary = t0.addingTimeInterval(hour - 600)
         #expect(s.display == .allClear)
         #expect(HealthWidgetSummary(snapshot: snap, now: boundary).display == .stale)
     }
@@ -349,6 +321,17 @@ struct HealthWidgetSnapshotTests {
         let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot(rows), now: t0, limit: 3)
         #expect(plan.dates == [t0, t0.addingTimeInterval(60), t0.addingTimeInterval(120)])
         #expect(plan.reloadAfter == t0.addingTimeInterval(180))
+    }
+
+    @Test func aBoundaryThatIsExactlyNowNeedsNoEntry() {
+        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot([row(.clear, age: hour)]), now: t0, limit: 10)
+        #expect(plan.dates == [t0] && plan.reloadAfter == nil)
+    }
+
+    @Test func planHonoursACustomStaleThreshold() {
+        let plan = HealthWidgetTimelinePlan.make(
+            snapshot: snapshot([row(.clear, age: 60)]), now: t0, limit: 10, staleAfter: 300)
+        #expect(plan.dates == [t0, t0.addingTimeInterval(240)])
     }
 
     @Test func pastLegacyExpiryDoesNotSuppressTheHealthTimeline() {

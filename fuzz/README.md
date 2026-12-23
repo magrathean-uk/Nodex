@@ -9,7 +9,6 @@ changed.
 | target | product code | oracles | input cap |
 |---|---|---|---|
 | `openssh-key` | `OpenSSHKeyParser`, `RSAKeySupport`, `BcryptKDF` (and the C `CBcrypt`) | `parse(String)` equals `parse(Data)`; an encrypted key never parses without a passphrase; `parseKeyVariants` agrees with `parse`; no crash, no huge allocation | 8 KiB (bcrypt rounds in the key text are clamped to 2, the product cap is 1024) |
-| `ssh-agent` | `AgentProtocol`, `AgentServerHandler` | wire mode: reader checked against an array model, writer round trip; stream mode: input through an `EmbeddedChannel` whole and chunked, exactly one well-formed reply (type 5 or 6) per complete frame, reply bytes independent of chunking | 4 KiB (the handler has a 1 MiB frame cap; message types 11 and 13 are rewritten to an unknown type because they spawn a `Task`) |
 | `nodex-parsers` | every function in `Parsers.swift` | no crash, deterministic, CPU usage finite and within 0...100 | 8 KiB |
 | `nodex-core-output` | `NodexCore` output parsers and policies (sectioned, Docker, sensors, capability probe, systemd, storage, security updates, auto discovery, uptime, Prometheus, Glances, command status, network stream frames, incremental UTF-8, bounded buffer) | no crash, chunk independence for the stream parser and decoder, buffer cap respected | 8 KiB |
 | `nodex-core-input` | shell quoting, name validators and command builders, tmux and sudo wrappers, redaction, SSH config import policy, tags, fingerprint | `ShellArgument.quote` round trips through a POSIX word lexer, builders produce the expected word shape, redaction deterministic, ports within range | 4 KiB |
@@ -44,7 +43,7 @@ bash fuzz/smoke.sh     # 60 s per target, CPUs 2-3
 
 ## Campaign
 
-`campaign.tsv`: `target`, `workers` (relative weights out of 8), `max_len`, `timeout_s`, `rss_mb` (3072 for all).
+`campaign.tsv`: `target`, `workers` (relative weights), `max_len`, `timeout_s`, `rss_mb` (3072 for all).
 
 Flags worth knowing:
 
@@ -57,10 +56,9 @@ Flags worth knowing:
 
 ## Seeds and dictionaries
 
-`seeds/<target>/` is synthesised. The `seedgen` Swift executable (`build-seedgen.sh`) writes the ssh-agent session-bind
-seeds, which need real signatures. The script that wrote all the others, `fuzz/seedgen.py`, is not on `main`: it is kept
-at the tag `archive/2026-12-15/fuzz/campaign-2026-12`. Keys come from `ssh-keygen` with throwaway passphrases; nothing is
-real. Dictionaries are in `dicts/`. Seed total is about 700 KB, each file under 64 KB.
+`seeds/<target>/` is synthesised. The script that wrote the seeds, `fuzz/seedgen.py`, is not on `main`: it is kept at the
+tag `archive/2026-12-15/fuzz/campaign-2026-12`. Keys come from `ssh-keygen` with throwaway passphrases; nothing is real.
+Dictionaries are in `dicts/`. Seed total is under 100 KB, each file under 64 KB.
 
 A new seed that holds a generated key is one more file name in `.gitleaks.toml`. No folder is exempt there, so that a
 real key saved here by mistake is reported.
@@ -102,7 +100,6 @@ After a clean build (build, bin and cache dirs removed first). Peak RSS about 50
 | target | exec/s | cov | ft | corpus | crashes |
 |---|---|---|---|---|---|
 | openssh-key | 412 | 1412 | 2632 | 128 / 91 KB | 0 |
-| ssh-agent | 2532 | 1625 | 4770 | 287 / 60 KB | 0 |
 | nodex-parsers | 859 | 2424 | 8600 | 1105 / 374 KB | 0 |
 | nodex-core-output | 459 | 1535 | 4939 | 716 / 189 KB | 0 |
 | nodex-core-input | 398 | 1150 | 3596 | 450 / 42 KB | 0 |

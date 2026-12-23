@@ -95,8 +95,6 @@ extension AppViewModel {
                 isUp: sample.isUp,
                 isDefaultRoute: sample.isDefaultRoute,
                 speed: sample.speed,
-                rxHistory: sample.rxHistory,
-                txHistory: sample.txHistory,
                 linkState: sample.linkState
             )
         }

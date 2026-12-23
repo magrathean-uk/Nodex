@@ -119,13 +119,6 @@ public enum MetricReadingPolicy {
         guard total > 0 else { return .absent }
         return percent(used: used, total: total).map { .value($0) } ?? .unavailable
     }
-
-    /// Mean of the readings that exist; nil when none do, so a fleet never shows a false zero.
-    public static func mean(_ values: [Double?]) -> Double? {
-        let present = values.compactMap { $0 }.filter(\.isFinite)
-        guard !present.isEmpty else { return nil }
-        return present.reduce(0, +) / Double(present.count)
-    }
 }
 
 /// Splits a chart series where readings are missing for too long, so History shows a gap instead of a

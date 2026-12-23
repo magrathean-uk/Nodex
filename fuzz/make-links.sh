@@ -11,9 +11,6 @@ mkdir -p NodexSSH NodexParsersLib
 for f in OpenSSHKeyParser RSAKeySupport BcryptKDF; do
   ln -sfn "../../../Nodex/Services/SSH/Encryption/$f.swift" "NodexSSH/$f.swift"
 done
-for f in AgentProtocol AgentServerHandler; do
-  ln -sfn "../../../Nodex/Services/SSH/Agent/$f.swift" "NodexSSH/$f.swift"
-done
 ln -sfn ../../../Nodex/Services/SSH/Parsers/Parsers.swift NodexParsersLib/Parsers.swift
 
 # Models: from `enum AuthMethod` up to the `// MARK: - Action Types` line (value types only; no Keychain, no UI).

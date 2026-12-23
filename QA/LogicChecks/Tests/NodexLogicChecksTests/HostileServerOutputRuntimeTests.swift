@@ -84,7 +84,7 @@ struct HostileServerOutputRuntimeTests {
         let breakdown = MemoryBreakdown(
             total: huge.totalBytes, available: huge.availableBytes, free: huge.freeBytes,
             buffers: huge.buffersBytes, cached: huge.cachedBytes)
-        print("memory-huge total=\(huge.totalBytes > 0) cache=\((breakdown?.cacheAndBuffersBytes ?? 0) > 0)")
+        print("memory-huge total=\(huge.totalBytes > 0) cache=\((breakdown?.cachedBytes ?? 0) > 0)")
         let negative = Parsers.parseMemory(from: "MemTotal: -5 kB\nMemAvailable: 1 kB\n")
         print("memory-negative total=\(negative.totalBytes)")
     }
@@ -212,7 +212,7 @@ struct HostileServerOutputRuntimeTests {
 
     func journal(_ label: String, _ raw: String) {
         do {
-            let events = try Parsers.parseJournalEvents(from: raw)
+            let events = try Parsers.parseJournal(from: raw).events
             let shown = events.map { "\($0.message.replacingOccurrences(of: "\n", with: "|"))/\($0.severity)/\($0.sourceService ?? "-")/\($0.program ?? "-")" }
             print("journal \(label)=\(shown.joined(separator: ","))")
         } catch {

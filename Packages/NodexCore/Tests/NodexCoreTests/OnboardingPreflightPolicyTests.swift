@@ -11,7 +11,6 @@ final class OnboardingPreflightPolicyTests: XCTestCase {
             passwordlessSudo: false
         )
 
-        XCTAssertTrue(report.requiresAttention)
         XCTAssertEqual(report.blockingItem?.message, "tmux workspace is on, but tmux could not start on this server.")
         XCTAssertEqual(report.items.first?.severity, .warning)
         XCTAssertEqual(
@@ -136,7 +135,7 @@ final class OnboardingPreflightPolicyTests: XCTestCase {
             passwordlessSudo: false
         )
 
-        XCTAssertFalse(report.requiresAttention)
+        XCTAssertFalse(report.items.contains { $0.severity == .warning })
         XCTAssertEqual(report.items.first?.severity, .ready)
         XCTAssertEqual(report.items.first?.message, "Server checks look good for first sync.")
     }

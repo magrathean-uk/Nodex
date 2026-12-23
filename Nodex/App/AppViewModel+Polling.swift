@@ -245,8 +245,6 @@ extension AppViewModel {
                     isUp: linkStates[iface.name].map { $0 == .up } ?? iface.isUp,
                     isDefaultRoute: mergedDefaultRoute,
                     speed: mergedSpeed,
-                    rxHistory: iface.rxHistory,
-                    txHistory: iface.txHistory,
                     linkState: linkStates[iface.name] ?? iface.linkState
                 )
             }
