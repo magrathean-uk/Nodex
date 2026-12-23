@@ -13,7 +13,7 @@ let package = Package(
         .package(path: "../../Packages/NodexCore"),
         .package(path: "../../Packages/swift-nio-ssh"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.103.0"),
-        .package(url: "https://github.com/apple/swift-crypto.git", "1.0.0"..<"4.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.0.0"),
     ],
     targets: [
         // A symlink to the app's C sources; the app compiles these two files.
@@ -29,7 +29,7 @@ let package = Package(
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "_CryptoExtras", package: "swift-crypto"),
+                .product(name: "CryptoExtras", package: "swift-crypto"),
             ]
         ),
         .testTarget(

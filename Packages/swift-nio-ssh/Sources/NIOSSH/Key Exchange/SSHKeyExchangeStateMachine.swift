@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: needs no common MAC when the negotiated cipher is an AEAD scheme, and offers preferred host key algorithms first.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: needs no common MAC when the negotiated cipher is an AEAD scheme, offers preferred host key algorithms first, and takes RSA host keys with SHA-2 signatures (RFC 8332), made with the negotiated algorithm.
 
 import Crypto
 import NIOCore
@@ -252,9 +252,14 @@ struct SSHKeyExchangeStateMachine {
         case .keyExchangeInitSent(exchange: var exchanger, negotiated: let negotiated):
             switch self.role {
             case .client:
-                guard message.hostKey.keyPrefix.elementsEqual(negotiated.negotiatedHostKeyAlgorithm.utf8) else {
-                    throw NIOSSHError.invalidHostKeyForKeyExchange(expected: negotiated.negotiatedHostKeyAlgorithm,
-                                                                   got: message.hostKey.keyPrefix)
+                let expectedKeyFormat = Self.hostKeyFormat(of: negotiated.negotiatedHostKeyAlgorithm)
+                guard message.hostKey.blobPrefix.elementsEqual(expectedKeyFormat.utf8) else {
+                    throw NIOSSHError.invalidHostKeyForKeyExchange(expected: expectedKeyFormat, got: message.hostKey.blobPrefix)
+                }
+
+                // The signature names its own algorithm. An RSA key could answer with SHA-1 where SHA-2 was agreed.
+                guard message.signature.algorithmName.elementsEqual(negotiated.negotiatedHostKeyAlgorithm.utf8) else {
+                    throw NIOSSHError.invalidExchangeHashSignature
                 }
 
                 let result = try exchanger.receiveServerKeyExchangePayload(
@@ -491,8 +496,10 @@ struct SSHKeyExchangeStateMachine {
         switch self.role {
         case .client(let configuration):
             let supported = Self.supportedServerHostKeyAlgorithms
-            let preferred = configuration.preferredHostKeyAlgorithms.map { Substring($0) }
-            return supported.filter { preferred.contains($0) } + supported.filter { !preferred.contains($0) }
+            let names = configuration.preferredHostKeyAlgorithms.map { Substring($0) }
+            // A trusted key is known by its format, and several algorithms can sign with a key of that format.
+            let preferred = supported.filter { names.contains($0) || names.contains(Self.hostKeyFormat(of: $0)) }
+            return preferred + supported.filter { !preferred.contains($0) }
         case .server(let configuration):
             return configuration.hostKeys.flatMap { $0.hostKeyAlgorithms }
         }
@@ -500,7 +507,7 @@ struct SSHKeyExchangeStateMachine {
 
     /// The encryption algorithms supported by this peer, in order of preference.
     private var supportedEncryptionAlgorithms: [Substring] {
-        self.transportProtectionSchemes.map { Substring($0.cipherName) }
+        Self.withoutRepeats(self.transportProtectionSchemes.map { Substring($0.cipherName) })
     }
 
     /// The MAC algorithms supported by this peer, in order of preference.
@@ -515,8 +522,14 @@ struct SSHKeyExchangeStateMachine {
         if schemes.isEmpty {
             return ["hmac-sha2-256"]
         } else {
-            return schemes
+            return Self.withoutRepeats(schemes)
         }
+    }
+
+    /// Schemes can share a cipher or a MAC. Each name is offered once.
+    private static func withoutRepeats(_ names: [Substring]) -> [Substring] {
+        var seen = Set<Substring>()
+        return names.filter { seen.insert($0).inserted }
     }
 }
 
@@ -550,6 +563,13 @@ extension SSHKeyExchangeStateMachine {
         let customAlgorithms = NIOSSHPublicKey.customPublicKeyAlgorithms.map { Substring($0.publicKeyPrefix) }
 
         return bundledAlgorithms + customAlgorithms
+    }
+
+    /// The key format that a host key algorithm signs with. Several algorithms can share one format: an RSA key is
+    /// encoded as `ssh-rsa` whatever signs with it (RFC 8332).
+    private static func hostKeyFormat(of algorithm: Substring) -> Substring {
+        let customType = NIOSSHPublicKey.customPublicKeyAlgorithms.first { algorithm == $0.publicKeyPrefix }
+        return customType.map { Substring($0.publicKeyBlobPrefix) } ?? algorithm
     }
 }
 

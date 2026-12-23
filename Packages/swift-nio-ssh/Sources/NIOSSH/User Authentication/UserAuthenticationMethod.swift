@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added a disconnect outcome.
 import NIOCore
 
 /// The user authentication modes available at this point in time.
@@ -218,6 +219,7 @@ enum NIOSSHUserAuthenticationResponseMessage {
     case success
     case failure(SSHMessage.UserAuthFailureMessage)
     case publicKeyOK(SSHMessage.UserAuthPKOKMessage)
+    case disconnect(SSHMessage.DisconnectMessage)
 }
 
 extension NIOSSHUserAuthenticationResponseMessage {

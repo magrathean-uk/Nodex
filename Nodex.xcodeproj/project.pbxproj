@@ -67,7 +67,7 @@
 		50A900112F50000000000001 /* PTYCommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A900012F50000000000001 /* PTYCommandRunner.swift */; };
 		50A900122F50000000000001 /* PTYShellSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A900022F50000000000001 /* PTYShellSession.swift */; };
 		50C001022F0F000000000001 /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = 50C001012F0F000000000001 /* Crypto */; };
-		50CE00022F0F000000000001 /* _CryptoExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 50CE00012F0F000000000001 /* _CryptoExtras */; };
+		50CE00022F0F000000000001 /* CryptoExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 50CE00012F0F000000000001 /* CryptoExtras */; };
 		50D000022F00000000000001 /* SSHDiagnostic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50D000012F00000000000001 /* SSHDiagnostic.swift */; };
 		5A556702C039C672C50AF5CC /* OverviewFleetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54BB87930B40F70EB3512701 /* OverviewFleetSnapshot.swift */; };
 		5EBEDD67A37942FEEE06B1B8 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4CFE3654E543B89D3E588D /* DesignSystem.swift */; };
@@ -374,7 +374,7 @@
 				50A001022F00000000000001 /* NIOSSH in Frameworks */,
 				4E5843020000000000000001 /* NodexCore in Frameworks */,
 				50C001022F0F000000000001 /* Crypto in Frameworks */,
-				50CE00022F0F000000000001 /* _CryptoExtras in Frameworks */,
+				50CE00022F0F000000000001 /* CryptoExtras in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -875,7 +875,7 @@
 				50A001012F00000000000001 /* NIOSSH */,
 				4E5843030000000000000001 /* NodexCore */,
 				50C001012F0F000000000001 /* Crypto */,
-				50CE00012F0F000000000001 /* _CryptoExtras */,
+				50CE00012F0F000000000001 /* CryptoExtras */,
 			);
 			productName = Nodex;
 			productReference = 506964FD2ED891C9008B2E9A /* Nodex.app */;
@@ -1837,7 +1837,7 @@
 			repositoryURL = "https://github.com/apple/swift-crypto.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 3.0.0;
+				minimumVersion = 5.0.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -1858,10 +1858,10 @@
 			package = 50C001002F0F000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */;
 			productName = Crypto;
 		};
-		50CE00012F0F000000000001 /* _CryptoExtras */ = {
+		50CE00012F0F000000000001 /* CryptoExtras */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 50C001002F0F000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */;
-			productName = _CryptoExtras;
+			productName = CryptoExtras;
 		};
 		F6A000272F9C0000000000F6 /* NodexCore */ = {
 			isa = XCSwiftPackageProductDependency;

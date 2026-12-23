@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added the auth-agent@openssh.com channel type.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added the auth-agent@openssh.com channel type. Public key authentication messages accept a key whose format name differs from the algorithm name (RFC 8332).
 
 import NIOCore
 
@@ -689,7 +689,7 @@ extension ByteBuffer {
 
                 if NIOSSHPublicKey.knownAlgorithms.contains(where: { $0.elementsEqual(algorithmName.readableBytesView) }) {
                     // This is a known algorithm, we can load the key.
-                    guard let publicKey = try keyBytes.readSSHHostKey() else {
+                    guard let publicKey = try keyBytes.readSSHHostKey(forAlgorithm: algorithmName.readableBytesView) else {
                         return nil
                     }
 
@@ -762,7 +762,7 @@ extension ByteBuffer {
                 throw NIOSSHError.invalidSSHMessage(reason: "unsupported key type in PK_OK")
             }
 
-            guard let publicKey = try publicKeyBytes.readSSHHostKey() else {
+            guard let publicKey = try publicKeyBytes.readSSHHostKey(forAlgorithm: publicKeyType.readableBytesView) else {
                 return nil
             }
 

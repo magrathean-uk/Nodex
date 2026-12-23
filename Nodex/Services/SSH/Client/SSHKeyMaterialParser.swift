@@ -73,24 +73,12 @@ enum SSHKeyMaterialParser {
             // CryptoKit's own errors say nothing a user could act on.
             throw OpenSSHKeyParserError.invalidKeyData
         }
+        // Every variant of an RSA key has the same public line, of the type ssh-rsa that authorized_keys expects.
         guard let key = variants.first else { throw OpenSSHKeyParserError.invalidKeyData }
         return SSHKeyDetails(
             fingerprint: publicKeyFingerprint(key),
-            publicKey: publicKeyLine(key)
+            publicKey: String(openSSHPublicKey: key.publicKey)
         )
-    }
-
-    /// The line for authorized_keys, as `ssh-keygen -y` prints it. Its first word is the key type inside the key
-    /// data: NIOSSH writes the signature algorithm there, which for an RSA key is rsa-sha2-512.
-    private static func publicKeyLine(_ privateKey: NIOSSHPrivateKey) -> String {
-        let line = String(openSSHPublicKey: privateKey.publicKey)
-        let words = line.split(separator: " ")
-        guard words.count >= 2, let blob = Data(base64Encoded: String(words[1])), blob.count > 4 else { return line }
-        let length = blob.prefix(4).reduce(0) { $0 << 8 | Int($1) }
-        guard let type = String(data: blob.dropFirst(4).prefix(length), encoding: .utf8), !type.isEmpty else {
-            return line
-        }
-        return "\(type) \(words[1])"
     }
 
     /// Returns a SHA256 fingerprint string matching `ssh-keygen -l -E sha256` output.
