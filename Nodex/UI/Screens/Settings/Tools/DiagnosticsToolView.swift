@@ -8,6 +8,7 @@ struct DiagnosticsToolView: View {
     @State private var reportAt: Date?
     @State private var reportURL: URL?
     @State private var isWorking = false
+    @State private var requests = ShareRequestTracker()
 
     var body: some View {
         ScreenScaffold(
@@ -41,8 +42,9 @@ struct DiagnosticsToolView: View {
                 ToolOutputCard(title: "Report", output: report, completedAt: reportAt)
             }
         }
-        .onChange(of: settings.selectedServerID) { _, _ in
-            // A report describes the server it was generated for.
+        .onChange(of: settings.selectedServerID) { _, serverID in
+            // A report, shown or still on its way, describes the server it was generated for.
+            _ = requests.begin(serverID: serverID)
             clearReport()
             isWorking = false
         }
@@ -55,18 +57,18 @@ struct DiagnosticsToolView: View {
     }
 
     private func generate() async {
-        let serverID = settings.selectedServerID
+        let token = requests.begin(serverID: settings.selectedServerID)
         isWorking = true
         // The previous report goes first, so it cannot stand in for this run.
         clearReport()
         let output = await settings.localDiagnosticsReport()
         // Another server was selected meanwhile: this report is not about the one on screen.
-        guard serverID == settings.selectedServerID else { return }
+        guard requests.isCurrent(token), token.serverID == settings.selectedServerID else { return }
         isWorking = false
         report = output
         reportAt = Date()
         do {
-            reportURL = try serverID.map { id in
+            reportURL = try token.serverID.map { id in
                 try ExportFolder.temporary.write(
                     Data(output.utf8), named: "nodex-diagnostics.txt", serverID: id)
             }

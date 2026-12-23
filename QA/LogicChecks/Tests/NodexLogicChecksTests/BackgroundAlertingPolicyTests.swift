@@ -1076,11 +1076,24 @@ struct ServerBoundStateWiringTests {
         #expect(reset.contains("distroDetectionAttempted = false"))
     }
 
-    @Test func deletingAServerRemovesItsHealthRulesAndUptimeChecksOnceTheRowIsGone() throws {
+    @Test func deletingAServerRemovesItsRulesChecksAndSearchesOnceTheRowIsGone() throws {
         let delete = try code("func deleteServer(", in: Self.helpers)
         #expect(try isOrdered("guard serverStore.delete(", "HealthRuleStore.remove(id)", in: delete))
         #expect(try isOrdered("guard serverStore.delete(", "ExportFolder.temporary.remove(serverID: id)", in: delete))
         #expect(try isOrdered("guard serverStore.delete(", "UptimeCheckStore.remove(id)", in: delete))
+        #expect(try isOrdered("guard serverStore.delete(", "removeSavedLogSearches(of: id)", in: delete))
+    }
+
+    /// What an earlier version left behind goes only after the server list was read in full: a failed load, a
+    /// pending migration or a store that was set aside may still name the server.
+    @Test func leftoverSettingsGoOnlyWhenEveryServerIsKnown() throws {
+        let cleanup = try code("func removeSettingsOfMissingServers()", in: Self.helpers)
+        for check in ["!serversLoadFailed", "DataMigration.isComplete", "!DataContainer.hasStoreSetAside("] {
+            #expect(try isOrdered(check, "HealthRuleStore.keepOnly(", in: cleanup), "\(check)")
+        }
+        #expect(try isOrdered("else { return }", "HealthRuleStore.keepOnly(", in: cleanup))
+        let attach = try code("private static func attach(", in: "Nodex/App/NodexApp.swift")
+        #expect(try isOrdered("viewModel.setModelContext(context)", "viewModel.removeSettingsOfMissingServers()", in: attach))
     }
 
     /// One server's tool output is cleared on a switch, and a result still on its way is dropped.
@@ -1106,6 +1119,7 @@ struct ServerBoundStateWiringTests {
     @Test func onlyTheLatestMonitorRunShowsItsResult() throws {
         let run = try code("private func run() async", in: Self.tools)
         #expect(try isOrdered("requests.begin(serverID: settings.selectedServerID)", "switch kind", in: run))
-        #expect(try isOrdered("guard requests.isCurrent(token)", "output = result", in: run))
+        #expect(try isOrdered("guard requests.isCurrent(token)", "output = text", in: run))
+        #expect(try isOrdered("guard requests.isCurrent(token)", "failure = message", in: run))
     }
 }
