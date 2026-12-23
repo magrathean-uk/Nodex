@@ -56,10 +56,11 @@ extension AppViewModel {
         }
         guard connectionState == .connected else { return "Connect first." }
         do {
-            let items = try await monitoringService.fetchAutoDiscoveryReport(host: hostConfig)
-            guard !items.isEmpty else { return "No workloads discovered." }
-            return items.map { "\($0.kind.rawValue) \($0.name)\($0.detail.isEmpty ? "" : " - \($0.detail)")" }
-                .joined(separator: "\n")
+            let report = try await monitoringService.fetchAutoDiscoveryReport(host: hostConfig)
+            let items = report.workloads.map {
+                "\($0.kind.rawValue) \($0.name)\($0.detail.isEmpty ? "" : " - \($0.detail)")"
+            }
+            return listWithNotes(items, report.notChecked, empty: "No workloads discovered.")
         } catch {
             return "Failed: \(error.localizedDescription)"
         }
@@ -86,33 +87,27 @@ extension AppViewModel {
         }
         guard connectionState == .connected else { return "Connect first." }
         do {
-            let values = try await monitoringService.fetchIntegrationMetrics(host: hostConfig)
-            guard !values.isEmpty else { return "No Prometheus, Glances, or Netdata metrics found on localhost." }
-            return values.keys.sorted().prefix(40).map { key in
-                "\(key) = \(String(format: "%.3f", values[key] ?? 0))"
-            }.joined(separator: "\n")
+            let report = try await monitoringService.fetchIntegrationMetrics(host: hostConfig)
+            return listWithNotes(
+                report.metricLines(limit: 40), report.notChecked,
+                empty: "No Prometheus, Glances, or Netdata metrics found on localhost.")
         } catch {
             return "Failed: \(error.localizedDescription)"
         }
     }
 
     func anomalyReport() -> String {
+        guard isDemoMode || connectionState == .connected else { return "Connect first." }
         let records = metricsStore.records(for: hostConfig.id, lastHours: 24)
         let cpuSamples = records.isEmpty ? cpuHistory.map(\.value) : records.compactMap(\.cpuUsage)
-        let memorySamples = records.compactMap(\.memoryUsage)
-        let diskSamples = records.compactMap(\.diskUsage)
-        var findings: [LinuxMonitorFinding] = []
-        if let finding = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: cpuSamples, current: overview.cpuUsagePercent) {
-            findings.append(finding)
-        }
-        if let memory = currentMemoryUsagePercent(),
-           let finding = AnomalyBaselinePolicy.evaluate(metric: "memory", samples: memorySamples, current: memory) {
-            findings.append(finding)
-        }
-        if let disk = currentDiskUsagePercent(),
-           let finding = AnomalyBaselinePolicy.evaluate(metric: "disk", samples: diskSamples, current: disk) {
-            findings.append(finding)
-        }
+        let findings = AnomalyBaselinePolicy.findings(for: [
+            // The first poll holds 0 for the processor, which is no reading (see OverviewMetrics.cpuIsWaiting).
+            AnomalyMetric(
+                name: "cpu", samples: cpuSamples, current: overview.cpuIsWaiting ? nil : overview.cpuUsagePercent),
+            AnomalyMetric(
+                name: "memory", samples: records.compactMap(\.memoryUsage), current: currentMemoryUsagePercent()),
+            AnomalyMetric(name: "disk", samples: records.compactMap(\.diskUsage), current: currentDiskUsagePercent())
+        ])
         return formatFindings(findings, empty: "No anomalies with current local history.")
     }
 
@@ -124,6 +119,13 @@ extension AppViewModel {
     private func currentDiskUsagePercent() -> Double? {
         guard overview.rootTotalBytes > 0 else { return nil }
         return (Double(overview.rootUsedBytes) / Double(overview.rootTotalBytes)) * 100
+    }
+
+    /// `empty` only when every source was read: an unread one is named below the list, or in its place.
+    private func listWithNotes(_ lines: [String], _ notes: [LinuxMonitorFinding], empty: String) -> String {
+        guard !lines.isEmpty else { return formatFindings(notes, empty: empty) }
+        guard !notes.isEmpty else { return lines.joined(separator: "\n") }
+        return lines.joined(separator: "\n") + "\n\n" + formatFindings(notes, empty: "")
     }
 
     private func formatFindings(_ findings: [LinuxMonitorFinding], empty: String) -> String {
