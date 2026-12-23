@@ -62,12 +62,6 @@ public enum MetricFormatPolicy {
         return "\(Int(min(max(value.rounded(), -999_999), 999_999)))%"
     }
 
-    /// Detail screens show one decimal.
-    public static func detailPercent(_ value: Double) -> String {
-        guard value.isFinite else { return "–" }
-        return String(format: "%.1f%%", value)
-    }
-
     private static func scaled(_ raw: Double, suffix: String) -> String {
         var value = raw
         var index = 0

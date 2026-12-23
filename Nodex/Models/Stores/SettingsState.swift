@@ -240,10 +240,6 @@ final class SettingsState {
         await viewModel.localDiagnosticsReport()
     }
 
-    func commandMetrics() async -> [CommandMetricSample] {
-        await viewModel.commandMetrics()
-    }
-
     func fetchLogExplorer(_ request: LogExplorerRequest) async -> String {
         await viewModel.fetchLogExplorer(request)
     }

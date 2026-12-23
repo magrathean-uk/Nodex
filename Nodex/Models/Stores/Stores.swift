@@ -261,27 +261,6 @@ actor MonitoringService {
         return details
     }
 
-    func fetchServiceLogs(host: HostConfig, service: String, lines: Int, useRoot: Bool) async throws
-        -> [LogEvent]
-    {
-        let validatedUnit = try SystemdUnitName(service, requireService: true).rawValue
-        let safeLines = try BoundedRemoteInt.serviceLogLines(lines).value
-        let baseCommand =
-            "\(HardenedCommandBuilder.journalctl) -u \(try ShellArgument.quote(validatedUnit)) --output=json --no-pager --lines=\(safeLines)"
-        let command = useRoot ? "sudo -n sh -c \(try ShellArgument.quote(baseCommand))" : baseCommand
-        let raw = try await sshClient.execute(
-            on: host,
-            plan: RemoteCommandPlan.shell(
-                command,
-                timeout: 30,
-                channel: .logs,
-                privilege: .user,
-                readOnly: !useRoot
-            )
-        )
-        return try Parsers.parseJournalEvents(from: raw)
-    }
-
     func fetchSupportBundleBase64(host: HostConfig, includeDocker: Bool) async throws -> String {
         let command = SupportBundleCommandBuilder.archiveCommand(includeDocker: includeDocker)
         // Not read-only: it writes a remote directory and archive, so a lost run is not sent again (D46).

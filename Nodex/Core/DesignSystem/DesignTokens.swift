@@ -27,7 +27,6 @@ enum AppTypography {
     static let captionWeak: Font = .caption2.weight(.medium)
 
     static let metric: Font = .title3.weight(.semibold).monospacedDigit()
-    static let metricCompact: Font = .headline.monospacedDigit()
     static let code: Font = .footnote.monospaced()
     static let codeStrong: Font = .footnote.weight(.semibold).monospaced()
 }
@@ -61,7 +60,6 @@ struct DS {
     static let rowSubtitleFont = AppTypography.body
     static let metricValueFont = AppTypography.metric
     static let metricLabelFont = AppTypography.body
-    static let metricCompactFont = AppTypography.metricCompact
     static let captionWeakFont = AppTypography.captionWeak
     static let codeFont = AppTypography.code
     static let codeEmphasisFont = AppTypography.codeStrong
@@ -75,8 +73,6 @@ struct DS {
     // MARK: - Animation
 
     static let springSnappy = Animation.spring(response: 0.35, dampingFraction: 0.82)
-    static let springResponsive = Animation.spring(response: 0.45, dampingFraction: 0.88)
-    static let springBouncy = Animation.spring(response: 0.40, dampingFraction: 0.70)
     static let valueChange = Animation.snappy(duration: 0.25)
     static let contentReveal = Animation.snappy(duration: 0.35)
     static let microFade = Animation.easeInOut(duration: 0.18)

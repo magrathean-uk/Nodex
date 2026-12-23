@@ -19,7 +19,7 @@ struct SensorsPollRuntimeTests {
         }
         let members = try Self.members.map { try decl($0.1, in: $0.0) }.joined(separator: "\n\n")
         let models = try [
-            "enum TemperatureStatus", "struct TemperatureReading", "struct SystemTemperatures",
+            "struct TemperatureReading", "struct SystemTemperatures",
         ].map { try decl($0, in: "Nodex/Models/Models.swift") }.joined(separator: "\n\n")
         let reset = try decl("func reset() {", in: "Nodex/App/PollingService.swift")
         let program = prelude(models: models, reset: reset) + "\nextension AppViewModel {\n" + members + "\n}\n" + scenarios

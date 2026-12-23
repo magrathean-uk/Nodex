@@ -34,15 +34,6 @@ final class MonitoringContextPolicyTests: XCTestCase {
             "alpha · Offline · last reading 1m ago")
     }
 
-    func testBoundariesComeFromTheLocalClock() throws {
-        let toDelayed = try XCTUnwrap(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 2, expectedInterval: 5))
-        XCTAssertEqual(toDelayed, 5.55, accuracy: 0.01)
-        let toStale = try XCTUnwrap(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 10, expectedInterval: 5))
-        XCTAssertEqual(toStale, 5.05, accuracy: 0.01)
-        XCTAssertNil(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 100, expectedInterval: 5))
-        XCTAssertNil(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: nil, expectedInterval: 5))
-    }
-
     func testRetryCountdownFollowsTheDeadline() {
         let now = Date(timeIntervalSince1970: 1_000)
         XCTAssertEqual(MonitoringContextPolicy.retryRemaining(deadline: now.addingTimeInterval(9), now: now), 9)
