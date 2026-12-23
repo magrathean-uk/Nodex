@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 import PackageDescription
 
 // Compiles the app's real SSH key parser, bcrypt key derivation, auth coordinator and error mapper (symlinked into
