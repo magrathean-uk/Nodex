@@ -234,7 +234,7 @@ struct MonitorToolsPolicyTests {
 
     /// Runs a generated command under /bin/sh. PATH holds the stubs and the few standard tools the commands
     /// use, so the package manager and services of the test machine stay out of the result.
-    private func run(_ command: String, stubs: [String: String]) throws -> String {
+    func run(_ command: String, stubs: [String: String]) throws -> String {
         let files = FileManager.default
         let dir = files.temporaryDirectory.appendingPathComponent("nodex-tools-\(UUID().uuidString)", isDirectory: true)
         try files.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -247,7 +247,7 @@ struct MonitorToolsPolicyTests {
             try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
             try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
-        for tool in ["awk", "base64", "cat", "date", "df", "grep", "ls", "mktemp", "rm", "sed", "tail", "tar", "uname"] {
+        for tool in ["awk", "base64", "cat", "date", "df", "grep", "ls", "mktemp", "rm", "sed", "sort", "tail", "tar", "uname"] {
             guard let source = ["/usr/bin/\(tool)", "/bin/\(tool)"].first(where: files.isExecutableFile(atPath:)) else { continue }
             try files.createSymbolicLink(atPath: dir.appendingPathComponent(tool).path, withDestinationPath: source)
         }
