@@ -267,7 +267,7 @@ actor MonitoringService {
             )
         )
         return
-            raw
+            LogText.withoutTerminalCodes(raw)
             .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -333,15 +333,15 @@ actor MonitoringService {
     }
 
     func fetchLogExplorer(host: HostConfig, request: LogExplorerRequest, useRoot: Bool) async throws -> String {
-        // The policy's command starts with journalctl; colour codes would end up in the log text.
-        var command = "SYSTEMD_COLORS=0 " + (try LogExplorerPolicy.command(for: request))
+        var command = try LogExplorerPolicy.command(for: request)
         if useRoot {
             command = "sudo -n sh -c \(try ShellArgument.quote(command))"
         }
-        return try await sshClient.execute(
+        let raw = try await sshClient.execute(
             on: host,
             plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: .user, readOnly: !useRoot)
         )
+        return LogText.withoutTerminalCodes(raw)
     }
 
     func fetchProcessInspector(host: HostConfig, sort: NodexCore.ProcessSort, limit: Int) async throws -> String {
@@ -379,7 +379,9 @@ actor MonitoringService {
     func runUptimeChecks(host: HostConfig, checks: [UptimeCheck]) async throws -> [UptimeCheckResult] {
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(UptimeCheckPolicy.command(for: checks), timeout: 45, channel: .ops, readOnly: true)
+            plan: RemoteCommandPlan.shell(
+                UptimeCheckPolicy.command(for: checks), timeout: UptimeCheckPolicy.timeout(for: checks),
+                channel: .ops, readOnly: true)
         )
         return UptimeCheckPolicy.parse(raw)
     }
@@ -422,10 +424,11 @@ actor MonitoringService {
             windowEnd: windowEnd
         )
         let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
-        return try await sshClient.execute(
+        let raw = try await sshClient.execute(
             on: host,
             plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege, readOnly: true)
         )
+        return LogText.withoutTerminalCodes(raw)
     }
 
     func fetchDockerEvents(

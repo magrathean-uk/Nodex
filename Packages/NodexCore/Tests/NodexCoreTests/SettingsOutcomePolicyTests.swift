@@ -48,7 +48,7 @@ struct SettingsOutcomePolicyTests {
             let owners = SettingsToolGroup.allCases.filter { $0.tools.contains(tool) }
             #expect(owners.count == 1, "\(tool)")
         }
-        #expect(SettingsTool.allCases.count == 20)
+        #expect(SettingsTool.allCases.count == 19)
         #expect(SettingsToolGroup.allCases.allSatisfy { !$0.title.isEmpty && !$0.tools.isEmpty })
     }
 

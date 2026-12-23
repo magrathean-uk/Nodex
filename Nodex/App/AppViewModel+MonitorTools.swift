@@ -66,15 +66,14 @@ extension AppViewModel {
     }
 
     func runUptimeChecks(_ checks: [UptimeCheck]) async -> String {
+        guard !checks.isEmpty else { return "No checks are set up for this server." }
         if isDemoMode {
-            return "http web up 200\ntcp ssh up ok\ndns dns up ok\nping edge down fail"
+            return UptimeCheckPolicy.report(UptimeCheckPolicy.demoResults(for: checks), for: checks)
         }
         guard connectionState == .connected else { return "Connect first." }
         do {
             let results = try await monitoringService.runUptimeChecks(host: hostConfig, checks: checks)
-            guard !results.isEmpty else { return "No uptime checks configured." }
-            return results.map { "\($0.kind) \($0.name) \($0.isUp ? "up" : "down") \($0.detail)" }
-                .joined(separator: "\n")
+            return UptimeCheckPolicy.report(results, for: checks)
         } catch {
             return "Failed: \(error.localizedDescription)"
         }

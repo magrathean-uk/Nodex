@@ -107,7 +107,9 @@ struct DockerLogsView: View {
     }
 
     private var savedSearches: [SavedLogSearch] {
-        viewModel.savedLogSearches(kind: .dockerLogs).filter { $0.containerID == container.id }
+        // Older versions could also save a search under the container's name.
+        viewModel.savedLogSearches(kind: .dockerLogs)
+            .filter { [container.id, container.shortID, container.name].contains($0.containerID) }
     }
 
     private var controlsCard: some View {

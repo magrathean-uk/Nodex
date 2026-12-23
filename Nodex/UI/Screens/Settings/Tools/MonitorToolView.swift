@@ -10,9 +10,7 @@ enum MonitorToolKind: CaseIterable, Hashable {
     case discovery
     case anomalies
     case uptime
-    case dockerLogs
     case integrations
-    case shortcuts
 
     var title: String {
         switch self {
@@ -23,9 +21,7 @@ enum MonitorToolKind: CaseIterable, Hashable {
         case .discovery: return "Discovery"
         case .anomalies: return "Anomalies"
         case .uptime: return "Uptime Checks"
-        case .dockerLogs: return "Docker Logs"
         case .integrations: return "Integrations"
-        case .shortcuts: return "Shortcuts"
         }
     }
 
@@ -37,10 +33,8 @@ enum MonitorToolKind: CaseIterable, Hashable {
         case .security: return "Review updates, reboot state, open ports, and SSH failures."
         case .discovery: return "Find common services, containers, databases, and caches."
         case .anomalies: return "Compare current metrics with local history."
-        case .uptime: return "Run HTTP, TCP, DNS, and ping checks."
-        case .dockerLogs: return "Search container logs by ID or name."
+        case .uptime: return "Check web pages, ports, DNS and ping from the server."
         case .integrations: return "Read local Prometheus, Glances, or Netdata endpoints."
-        case .shortcuts: return "Refresh the local shortcut catalog."
         }
     }
 
@@ -53,9 +47,7 @@ enum MonitorToolKind: CaseIterable, Hashable {
         case .discovery: return "scope"
         case .anomalies: return "waveform.path.ecg"
         case .uptime: return "network"
-        case .dockerLogs: return "shippingbox"
         case .integrations: return "point.3.connected.trianglepath.dotted"
-        case .shortcuts: return "link"
         }
     }
 }
@@ -112,7 +104,9 @@ struct MonitorToolView: View {
     @State private var logWindowMinutes = 120.0
     @State private var logWindowEnd: Date?
     @State private var logSeverity: LogSeverityFilter = .all
-    @State private var containerID = ""
+    /// Why the current search was not saved.
+    @State private var saveProblem: String?
+    @State private var uptimeChecks: [UptimeCheck] = []
     @State private var processSort: NodexCore.ProcessSort = .cpu
     @State private var limit = 40.0
     @State private var didAutoRun = false
@@ -126,6 +120,9 @@ struct MonitorToolView: View {
     var body: some View {
         ScreenScaffold(title: kind.title, subtitle: kind.subtitle) {
             controls
+            if kind == .uptime {
+                UptimeCheckEditor(checks: uptimeChecks, save: { saveUptimeChecks($0) })
+            }
             if showsSavedSearches {
                 savedSearchesSection
             }
@@ -135,6 +132,7 @@ struct MonitorToolView: View {
             }
         }
         .task {
+            loadUptimeChecks()
             guard initialAutoRun, !didAutoRun else { return }
             didAutoRun = true
             await run()
@@ -145,7 +143,7 @@ struct MonitorToolView: View {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled, isLogWindowUnread else { return }
             // Its own task, so a further step never cancels a run that has started.
-            Task { await readLog() }
+            Task { await run() }
         }
         .onChange(of: settings.selectedServerID) { _, serverID in
             // A result, shown or still on its way, belongs to the server it was read from.
@@ -154,6 +152,8 @@ struct MonitorToolView: View {
             outputAt = nil
             logScope = nil
             isWorking = false
+            saveProblem = nil
+            loadUptimeChecks()
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -166,7 +166,7 @@ struct MonitorToolView: View {
                         Image(systemName: "play.circle")
                     }
                 }
-                .disabled(isWorking || (kind == .dockerLogs && containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                .disabled(isWorking)
                 .accessibilityLabel("Run \(kind.title)")
             }
         }
@@ -177,7 +177,7 @@ struct MonitorToolView: View {
         switch kind {
         case .logs:
             Card {
-                TextField("Service", text: $service)
+                TextField("Service, for example nginx", text: $service)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .dsInputField()
@@ -186,7 +186,7 @@ struct MonitorToolView: View {
                     .autocorrectionDisabled()
                     .dsInputField()
                     .submitLabel(.search)
-                    .onSubmit { Task { await readLog() } }
+                    .onSubmit { Task { await run() } }
                 AppSegmentedControl(
                     selection: $logSeverity,
                     options: LogSeverityFilter.allCases
@@ -244,24 +244,6 @@ struct MonitorToolView: View {
                     .animation(DS.valueChange, value: limit)
                 runButton
             }
-        case .dockerLogs:
-            Card {
-                TextField("Container", text: $containerID)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .dsInputField()
-                TextField("Search", text: $search)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .dsInputField()
-                    .submitLabel(.search)
-                    .onSubmit { Task { await readLog() } }
-                Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
-                    .contentTransition(.numericText())
-                    .animation(DS.valueChange, value: logWindowMinutes)
-                runButton
-                    .disabled(containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
         default:
             Card {
                 CardRow(
@@ -272,23 +254,17 @@ struct MonitorToolView: View {
                     action: { Task { await run() } },
                     accessory: { if isWorking { ProgressView().controlSize(.small) } }
                 )
+                .disabled(isWorking)
             }
         }
     }
 
     private var showsSavedSearches: Bool {
-        kind == .logs || kind == .dockerLogs
+        kind == .logs
     }
 
     private var savedLogSearches: [SavedLogSearch] {
-        switch kind {
-        case .logs:
-            return settings.savedLogSearches(for: .journal)
-        case .dockerLogs:
-            return settings.savedLogSearches(for: .dockerLogs)
-        default:
-            return []
-        }
+        settings.savedLogSearches(for: .journal)
     }
 
     private var savedSearchesSection: some View {
@@ -318,7 +294,11 @@ struct MonitorToolView: View {
             } label: {
                 Label("Save Current Search", systemImage: "plus.circle")
             }
-            .disabled(!canSaveCurrentSearch)
+            if let saveProblem {
+                Text(saveProblem)
+                    .font(.subheadline)
+                    .foregroundStyle(DS.destructive)
+            }
         }
     }
 
@@ -335,12 +315,6 @@ struct MonitorToolView: View {
             }
         }
         .disabled(isWorking)
-    }
-
-    /// Reads the log for a submitted search or a settled window; a container log needs its container first.
-    private func readLog() async {
-        guard canSaveCurrentSearch else { return }
-        await run()
     }
 
     private var resultTitle: String {
@@ -382,35 +356,36 @@ struct MonitorToolView: View {
         case .anomalies:
             result = settings.anomalyReport()
         case .uptime:
-            result = await settings.runUptimeChecks(defaultUptimeChecks())
-        case .dockerLogs:
-            result = await settings.fetchDockerLogExplorer(
-                containerID: containerID,
-                lines: 1_000,
-                sinceMinutes: scope.minutes,
-                search: scope.search
-            )
+            result = await settings.runUptimeChecks(uptimeChecks)
         case .integrations:
             result = await settings.fetchIntegrationMetrics()
-        case .shortcuts:
-            result = settings.shortcutCatalogReport()
         }
         guard requests.isCurrent(token), token.serverID == settings.selectedServerID else { return }
         isWorking = false
-        output = result
+        output = result.contains { !$0.isWhitespace } ? result : emptyResult(for: scope)
         outputAt = Date()
-        // The shortcut catalogue covers every server; any other result is about this one.
-        outputServerName = kind == .shortcuts
-            ? nil : settings.servers.first { $0.id == token.serverID }?.displayName
+        outputServerName = settings.servers.first { $0.id == token.serverID }?.displayName
     }
 
-    private func defaultUptimeChecks() -> [UptimeCheck] {
-        [
-            .tcp(id: UUID(), name: "SSH", host: "127.0.0.1", port: 22, enabled: true),
-            .http(id: UUID(), name: "Local HTTP", url: "http://127.0.0.1/", expectedStatus: 200, enabled: true),
-            .dns(id: UUID(), name: "DNS", host: "example.com", resolver: nil, enabled: true),
-            .ping(id: UUID(), name: "Gateway", host: "1.1.1.1", enabled: true)
-        ]
+    /// A read that brought no text still gets a result, so it never looks like a run that did nothing.
+    private func emptyResult(for scope: LogReadScope) -> String {
+        guard kind == .logs else { return "The server returned no output." }
+        return scope.search == nil ? "No log lines in this window." : "No matches in this window."
+    }
+
+    private func loadUptimeChecks() {
+        guard kind == .uptime, let server = settings.servers.first(where: { $0.id == settings.selectedServerID })
+        else {
+            uptimeChecks = []
+            return
+        }
+        uptimeChecks = UptimeCheckStore.load(for: server.id, sshPort: server.port)
+    }
+
+    private func saveUptimeChecks(_ checks: [UptimeCheck]) {
+        guard let serverID = settings.selectedServerID else { return }
+        uptimeChecks = checks
+        UptimeCheckStore.save(checks, for: serverID)
     }
 
     private var effectiveLogWindowEnd: Date {
@@ -438,55 +413,30 @@ struct MonitorToolView: View {
         self.logWindowEnd = candidate >= Date() ? nil : candidate
     }
 
-    private var canSaveCurrentSearch: Bool {
-        switch kind {
-        case .logs:
-            return true
-        case .dockerLogs:
-            return !containerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        default:
-            return false
-        }
-    }
-
     private func saveCurrentSearch() {
-        let savedSearch: SavedLogSearch?
-        switch kind {
-        case .logs:
-            savedSearch = try? SavedLogSearchPolicy.makeJournal(
-                name: nil,
-                minutesBack: Int(logWindowMinutes),
-                severity: logSeverity.requestSeverity,
-                service: service,
-                search: search
+        do {
+            settings.saveLogSearch(
+                try SavedLogSearchPolicy.makeJournal(
+                    name: nil,
+                    minutesBack: Int(logWindowMinutes),
+                    severity: logSeverity.requestSeverity,
+                    service: service,
+                    search: search
+                )
             )
-        case .dockerLogs:
-            savedSearch = try? SavedLogSearchPolicy.makeDocker(
-                name: nil,
-                minutesBack: Int(logWindowMinutes),
-                containerID: containerID,
-                search: search
-            )
-        default:
-            savedSearch = nil
+            saveProblem = nil
+        } catch {
+            saveProblem = "Not saved: \(error.localizedDescription)"
         }
-        guard let savedSearch else { return }
-        settings.saveLogSearch(savedSearch)
     }
 
     private func apply(_ savedSearch: SavedLogSearch) {
-        switch savedSearch.kind {
-        case .journal:
-            service = savedSearch.service ?? ""
-            search = savedSearch.search ?? ""
-            logWindowMinutes = Double(savedSearch.minutesBack)
-            logSeverity = savedSearch.severity.map(LogSeverityFilter.init) ?? .all
-            logWindowEnd = nil
-        case .dockerLogs:
-            containerID = savedSearch.containerID ?? ""
-            search = savedSearch.search ?? ""
-            logWindowMinutes = Double(savedSearch.minutesBack)
-        }
+        service = savedSearch.service ?? ""
+        search = savedSearch.search ?? ""
+        logWindowMinutes = Double(savedSearch.minutesBack)
+        logSeverity = savedSearch.severity.map(LogSeverityFilter.init) ?? .all
+        logWindowEnd = nil
+        saveProblem = nil
         Task { await run() }
     }
 }

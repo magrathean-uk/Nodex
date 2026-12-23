@@ -66,15 +66,4 @@ extension AppViewModel {
         }
         NodexShortcutContainerCatalogStore.saveContainers(catalog, for: serverID)
     }
-
-    func shortcutCatalogReport() -> String {
-        updateSystemSurfaceCatalog()
-        let shortcuts = ShortcutCatalogPolicy.defaultActions()
-            .map { "\($0.identifier) - \($0.title)" }
-            .joined(separator: "\n")
-        return """
-        Shortcuts:
-        \(shortcuts)
-        """
-    }
 }
