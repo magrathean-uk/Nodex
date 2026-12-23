@@ -79,11 +79,11 @@ struct AlertsView: View {
         }
         .onAppear {
             viewModel.requestAlertsPolling(owner: "alertsScreen")
-            viewModel.startServicesPolling()
+            viewModel.requestServicesPolling(owner: "alertsScreen")
         }
         .onDisappear {
             viewModel.releaseAlertsPolling(owner: "alertsScreen")
-            viewModel.stopServicesPolling()
+            viewModel.releaseServicesPolling(owner: "alertsScreen")
         }
     }
 

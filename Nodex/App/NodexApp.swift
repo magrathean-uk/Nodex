@@ -40,6 +40,13 @@ struct NodexApp: App {
         }
     }
 
+    /// Runs only from the confirmation on the store screen.
+    private func startNewStore() {
+        if let container = storeController.startNewStore() {
+            Self.attach(container, to: viewModel)
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             switch storeController.state {
@@ -49,7 +56,12 @@ struct NodexApp: App {
                     .environment(HostKeyPromptCenter.shared)
                     .modelContainer(container)
             case .unavailable(let message):
-                StoreUnavailableView(message: message, onRetry: retryStoreLoad)
+                StoreUnavailableView(
+                    message: message,
+                    offersNewStore: storeController.offersNewStore,
+                    onRetry: retryStoreLoad,
+                    onStartNewStore: startNewStore
+                )
             case .notLoaded:
                 ProgressView()
             }
