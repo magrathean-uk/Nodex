@@ -5,10 +5,7 @@ import Testing
 struct CodeShapeTests {
     @Test
     func metricRecordDataKeepsItsCompoundIndex() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Data/MetricRecordData.swift"),
-            encoding: .utf8
-        )
+        let source = try SourceHarness.text("Nodex/Models/Data/MetricRecordData.swift")
         let code = SourceScan.stripCommentsAndStrings(source)
         #expect(code.contains("#Index<MetricRecordData>"), "MetricRecordData lost its #Index")
     }

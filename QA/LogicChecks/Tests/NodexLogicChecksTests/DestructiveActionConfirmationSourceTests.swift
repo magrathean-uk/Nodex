@@ -8,7 +8,7 @@ import Testing
 /// string literals blanked, so a commented-out call or a call named in a string cannot satisfy them.
 struct DestructiveActionConfirmationSourceTests {
     private static func code(_ path: String) throws -> String {
-        stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     /// Replaces comments and string literal contents with spaces (newlines kept), so braces and

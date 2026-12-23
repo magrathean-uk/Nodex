@@ -10,7 +10,7 @@ struct RepositorySecurityChecksTests {
         ]
 
         for file in files {
-            let text = try String(contentsOf: SourceHarness.repoFile(file), encoding: .utf8)
+            let text = try SourceHarness.text(file)
             #expect(
                 !text.contains("BEGIN OPENSSH PRIVATE KEY"),
                 "\(file) still embeds private key material"
@@ -119,7 +119,7 @@ struct RepositorySecurityChecksTests {
 
     @Test
     func keychainSecretsUseWhenUnlockedDeviceOnlyAccessibility() throws {
-        let text = try String(contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"), encoding: .utf8)
+        let text = try SourceHarness.text("Nodex/Models/Models.swift")
         #expect(text.contains("kSecAttrAccessibleWhenUnlockedThisDeviceOnly"))
         #expect(!text.contains("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly"))
     }

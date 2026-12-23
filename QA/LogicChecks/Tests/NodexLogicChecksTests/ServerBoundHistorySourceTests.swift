@@ -6,7 +6,7 @@ import Testing
 /// Issue #36: action history and support bundles stay with the server that produced them.
 struct ServerBoundHistorySourceTests {
     private static func read(_ path: String) throws -> String {
-        try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        try SourceHarness.text(path)
     }
 
     @Test

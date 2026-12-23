@@ -14,7 +14,7 @@ struct CommandFallbackRuntimeTests {
 
     /// Every declaration in `path` that starts with `start`, each through its matching closing brace.
     static func declarations(_ start: String, in path: String) throws -> [String] {
-        let text = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        let text = try SourceHarness.text(path)
         var found: [String] = []
         var searchFrom = text.startIndex
         while let range = text.range(of: start, range: searchFrom..<text.endIndex) {

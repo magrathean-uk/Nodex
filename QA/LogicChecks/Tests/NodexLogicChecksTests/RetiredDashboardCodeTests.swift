@@ -4,7 +4,7 @@ import Testing
 /// Guards for #64: retired dashboard and Settings code stays retired, and nothing requests process data without a consumer.
 struct RetiredDashboardCodeTests {
     private func source(_ path: String) throws -> String {
-        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     @Test func noProcessRequestWithoutAConsumer() throws {
@@ -20,8 +20,7 @@ struct RetiredDashboardCodeTests {
     }
 
     @Test func forwardingStubsAreGoneFromDiskAndProject() throws {
-        let project = try String(
-            contentsOf: SourceHarness.repoFile("Nodex.xcodeproj/project.pbxproj"), encoding: .utf8)
+        let project = try SourceHarness.text("Nodex.xcodeproj/project.pbxproj")
         for name in ["SettingsConnectionSection", "SettingsInsightsSecuritySection", "SettingsPollingSection"] {
             #expect(!project.contains(name), "\(name) in project")
             #expect(!FileManager.default.fileExists(

@@ -88,8 +88,7 @@ struct CPUTemperatureParserTests {
     /// The command must name each hwmon device next to its value, or the parser cannot identify a CPU.
     @Test
     func temperatureCommandEmitsTheHwmonDeviceName() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"), encoding: .utf8)
+        let source = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
         let start = try #require(source.range(of: "case .temperature:"))
         let tail = source[start.upperBound...]
         let end = tail.range(of: "case .keepAlive")?.lowerBound ?? tail.endIndex

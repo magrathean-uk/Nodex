@@ -39,7 +39,7 @@ struct BcryptKeyDerivationTests {
             [encryption + "CBcrypt/bcrypt-kdf.c", encryption + "CBcrypt/blf.c"], into: directory)
         // The app gets SHA512 from the swift-crypto package, whose API is CryptoKit's.
         let wrapper = directory.appendingPathComponent("BcryptKDF.swift")
-        let source = try String(contentsOf: SourceHarness.repoFile(encryption + "BcryptKDF.swift"), encoding: .utf8)
+        let source = try SourceHarness.text(encryption + "BcryptKDF.swift")
         try #require(source.contains("import Crypto\n"))
         try source.replacingOccurrences(of: "import Crypto\n", with: "import CryptoKit\n")
             .write(to: wrapper, atomically: true, encoding: .utf8)

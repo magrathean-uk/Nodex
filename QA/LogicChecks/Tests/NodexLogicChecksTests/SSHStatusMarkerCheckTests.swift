@@ -19,11 +19,8 @@ import Testing
 struct SSHStatusMarkerCheckTests {
     @Test
     func directRunnerUsesCanonicalStatusMarkerPrefix() throws {
-        let runner = try String(
-            contentsOf: SourceHarness.repoFile(
-                "Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift"),
-            encoding: .utf8
-        )
+        let runner = try SourceHarness.text(
+                "Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift")
         // Asserting the literal prefix string appears verbatim catches a typo
         // or accidental rename.
         #expect(
@@ -56,11 +53,8 @@ struct SSHStatusMarkerCheckTests {
         // The pure-logic parser default in NodexCore must agree with
         // the producer's literal. If either side changes, a mismatch
         // here breaks status extraction silently.
-        let parserSource = try String(
-            contentsOf: SourceHarness.repoFile(
-                "Packages/NodexCore/Sources/NodexCore/BoundedOutputBuffer.swift"),
-            encoding: .utf8
-        )
+        let parserSource = try SourceHarness.text(
+                "Packages/NodexCore/Sources/NodexCore/BoundedOutputBuffer.swift")
         #expect(
             parserSource.contains(#"markerPrefix: String = "__NODEX_STATUS__""#),
             "CommandStatusParser default prefix changed — update SSHDirectCommandRunner to match"

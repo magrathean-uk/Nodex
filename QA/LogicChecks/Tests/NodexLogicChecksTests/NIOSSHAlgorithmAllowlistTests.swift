@@ -78,10 +78,7 @@ struct NIOSSHAlgorithmAllowlistTests {
     /// stay absent.
     @Test
     func nioshhBundledKeyExchangeKeepsModernFallback() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile(Self.keyExchangeStateMachinePath),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text(Self.keyExchangeStateMachinePath)
 
         guard
             let nameRange = text.range(of: "static let classicalKeyExchangeImplementations"),
@@ -127,10 +124,7 @@ struct NIOSSHAlgorithmAllowlistTests {
     /// audit doc.
     @Test
     func realSSHExecutorDoesNotOverrideAlgorithmAllowlists() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile(Self.executorPath),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text(Self.executorPath)
 
         // Direct mutations of the bundled-list fields would drop us out
         // of the inherited defaults. Forbid both the lvalue and the

@@ -15,7 +15,7 @@ struct SSHConnectionErrorMapperRuntimeTests {
             ("Nodex/Services/SSH/Client/RealSSHExecutor.swift", "func executeDirectWithRetry(", "\n    func ")
         ]
         for (path, start, end) in callers {
-            let source = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            let source = try SourceHarness.text(path)
             let startRange = try #require(source.range(of: start))
             let endRange = try #require(source.range(of: end, range: startRange.upperBound..<source.endIndex))
             let function = source[startRange.lowerBound..<endRange.lowerBound]

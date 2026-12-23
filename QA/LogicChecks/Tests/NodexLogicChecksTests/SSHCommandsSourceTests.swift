@@ -5,10 +5,7 @@ import Testing
 struct SSHCommandsSourceTests {
     @Test
     func invalidDockerActionDoesNotReachShell() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
-            encoding: .utf8
-        )
+        let source = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
 
         #expect(DockerCommandPolicy.validatedAction("restart; touch /tmp/pwned") == nil)
         #expect(source.contains("DockerCommandPolicy.validatedAction"))
@@ -17,10 +14,7 @@ struct SSHCommandsSourceTests {
 
     @Test
     func invalidDockerContainerReferenceDoesNotReachShell() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
-            encoding: .utf8
-        )
+        let source = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
 
         #expect(DockerCommandPolicy.sanitizeContainerIdentifier("abc123; touch /tmp/pwned") == nil)
         #expect(source.contains("DockerCommandPolicy.sanitizeContainerIdentifier"))
@@ -29,10 +23,7 @@ struct SSHCommandsSourceTests {
 
     @Test
     func servicesTextFallbackUsesPlainOutput() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
-            encoding: .utf8
-        )
+        let source = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
 
         // Without --plain, systemctl prefixes failed units with a bullet glyph and
         // Parsers.parseServiceLines skips them because column 0 is not the unit name.
@@ -47,10 +38,7 @@ struct SSHCommandsSourceTests {
 
     @Test
     func servicesListingsAreNotWrittenToATerminal() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
-            encoding: .utf8
-        )
+        let source = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
 
         // systemd 219 ignores SYSTEMD_COLORS and colours listings on a tty, which hides
         // failed rows from the parser; piping through cat keeps stdout off the PTY.

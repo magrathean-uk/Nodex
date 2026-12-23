@@ -7,7 +7,7 @@ import Testing
 struct HostileServerOutputRuntimeTests {
     static let output: Result<[String], any Error> = Result {
         func text(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
         }
         let parsers = try text("Nodex/Services/SSH/Parsers/Parsers.swift")
             .split(separator: "\n", omittingEmptySubsequences: false)
@@ -249,8 +249,7 @@ struct HostileServerOutputRuntimeTests {
     /// leaves out one whose temperature cannot be read.
     @Test
     func thermalLineNamesZonesAndSkipsUnreadableOnes() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"), encoding: .utf8)
+        let source = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
         #expect(!source.contains(#"|| echo "0""#), "an unreadable zone must not become 0 degrees")
         let scripts = source.components(separatedBy: .newlines).filter { $0.contains("[THERMAL]") }.compactMap { line in
             line.range(of: "sh -c '").flatMap { start in

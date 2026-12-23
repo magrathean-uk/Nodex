@@ -6,7 +6,7 @@ import Testing
 /// Issues #55 and #56: the Settings screens use the tested NodexCore policies.
 struct SettingsOutcomeWiringTests {
     private static func read(_ path: String) throws -> String {
-        try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        try SourceHarness.text(path)
     }
 
     private static let tools = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"

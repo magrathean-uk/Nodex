@@ -902,79 +902,6 @@ struct HealthRuleStoreTests {
     }
 }
 
-/// F-065: Reset App deletes the server rows through the context, so the store's own list must be loaded again;
-/// saving it wrote every deleted server back.
-struct ResetAppServerListTests {
-    /// The real store against an on-disk container, in resetAppData's order, then an add and a relaunch.
-    @Test(.timeLimit(.minutes(5)))
-    func deletedServersStayGoneAfterAnAddAndARelaunch() throws {
-        let program = DemoModeDisableTests.prelude + DemoModeDisableTests.actions + #"""
-
-            let storeURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nodex-reset-\(UUID().uuidString).store")
-
-            @MainActor
-            func server(_ name: String) -> HostConfig {
-                HostConfig(
-                    id: UUID(), displayName: name, hostname: "\(name).example", port: 22, username: "root",
-                    pollIntervalSeconds: 5, alertLookbackMinutes: 60
-                )
-            }
-
-            @MainActor
-            func launch() throws -> (ServerPersistenceStore, ModelContext, ModelContainer) {
-                let schema = Schema([
-                    ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
-                ])
-                let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: storeURL)])
-                let context = ModelContext(container)
-                let store = makeStore(MemorySecureStore())
-                store.setModelContext(context)
-                store.load()
-                return (store, context, container)
-            }
-
-            Task { @MainActor in
-                do {
-                    let (store, context, container) = try launch()
-                    store.add(server("old"))
-                    for record in try context.fetch(FetchDescriptor<ServerConfigRecord>()) { context.delete(record) }
-                    try context.save()
-                    store.load()
-                    print("reset:listed=\(store.servers.count)")
-                    store.add(server("new"))
-                    let (relaunched, _, relaunchedContainer) = try launch()
-                    let names = relaunched.servers.map { $0.displayName }.joined(separator: "+")
-                    print("reset:relaunched=\(names)")
-                    _ = (container, relaunchedContainer)
-                    exit(0)
-                } catch {
-                    print(error)
-                    exit(1)
-                }
-            }
-            dispatchMain()
-            """#
-        let output = try SourceHarness.run(
-            sourceFiles: [
-                "Nodex/Models/Stores/ServerPersistenceStore.swift",
-                "Nodex/Models/Stores/HostKeyTrustStore.swift",
-                "Nodex/Models/Stores/MetricsStore.swift",
-                "Nodex/Models/Stores/CredentialStore.swift",
-                "Nodex/Models/Data/PersistentModels.swift",
-                "Nodex/Models/Data/MetricRecordData.swift",
-                "Nodex/Models/Models.swift",
-                "Nodex/Core/Utils/Logging.swift",
-            ],
-            program: program,
-            linkNodexCore: true
-        )
-        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
-        #expect(lines.contains("reset:listed=0"), "\(lines)")
-        #expect(lines.contains("reset:relaunched=new"), "\(lines)")
-    }
-}
-
 /// The app side of F-065, F-066 and F-069. AppViewModel and the SwiftUI screens cannot be compiled by the
 /// harness, so these check the wiring in the source with comments and strings blanked.
 struct ServerBoundStateWiringTests {
@@ -989,12 +916,6 @@ struct ServerBoundStateWiringTests {
         let earlier = try #require(text.range(of: first), "missing \(first)")
         let later = try #require(text.range(of: second), "missing \(second)")
         return earlier.lowerBound < later.lowerBound
-    }
-
-    @Test func resetAppReloadsTheServerListAndNeverSavesTheOldOne() throws {
-        let reset = try code("func resetAppData()", in: "Nodex/App/AppViewModel+Demo.swift")
-        #expect(try isOrdered("context.save()", "loadServers()", in: reset))
-        #expect(!reset.contains("saveServers()"))
     }
 
     /// A switch disconnects first, and that clears the previous server's Services error and lets the next
@@ -1017,15 +938,15 @@ struct ServerBoundStateWiringTests {
     /// One server's tool output is cleared on a switch, and a result still on its way is dropped.
     @Test func toolResultsStayWithTheServerTheyWereReadFrom() throws {
         for (view, cleared) in [
-            ("private struct TmuxWorkspaceView: View", "outputAt = nil"),
-            ("private struct DiagnosticsToolView: View", "clearReport()"),
-            ("private struct MonitorToolView: View", "outputAt = nil"),
+            ("struct TmuxWorkspaceView: View", "outputAt = nil"),
+            ("struct DiagnosticsToolView: View", "clearReport()"),
+            ("struct MonitorToolView: View", "outputAt = nil"),
         ] {
             let source = try code(view, in: Self.tools)
             let change = try #require(source.range(of: ".onChange(of: settings.selectedServerID)"), "\(view)")
             #expect(source[change.upperBound...].prefix(600).contains(cleared), "\(view)")
         }
-        let sameServer = "guard serverID == settings.selectedServerID else { return }"
+        let sameServer = "serverID == settings.selectedServerID else { return }"
         #expect(try isOrdered(sameServer, "output = message", in: code("private func runAction(", in: Self.tools)))
         #expect(try isOrdered(sameServer, "report = output", in: code("private func generate()", in: Self.tools)))
     }

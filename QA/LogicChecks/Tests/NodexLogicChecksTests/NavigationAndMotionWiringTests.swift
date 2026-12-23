@@ -4,7 +4,7 @@ import Testing
 /// Wiring guards for #42, #57 and #59. The decisions are tested by calling NodexCore (`RootNavigationPolicyTests`).
 struct NavigationAndMotionWiringTests {
     private func source(_ path: String) throws -> String {
-        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     @Test func tabContainerHasOneStructureAtEveryWidth() throws {
@@ -45,8 +45,8 @@ struct NavigationAndMotionWiringTests {
     }
 
     @Test func globalAccentMatchesTheTokenAccent() throws {
-        let accent = try String(contentsOf: SourceHarness.repoFile("Nodex/App/Assets.xcassets/AccentColor.colorset/Contents.json"), encoding: .utf8)
-        let token = try String(contentsOf: SourceHarness.repoFile("Nodex/App/Assets.xcassets/AccentPrimary.colorset/Contents.json"), encoding: .utf8)
+        let accent = try SourceHarness.text("Nodex/App/Assets.xcassets/AccentColor.colorset/Contents.json")
+        let token = try SourceHarness.text("Nodex/App/Assets.xcassets/AccentPrimary.colorset/Contents.json")
         #expect(accent == token)
     }
 }

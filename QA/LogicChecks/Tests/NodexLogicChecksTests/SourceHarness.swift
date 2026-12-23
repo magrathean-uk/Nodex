@@ -27,6 +27,47 @@ struct SourceHarness {
         repoRoot.appendingPathComponent(relativePath)
     }
 
+    /// Files that were split by subject. A scan that names the first file reads its parts as well, so moving
+    /// a declaration between them breaks no test.
+    private static let splitFiles: [String: [String]] = [
+        "Nodex/App/AppViewModel+Helpers.swift": [
+            "Nodex/App/AppViewModel+ServerList.swift", "Nodex/App/AppViewModel+AlertOverrides.swift",
+            "Nodex/App/AppViewModel+MonitorTools.swift", "Nodex/App/AppViewModel+ShortcutCatalog.swift",
+            "Nodex/App/AppViewModel+Diagnostics.swift", "Nodex/App/AppViewModel+NetworkStream.swift",
+            "Nodex/App/AppViewModel+Tmux.swift", "Nodex/App/AppViewModel+SSHConfigImport.swift",
+            "Nodex/App/AppViewModel+LogSearch.swift", "Nodex/App/AppViewModel+HealthChecks.swift",
+        ],
+        "Nodex/App/AppViewModel+Services.swift": [
+            "Nodex/App/AppViewModel+Alerts.swift", "Nodex/App/AppViewModel+ServiceActions.swift",
+        ],
+        "Nodex/Models/Stores/Stores.swift": [
+            "Nodex/Models/Stores/AlertEngine.swift", "Nodex/Models/Stores/NetworkMonitorService.swift",
+        ],
+        "Nodex/UI/Screens/Settings/SettingsToolsSection.swift": ["Nodex/UI/Screens/Settings/Tools"],
+        "Nodex/UI/Screens/Docker/DockerView.swift": [
+            "Nodex/UI/Screens/Docker/DockerContainerDetailView.swift", "Nodex/UI/Screens/Docker/DockerLogsView.swift",
+        ],
+        "Nodex/UI/Screens/Services/ServicesView.swift": ["Nodex/UI/Screens/Services/ServiceDetailView.swift"],
+        "Nodex/UI/Common/AlertsView.swift": ["Nodex/UI/Common/ServiceJournalView.swift"],
+    ]
+
+    /// The text of a file and of its parts, or of every Swift file directly in a folder.
+    static func text(_ path: String) throws -> String {
+        try ([path] + (splitFiles[path] ?? [])).map { part in
+            let url = repoFile(part)
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue else {
+                return try String(contentsOf: url, encoding: .utf8)
+            }
+            return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "swift" }
+                .sorted { $0.path < $1.path }
+                .map { try String(contentsOf: $0, encoding: .utf8) }
+                .joined(separator: "\n")
+        }
+        .joined(separator: "\n")
+    }
+
     private static func compilerInvocation(_ compiler: String) -> (url: URL, prefixArguments: [String]) {
         let fileManager = FileManager.default
         let xcrun = "/usr/bin/xcrun"

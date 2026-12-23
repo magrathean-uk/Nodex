@@ -266,7 +266,7 @@ struct HealthWidgetCacheRuntimeTests {
             linkNodexCore: true)
         #expect(output.contains("health-widget.json"))
 
-        let source = try String(contentsOf: SourceHarness.repoFile(Self.readerFile), encoding: .utf8)
+        let source = try SourceHarness.text(Self.readerFile)
         let code = source.split(separator: "\n", omittingEmptySubsequences: false)
             .map { line -> String in
                 guard let range = line.range(of: "//") else { return String(line) }

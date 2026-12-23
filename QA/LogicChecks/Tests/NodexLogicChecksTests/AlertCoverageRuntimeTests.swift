@@ -112,7 +112,7 @@ struct AlertCoverageRuntimeTests {
 
     private static func code(_ path: String) throws -> String {
         DestructiveActionConfirmationSourceTests.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+            try SourceHarness.text(path))
     }
 
     @Test func alertsCheckReadsTheServiceListBeforeTheJournal() throws {

@@ -14,14 +14,8 @@ struct PersistentStoreAvailabilityTests {
 
     @Test
     func sshEntryPointRefusesWithoutTrustStore() throws {
-        let executor = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor.swift"),
-            encoding: .utf8
-        )
-        let dataContainer = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Data/DataContainer.swift"),
-            encoding: .utf8
-        )
+        let executor = try SourceHarness.text("Nodex/Services/SSH/Client/RealSSHExecutor.swift")
+        let dataContainer = try SourceHarness.text("Nodex/Models/Data/DataContainer.swift")
 
         // performConnect is the only place a TCP connection starts, and only
         // resolveConnection calls it.

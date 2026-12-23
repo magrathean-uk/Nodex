@@ -5,7 +5,7 @@ import Testing
 /// NodexCore (`ForegroundChecksTests`); these only check the app routes through them.
 struct ForegroundChecksWiringTests {
     private func source(_ path: String) throws -> String {
-        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     @Test func foregroundEvaluationUsesCoverageAndNeverDefaultFacts() throws {

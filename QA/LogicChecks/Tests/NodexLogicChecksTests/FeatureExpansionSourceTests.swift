@@ -4,10 +4,7 @@ import Testing
 struct FeatureExpansionSourceTests {
     @Test
     func settingsExposeExpandedTools() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsToolsSection.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
 
         for required in [
             "Diagnostics",
@@ -33,10 +30,7 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func appLockUsesLocalAuthenticationAndNoExternalTelemetry() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/ContentGate.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/UI/Navigation/ContentGate.swift")
 
         #expect(text.contains("LocalAuthentication"))
         #expect(text.contains("AppLockState"))
@@ -46,10 +40,7 @@ struct FeatureExpansionSourceTests {
     /// `AppLockState` only locks if the gate reports every scene change to it.
     @Test
     func appLockReceivesEverySceneChange() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/ContentGate.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/UI/Navigation/ContentGate.swift")
 
         #expect(text.contains("case .inactive, .background:"))
         #expect(text.contains("appLock.sceneDidLeaveActive(toBackground: phase == .background, at: .now)"))
@@ -58,10 +49,7 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func networkStreamingUsesBoundedParser() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/Stores.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/Models/Stores/Stores.swift")
 
         #expect(text.contains("NetworkStreamFrameParser"))
         #expect(!text.contains("buffer += chunk"))
@@ -69,10 +57,7 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func sshExecutorRecordsCommandMetrics() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/Services/SSH/Client/RealSSHExecutor.swift")
 
         #expect(text.contains("CommandMetricsRecorder"))
         #expect(text.contains("recordCommandMetric"))
@@ -80,10 +65,7 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func appUsesSharedFreshnessPolicyInsteadOfLocalCopy() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/PollingService.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/App/PollingService.swift")
 
         #expect(text.contains("import NodexCore"))
         #expect(!text.contains("enum PollingFreshnessState"))
@@ -92,14 +74,8 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func servicesPreferJSONOutputAndSharedStatePolicy() throws {
-        let commands = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
-            encoding: .utf8
-        )
-        let parsers = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/Parsers.swift"),
-            encoding: .utf8
-        )
+        let commands = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
+        let parsers = try SourceHarness.text("Nodex/Services/SSH/Parsers/Parsers.swift")
 
         #expect(commands.contains("--output=json"))
         #expect(parsers.contains("SystemdServiceStatePolicy"))
@@ -107,14 +83,8 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func onboardingUsesSharedPreflightPolicy() throws {
-        let flow = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Onboarding/OnboardingView.swift"),
-            encoding: .utf8
-        )
-        let authStep = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Onboarding/OnboardingConnectionAuthStep.swift"),
-            encoding: .utf8
-        )
+        let flow = try SourceHarness.text("Nodex/UI/Screens/Onboarding/OnboardingView.swift")
+        let authStep = try SourceHarness.text("Nodex/UI/Screens/Onboarding/OnboardingConnectionAuthStep.swift")
 
         #expect(flow.contains("OnboardingPreflightPolicy"))
         #expect(authStep.contains("preflight"))
@@ -122,28 +92,16 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func capabilityProbeV2CoversServiceJournalAndPrivilegeFacts() throws {
-        let commands = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/SSHCommands.swift"),
-            encoding: .utf8
-        )
+        let commands = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
         // Marker handling lives in NodexCore; Parsers.swift only calls through to it.
         func codeOnly(_ text: String) -> String {
             text.split(separator: "\n", omittingEmptySubsequences: false)
                 .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
                 .joined(separator: "\n")
         }
-        let parser = codeOnly(try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/CapabilityProbeParser.swift"),
-            encoding: .utf8
-        ))
-        let parsers = codeOnly(try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/Parsers.swift"),
-            encoding: .utf8
-        ))
-        let models = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
+        let parser = codeOnly(try SourceHarness.text("Packages/NodexCore/Sources/NodexCore/CapabilityProbeParser.swift"))
+        let parsers = codeOnly(try SourceHarness.text("Nodex/Services/SSH/Parsers/Parsers.swift"))
+        let models = try SourceHarness.text("Nodex/Models/Models.swift")
 
         #expect(parsers.contains("CapabilityProbeParser.parse(raw)"))
 
@@ -171,14 +129,8 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func logSurfacesUseBoundedWindowPaging() throws {
-        let settings = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsToolsSection.swift"),
-            encoding: .utf8
-        )
-        let alerts = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Common/AlertsView.swift"),
-            encoding: .utf8
-        )
+        let settings = try SourceHarness.text("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
+        let alerts = try SourceHarness.text("Nodex/UI/Common/AlertsView.swift")
 
         for required in ["windowEnd", "Older", "Latest", "Newer"] {
             #expect(settings.contains(required), "Missing log explorer paging control: \(required)")
@@ -188,18 +140,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func serviceDetailUsesSystemdShowFacts() throws {
-        let stores = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/Stores.swift"),
-            encoding: .utf8
-        )
-        let services = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Services/ServicesView.swift"),
-            encoding: .utf8
-        )
-        let app = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Services.swift"),
-            encoding: .utf8
-        )
+        let stores = try SourceHarness.text("Nodex/Models/Stores/Stores.swift")
+        let services = try SourceHarness.text("Nodex/UI/Screens/Services/ServicesView.swift")
+        let app = try SourceHarness.text("Nodex/App/AppViewModel+Services.swift")
 
         #expect(stores.contains("fetchServiceDetails"))
         #expect(stores.contains("HardenedCommandBuilder.serviceDetails"))
@@ -210,18 +153,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func actionsRecordLocalTranscriptEvidence() throws {
-        let app = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Services.swift"),
-            encoding: .utf8
-        )
-        let helpers = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"),
-            encoding: .utf8
-        )
-        let services = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Services/ServicesView.swift"),
-            encoding: .utf8
-        )
+        let app = try SourceHarness.text("Nodex/App/AppViewModel+Services.swift")
+        let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
+        let services = try SourceHarness.text("Nodex/UI/Screens/Services/ServicesView.swift")
 
         #expect(app.contains("appendActionTranscript"))
         #expect(app.contains("ActionTranscriptEntry"))
@@ -232,18 +166,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func supportBundleMergesLocalEvidenceFiles() throws {
-        let helpers = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"),
-            encoding: .utf8
-        )
-        let core = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/FeatureExpansionPolicies.swift"),
-            encoding: .utf8
-        )
-        let settings = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsToolsSection.swift"),
-            encoding: .utf8
-        )
+        let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
+        let core = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore")
+        let settings = try SourceHarness.text("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
 
         #expect(helpers.contains("SupportBundleAttachmentPolicy.attachments"))
         #expect(helpers.contains(".nodexbundle"))
@@ -255,18 +180,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func alertsSupportLocalAcknowledgeAndSnooze() throws {
-        let helpers = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"),
-            encoding: .utf8
-        )
-        let alerts = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Common/AlertsView.swift"),
-            encoding: .utf8
-        )
-        let models = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
+        let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
+        let alerts = try SourceHarness.text("Nodex/UI/Common/AlertsView.swift")
+        let models = try SourceHarness.text("Nodex/Models/Models.swift")
 
         #expect(helpers.contains("acknowledgeAlert("))
         #expect(helpers.contains("snoozeAlert("))
@@ -282,22 +198,10 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func serversSupportLocalGroupsAndTags() throws {
-        let models = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
-        let records = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Data/PersistentModels.swift"),
-            encoding: .utf8
-        )
-        let detail = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/ServerDetailView.swift"),
-            encoding: .utf8
-        )
-        let shell = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/RootTabShell.swift"),
-            encoding: .utf8
-        )
+        let models = try SourceHarness.text("Nodex/Models/Models.swift")
+        let records = try SourceHarness.text("Nodex/Models/Data/PersistentModels.swift")
+        let detail = try SourceHarness.text("Nodex/UI/Screens/Settings/ServerDetailView.swift")
+        let shell = try SourceHarness.text("Nodex/UI/Navigation/RootTabShell.swift")
 
         #expect(models.contains("groupName"))
         #expect(models.contains("tags"))
@@ -311,10 +215,7 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func fleetBoardSupportsFavoritesGroupsAndTags() throws {
-        let overview = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift"),
-            encoding: .utf8
-        )
+        let overview = try SourceHarness.text("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift")
 
         #expect(overview.contains("FleetSnapshotFilter"))
         #expect(overview.contains("Snapshot") && overview.contains("ValueRowPolicy.favouritesLabel"))
@@ -326,14 +227,8 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func healthRulesOfferSuggestedRolePacks() throws {
-        let settings = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsToolsSection.swift"),
-            encoding: .utf8
-        )
-        let core = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/FeatureExpansionPolicies.swift"),
-            encoding: .utf8
-        )
+        let settings = try SourceHarness.text("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
+        let core = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore")
 
         #expect(settings.contains("Suggested Packs"))
         #expect(settings.contains("Apply Pack"))
@@ -350,22 +245,10 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func containerReadPathGroupsComposeAndPods() throws {
-        let docker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),
-            encoding: .utf8
-        )
-        let parser = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/DockerOutputParser.swift"),
-            encoding: .utf8
-        )
-        let models = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
-        let core = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/ContainerGroupingPolicy.swift"),
-            encoding: .utf8
-        )
+        let docker = try SourceHarness.text("Nodex/UI/Screens/Docker/DockerView.swift")
+        let parser = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore/DockerOutputParser.swift")
+        let models = try SourceHarness.text("Nodex/Models/Models.swift")
+        let core = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore/ContainerGroupingPolicy.swift")
 
         #expect(docker.contains("ContainerGroupingPolicy"))
         #expect(docker.contains("Compose"))
@@ -382,18 +265,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func containerLogDrillDownUsesBoundedPagingAndSearch() throws {
-        let docker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),
-            encoding: .utf8
-        )
-        let core = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/FeatureExpansionPolicies.swift"),
-            encoding: .utf8
-        )
-        let stores = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/Stores.swift"),
-            encoding: .utf8
-        )
+        let docker = try SourceHarness.text("Nodex/UI/Screens/Docker/DockerView.swift")
+        let core = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore")
+        let stores = try SourceHarness.text("Nodex/Models/Stores/Stores.swift")
 
         for required in ["Older", "Latest", "Newer", "windowEnd", "fetchDockerLogExplorer"] {
             #expect(docker.contains(required), "Missing container log drill control: \(required)")
@@ -405,22 +279,10 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func containerDetailShowsBoundedEventTimeline() throws {
-        let docker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),
-            encoding: .utf8
-        )
-        let stores = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/Stores.swift"),
-            encoding: .utf8
-        )
-        let parser = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Parsers/Parsers.swift"),
-            encoding: .utf8
-        )
-        let safety = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/CommandSafety.swift"),
-            encoding: .utf8
-        )
+        let docker = try SourceHarness.text("Nodex/UI/Screens/Docker/DockerView.swift")
+        let stores = try SourceHarness.text("Nodex/Models/Stores/Stores.swift")
+        let parser = try SourceHarness.text("Nodex/Services/SSH/Parsers/Parsers.swift")
+        let safety = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore/CommandSafety.swift")
 
         #expect(docker.contains("Card(title: \"Events\""))
         #expect(docker.contains("fetchDockerTimeline"))
@@ -435,26 +297,11 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func savedLogSearchesAppearAcrossJournalAndContainerTools() throws {
-        let docker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),
-            encoding: .utf8
-        )
-        let tools = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsToolsSection.swift"),
-            encoding: .utf8
-        )
-        let settings = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/SettingsState.swift"),
-            encoding: .utf8
-        )
-        let helpers = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"),
-            encoding: .utf8
-        )
-        let policies = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/FeatureExpansionPolicies.swift"),
-            encoding: .utf8
-        )
+        let docker = try SourceHarness.text("Nodex/UI/Screens/Docker/DockerView.swift")
+        let tools = try SourceHarness.text("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
+        let settings = try SourceHarness.text("Nodex/Models/Stores/SettingsState.swift")
+        let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
+        let policies = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore")
 
         #expect(docker.contains("Saved Searches"))
         #expect(docker.contains("saveCurrentSearch"))
@@ -469,18 +316,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func containerActivityTimelineUsesLogsEventsAndLocalActionEvidence() throws {
-        let docker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),
-            encoding: .utf8
-        )
-        let appDocker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Docker.swift"),
-            encoding: .utf8
-        )
-        let policies = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/FeatureExpansionPolicies.swift"),
-            encoding: .utf8
-        )
+        let docker = try SourceHarness.text("Nodex/UI/Screens/Docker/DockerView.swift")
+        let appDocker = try SourceHarness.text("Nodex/App/AppViewModel+Docker.swift")
+        let policies = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore")
 
         #expect(docker.contains("Activity Timeline"))
         #expect(docker.contains("fetchDockerTimeline"))
@@ -492,18 +330,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func serviceActivityTimelineUsesJournalAndLocalActionEvidence() throws {
-        let services = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Services/ServicesView.swift"),
-            encoding: .utf8
-        )
-        let appServices = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Services.swift"),
-            encoding: .utf8
-        )
-        let policies = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/FeatureExpansionPolicies.swift"),
-            encoding: .utf8
-        )
+        let services = try SourceHarness.text("Nodex/UI/Screens/Services/ServicesView.swift")
+        let appServices = try SourceHarness.text("Nodex/App/AppViewModel+Services.swift")
+        let policies = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore")
 
         #expect(services.contains("Activity Timeline"))
         #expect(services.contains("fetchServiceTimeline"))
@@ -514,18 +343,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func appIntentsExposeOpenTabAndRefreshCurrentServer() throws {
-        let intents = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/NodexAppIntents.swift"),
-            encoding: .utf8
-        )
-        let root = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/RootTabView.swift"),
-            encoding: .utf8
-        )
-        let app = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel.swift"),
-            encoding: .utf8
-        )
+        let intents = try SourceHarness.text("Nodex/App/NodexAppIntents.swift")
+        let root = try SourceHarness.text("Nodex/UI/Navigation/RootTabView.swift")
+        let app = try SourceHarness.text("Nodex/App/AppViewModel.swift")
 
         #expect(intents.contains("import AppIntents"))
         #expect(intents.contains("enum NodexTabIntentValue"))
@@ -576,18 +396,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func appSyncsServerShortcutCatalogForSystemSurfaces() throws {
-        let helpers = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"),
-            encoding: .utf8
-        )
-        let intents = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/NodexAppIntents.swift"),
-            encoding: .utf8
-        )
-        let shared = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/NodexSystemSurfaceStore.swift"),
-            encoding: .utf8
-        )
+        let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
+        let intents = try SourceHarness.text("Nodex/App/NodexAppIntents.swift")
+        let shared = try SourceHarness.text("Nodex/App/NodexSystemSurfaceStore.swift")
 
         #expect(helpers.contains("updateSystemSurfaceCatalog"))
         #expect(helpers.contains("updateServiceShortcutCatalog"))
@@ -608,18 +419,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func settingsCanOpenAndAutoRunToolRoutesFromSystemSurfaces() throws {
-        let settingsView = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsView.swift"),
-            encoding: .utf8
-        )
-        let tools = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsToolsSection.swift"),
-            encoding: .utf8
-        )
-        let models = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel.swift"),
-            encoding: .utf8
-        )
+        let settingsView = try SourceHarness.text("Nodex/UI/Screens/Settings/SettingsView.swift")
+        let tools = try SourceHarness.text("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
+        let models = try SourceHarness.text("Nodex/App/AppViewModel.swift")
 
         #expect(models.contains("SettingsToolRoute"))
         #expect(models.contains("pendingSettingsToolRoute"))
@@ -637,10 +439,7 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func servicesCanOpenPendingShortcutRoute() throws {
-        let services = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Services/ServicesView.swift"),
-            encoding: .utf8
-        )
+        let services = try SourceHarness.text("Nodex/UI/Screens/Services/ServicesView.swift")
 
         #expect(services.contains("selectedServiceID"))
         #expect(services.contains("consumePendingServiceRoute"))
@@ -656,10 +455,7 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func dockerCanOpenPendingShortcutRoute() throws {
-        let docker = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Docker/DockerView.swift"),
-            encoding: .utf8
-        )
+        let docker = try SourceHarness.text("Nodex/UI/Screens/Docker/DockerView.swift")
 
         #expect(docker.contains("consumePendingContainerRoute"))
         #expect(docker.contains("viewModel.pendingContainerRoute"))
@@ -674,18 +470,9 @@ struct FeatureExpansionSourceTests {
 
     @Test
     func expandedLinuxMonitorToolsHaveRemoteCollectionHooks() throws {
-        let stores = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/Stores.swift"),
-            encoding: .utf8
-        )
-        let helpers = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"),
-            encoding: .utf8
-        )
-        let settings = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/SettingsState.swift"),
-            encoding: .utf8
-        )
+        let stores = try SourceHarness.text("Nodex/Models/Stores/Stores.swift")
+        let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
+        let settings = try SourceHarness.text("Nodex/Models/Stores/SettingsState.swift")
 
         for required in [
             "fetchLogExplorer",

@@ -93,10 +93,7 @@ struct AgentForwardingScopeChecksTests {
     ///      `if config.forwardAgent { … AgentServerHandler … }` patterns).
     @Test
     func forwardAgentFlagDefaultsToFalseAndDrivesNothing() throws {
-        let configText = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHModels.swift"),
-            encoding: .utf8
-        )
+        let configText = try SourceHarness.text("Nodex/Services/SSH/Client/SSHModels.swift")
         // Default is `false` in the init signature.
         #expect(
             configText.contains("forwardAgent: Bool = false"),

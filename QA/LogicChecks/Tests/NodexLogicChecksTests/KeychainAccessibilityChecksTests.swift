@@ -71,10 +71,7 @@ struct KeychainAccessibilityChecksTests {
 
     @Test
     func everySecItemAddOrUpdateUsesWhenUnlockedThisDeviceOnly() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/Models/Models.swift")
 
         // The helper currently has 1 SecItemAdd and 1 SecItemUpdate. Each
         // must appear within a query block that includes the strict tier.
@@ -100,10 +97,7 @@ struct KeychainAccessibilityChecksTests {
 
     @Test
     func keychainQueriesDisableICloudSync() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/Models/Models.swift")
 
         // Every SecItem* query must also disable iCloud sync. We assert
         // the synchronizable=false flag appears at least as many times as
@@ -162,10 +156,7 @@ struct KeychainAccessibilityChecksTests {
         // Service scope must be the app's bundle id so Keychain items
         // don't leak across apps. Hardcoding a string is brittle; verify
         // the helper derives it from `Bundle.main.bundleIdentifier`.
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/Models/Models.swift")
         #expect(text.contains("Bundle.main.bundleIdentifier"))
         #expect(text.contains("kSecAttrService as String: service"))
     }
