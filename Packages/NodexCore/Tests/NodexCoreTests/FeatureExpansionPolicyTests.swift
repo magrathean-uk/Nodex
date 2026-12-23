@@ -192,10 +192,11 @@ struct FeatureExpansionPolicyTests {
 
     @Test
     func supportBundleCommandIsBoundedAndAvoidsEmbeddedSecrets() throws {
-        let command = try SupportBundleCommandBuilder.archiveCommand(logLines: 800, includeDocker: true)
+        let command = SupportBundleCommandBuilder.archiveCommand(includeDocker: true)
 
         #expect(command.contains("mktemp -d"))
-        #expect(command.contains("journalctl"))
+        #expect(try SupportBundleCommandBuilder.journalCommand(logLines: 800).contains("journalctl --no-pager --lines=800 "))
+        #expect(throws: (any Error).self) { try SupportBundleCommandBuilder.journalCommand(logLines: 0) }
         #expect(command.contains("tar -czf"))
         #expect(command.contains("base64"))
         #expect(!command.contains("sudo -S"))

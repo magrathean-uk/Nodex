@@ -1,43 +1,51 @@
 import Foundation
 
 public enum SupportBundleCommandBuilder {
-    public static func archiveCommand(logLines: Int, includeDocker: Bool) throws -> String {
-        let count = try BoundedRemoteInt.recentJournalLines(logLines).value
+    /// System facts, packed on the server. The journal is not among them: an archive cannot be redacted on the
+    /// device, so `journalCommand` reads it as text.
+    public static func archiveCommand(includeDocker: Bool) -> String {
         let dockerBlock = includeDocker
             ? """
               if command -v docker >/dev/null 2>&1; then
-                docker ps -a > "$d/docker-ps.txt" 2>&1 || true
-                docker stats --no-stream > "$d/docker-stats.txt" 2>&1 || true
+                docker ps -a > "$d/data/docker-ps.txt" 2>&1 || true
+                docker stats --no-stream > "$d/data/docker-stats.txt" 2>&1 || true
               elif command -v podman >/dev/null 2>&1; then
-                podman ps -a > "$d/podman-ps.txt" 2>&1 || true
-                podman stats --no-stream > "$d/podman-stats.txt" 2>&1 || true
+                podman ps -a > "$d/data/podman-ps.txt" 2>&1 || true
+                podman stats --no-stream > "$d/data/podman-stats.txt" 2>&1 || true
               fi
               """
             : "true"
 
         // A subshell keeps `set -eu` and the EXIT trap out of the long-lived shell this is typed into, and
-        // removes the temporary folder as soon as the bundle is done.
+        // removes the temporary folder as soon as the bundle is done. The archive is written beside the packed
+        // folder: tar fails when its own output changes the folder it reads.
         return """
         (
         set -eu
         d="$(mktemp -d)"
         trap 'rm -rf "$d"' EXIT
         umask 077
+        mkdir "$d/data"
         {
           printf 'generated_at='; date -u +%Y-%m-%dT%H:%M:%SZ
           printf 'kernel='; uname -a 2>/dev/null || true
           printf 'uptime='; cat /proc/uptime 2>/dev/null || true
-        } > "$d/manifest.txt"
-        cat /etc/os-release > "$d/os-release.txt" 2>&1 || true
-        cat /proc/meminfo > "$d/meminfo.txt" 2>&1 || true
-        df -hPT > "$d/df.txt" 2>&1 || true
-        systemctl --failed --type=service --no-pager > "$d/systemd-failed.txt" 2>&1 || true
-        journalctl --no-pager --lines=\(count) > "$d/journal.txt" 2>&1 || true
+        } > "$d/data/manifest.txt"
+        cat /etc/os-release > "$d/data/os-release.txt" 2>&1 || true
+        cat /proc/meminfo > "$d/data/meminfo.txt" 2>&1 || true
+        df -hPT > "$d/data/df.txt" 2>&1 || true
+        systemctl --failed --type=service --no-pager > "$d/data/systemd-failed.txt" 2>&1 || true
         \(dockerBlock)
-        tar -czf "$d/nodex-support.tgz" -C "$d" .
+        tar -czf "$d/nodex-support.tgz" -C "$d/data" .
         base64 < "$d/nodex-support.tgz"
         )
         """
+    }
+
+    /// The newest journal lines, with the error text in their place when the account cannot read them.
+    public static func journalCommand(logLines: Int) throws -> String {
+        let count = try BoundedRemoteInt.recentJournalLines(logLines).value
+        return "SYSTEMD_COLORS=0 journalctl --no-pager --lines=\(count) 2>&1 || true"
     }
 }
 
@@ -52,11 +60,14 @@ public struct SupportBundleAttachment: Equatable, Sendable {
 }
 
 public enum SupportBundleAttachmentPolicy {
+    /// `journal` is the raw text from the server, nil when the user left it out. It passes both redactors here,
+    /// so no caller can attach it unredacted.
     public static func attachments(
         diagnosticsReport: String,
-        actionTranscripts: [ActionTranscriptEntry]
+        actionTranscripts: [ActionTranscriptEntry],
+        journal: String? = nil
     ) -> [SupportBundleAttachment] {
-        [
+        var attachments = [
             SupportBundleAttachment(
                 relativePath: "nodex-local-diagnostics.txt",
                 contents: diagnosticsReport
@@ -66,6 +77,17 @@ public enum SupportBundleAttachmentPolicy {
                 contents: renderActionTranscriptReport(actionTranscripts)
             )
         ]
+        if let journal {
+            let redacted = RedactionPolicy.redact(RedactionLogic.redactedSSHLogMessage(journal))
+            let isEmpty = redacted.allSatisfy(\.isWhitespace)
+            attachments.append(
+                SupportBundleAttachment(
+                    relativePath: "nodex-server-journal.txt",
+                    contents: isEmpty ? "The server returned no journal lines.\n" : redacted
+                )
+            )
+        }
+        return attachments
     }
 
     public static func renderActionTranscriptReport(_ entries: [ActionTranscriptEntry]) -> String {

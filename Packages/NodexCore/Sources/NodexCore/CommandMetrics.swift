@@ -1,6 +1,8 @@
 import Foundation
 
 public struct CommandMetricSample: Codable, Equatable, Sendable {
+    /// The server the command ran on: one recorder keeps the commands of every server.
+    public var serverID: UUID?
     public var label: String
     public var duration: TimeInterval
     public var outputBytes: Int
@@ -9,6 +11,7 @@ public struct CommandMetricSample: Codable, Equatable, Sendable {
     public var timestamp: Date
 
     public init(
+        serverID: UUID? = nil,
         label: String,
         duration: TimeInterval,
         outputBytes: Int,
@@ -16,6 +19,7 @@ public struct CommandMetricSample: Codable, Equatable, Sendable {
         fallbackUsed: Bool,
         timestamp: Date
     ) {
+        self.serverID = serverID
         self.label = label
         self.duration = duration
         self.outputBytes = outputBytes
@@ -30,6 +34,24 @@ public struct CommandMetricsSummary: Equatable, Sendable {
     public var averageDuration: TimeInterval
     public var fallbackCount: Int
     public var timeoutCount: Int
+}
+
+extension CommandMetricsSummary {
+    public init(_ samples: [CommandMetricSample]) {
+        self.init(
+            totalCommands: samples.count,
+            averageDuration: samples.isEmpty ? 0 : samples.map(\.duration).reduce(0, +) / Double(samples.count),
+            fallbackCount: samples.filter(\.fallbackUsed).count,
+            timeoutCount: samples.filter(\.timedOut).count
+        )
+    }
+}
+
+public enum CommandMetricScope {
+    /// The samples of one server, oldest first. A sample without a server is never guessed onto one.
+    public static func samples(_ all: [CommandMetricSample], serverID: UUID) -> [CommandMetricSample] {
+        all.filter { $0.serverID == serverID }
+    }
 }
 
 public struct CommandMetricsRecorder: Sendable {
@@ -48,14 +70,6 @@ public struct CommandMetricsRecorder: Sendable {
     }
 
     public var summary: CommandMetricsSummary {
-        guard !recent.isEmpty else {
-            return CommandMetricsSummary(totalCommands: 0, averageDuration: 0, fallbackCount: 0, timeoutCount: 0)
-        }
-        return CommandMetricsSummary(
-            totalCommands: recent.count,
-            averageDuration: recent.map(\.duration).reduce(0, +) / Double(recent.count),
-            fallbackCount: recent.filter(\.fallbackUsed).count,
-            timeoutCount: recent.filter(\.timedOut).count
-        )
+        CommandMetricsSummary(recent)
     }
 }

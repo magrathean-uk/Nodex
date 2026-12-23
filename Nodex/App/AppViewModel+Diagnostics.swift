@@ -3,7 +3,7 @@ import NodexCore
 import SwiftUI
 
 extension AppViewModel {
-    func createSupportBundle(includeDocker: Bool) async throws -> URL {
+    func createSupportBundle(includeDocker: Bool, includeJournal: Bool) async throws -> URL {
         let host = hostConfig
         let demo = isDemoMode
         guard demo || connectionState == .connected else {
@@ -15,9 +15,13 @@ extension AppViewModel {
         }
 
         let remoteArchiveData: Data?
+        var journal: String?
         if demo {
             remoteArchiveData = nil
         } else {
+            if includeJournal {
+                journal = try await monitoringService.fetchSupportBundleJournal(host: host)
+            }
             let base64 = try await monitoringService.fetchSupportBundleBase64(
                 host: host,
                 includeDocker: includeDocker
@@ -39,18 +43,23 @@ extension AppViewModel {
                 userInfo: [NSLocalizedDescriptionKey: "The selected server changed while the bundle was prepared. Create it again."]
             )
         }
-        let attachments = SupportBundleAttachmentPolicy.attachments(
-            diagnosticsReport: diagnostics,
-            actionTranscripts: Array(ActionTranscriptScope.entries(actionTranscripts, serverID: host.id, limit: maxActionTranscriptEntries).reversed())
-        )
+        let actions = Array(ActionTranscriptScope.entries(actionTranscripts, serverID: host.id, limit: maxActionTranscriptEntries).reversed())
+        // Redacting hundreds of journal lines takes long enough to be felt on the main actor.
+        let attachments = await Task.detached(priority: .userInitiated) { [journal] in
+            SupportBundleAttachmentPolicy.attachments(
+                diagnosticsReport: diagnostics,
+                actionTranscripts: actions,
+                journal: journal
+            )
+        }.value
+        var files = Dictionary(uniqueKeysWithValues: attachments.map { ($0.relativePath, Data($0.contents.utf8)) })
+        if let remoteArchiveData {
+            files["remote-support.tgz"] = remoteArchiveData
+        } else {
+            files["nodex-demo.txt"] = Data("Nodex demo support bundle\n".utf8)
+        }
         let fileName = "nodex-support-\(safeFilenameComponent(host.displayName))-\(host.id.uuidString.prefix(8)).nodexbundle"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName, isDirectory: true)
-        try assembleSupportBundle(
-            destinationURL: url,
-            remoteArchiveData: remoteArchiveData,
-            attachments: attachments
-        )
-        return url
+        return try ExportFolder.temporary.writeFolder(files, named: fileName, serverID: host.id)
     }
 
     func localDiagnosticsReport() async -> String {
@@ -60,13 +69,14 @@ extension AppViewModel {
     /// Returns `nil` when the selected server is no longer `serverID` once the metrics arrive, so a report can
     /// never mix one server's label with another server's contents.
     func localDiagnosticsReport(forServer serverID: UUID) async -> String? {
-        let metrics = await sshClient.commandMetricsSnapshot()
+        let metrics = CommandMetricScope.samples(await sshClient.commandMetricsSnapshot(), serverID: serverID)
         guard hostConfig.id == serverID else { return nil }
         let sshDiagnostics = SSHDiagnosticLog.shared.dump(for: hostConfig)
-        let averageDuration =
-            metrics.isEmpty ? 0 : metrics.map(\.duration).reduce(0, +) / Double(metrics.count)
-        let fallbackCount = metrics.filter(\.fallbackUsed).count
-        let timeoutCount = metrics.filter(\.timedOut).count
+        let summary = CommandMetricsSummary(metrics)
+        let metricsLine =
+            metrics.isEmpty
+            ? "none recorded for this server"
+            : "count=\(summary.totalCommands) avg=\(String(format: "%.2fs", summary.averageDuration)) fallbacks=\(summary.fallbackCount) timeouts=\(summary.timeoutCount)"
         let recentMetrics = metrics.suffix(20).map {
             "\($0.timestamp.formatted(date: .abbreviated, time: .standard)) \($0.label) \(String(format: "%.2fs", $0.duration)) \($0.outputBytes)b fallback=\($0.fallbackUsed)"
         }.joined(separator: "\n")
@@ -74,6 +84,8 @@ extension AppViewModel {
 
         let report = """
         Nodex Diagnostics
+        App: Nodex \(AppBuild.versionLabel)
+        Device: \(AppBuild.device)
         Generated: \(Date().formatted(date: .abbreviated, time: .standard))
         Server: \(hostConfig.displayName) (\(hostConfig.hostname):\(hostConfig.port))
         Auth: \(hostConfig.authMethod.diagnosticDescription)
@@ -83,7 +95,7 @@ extension AppViewModel {
         Alerts: \(alerts.count)
         Services: \(services.count)
         Docker: containers=\(dockerContainers.count) stats=\(dockerStats.count)
-        Command metrics: count=\(metrics.count) avg=\(String(format: "%.2fs", averageDuration)) fallbacks=\(fallbackCount) timeouts=\(timeoutCount)
+        Command metrics: \(metricsLine)
 
         Recent command metrics:
         \(recentMetrics.isEmpty ? "None" : recentMetrics)
@@ -130,30 +142,5 @@ extension AppViewModel {
         limit: Int = 12
     ) -> [ActionTranscriptEntry] {
         ActionTranscriptScope.entries(actionTranscripts, serverID: serverID, target: target, window: window, limit: limit)
-    }
-
-    private func assembleSupportBundle(
-        destinationURL: URL,
-        remoteArchiveData: Data?,
-        attachments: [SupportBundleAttachment]
-    ) throws {
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: destinationURL.path) {
-            try fileManager.removeItem(at: destinationURL)
-        }
-        try fileManager.createDirectory(at: destinationURL, withIntermediateDirectories: true)
-
-        if let remoteArchiveData {
-            let remoteURL = destinationURL.appendingPathComponent("remote-support.tgz")
-            try remoteArchiveData.write(to: remoteURL, options: .atomic)
-        } else {
-            let demoURL = destinationURL.appendingPathComponent("nodex-demo.txt")
-            try Data("Nodex demo support bundle\n".utf8).write(to: demoURL, options: .atomic)
-        }
-
-        for attachment in attachments {
-            let url = destinationURL.appendingPathComponent(attachment.relativePath)
-            try Data(attachment.contents.utf8).write(to: url, options: .atomic)
-        }
     }
 }

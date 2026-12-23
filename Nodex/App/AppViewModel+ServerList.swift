@@ -156,6 +156,7 @@ extension AppViewModel {
         alertOverridesByServerID.removeValue(forKey: id)
         saveAlertOverrides()
         HealthRuleStore.remove(id)
+        ExportFolder.temporary.remove(serverID: id)
 
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
