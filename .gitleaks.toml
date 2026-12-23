@@ -1,19 +1,47 @@
 title = "Nodex gitleaks config"
 
+# Needs gitleaks 8.25 or later, which reads [[allowlists]]. A clean scan means no findings: allow a synthetic string by
+# its exact text, or by file and pattern together, and never a whole folder.
+
 [extend]
 useDefault = true
 
-# fuzz/seeds and fuzz/crashes-smoke hold throwaway OpenSSH key files generated with ssh-keygen by fuzz/seedgen.py
-# (passphrase "fuzz" or none, never used anywhere). They are parser inputs on purpose.
-# BcryptKeyDerivationTests.swift holds known answers of bcrypt_pbkdf for invented passwords.
-[allowlist]
-description = "synthetic fuzz seeds, crash repros and key derivation test vectors"
+[[allowlists]]
+description = "Throwaway keys for the key parser, made with ssh-keygen (passphrase \"fuzz\" or none) and used nowhere"
+condition = "AND"
+regexes = ['''^-----BEGIN [A-Z ]*PRIVATE KEY-----''']
 paths = [
-  '''fuzz/seeds/''',
-  '''fuzz/crashes-smoke/''',
-  '''fuzz/dicts/openssh-key\.dict''',
-  '''fuzz/seedgen\.py''',
-  '''fuzz/Sources/openssh-key/Harness\.swift''',
-  '''fuzz/Sources/seedgen/main\.swift''',
-  '''^QA/LogicChecks/Tests/NodexLogicChecksTests/BcryptKeyDerivationTests\.swift$''',
+  '''(?:^|/)fuzz/seeds/openssh-key/ecdsa(?:256(?:-enc1|-enc2|-pem|-pkcs8)?|384(?:-pem)?|521)$''',
+  '''(?:^|/)fuzz/seeds/openssh-key/ed25519(?:-enc1|-enc2)?$''',
+  '''(?:^|/)fuzz/seeds/openssh-key/rsa(?:2048(?:-enc1|-pem|-pem-enc|-pkcs8)?|4096)$''',
+  '''(?:^|/)fuzz/seeds/openssh-key/(?:crlf-line-endings|empty-body|no-trailing-newline)$''',
+  '''(?:^|/)fuzz/seeds/openssh-key/(?:pem-unknown-label|pem-with-noise|two-pem-blocks)$''',
+  '''(?:^|/)fuzz/seeds/openssh-key/synthetic-bcrypt-rounds-(?:huge|two|zero)$''',
+  '''(?:^|/)fuzz/seeds/openssh-key/synthetic-(?:ed25519|huge-count|rsa-huge-modulus|short-body|two-keys)$''',
+  '''(?:^|/)fuzz/seeds/openssh-key/synthetic-(?:unknown-cipher|zero-keys)$''',
+]
+
+[[allowlists]]
+description = "Code and text that name the header line of a key file: a quote or bracket follows it, never a key"
+condition = "AND"
+regexes = ['''^-----BEGIN [A-Z ]*PRIVATE KEY-----["`)]''']
+paths = [
+  '''(?:^|/)OpenSSHKeyParser\.swift$''',
+  '''(?:^|/)fuzz/Sources/openssh-key/Harness\.swift$''',
+  '''(?:^|/)fuzz/dicts/(?:nodex-core-input|openssh-key)\.dict$''',
+  # Only in the history.
+  '''^SSH_AUTH_(?:DIAGNOSTIC_GUIDE|IMPLEMENTATION)\.md$''',
+]
+
+[[allowlists]]
+description = "Invented values in the redaction, key parser and key derivation tests, by their exact text"
+regexes = [
+  '''^AKIA1234567890$''',
+  '''^AKIAIOSFODNN7EXAMPLE$''',
+  '''^AKIAABCDEFGHIJKLMNOP$''',
+  '''^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\\{1,2}n|\s+)(?:abc|payload|multi\s+line\s+payload|KEYBYTES|PrivBody0123|MIIB|MIIEowIBAAKCAQEAxxxx)(?:\\{1,2}n|\s+)-----END ''',
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----\s+b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1nY20AAAAGYmNyeXB0AAAA\s+KEY DATA HERE\s+-----END ''',
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----\\n\\\(lines\.joined\(''',
+  # Known answers of bcrypt_pbkdf for invented passwords.
+  '''^(?:5bbf0cc293587f1c|6bd628cd9202c5d0|e7620818cc5cdd02|b56d547fdc446168)[0-9a-f]+$''',
 ]

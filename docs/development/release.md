@@ -1,6 +1,6 @@
 # Nodex release workflow
 
-Use [the release smoke checklist](../../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, test screenshots, and result bundles outside this repository. The only tracked screenshots are the sets made for the App Store, one folder per release under `artifacts/`. A passing simulator test does not establish physical-device or production-server behavior.
+Use [the release smoke checklist](../../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, test screenshots, and result bundles outside this repository. The only tracked screenshots are the framed images that `README.md` shows, in [`artifacts/screenshots`](../../artifacts/screenshots/README.md); raw captures, upload sets and preview videos stay outside, because each retake would stay in the history for good. Keep the set of each release, with its preview video, in the release record. The 2027.1.0 set and its video are at the tag: `git show v2027.1.0:marketing/app-store/previews/en-GB/iphone/Nodex.mp4 > <folder>/Nodex.mp4`. A passing simulator test does not establish physical-device or production-server behavior.
 
 In this guide `<version>` is the `MARKETING_VERSION` in `Nodex.xcodeproj`, and the build number is `CURRENT_PROJECT_VERSION`. Each release has its own `marketing/app-store/<version>/metadata` directory; the maintainer approves its text, including What’s New and keywords, before it is uploaded. Leave the directories of earlier releases unchanged.
 
@@ -17,6 +17,14 @@ Nodex is free, and every feature is available without a subscription or in-app p
 ## Archive and upload
 
 Confirm that the Release configuration uses automatic signing and an unused version/build number. Build an iOS device archive with the `Nodex` scheme and export an IPA using [`ExportOptions.plist`](../../ExportOptions.plist). Xcode applies distribution signing during the App Store export. Set `-archivePath` and `-exportPath` to locations outside the repository. Inspect the archive and exported IPA version, build number, bundle ID, entitlement set, and signing result before upload.
+
+Keep the archive with the release evidence: it holds the build's dSYMs. The exported IPA carries their symbols, so that Apple can symbolicate the reports that it collects. The app's own crash reports go to `crash.magrathean.uk`, which needs the dSYMs separately. Upload them before the build goes to App Store Connect, with an access token of that server in `SENTRY_AUTH_TOKEN` (never in the repository or the release record):
+
+```sh
+scripts/upload-dsyms.sh nodex <external-archive>.xcarchive
+```
+
+Then compare: `dwarfdump --uuid <external-archive>.xcarchive/dSYMs/*.dSYM` prints the identifiers of the build, and the server must list each of them among the debug files of the project `nodex`. Record the result. An upload that was skipped or failed is an open item of the release, because the first crash report would have no readable frames.
 
 If Xcode 27 cannot find an existing App Store profile during automatic export, check its active profile directory with `asc profiles local list`. For a verified matching profile and distribution certificate, create a temporary manual export-options plist outside the repository, install the profile only for the export, and remove that temporary installed copy afterward. Keep the source profile and signing material out of Git.
 

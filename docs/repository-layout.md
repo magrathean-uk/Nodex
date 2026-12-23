@@ -9,7 +9,7 @@ edit them here. These folders are not in the map:
 
 - `scripts/`: upload of crash-report symbols for a release
 - `marketing/app-store/`: App Store listing text and "What's New" for each version
-- `artifacts/`: App Store screenshot sets
+- `artifacts/screenshots/`: the images that the main README shows
 
 ## Fast checks
 
