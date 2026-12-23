@@ -98,6 +98,8 @@ struct ContentGate: View {
             // The settings screen stores true only after the user authenticated, so this never asks again.
             appLock.setEnabled(enabled, at: .now)
             if !enabled { appLockError = nil }
+            // The lock decides whether Siri and Shortcuts may list any names.
+            NodexAppShortcuts.phraseNamesDidChange()
         }
         .onAppear {
             if appLock.isLocked {

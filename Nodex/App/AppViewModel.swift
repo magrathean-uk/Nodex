@@ -142,10 +142,8 @@ final class AppViewModel {
         var identifier: String
         var autoRun: Bool
         var includeDocker: Bool
-
-        var id: String {
-            "\(identifier)-\(autoRun)-\(includeDocker)"
-        }
+        /// One per Shortcut run, so the same Shortcut run again is a new route and not an equal one.
+        let id = UUID()
     }
 
     struct IntentRouteNotice: Equatable, Identifiable, Sendable {
@@ -228,6 +226,9 @@ final class AppViewModel {
     var favoriteServerIDs: Set<UUID> = []
     /// The last shortcut catalogue written, so a routine refresh that changes none of it writes nothing (issue #63).
     @ObservationIgnored var surfaceCatalogGate = PublishGate<SurfaceCatalogPayload>()
+    /// The same for the services and containers last written for each server.
+    @ObservationIgnored var serviceCatalogGates: [UUID: PublishGate<[NodexShortcutServiceCatalogEntry]>] = [:]
+    @ObservationIgnored var containerCatalogGates: [UUID: PublishGate<[NodexShortcutContainerCatalogEntry]>] = [:]
 
     // Polling State Helpers
     var previousCPUSummary: CPUSummary?

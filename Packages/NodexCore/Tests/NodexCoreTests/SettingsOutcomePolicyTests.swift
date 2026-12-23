@@ -92,6 +92,7 @@ struct SettingsOutcomePolicyTests {
     @Test func appLockCopyDescribesTheReturnPrompt() {
         #expect(AppLockCopy.detail().contains("return"))
         #expect(AppLockCopy.detail().contains("30 seconds"))
+        #expect(AppLockCopy.detail().contains("Shortcuts app does not list"))
         #expect(!AppLockCopy.subtitle.contains("screenshots"))
     }
 }
