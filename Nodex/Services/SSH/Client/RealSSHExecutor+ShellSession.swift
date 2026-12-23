@@ -117,7 +117,9 @@ extension SSHClient {
                 opened.whenSuccess { $0.close(promise: nil) }
             }
             let faults = try? await rootChannel.pipeline.handler(type: SSHConnectionFaultHandler.self).get()
-            return PTYShellSession(channel: child, output: outputStream, outputBox: outputBox, faults: faults)
+            return PTYShellSession(
+                channel: child, output: outputStream, outputBox: outputBox,
+                connectionFault: { faults?.hasFault ?? false })
         } catch {
             outputBox.finish()
             if let sshError = error as? SSHError, case .timeout = sshError {
