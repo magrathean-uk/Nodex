@@ -160,9 +160,7 @@ extension AppViewModel {
             servicesError = nil
             lastServicesUpdated = Date()
             lastServicesListed = lastServicesUpdated
-            if case .error = connectionState {
-                connectionState = .connected
-            }
+            recoverAfterServicesRead()
             return .success(lastServicesUpdated ?? .now)
         } catch {
             guard mayApplyResult(for: host.id) else { return .skipped }

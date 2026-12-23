@@ -137,7 +137,7 @@ struct InitialSyncOverlay: View {
             SyncStep(
                 title: "Services",
                 state: InitialSyncPolicy.optionalStep(
-                    succeededAt: viewModel.lastServicesUpdated, failed: viewModel.servicesError != nil,
+                    succeededAt: viewModel.lastServicesListed, failed: viewModel.servicesError != nil,
                     attemptStart: startDate)),
         ]
         if viewModel.hostConfig.publicIPEnabled {
@@ -145,7 +145,8 @@ struct InitialSyncOverlay: View {
                 SyncStep(
                     title: "Public IP",
                     state: InitialSyncPolicy.optionalStep(
-                        succeededAt: viewModel.pollingService.lastPublicIPUpdated, failed: false,
+                        succeededAt: viewModel.publicIPRecord.fetchedAt,
+                        failed: viewModel.publicIPRecord.lastAttemptFailed,
                         attemptStart: startDate)))
         }
         return steps

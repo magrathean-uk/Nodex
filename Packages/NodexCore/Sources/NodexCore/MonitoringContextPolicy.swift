@@ -133,10 +133,12 @@ public enum InitialSyncPolicy {
         hasFailed || elapsed >= stallAfter
     }
 
-    /// An optional step is ticked only by a success observed in this attempt; a failure is shown as failed.
+    /// An optional step is ticked only by a success observed in this attempt. `failed` is the outcome of the
+    /// latest check, so it counts before an earlier success.
     public static func optionalStep(succeededAt: Date?, failed: Bool, attemptStart: Date) -> InitialSyncStepState {
-        if let succeededAt, succeededAt >= attemptStart { return .done }
-        return failed ? .failed : .pending
+        if failed { return .failed }
+        guard let succeededAt, succeededAt >= attemptStart else { return .pending }
+        return .done
     }
 
     /// Observed progress: finished steps over all steps.

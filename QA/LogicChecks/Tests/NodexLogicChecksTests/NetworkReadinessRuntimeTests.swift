@@ -72,7 +72,7 @@ struct NetworkReadinessRuntimeTests {
     let streamed = [sample(900, speed: nil)]
     let polled = [sample(100, speed: "1000")]
     let merged = PollingService.keepingRates(of: streamed, in: polled)
-    print("merge rx=\(merged[0].rxBytesPerSec) speed=\(merged[0].speed ?? "nil")")
+    print("merge rx=\(merged[0].rxBytesPerSec ?? -1) speed=\(merged[0].speed ?? "nil")")
     """#
 
     @Test func linkStateComesFromReportedOperstate() throws {

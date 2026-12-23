@@ -6,6 +6,8 @@ import SwiftUI
 struct NodexApp: App {
     @State private var storeController: PersistentStoreController
     @State private var viewModel: AppViewModel
+    /// Of all windows together: active while any of them is.
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         UITestBootstrap.prepareProcess()
@@ -78,6 +80,15 @@ struct NodexApp: App {
                 )
             case .notLoaded:
                 ProgressView()
+            }
+        }
+        // Here and not in the window: closing one iPad window must not stop monitoring in the others. A window
+        // reports its own return (RootTabView), because App Lock may still cover it.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: viewModel.sceneDidEnterBackground()
+            case .inactive: viewModel.sceneDidBecomeInactive()
+            default: break
             }
         }
         .backgroundTask(.appRefresh(AppViewModel.backgroundHealthCheckTaskID)) { @MainActor in

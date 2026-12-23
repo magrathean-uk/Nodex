@@ -108,6 +108,8 @@ final class AppViewModel {
     var journalUseRoot: Bool = false
     /// The live stream was requested. Whether it is delivering is `lastNetworkFrameAt`, never this flag alone.
     var isNetworkStreaming: Bool = false
+    /// The server the user switched the live stream on for. It outlives an interruption of the stream.
+    @ObservationIgnored var networkStreamServerID: UUID?
     /// When the live stream last delivered a valid frame; nil until the first one.
     var lastNetworkFrameAt: Date?
     /// When the live stream was switched on, so a start that brings nothing is told from a slow one.
@@ -191,8 +193,6 @@ final class AppViewModel {
     var connectionAttemptToken = UUID()
     /// The connect attempt running now and its server: Retry is not offered for it meanwhile (D37).
     var connectAttemptInFlight: (token: UUID, serverID: UUID)?
-    var seedTask: Task<Void, Never>?
-    var seedTaskToken = UUID()
     /// The latest tmux send; the next one awaits it so a send's text and Enter stay together (D61).
     var tmuxSendTail: Task<Void, Never>?
     /// Servers whose workspace got a text without Enter since: it may still be on the command line there.
@@ -210,7 +210,6 @@ final class AppViewModel {
 
     var consecutiveFailures = 0
     let maxConsecutiveFailures = 5
-    let maxReconnectAttempts = 10
     let maxActionTranscriptEntries = 100
     let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
     let userDefaultsServersKey = "com.nodex.servers"

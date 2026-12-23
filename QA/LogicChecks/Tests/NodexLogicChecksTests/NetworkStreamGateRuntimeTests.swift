@@ -71,6 +71,7 @@ struct NetworkStreamGateRuntimeTests {
             var connectionState: ConnectionState = .connected
             var network: [NetworkInterfaceSample] = []
             var isNetworkStreaming = false
+            var networkStreamServerID: UUID?
             var lastNetworkFrameAt: Date?
             var networkStreamRequestedAt: Date?
             var isDemoMode = false
@@ -152,6 +153,22 @@ struct NetworkStreamGateRuntimeTests {
         }
         let streamed = await switched.base.streamHosts
         print("server-switch stream=\(name(streamed.first)) stop=\(name(switched.vm.stops.first?.serverID))")
+
+        // A failed poll or a visit to another app stops the stream; only the user ends it.
+        let kept = await start("kept", streamFails: nil, demo: true)
+        await kept.vm.stopNetworkStreaming()
+        let interrupted = kept.vm.isNetworkStreaming
+        kept.vm.resumeNetworkStreaming()
+        let resumed = kept.vm.isNetworkStreaming
+        await kept.vm.stopNetworkStreaming()
+        kept.vm.hostConfig = serverB
+        kept.vm.resumeNetworkStreaming()
+        let onOtherServer = kept.vm.isNetworkStreaming
+        kept.vm.hostConfig = serverA
+        kept.vm.startNetworkStreaming()
+        await kept.vm.endNetworkStreaming()
+        kept.vm.resumeNetworkStreaming()
+        print("kept interrupted=\(interrupted) resumed=\(resumed) other-server=\(onOtherServer) after-end=\(kept.vm.isNetworkStreaming)")
         """#
 
     static func run(prelude: String, scenarios: String) throws -> [String] {
@@ -162,6 +179,7 @@ struct NetworkStreamGateRuntimeTests {
         let viewModel = try [
             "func startNetworkStreaming() {", "func stopNetworkStreaming() async {",
             "func runDemoNetworkStream(", "func applyNetworkStreamRates(",
+            "func endNetworkStreaming() async {", "func resumeNetworkStreaming() {",
         ].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/App/AppViewModel+Helpers.swift")
         }
@@ -242,6 +260,12 @@ struct NetworkStreamGateRuntimeTests {
         for line in expected {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
+    }
+
+    /// The user's request outlives an interruption, but neither a server switch nor the user's own stop.
+    @Test(.timeLimit(.minutes(5)))
+    func interruptedStreamGoesOnForItsServer() throws {
+        try Self.expectLines(["kept interrupted=false resumed=true other-server=false after-end=false"])
     }
 
     /// A server held for a rejected credential or a changed key: starting the live stream opens no connection,
