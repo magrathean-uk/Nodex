@@ -17,8 +17,16 @@ actor PTYCommandRunner {
         let command: String
         let timeout: TimeInterval
         let input: String?
-        /// Nil only for the runner's own setup command.
+        /// Nil only for the runner's own commands: the hand-over to a POSIX shell and the setup.
         let continuation: CheckedContinuation<PTYCommandResult, Error>?
+        var isHandOver = false
+    }
+
+    /// One attempt to open the shell, shared by every command that arrives meanwhile.
+    private struct SessionAttempt {
+        let id = UUID()
+        let task: Task<PTYShellSession, Error>
+        var waiting = 0
     }
 
     /// What a command still queued, never written, fails with when the shell closes (D46).
@@ -31,17 +39,16 @@ actor PTYCommandRunner {
 
     private let setupTimeout: TimeInterval
     private let openSession: () async throws -> PTYShellSession
-    private let setupCommand = "set +e; stty -echo 2>/dev/null; set +v +x 2>/dev/null; set +o verbose +o xtrace 2>/dev/null; unsetopt verbose xtrace 2>/dev/null; export PS1=''; export PS2=''; export PROMPT=''; export RPROMPT=''; export PROMPT_COMMAND=''; export TERM=xterm-256color"
+    private let setupCommand = "set +e; stty -echo 2>/dev/null; set +v +x 2>/dev/null; set +o verbose +o xtrace 2>/dev/null; unsetopt verbose xtrace 2>/dev/null; export PS1=''; export PS2=''; export PROMPT=''; export RPROMPT=''; export PROMPT_COMMAND=''; export TERM=xterm-256color; _nodex_path=$PATH"
 
-    /// Starts the first line typed into a new shell, so the shell saves none of the runner's lines and leaves the
-    /// user's history file alone. The leading space keeps that line out where the shell ignores such lines. Only
+    /// Starts the setup, so the shell saves none of the runner's lines and leaves the user's history file alone.
+    /// The leading space keeps that line out where the shell ignores such lines. Only
     /// bash gets `set +o history`: dash and ash drop the rest of the line on an option they do not know.
     private let historyOff =
         " unset HISTFILE 2>/dev/null; [ -n \"${BASH_VERSION-}\" ] && { set +o history; history -c; } 2>/dev/null; "
 
     private var session: PTYShellSession?
-    private var sessionTask: Task<PTYShellSession, Error>?
-    private var sessionAttemptID: UUID?
+    private var sessionAttempt: SessionAttempt?
     private var outputTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
 
@@ -51,9 +58,17 @@ actor PTYCommandRunner {
     /// the command reached the server (D48).
     private var writtenID: String?
     private var needsSetup = false
+    /// No new command comes: the shell closes once those already here have finished.
+    private var isRetired = false
+
+    /// From the write of a command to its begin marker, for the last command: the network and the shell's
+    /// answer, without the wait behind other commands or the command's own run time.
+    private(set) var lastRoundTrip: TimeInterval?
+    private var sentAt: SuspendingClock.Instant?
 
     private var buffer = ""
     private var utf8Decoder = IncrementalUTF8Decoder()
+    private var lineEndings = TerminalLineEndings()
     private var collecting = false
     private var activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
 
@@ -94,19 +109,33 @@ actor PTYCommandRunner {
         }
     }
 
+    /// Opens the shell and types its setup, so that the first command does not wait for either.
+    func prepare() async throws {
+        try await ensureSession()
+        insertSetupIfNeeded()
+        await startNextIfIdle()
+    }
+
+    /// Closes the shell after the commands that still use it: one of them may be a change on the server, which
+    /// must not lose its result because another command failed.
+    func retire() async {
+        isRetired = true
+        if active == nil, queue.isEmpty, sessionAttempt == nil { await close() }
+    }
+
     func close() async {
         timeoutTask?.cancel()
         timeoutTask = nil
         outputTask?.cancel()
         outputTask = nil
-        sessionTask?.cancel()
-        sessionTask = nil
-        sessionAttemptID = nil
+        sessionAttempt?.task.cancel()
+        sessionAttempt = nil
         failQueue(error: SSHError.connectionFailed(SSHRuntimePolicyLogic.localResetMessage), queued: Self.notSent)
         collecting = false
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
         utf8Decoder.reset()
+        lineEndings.reset()
         let oldSession = session
         session = nil
         if let oldSession {
@@ -116,33 +145,34 @@ actor PTYCommandRunner {
 
     private func ensureSession() async throws {
         guard session == nil else { return }
-        if let sessionTask, let sessionAttemptID {
-            try await finishSessionAttempt(sessionTask, attemptID: sessionAttemptID)
-            return
+        var attempt: SessionAttempt
+        if let sessionAttempt {
+            attempt = sessionAttempt
+        } else {
+            let task = Task { try await openSession() }
+            attempt = SessionAttempt(task: task)
         }
-
-        let attemptID = UUID()
-        let task = Task { try await openSession() }
-        sessionTask = task
-        sessionAttemptID = attemptID
-        try await finishSessionAttempt(task, attemptID: attemptID)
+        attempt.waiting += 1
+        sessionAttempt = attempt
+        try await finishSessionAttempt(attempt)
     }
 
-    private func finishSessionAttempt(
-        _ task: Task<PTYShellSession, Error>,
-        attemptID: UUID
-    ) async throws {
+    private func finishSessionAttempt(_ attempt: SessionAttempt) async throws {
+        let attemptID = attempt.id
         do {
-            let newSession = try await task.value
+            let newSession = try await withTaskCancellationHandler {
+                try await attempt.task.value
+            } onCancel: {
+                Task { await self.leaveSessionAttempt(attemptID) }
+            }
             if let session, session === newSession {
                 return
             }
-            guard sessionAttemptID == attemptID else {
+            guard sessionAttempt?.id == attemptID else {
                 await newSession.close()
                 throw CancellationError()
             }
-            sessionTask = nil
-            sessionAttemptID = nil
+            sessionAttempt = nil
             if session == nil {
                 session = newSession
                 needsSetup = true
@@ -151,12 +181,22 @@ actor PTYCommandRunner {
                 await newSession.close()
             }
         } catch {
-            if sessionAttemptID == attemptID {
-                sessionTask = nil
-                sessionAttemptID = nil
+            if sessionAttempt?.id == attemptID {
+                sessionAttempt = nil
             }
             throw error
         }
+    }
+
+    /// A cancelled caller stops waiting for the shell; the last one ends the attempt.
+    private func leaveSessionAttempt(_ attemptID: UUID) {
+        guard let attempt = sessionAttempt, attempt.id == attemptID else { return }
+        guard attempt.waiting <= 1 else {
+            sessionAttempt?.waiting -= 1
+            return
+        }
+        sessionAttempt = nil
+        attempt.task.cancel()
     }
 
     private func startOutputTask(session: PTYShellSession) {
@@ -169,23 +209,27 @@ actor PTYCommandRunner {
     }
 
     private func enqueue(_ pending: PendingCommand) {
-        if needsSetup {
-            needsSetup = false
-            let setup = PendingCommand(
-                id: UUID().uuidString,
-                command: setupCommand,
-                timeout: setupTimeout,
-                input: nil,
-                continuation: nil
-            )
-            queue.insert(setup, at: 0)
-        }
+        insertSetupIfNeeded()
         queue.append(pending)
         Task { await startNextIfIdle() }
     }
 
+    private func insertSetupIfNeeded() {
+        guard needsSetup else { return }
+        needsSetup = false
+        let handOver = PendingCommand(
+            id: UUID().uuidString, command: "", timeout: setupTimeout, input: nil, continuation: nil, isHandOver: true)
+        let setup = PendingCommand(
+            id: UUID().uuidString, command: setupCommand, timeout: setupTimeout, input: nil, continuation: nil)
+        queue.insert(contentsOf: [handOver, setup], at: 0)
+    }
+
     private func startNextIfIdle() async {
-        guard active == nil, !queue.isEmpty else { return }
+        guard active == nil else { return }
+        guard !queue.isEmpty else {
+            if isRetired, sessionAttempt == nil { await close() }
+            return
+        }
         if session == nil {
             do {
                 try await ensureSession()
@@ -195,26 +239,26 @@ actor PTYCommandRunner {
             }
         }
         guard active == nil, !queue.isEmpty else { return }
-        if needsSetup {
-            needsSetup = false
-            let setup = PendingCommand(
-                id: UUID().uuidString,
-                command: setupCommand,
-                timeout: setupTimeout,
-                input: nil,
-                continuation: nil
-            )
-            queue.insert(setup, at: 0)
-        }
         guard let session else { return }
+        insertSetupIfNeeded()
         let next = queue.removeFirst()
         active = next
         collecting = false
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
 
-        let wrapped = (next.continuation == nil ? historyOff : "")
-            + wrap(command: next.command, id: next.id, expectsInput: next.input != nil)
+        let wrapped = next.isHandOver
+            ? LoginShellPolicy.handOverLine(begin: "__NODEX_BEGIN__\(next.id)__", end: "__NODEX_END__\(next.id)__")
+            : (next.continuation == nil ? historyOff : "")
+                + wrap(command: next.command, id: next.id, expectsInput: next.input != nil)
+        // Started before the write: on a connection that takes no more data the write itself never ends.
+        timeoutTask?.cancel()
+        timeoutTask = Task {
+            let delay = UInt64(max(next.timeout, 0) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: delay)
+            await handleTimeout(expectedID: next.id)
+        }
+        sentAt = next.continuation == nil ? nil : SuspendingClock().now
         do {
             try await session.send(wrapped + "\n")
             guard active?.id == next.id, self.session === session else { return }
@@ -230,18 +274,11 @@ actor PTYCommandRunner {
 
         guard active?.id == next.id, self.session === session else { return }
         writtenID = next.id
-
-        timeoutTask?.cancel()
-        timeoutTask = Task {
-            let delay = UInt64(max(next.timeout, 0) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: delay)
-            await handleTimeout(expectedID: next.id)
-        }
     }
 
     private func handleTimeout(expectedID: String) async {
         guard let active, active.id == expectedID else { return }
-        if let timedOutSession = session {
+        if let timedOutSession = session, writtenID == expectedID {
             try? await timedOutSession.send("\u{03}")
             guard self.active?.id == expectedID, self.session === timedOutSession else { return }
         }
@@ -282,14 +319,14 @@ actor PTYCommandRunner {
         timeoutTask = nil
         outputTask?.cancel()
         outputTask = nil
-        sessionTask?.cancel()
-        sessionTask = nil
-        sessionAttemptID = nil
+        sessionAttempt?.task.cancel()
+        sessionAttempt = nil
         collecting = false
         active = nil
         activeOutputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
         buffer = ""
         utf8Decoder.reset()
+        lineEndings.reset()
         needsSetup = true
         let oldSession = session
         session = nil
@@ -328,6 +365,9 @@ actor PTYCommandRunner {
                     buffer.removeFirst()
                 }
                 collecting = true
+                if let sentAt {
+                    lastRoundTrip = sentAt.duration(to: SuspendingClock().now) / Duration.seconds(1)
+                }
             } else {
                 buffer = trimBufferKeepingToken(buffer, token: beginToken)
                 return
@@ -387,7 +427,9 @@ actor PTYCommandRunner {
     private func wrap(command: String, id: String, expectsInput: Bool = false) -> String {
         let begin = "__NODEX_BEGIN__\(id)__"
         let end = "__NODEX_END__\(id)__"
-        let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null"
+        // Many commands add system folders to PATH. Each starts from the path of the setup: in one long-lived shell
+        // the additions would pile up until the server refuses to start a program with so large an environment.
+        let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null; PATH=${_nodex_path:-$PATH}"
         if expectsInput || (SSHRuntimePolicyLogic.runsSudo(command) && !command.contains("\n")) {
             // Sudo may consume queued PTY input. Keep its command and status
             // marker on one shell line; for ticket priming, the next line is
@@ -403,9 +445,7 @@ actor PTYCommandRunner {
     }
 
     private func decode(_ bytes: [UInt8]) -> String {
-        let text = utf8Decoder.decode(bytes)
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-        return normalized.replacingOccurrences(of: "\r", with: "\n")
+        lineEndings.normalize(utf8Decoder.decode(bytes))
     }
 
     private let bufferLimit = 65536

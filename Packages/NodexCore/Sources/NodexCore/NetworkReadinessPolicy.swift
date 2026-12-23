@@ -179,6 +179,12 @@ public enum PublicIPPolicy {
         + "about every 5 minutes while the app is open. If that fails, it asks ipv4.icanhazip.com, ifconfig.me, "
         + "checkip.amazonaws.com and resolver1.opendns.com."
 
+    /// How long an automatic lookup waits after the last one. A failed lookup can take many seconds, and a
+    /// server whose firewall drops outgoing traffic fails every one, so the next one waits longer.
+    public static func repeatInterval(after record: PublicIPRecord) -> TimeInterval {
+        record.lastAttemptFailed ? 1_800 : 300
+    }
+
     public static func display(
         enabled: Bool, isConnected: Bool, lookupPaused: Bool, record: PublicIPRecord, now: Date
     ) -> PublicIPDisplay {

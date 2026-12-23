@@ -119,14 +119,8 @@ actor MonitoringService {
         return (interfaces, sections["NET_DEV"] ?? "")
     }
 
-    func fetchPublicIP(host: HostConfig) async throws -> String? {
-        // Use .ops channel so the public IP lookup (can take 3–5 sec) never blocks .fast metrics
-        let raw = try await sshClient.execute(on: host, plan: SSHCommand.slowPoll.plan(timeout: 12, readOnly: true))
-        let sections = Parsers.splitSections(raw: raw)
-        let ipInfo = Parsers.parsePublicIP(sections["PUBLIC_IP"] ?? "")
-        return ipInfo.ipv4
-    }
-
+    /// Always on its own channel: behind a firewall that drops outgoing traffic the lookup takes many seconds, and
+    /// an action on the .ops shell would have to wait for it.
     func fetchPublicIPDirect(host: HostConfig) async throws -> String? {
         let raw = try await sshClient.execute(on: host, plan: SSHCommand.slowPoll.directPlan(timeout: 20, readOnly: true))
         let sections = Parsers.splitSections(raw: raw)

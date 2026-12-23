@@ -123,6 +123,14 @@ struct NetworkReadinessPolicyTests {
         #expect(display(paused: false, after: PublicIPPolicy.currentFor + 1) == .cached("203.0.113.9", fetchedAt: now))
     }
 
+    @Test func aFailedLookupIsRepeatedLater() {
+        var record = PublicIPRecord()
+        record.record(result: "203.0.113.9", at: now)
+        #expect(PublicIPPolicy.repeatInterval(after: record) == 300)
+        record.record(result: nil, at: now)
+        #expect(PublicIPPolicy.repeatInterval(after: record) == 1_800)
+    }
+
     @Test func failedLookupKeepsCachedValueAndItsAge() {
         var record = PublicIPRecord()
         record.record(result: "203.0.113.9", at: now)

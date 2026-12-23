@@ -87,20 +87,13 @@ extension AppViewModel {
         let target = hostConfig
         heartbeatTask = Task {
             while !Task.isCancelled && !isManuallyDisconnected && selectedServerID == target.id {
-                // TCP keepalive handles OS-level probing; this just measures round-trip latency.
-                try? await Task.sleep(nanoseconds: 60 * 1_000_000_000)
+                // Sends nothing: the latency is what the last core poll measured on its own shell. A command of
+                // its own would wait behind container and log reads and take their time for the network's.
+                try? await Task.sleep(nanoseconds: 10 * 1_000_000_000)
                 guard !Task.isCancelled, selectedServerID == target.id else { return }
-                if connectionState == .connected {
-                    let start = Date()
-                    do {
-                        _ = try await sshClient.execute(
-                            on: target, plan: .shell("echo ok", timeout: 10, readOnly: true))
-                        guard !Task.isCancelled, selectedServerID == target.id else { return }
-                        let latency = Date().timeIntervalSince(start)
-                        updateConnectionQuality(latency: latency)
-                    } catch {
-                        // Heartbeat failed — connection quality tracking paused
-                    }
+                if connectionState == .connected, let latency = await sshClient.roundTrip(for: target) {
+                    guard !Task.isCancelled, selectedServerID == target.id else { return }
+                    updateConnectionQuality(latency: latency)
                 }
             }
         }

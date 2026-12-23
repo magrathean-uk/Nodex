@@ -826,6 +826,8 @@ struct OverviewMetrics: Equatable, Sendable {
     var cpuIsWaiting: Bool = false
     /// When `rootUsedBytes` and `rootTotalBytes` were measured; nil when never. Core polls leave it alone.
     var rootObservedAt: Date?
+    /// The last check could not read every file system, so `volumes` can miss one or hold an old reading.
+    var volumesIncomplete: Bool = false
 }
 
 struct CpuCoreLoad: Identifiable, Equatable, Sendable {

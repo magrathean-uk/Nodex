@@ -686,6 +686,7 @@ struct ConnectionLifecycleRuntimeTests {
             await withCheckedContinuation { heldDisconnect = $0 }
         }
         func prewarmChannels(for server: HostConfig) async {}
+        func roundTrip(for server: HostConfig) async -> TimeInterval? { nil }
         func executeStream(on server: HostConfig, command: String) async throws -> AsyncThrowingStream<String, Error> {
             try await reach(server, "stream")
             return AsyncThrowingStream { $0.finish() }
@@ -767,10 +768,6 @@ struct ConnectionLifecycleRuntimeTests {
             return []
         }
         func fetchPublicIPDirect(host: HostConfig) async throws -> String? {
-            try await reach(host, "public-ip")
-            return nil
-        }
-        func fetchPublicIP(host: HostConfig) async throws -> String? {
             try await reach(host, "public-ip")
             return nil
         }
