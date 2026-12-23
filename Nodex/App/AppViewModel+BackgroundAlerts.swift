@@ -30,7 +30,7 @@ private struct BackgroundCheckTarget: Sendable {
 }
 
 /// What was read for one server after it answered. Empty when its rules were not reached.
-private struct BackgroundServerReading: Sendable {
+struct BackgroundServerReading: Sendable {
     var httpResults: [String: Bool] = [:]
     var onHostFacts: HealthFacts?
     var onHostCoverage: BackgroundFactCoverage = .none
@@ -87,6 +87,7 @@ extension AppViewModel {
     /// After a server was deleted: its alerts, their state and its widget row go with it.
     func forgetBackgroundAlerts(for serverID: UUID) {
         BackgroundAlertStore.removeServers([serverID])
+        fleetCheck.forget(serverID)
         scheduleBackgroundHealthCheck()
         Task {
             await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date())
@@ -98,6 +99,13 @@ extension AppViewModel {
     func backgroundSignInWorked(for serverID: UUID) {
         NotificationService.shared.clearDelivered(
             serverID: serverID, findingIDs: BackgroundAlertStore.signInWorked(serverID: serverID))
+    }
+
+    /// The user saved another address or credential for the server: automatic checks may sign in again, and what
+    /// they learned with the old one no longer counts.
+    func forgetRefusedSignIn(of serverID: UUID, addressChanged: Bool) {
+        BackgroundAlertStore.signInChanged(serverID: serverID, addressChanged: addressChanged)
+        fleetCheck.forget(serverID)
     }
 
     /// True when the server's address only works on its own network or VPN, so that its silence is not an outage.
@@ -357,8 +365,13 @@ extension AppViewModel {
     /// iOS ended the run during this step, so nothing is evaluated any more. How the sign-in went is kept all the
     /// same: the next run must not offer a refused credential again.
     private func keepSignIn(of step: BackgroundCheckStep) {
-        guard case .measured(let target, let reading) = step, isStillChecked(target.host) else { return }
-        _ = applySignIn(reading, to: target.host)
+        guard case .measured(let target, let reading) = step else { return }
+        keepSignIn(of: reading, on: target.host)
+    }
+
+    private func keepSignIn(of reading: BackgroundServerReading, on host: HostConfig) {
+        guard isUnchanged(host) else { return }
+        _ = applySignIn(reading, to: host)
     }
 
     private func checkTarget(_ serverID: UUID) -> BackgroundCheckTarget? {
@@ -378,11 +391,8 @@ extension AppViewModel {
         return await ExternalProbe.sshProbe(host: host.hostname, port: host.port, timeout: reachabilityTimeout)
     }
 
-    /// The rules of a server that answered: public URLs from the phone, the rest on the host. On a locked device
-    /// the Keychain read inside SSH auth fails and this falls through to phone-side facts only. Never prompt,
-    /// never weaken the credential tier. A host that greets but stalls in SSH ends here at the deadline the
-    /// same way, unless the credential went out by then. `standingSignIn` is a refusal that still stands: the
-    /// server is not asked again.
+    /// The rules of a server that answered: public URLs from the phone, the rest on the host. `standingSignIn` is a
+    /// refusal that still stands: the server is not asked again.
     private nonisolated static func measure(
         _ target: BackgroundCheckTarget, standingSignIn: BackgroundSignInOutcome?, client: HostKeyGatedSSHClient
     ) async -> BackgroundServerReading {
@@ -392,21 +402,30 @@ extension AppViewModel {
             if let standingSignIn {
                 reading.signIn = standingSignIn
             } else {
-                let limit = onHostFactsTimeout
-                let tracker = SSHAuthenticationCoordinator.makeTracker(for: target.host)
-                let gathered = await result(within: limit, of: {
-                    await client.backgroundReading(
-                        of: target.host, rules: target.plan.onHostRules, commandTimeout: limit, tracker: tracker)
-                })
-                // A run that iOS ended proves less than a server that had its whole time.
-                reading = gathered ?? BackgroundServerReading(
-                    signIn: tracker?.outcome(ranOutOfTime: !Task.isCancelled) ?? .notKnown,
-                    signInFailure: .authenticationFailed(
-                        SSHAuthenticationCoordinator.failureMessage(for: tracker, reason: .noAnswer)))
+                reading = await signInAndRead(
+                    target.host, rules: target.plan.onHostRules, limit: onHostFactsTimeout, client: client)
             }
         }
         reading.httpResults = await httpResults
         return reading
+    }
+
+    /// One sign-in without the user, and the facts that `rules` need from the host, within `limit` seconds. On a
+    /// locked device the Keychain read inside SSH auth fails and nothing is learned. Never prompt, never weaken the
+    /// credential tier. A host that greets but stalls in SSH ends here at the deadline the same way, unless the
+    /// credential went out by then.
+    nonisolated static func signInAndRead(
+        _ host: HostConfig, rules: [HealthRule], limit: TimeInterval, client: HostKeyGatedSSHClient
+    ) async -> BackgroundServerReading {
+        let tracker = SSHAuthenticationCoordinator.makeTracker(for: host)
+        let gathered = await result(within: limit, of: {
+            await client.backgroundReading(of: host, rules: rules, commandTimeout: limit, tracker: tracker)
+        })
+        // A check that was cut short proves less than a server that had its whole time.
+        return gathered ?? BackgroundServerReading(
+            signIn: tracker?.outcome(ranOutOfTime: !Task.isCancelled) ?? .notKnown,
+            signInFailure: .authenticationFailed(
+                SSHAuthenticationCoordinator.failureMessage(for: tracker, reason: .noAnswer)))
     }
 
     /// Evaluates, publishes and delivers one finished check.
@@ -414,7 +433,10 @@ extension AppViewModel {
         _ target: BackgroundCheckTarget, dial: BackgroundDialOutcome, reading: BackgroundServerReading,
         notifyRecoveries: Bool
     ) async {
-        guard !Task.isCancelled, isStillChecked(target.host) else { return }
+        guard !Task.isCancelled, isStillChecked(target.host) else {
+            keepSignIn(of: reading, on: target.host)
+            return
+        }
         let host = target.host
         let serverID = host.id
         let signIn = applySignIn(reading, to: host)
@@ -493,9 +515,12 @@ extension AppViewModel {
     /// False when the server was opted out, deleted or re-pointed (host, port, user or credential) while it was
     /// probing: a result for settings the user no longer has must become neither a widget row nor an alert.
     private func isStillChecked(_ host: HostConfig) -> Bool {
-        guard BackgroundAlertStore.isEnabled(serverID: host.id),
-            let current = servers.first(where: { $0.id == host.id })
-        else { return false }
+        BackgroundAlertStore.isEnabled(serverID: host.id) && isUnchanged(host)
+    }
+
+    /// Whether the server is still saved with the address and credential that a check used.
+    func isUnchanged(_ host: HostConfig) -> Bool {
+        guard let current = servers.first(where: { $0.id == host.id }) else { return false }
         return current.hostname == host.hostname && current.port == host.port && current.username == host.username
             && current.authMethod == host.authMethod
     }
@@ -510,7 +535,7 @@ extension AppViewModel {
     /// that pauses holds the server for every automatic caller, as it does when the app itself meets one (D40),
     /// and is kept for the next launch, so the credential is offered once. A refusal that was known before, from
     /// an earlier check or from the app's own hold, is reported but recorded nowhere: nobody was asked.
-    private func applySignIn(_ reading: BackgroundServerReading, to host: HostConfig) -> BackgroundSignInOutcome {
+    func applySignIn(_ reading: BackgroundServerReading, to host: HostConfig) -> BackgroundSignInOutcome {
         guard reading.signIn == .accepted || reading.signInFailure != nil else { return reading.signIn }
         // With the app open on this server the user's own connection decides, which waits longer for an answer.
         if [.signInNotAnswered, .signInCutOff].contains(reading.signIn), host.id == selectedServerID,
@@ -635,10 +660,7 @@ private extension HostKeyGatedSSHClient {
                 onHostFacts: gathered.facts, onHostCoverage: gathered.coverage, signIn: .accepted)
         } catch let refusal as HostKeyHoldRefusal {
             // The app holds the server itself. Without a failure of its own the check records nothing.
-            if case .authenticationFailed = refusal.hostKeyError {
-                return BackgroundServerReading(signIn: .credentialRejected)
-            }
-            return BackgroundServerReading(signIn: Self.signInOutcome(for: refusal.hostKeyError, tracker: nil))
+            return BackgroundServerReading(signIn: refusal.signInOutcome)
         } catch let error as SSHError {
             return BackgroundServerReading(
                 signIn: Self.signInOutcome(for: error, tracker: tracker), signInFailure: error)
@@ -653,6 +675,21 @@ private extension HostKeyGatedSSHClient {
         case .hostKeyMismatch: return .hostKeyChanged
         case .hostKeyNotTrusted: return .hostKeyNotTrusted
         default: return tracker?.outcome(ranOutOfTime: false) ?? .notKnown
+        }
+    }
+}
+
+extension HostKeyHoldRefusal {
+    /// How the sign-in went that made the app hold the server.
+    var signInOutcome: BackgroundSignInOutcome {
+        switch hostKeyError {
+        case .hostKeyMismatch: return .hostKeyChanged
+        case .hostKeyNotTrusted: return .hostKeyNotTrusted
+        case .authenticationFailed(let message):
+            // The message is all that tells the two apart, and it is a fixed text of the app.
+            let noAnswer = SSHAuthenticationCoordinator.failureMessage(for: nil, reason: .noAnswer)
+            return message == noAnswer ? .signInNotAnswered : .credentialRejected
+        default: return .notKnown
         }
     }
 }

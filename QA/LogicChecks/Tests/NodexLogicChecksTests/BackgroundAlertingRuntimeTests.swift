@@ -278,7 +278,7 @@ struct BackgroundAlertingRuntimeTests {
     }
 
     /// A refused sign-in is kept for later launches, stands only for the credential that was refused, and ends
-    /// with the user's own connection or with the server's alerts.
+    /// with the user's own connection, a new credential or the server. The Fleet Board needs it without alerts too.
     @Test func aRefusedSignInStandsUntilTheUserConnects() throws {
         let output = try runStore("""
             let server = UUID()
@@ -305,7 +305,17 @@ struct BackgroundAlertingRuntimeTests {
             print("untrusted", standing("old"), BackgroundAlertStore.loadState().signInProblems[server] != nil)
             BackgroundAlertStore.setEnabled(false, serverID: server)
             record(.credentialRejected)
-            print("off", BackgroundAlertStore.loadState().signInProblems.isEmpty)
+            print("off", standing("old"), BackgroundAlertStore.loadConfig().serverIDs.isEmpty)
+            let silent = await cycle(server, [rejected])
+            print("silent", silent.posted, firingTitles(server))
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            BackgroundAlertStore.setEnabled(false, serverID: server)
+            print("toggled", standing("old"))
+            BackgroundAlertStore.signInChanged(serverID: server, addressChanged: false)
+            print("changed", standing("old"))
+            record(.credentialRejected)
+            BackgroundAlertStore.removeServers([server])
+            print("removed", BackgroundAlertStore.loadState().signInProblems.isEmpty)
             """)
         #expect(output.contains("recorded old true"), "\(output)")
         #expect(output.contains("standing credentialRejected none"), "\(output)")
@@ -315,7 +325,11 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("cleared true"), "\(output)")
         #expect(output.contains("after none []"), "\(output)")
         #expect(output.contains("untrusted none true"), "\(output)")
-        #expect(output.contains("off true"), "\(output)")
+        #expect(output.contains("off credentialRejected true"), "\(output)")
+        #expect(output.contains("silent [] []"), "\(output)")
+        #expect(output.contains("toggled credentialRejected"), "\(output)")
+        #expect(output.contains("changed none"), "\(output)")
+        #expect(output.contains("removed true"), "\(output)")
     }
 
     /// A configuration saved before the setting for private addresses existed keeps its servers.
@@ -598,9 +612,10 @@ struct BackgroundAlertingRuntimeTests {
         #expect(makeArgs.contains("hasEnabledRules: !target.rules.isEmpty"), "\(makeArgs)")
 
         let check = try body(of: "isStillChecked(", in: source)
-        #expect(check.contains("BackgroundAlertStore.isEnabled(serverID:"))
+        #expect(check.contains("BackgroundAlertStore.isEnabled(serverID:") && check.contains("&& isUnchanged(host)"))
+        let unchanged = try body(of: "isUnchanged(", in: source)
         for field in ["hostname", "port", "username", "authMethod"] {
-            #expect(check.contains("current.\(field) == host.\(field)"), "\(field)")
+            #expect(unchanged.contains("current.\(field) == host.\(field)"), "\(field)")
         }
     }
 
@@ -666,8 +681,11 @@ struct BackgroundAlertingRuntimeTests {
     /// ends, and the app's own hold is never written down as an answer of the server.
     @Test func aSignInIsRecordedOnlyWhenTheServerWasAsked() throws {
         let source = try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift")
-        let measure = try body(of: "measure(", in: source)
-        #expect(measure.contains("tracker?.outcome(ranOutOfTime: !Task.isCancelled)"))
+        #expect(try body(of: "measure(", in: source).contains("reading = await signInAndRead("))
+        #expect(try body(of: "signInAndRead(", in: source).contains("tracker?.outcome(ranOutOfTime: !Task.isCancelled)"))
+        let complete = try body(of: "completeCheck(", in: source)
+        #expect(try position(of: "keepSignIn(of: reading, on: target.host)", in: complete)
+                < position(of: "applySignIn(", in: complete), "a check that is no longer wanted keeps it as well")
         let run = try body(of: "checkServers(", in: source)
         #expect(run.contains("for await step in group { keepSignIn(of: step) }"), "a run that iOS ends keeps them too")
 
@@ -805,6 +823,7 @@ struct BackgroundAlertingRuntimeTests {
                 var autoConnect = true
                 func disconnect() {}
                 func cancelAllTasks() {}
+                func resetFleetCheck() {}
                 func resetLiveData() {}
                 func resetConnectionState() {}
                 func releaseHostKeyHolds(ofDeleted server: HostConfig) {}

@@ -385,8 +385,30 @@ struct BackgroundSignInPolicyTests {
         state.unannounced[server] = ["f": FiringAlert(ruleID: UUID(), title: "Disk", severity: .critical)]
         let back = try JSONDecoder().decode(BackgroundAlertState.self, from: JSONEncoder().encode(state))
         #expect(back == state)
-        state.forget(server)
+        // The Fleet Board relies on the refusal too, so it outlives the alerts. Only the server takes it along.
+        state.forgetAlerts(of: server)
+        #expect(state.signInProblems == back.signInProblems)
+        state.signInProblems = [:]
         #expect(state == BackgroundAlertState())
+        var deleted = back
+        deleted.forget(server)
+        #expect(deleted == BackgroundAlertState())
+    }
+
+    /// Two saves in a row end in the Keychain slot of the refused password, so the marker alone would match again.
+    @Test func anotherCredentialEndsARefusalButNotAChangedHostKey() {
+        let server = UUID()
+        func left(_ outcome: BackgroundSignInOutcome, addressChanged: Bool) -> BackgroundSignInOutcome? {
+            var state = BackgroundAlertState()
+            state.signInProblems[server] = BackgroundSignInProblem(outcome: outcome, pausedFor: "a")
+            state.signInChanged(for: server, addressChanged: addressChanged)
+            return state.signInProblems[server]?.standingOutcome(for: "a")
+        }
+        #expect(left(.credentialRejected, addressChanged: false) == nil)
+        #expect(left(.signInNotAnswered, addressChanged: false) == nil)
+        #expect(left(.signInCutOff, addressChanged: false) == nil)
+        #expect(left(.hostKeyChanged, addressChanged: false) == .hostKeyChanged)
+        #expect(left(.hostKeyChanged, addressChanged: true) == nil)
     }
 }
 

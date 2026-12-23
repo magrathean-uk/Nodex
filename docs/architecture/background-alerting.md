@@ -37,15 +37,17 @@ The evaluator suppresses findings for unavailable facts. An unreachable SSH endp
 
 A background check never shows anything on screen. `HostKeyTrustMode.mayPrompt` is false for it, so a server without a stored host key fails at once, with no prompt and no recorded decision; the Health Rules screen says that the user has to connect once.
 
-A rejected credential, a sign-in without an answer and a changed host key each raise one alert through the ordinary delivery policy (`BackgroundSignInRule`) and give the widget row a warning. After one of them later checks do not sign in again, except after a changed key at a private address: the pause is stored with a hash of the address and credential, so it survives a new launch and ends when either changes or when the user's own connection signs in, also by its automatic retry.
+A rejected credential, a sign-in without an answer and a changed host key each raise one alert through the ordinary delivery policy (`BackgroundSignInRule`) and give the widget row a warning. After one of them later checks do not sign in again, except after a changed key at a private address: the pause is stored with a hash of the address and credential, so it survives a new launch and ends when either changes or when the user's own connection signs in, also by its automatic retry. Saving a new credential also removes it, because the Keychain uses two IDs in turn and the hash alone could match again; a changed host key stays.
+
+The short readings for the Fleet Board on Overview (`AppViewModel+FleetCheck.swift`) sign in the same way, through `signInAndRead`, and share this memory. It is therefore kept for servers without background alerts too, and switching alerts off leaves it; only a deleted server or Reset App takes it along. Nothing is posted for a server whose alerts are off.
 
 What counts is how far the credential got (`AuthAttemptTracker`):
 
 | The credential went out, and | Result |
 |---|---|
 | the server refused it | Pause at once |
-| no answer came within the 10 seconds of the check | Pause at once, because another offer can mean another approval prompt or another counted failure |
-| the connection ended, or iOS ended the run | Nothing the first time, because a lost connection looks the same. Pause when it happens again at the next sign-in |
+| no answer came within the 10 seconds of the check (15 for the Fleet Board) | Pause at once, because another offer can mean another approval prompt or another counted failure |
+| the connection ended, or the run was cut short by iOS or by leaving the app | Nothing the first time, because a lost connection looks the same. Pause when it happens again at the next sign-in |
 
 The app also holds such a server in memory for its own automatic connections. A check that this hold turns away reports the refusal and stores nothing, because no server was asked. An edit of the host or port ends the hold.
 

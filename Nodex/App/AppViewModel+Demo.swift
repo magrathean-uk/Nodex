@@ -20,6 +20,7 @@ extension AppViewModel {
             return
         }
         isDemoMode = true
+        cancelFleetCheck()
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
         selectServer(Self.demoServerConfig.id)
@@ -59,6 +60,7 @@ extension AppViewModel {
     func resetAppData() -> Bool {
         disconnect()
         cancelAllTasks()
+        resetFleetCheck()
         resetLiveData()
         resetConnectionState()
         connectionState = .disconnected

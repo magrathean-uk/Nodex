@@ -96,12 +96,18 @@ extension AppViewModel {
         if let saved = servers.first(where: { $0.id == server.id }) {
             resetCapabilitiesIfTargetChanged(from: previous, to: saved)
             // Nobody has asked the new address yet, so what the old one met does not hold it.
-            if saved.hostname != previous.hostname || saved.port != previous.port {
+            let addressChanged = saved.hostname != previous.hostname || saved.port != previous.port
+            if addressChanged {
                 releaseHostKeyHolds(ofDeleted: previous)
             }
             // A saved credential change ends a rejected credential's hold (D40).
-            if secretChanged || saved.authMethod != previous.authMethod || saved.username != previous.username {
+            let credentialChanged =
+                secretChanged || saved.authMethod != previous.authMethod || saved.username != previous.username
+            if credentialChanged {
                 sshClient.releaseCredentialHold(saved.id)
+            }
+            if addressChanged || credentialChanged {
+                forgetRefusedSignIn(of: saved.id, addressChanged: addressChanged)
             }
         }
         if sudoChanged {

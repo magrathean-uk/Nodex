@@ -189,7 +189,7 @@ struct FleetBoardSection: View {
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                 }
-                ForEach(summary.notConnected.prefix(5)) { server in
+                ForEach(viewModel.fleetCheck.failuresFirst(summary.notConnected).prefix(5)) { server in
                     unpolledRow(server, now: now)
                 }
                 if summary.notConnected.count > 5 {

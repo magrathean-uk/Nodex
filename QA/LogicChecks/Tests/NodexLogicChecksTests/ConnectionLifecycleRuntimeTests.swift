@@ -215,7 +215,10 @@ struct ConnectionLifecycleRuntimeTests {
     /// Settings: a corrected password signs in without a tap on Retry.
     @Test(.timeLimit(.minutes(5)))
     func aNewSecretReconnectsAndForgetsTheSessionSudoPassword() throws {
-        try Self.expectLines(["newsecret-held=true state=connected sudo-cleared=newsecret.example"])
+        try Self.expectLines([
+            "newsecret-held=true state=connected sudo-cleared=newsecret.example",
+            "newsecret-forgotten=credential,credential",
+        ])
     }
 
     /// D40, round-2 blocker 2: the socket closes while the first-contact prompt is on screen, so the attempt
@@ -361,6 +364,7 @@ struct ConnectionLifecycleRuntimeTests {
             "queued-after-retry=connected held=false",
             "queued-address-edit held=true then=false state=connected",
             "queued-credential-address-edit then=false",
+            "queued-forgotten=address",
         ])
     }
 
@@ -1046,6 +1050,11 @@ struct ConnectionLifecycleRuntimeTests {
         var signInsReported: [UUID] = []
         func backgroundSignInWorked(for serverID: UUID) { signInsReported.append(serverID) }
         func forgetBackgroundAlerts(for serverID: UUID) {}
+        var refusalsForgotten: [String] = []
+        func forgetRefusedSignIn(of serverID: UUID, addressChanged: Bool) {
+            refusalsForgotten.append(addressChanged ? "address" : "credential")
+        }
+        func cancelFleetCheck() {}
         func removeSavedLogSearches(of serverID: UUID) {}
         func scheduleBackgroundHealthCheck() {}
         func updateSystemSurfaceCatalog() { surfaceRefreshes += 1 }
@@ -1463,6 +1472,7 @@ struct ConnectionLifecycleRuntimeTests {
         var moved = other
         moved.hostname = "c.example"
         _ = model.commitServerCredentials(moved)
+        print("queued-forgotten=\(model.refusalsForgotten.last ?? "none")")
         print("queued-credential-address-edit then=\(model.sshClient.isHeld(other.id))")
     }
 
@@ -1784,6 +1794,12 @@ struct ConnectionLifecycleRuntimeTests {
         await pause()
         let cleared = await model.sshClient.base.clearedSudoHosts.joined(separator: ",")
         print("newsecret-held=\(held) state=\(state(model)) sudo-cleared=\(cleared)")
+        // The same slot again, as after a second save: nothing but the flag tells that the password is another one.
+        _ = model.commitServerCredentials(model.hostConfig, secretChanged: true)
+        var renamed = model.hostConfig
+        renamed.displayName = "renamed"
+        _ = model.commitServerCredentials(renamed)
+        print("newsecret-forgotten=\(model.refusalsForgotten.joined(separator: ","))")
         model.disconnect()
     }
 
