@@ -197,6 +197,7 @@ struct ActionOutcomeRuntimeTests {
             + [ConnectionLifecycleRuntimeTests.declaration("func executeWithStatus(", in: executor)]
             + [ConnectionLifecycleRuntimeTests.declaration("func cacheSudoPassword(", in: executor)]
             + [ConnectionLifecycleRuntimeTests.declaration("func getCachedSudoPassword(", in: executor)]
+            + [ConnectionLifecycleRuntimeTests.declaration("func clearCachedSudoPassword(", in: executor)]
             + [ConnectionLifecycleRuntimeTests.declaration("func primeSudoTicket(", in: executor)]
         return prelude + error + "\n" + channel + "\n\nextension SSHClient {\n" + members.joined(separator: "\n\n")
             + "\n}\n" + extra + scenarios
@@ -749,6 +750,15 @@ struct ActionOutcomeRuntimeTests {
             print("empty-line blanks=\(blanks) result=\(outcome)")
         }
         await emptyPassword()
+
+        /// Settings cleared or replaced the saved password: the session copy goes too.
+        let cleared = SSHClient(shell: FakeShell { _ in .exit(0, "") })
+        let clearedHost = HostConfig()
+        await cleared.cacheSudoPassword(for: clearedHost, password: "old")
+        let before = await cleared.getCachedSudoPassword(for: clearedHost) ?? "none"
+        await cleared.clearCachedSudoPassword(for: clearedHost)
+        let after = await cleared.getCachedSudoPassword(for: clearedHost) ?? "none"
+        print("cache-cleared before=\(before) after=\(after)")
         """#
 
     /// Issue #26 item 4 (D52, D54) and its review round 2. A wrong sudo password is reported as such, fast; not
@@ -775,6 +785,7 @@ struct ActionOutcomeRuntimeTests {
             "cache-other-typed result=wrong-sudo-password cache=good",
             "cache-sudoers result=not-in-sudoers cache=old",
             "cache-correct result=ok cache=good",
+            "cache-cleared before=old after=none",
             "one-letter-wrong fed=1 leak=false fast=true result=wrong-sudo-password",
             "cache-one-letter result=wrong-sudo-password cache=none",
             "cache-unicode result=wrong-sudo-password cache=caf\u{e9}",

@@ -76,11 +76,12 @@ extension AppViewModel {
         return true
     }
 
-    /// The server detail screen's leave-time save: the one caller that may change the row's connection
-    /// settings and credential references (ServerPersistenceStore.commitCredentials). False as for
-    /// updateServerFields.
+    /// The server detail screen's save: the one caller that may change the row's connection
+    /// settings and credential references (ServerPersistenceStore.commitCredentials). `secretChanged`: the
+    /// credential is another one than before, not the same one in its other slot. `sudoChanged`: the sudo password
+    /// was cleared or replaced. False as for updateServerFields.
     @discardableResult
-    func commitServerCredentials(_ server: HostConfig) -> Bool {
+    func commitServerCredentials(_ server: HostConfig, secretChanged: Bool = false, sudoChanged: Bool = false) -> Bool {
         guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return false }
         let previous = servers[idx]
         if isDemoMode && server.id == Self.demoServerConfig.id {
@@ -93,17 +94,21 @@ extension AppViewModel {
         if let saved = servers.first(where: { $0.id == server.id }) {
             resetCapabilitiesIfTargetChanged(from: previous, to: saved)
             // A saved credential change ends a rejected credential's hold (D40).
-            if saved.authMethod != previous.authMethod || saved.username != previous.username {
+            if secretChanged || saved.authMethod != previous.authMethod || saved.username != previous.username {
                 sshClient.releaseCredentialHold(saved.id)
             }
         }
-        didSaveServer(from: previous)
+        if sudoChanged {
+            // The session's copy would go on answering for the password that was cleared or replaced.
+            Task { await self.sshClient.clearCachedSudoPassword(for: previous) }
+        }
+        didSaveServer(from: previous, secretChanged: secretChanged)
         return true
     }
 
     /// After a server's row changed: refresh the system surfaces; for the selected server, reset the
-    /// public IP when its lookup was toggled and reconnect when a connection setting changed.
-    private func didSaveServer(from previous: HostConfig) {
+    /// public IP when its lookup was toggled and reconnect when a connection setting or the secret changed.
+    private func didSaveServer(from previous: HostConfig, secretChanged: Bool = false) {
         updateSystemSurfaceCatalog()
         // A widget row belongs to the endpoint it was checked against (host, port, user).
         if let saved = servers.first(where: { $0.id == previous.id }),
@@ -121,7 +126,7 @@ extension AppViewModel {
         }
 
         // A Keychain slot move alone (the same password re-entered) is not a connection change.
-        if ServerReconnectPolicy.requiresReconnect(from: previous, to: server) {
+        if secretChanged || ServerReconnectPolicy.requiresReconnect(from: previous, to: server) {
             // Prefetched data (counters for the first CPU and network rates) belongs to the endpoint it was
             // read from, so it is kept only when the host and port are unchanged (issue #26 item 26).
             let sameEndpoint = previous.hostname == server.hostname && previous.port == server.port

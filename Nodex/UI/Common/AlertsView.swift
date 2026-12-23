@@ -24,7 +24,6 @@ struct AlertsView: View {
     @State private var searchText = ""
     @State private var alertFilter: AlertsFilter = .all
     @State private var rootPrompt: JournalRootPrompt?
-    @State private var sudoPassword = ""
     @State private var showRootError = false
     @State private var rootErrorMessage = ""
     @State private var isEnablingRoot = false
@@ -62,7 +61,6 @@ struct AlertsView: View {
                 title: "Enter Sudo Password",
                 message: "Use sudo on \(prompt.serverName) to read system journal entries for alerts and services.",
                 confirmTitle: "Enable",
-                password: $sudoPassword,
                 onConfirm: { password in
                     isEnablingRoot = true
                     Task {
@@ -90,7 +88,6 @@ struct AlertsView: View {
         }
         .onChange(of: viewModel.selectedServerID) { _, _ in
             rootPrompt = nil
-            sudoPassword = ""
             selectedAlert = nil
             selectedService = nil
         }
@@ -338,7 +335,6 @@ struct AlertsView: View {
                 await MainActor.run {
                     isEnablingRoot = false
                     if !success, viewModel.hostConfig.id == prompt.id {
-                        sudoPassword = ""
                         rootPrompt = prompt
                     }
                 }
