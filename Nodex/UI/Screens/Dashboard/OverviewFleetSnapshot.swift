@@ -38,19 +38,14 @@ extension FleetFilter {
     }
 }
 
-extension OverviewView {
-    /// The fleet board is its own view so it reads only server metadata and the latest-reading index;
-    /// unrelated live properties of the polling view do not rebuild it.
-    @ViewBuilder
-    var fleetSnapshotSection: some View {
-        FleetBoardSection()
-    }
-}
-
 // MARK: - Fleet Board
 
-private struct FleetBoardSection: View {
+/// The fleet board is its own view so it reads only server metadata and the latest-reading index;
+/// unrelated live properties of the polling view do not rebuild it.
+struct FleetBoardSection: View {
     @Environment(AppViewModel.self) private var viewModel
+    /// Selects the server of the tapped row and shows its readings.
+    let openServer: (UUID) -> Void
     @State private var metricsStore = MetricsStore.shared
     @State private var filterSelection: FleetFilter = .all
     @State private var index = FleetSummaryIndex()
@@ -142,7 +137,7 @@ private struct FleetBoardSection: View {
         return Card(
             title: "Fleet Board",
             footer: summary.serverCount == 0 ? nil
-                : "Averages use current readings only: n of N servers, and the age of the oldest reading."
+                : "Averages use current readings only. Each one shows how many servers it covers and how old its oldest reading is."
         ) {
             if options.count > 1 {
                 Picker(selection: Binding(
@@ -172,7 +167,10 @@ private struct FleetBoardSection: View {
                     title: filter.summaryTitle,
                     subtitle: coverageText(summary.coverage),
                     leadingIcon: summary.coverage.isMissingPolledReading ? "exclamationmark.triangle" : "server.rack",
-                    leadingIconColor: summary.coverage.isMissingPolledReading ? DS.warning : DS.accentPrimary
+                    leadingIconColor: summary.coverage.isMissingPolledReading ? DS.warning : DS.accentPrimary,
+                    accessory: {
+                        if viewModel.fleetCheck.isRunning { ProgressView().controlSize(.small) }
+                    }
                 )
                 if let oldest = summary.coverage.oldestSampleAt, summary.coverage.current < summary.serverCount {
                     CardRow(
@@ -192,13 +190,7 @@ private struct FleetBoardSection: View {
                         .foregroundStyle(DS.textSecondary)
                 }
                 ForEach(summary.notConnected.prefix(5)) { server in
-                    CardRow(
-                        title: server.name,
-                        subtitle: server.lastSampleAt.map { "Not connected, last read \(fleetAge($0, now: now))" }
-                            ?? "Not connected, never read",
-                        leadingIcon: "server.rack",
-                        leadingIconColor: DS.textSecondary
-                    )
+                    unpolledRow(server, now: now)
                 }
                 if summary.notConnected.count > 5 {
                     Text("\((summary.notConnected.count - 5).formatted()) more not connected")
@@ -217,6 +209,30 @@ private struct FleetBoardSection: View {
         return c.notConnected > 0 ? "\(polled), \(c.notConnected.formatted()) not connected" : polled
     }
 
+    /// A server the app is not connected to: what its last short reading said, or why that brought nothing.
+    private func unpolledRow(_ server: FleetUnpolledServer, now: Date) -> some View {
+        let failure = viewModel.fleetCheck.failure(of: server.id, lastSampleAt: server.lastSampleAt)
+        let lastRead = server.lastSampleAt.map { "last read \(fleetAge($0, now: now))" } ?? "never read"
+        return CardRow(
+            title: server.name,
+            subtitle: "\(failure?.message ?? "Not connected"), \(lastRead)",
+            value: server.worst.map { "\(readingName($0.kind)) \(MetricFormatPolicy.compactPercent($0.value))" },
+            leadingIcon: failure == nil ? "server.rack" : "questionmark.circle",
+            leadingIconColor: DS.textSecondary,
+            action: { openServer(server.id) },
+            accessory: { RowChevron() }
+        )
+    }
+
+    private func readingName(_ kind: FleetException.Kind) -> String {
+        switch kind {
+        case .disk: return "Disk"
+        case .memory: return "Memory"
+        case .cpu: return "CPU"
+        case .notReporting: return "Not reporting"
+        }
+    }
+
     private func exceptionRow(_ exception: FleetException, now: Date) -> some View {
         let critical = exception.severity == .critical
         let color = critical ? DS.destructive : DS.warning
@@ -227,17 +243,22 @@ private struct FleetBoardSection: View {
                 subtitle: "Not reporting",
                 value: exception.observedAt.map { "last \(fleetAge($0, now: now))" },
                 leadingIcon: "wifi.slash",
-                leadingIconColor: color
+                leadingIconColor: color,
+                action: { openServer(exception.serverID) },
+                accessory: { RowChevron() }
             )
         case .disk, .memory, .cpu:
-            let name = exception.kind == .disk ? "Disk" : exception.kind == .memory ? "Memory" : "CPU"
+            // CPU keeps its capitals; the other names are ordinary words.
+            let name = exception.kind == .cpu ? "CPU" : readingName(exception.kind).lowercased()
             return CardRow(
                 title: exception.serverName,
-                subtitle: "\(critical ? "Critical" : "High") \(name.lowercased())",
+                subtitle: "\(critical ? "Critical" : "High") \(name)",
                 value: exception.value.map { String(format: "%.0f%%", $0) },
                 leadingIcon: critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill",
                 leadingIconColor: color,
-                isMonospaced: true
+                isMonospaced: true,
+                action: { openServer(exception.serverID) },
+                accessory: { RowChevron() }
             )
         }
     }

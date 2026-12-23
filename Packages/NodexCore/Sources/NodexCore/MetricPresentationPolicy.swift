@@ -55,6 +55,19 @@ public enum MetricFormatPolicy {
         return scaled(bytesPerSecond, suffix: "/s")
     }
 
+    /// How long the server has been up, in its two largest units: "3 days, 5 hours". Nil when the server reported
+    /// none, which reads as 0.
+    public static func uptime(seconds: Int64) -> String? {
+        guard seconds > 0 else { return nil }
+        func text(_ count: Int64, _ unit: String) -> String { "\(count) \(unit)\(count == 1 ? "" : "s")" }
+        let minutes = seconds / 60 % 60
+        let hours = seconds / 3_600 % 24
+        let days = seconds / 86_400
+        if days > 0 { return hours > 0 ? "\(text(days, "day")), \(text(hours, "hour"))" : text(days, "day") }
+        if hours > 0 { return minutes > 0 ? "\(text(hours, "hour")), \(text(minutes, "minute"))" : text(hours, "hour") }
+        return minutes > 0 ? text(minutes, "minute") : "Under a minute"
+    }
+
     /// Compact places (rows, chips) show whole numbers.
     public static func compactPercent(_ value: Double) -> String {
         guard value.isFinite else { return "–" }

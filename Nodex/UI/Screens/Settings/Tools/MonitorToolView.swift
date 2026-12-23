@@ -111,10 +111,14 @@ struct MonitorToolView: View {
     @State private var limit = 40.0
     @State private var didAutoRun = false
 
-    init(kind: MonitorToolKind, settings: SettingsState, initialAutoRun: Bool = false) {
+    init(
+        kind: MonitorToolKind, settings: SettingsState, initialAutoRun: Bool = false,
+        initialProcessSort: NodexCore.ProcessSort = .cpu
+    ) {
         self.kind = kind
         self.settings = settings
         self.initialAutoRun = initialAutoRun
+        _processSort = State(initialValue: initialProcessSort)
     }
 
     var body: some View {
@@ -270,7 +274,7 @@ struct MonitorToolView: View {
     private var savedSearchesSection: some View {
         Card(
             title: "Saved Searches",
-            footer: savedLogSearches.isEmpty ? "Save repeat log hunts and rerun them in one tap." : nil
+            footer: savedLogSearches.isEmpty ? "Save a search you use often and run it again in one tap." : nil
         ) {
             ForEach(savedLogSearches) { savedSearch in
                 Button {

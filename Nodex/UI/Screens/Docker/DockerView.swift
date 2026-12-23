@@ -354,7 +354,7 @@ struct DockerView: View {
             }
             rootListingSection
         }
-        .listStyle(.insetGrouped)
+        .screenList()
         .animation(DS.springSnappy, value: filter)
         .animation(DS.springSnappy, value: viewModel.dockerError)
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search containers")
@@ -451,18 +451,9 @@ struct DockerView: View {
             selectedContainer = container
         } label: {
             LabeledContent {
-                VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
-                    if let stats = viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID] {
-                        Text(stats.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "CPU unavailable")
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .animation(DS.valueChange, value: stats.cpuPercent)
-                    }
-                    Text(container.isUnhealthy ? "Unhealthy" : container.status.displayName)
-                        .font(.footnote)
-                        .foregroundStyle(container.isUnhealthy ? DS.warning : statusColor(container.status))
-                        .animation(DS.microFade, value: container.status)
-                        .animation(DS.microFade, value: container.isUnhealthy)
+                HStack(spacing: AppSpacing.s) {
+                    containerReadings(container)
+                    RowChevron()
                 }
             } label: {
                 Label {
@@ -479,6 +470,22 @@ struct DockerView: View {
                         isRunning: container.isRunning, status: container.status, isUnhealthy: container.isUnhealthy)
                 }
             }
+        }
+    }
+
+    private func containerReadings(_ container: DockerContainer) -> some View {
+        VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
+            if let stats = viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID] {
+                Text(stats.cpuPercent.map { String(format: "CPU %.1f%%", $0) } ?? "CPU unavailable")
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(DS.valueChange, value: stats.cpuPercent)
+            }
+            Text(container.isUnhealthy ? "Unhealthy" : container.status.displayName)
+                .font(.footnote)
+                .foregroundStyle(container.isUnhealthy ? DS.warning : statusColor(container.status))
+                .animation(DS.microFade, value: container.status)
+                .animation(DS.microFade, value: container.isUnhealthy)
         }
     }
 

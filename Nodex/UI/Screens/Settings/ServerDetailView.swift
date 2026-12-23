@@ -249,7 +249,7 @@ struct ServerDetailView: View {
                 CardRow(title: "Status", value: statusText)
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: statusText)
-                Toggle("Favorite", isOn: favoriteBinding)
+                Toggle("Favourite", isOn: favoriteBinding)
                     .disabled(isDemoServer)
                 if workingServer.id != settings.selectedServerID {
                     CardRow(
@@ -317,6 +317,7 @@ struct ServerDetailView: View {
             }
         }
         .navigationTitle(workingServer.displayName)
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()

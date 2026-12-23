@@ -197,7 +197,7 @@ struct FeatureExpansionSourceTests {
         #expect(alerts.contains("Clear"))
         #expect(models.contains("AlertLocalState"))
         #expect(models.contains("Snoozed"))
-        #expect(models.contains("Acked"))
+        #expect(models.contains("return \"Acknowledged\""))
     }
 
     @Test

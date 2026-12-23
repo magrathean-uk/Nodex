@@ -108,6 +108,7 @@ struct HistoryView: View {
                 }
             }
         }
+        .toolbarTitleDisplayMode(.inline)
         .task(id: preparationKey) { await prepareDataset(for: preparationKey) }
         .task {
             while !Task.isCancelled {

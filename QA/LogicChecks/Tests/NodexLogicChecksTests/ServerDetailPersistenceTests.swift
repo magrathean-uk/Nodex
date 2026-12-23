@@ -1370,6 +1370,6 @@ struct ServerDetailPersistenceTests {
     func demoServerDetailIsLockedIncludingFavourite() throws {
         let text = try Self.viewSource()
         #expect(text.components(separatedBy: ".disabled(isDemoServer)").count - 1 >= 4)
-        #expect(text.range(of: #"Toggle\("Favorite", isOn: favoriteBinding\)\s*\.disabled\(isDemoServer\)"#, options: .regularExpression) != nil)
+        #expect(text.range(of: #"Toggle\("Favourite", isOn: favoriteBinding\)\s*\.disabled\(isDemoServer\)"#, options: .regularExpression) != nil)
     }
 }
