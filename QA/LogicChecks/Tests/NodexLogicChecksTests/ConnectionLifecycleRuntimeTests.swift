@@ -272,15 +272,15 @@ struct ConnectionLifecycleRuntimeTests {
 
     /// D34 blocker 1: after a rejected key the hold is enforced where every remote call passes, not per
     /// screen. Opening Services (its initial load and a scheduled poll) makes no contact with the host, and
-    /// an Overview refresh whose metrics call meets a changed key stops there: its top-processes step is
-    /// refused without a connection.
+    /// a refresh of everything whose metrics call meets a changed key stops there: its public IP lookup and its
+    /// services step are refused without a connection.
     @Test(.timeLimit(.minutes(5)))
     func heldServerIsNeverContactedByScreensOrLaterRefreshSteps() throws {
         try Self.expectLines([
             "hold-services-contacts=0",
             "hold-services-state=Host key not trusted. Tap to reconnect.",
             "hold-refresh-state=Host key changed. Verify the fingerprint before reconnecting.",
-            "hold-refresh-top-processes=0",
+            "hold-refresh-contacts=a.example:fast-poll",
         ])
     }
 
@@ -1153,15 +1153,23 @@ struct ConnectionLifecycleRuntimeTests {
         print("hold-services-state=\(state(model))")
     }
 
-    @MainActor func overviewRefreshMeetsChangedKey() async {
+    @MainActor func refreshOfEverythingMeetsChangedKey() async {
         let model = makeModel("toolbar")
+        model.serverStore.servers[0].publicIPEnabled = true
+        model.servers = model.serverStore.servers
         await model.connect()
-        await waitFor(2) { model.monitoringService.polls >= 1 }
+        await waitFor(4) {  // the first lookups after a connect have ended
+            let probes = await model.sshClient.base.distroProbes
+            return probes >= 1 && model.capabilitiesReady && model.publicIPTask == nil
+        }
+        await pause()
+        let before = await contacts(model)
         model.monitoringService.pollOutcomes = [changedKey]
-        await model.refreshNow(scope: .overview)  // the Overview toolbar refresh: metrics, then top processes
+        await model.refreshNow(scope: .all)  // metrics and the public IP, then services
         await pause()
         print("hold-refresh-state=\(state(model))")
-        print("hold-refresh-top-processes=\(await contacts(model, "top-processes"))")
+        let made = await model.sshClient.base.contacts.dropFirst(before)
+        print("hold-refresh-contacts=\(made.joined(separator: ","))")
     }
 
     @MainActor func lateChangedKeyAfterSwitch() async {
@@ -1637,7 +1645,7 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await hostnameChange() }
             group.addTask { await unchangedDistro() }
             group.addTask { await rejectedKeyThenServices() }
-            group.addTask { await overviewRefreshMeetsChangedKey() }
+            group.addTask { await refreshOfEverythingMeetsChangedKey() }
             group.addTask { await lateChangedKeyAfterSwitch() }
             group.addTask { await switchDuringRetryTeardown() }
             group.addTask { await inactiveSkipsFeatureFetches() }

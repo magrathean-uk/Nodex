@@ -12,25 +12,73 @@ struct PersistentStoreAvailabilityTests {
         "Nodex/Core/Utils/Logging.swift",
     ]
 
-    @Test
-    func sshEntryPointRefusesWithoutTrustStore() throws {
-        let executor = try SourceHarness.text("Nodex/Services/SSH/Client/RealSSHExecutor.swift")
-        let dataContainer = try SourceHarness.text("Nodex/Models/Data/DataContainer.swift")
+    private static let trustStoreGuard =
+        "guard await MainActor.run(body: { KnownHostsStore.shared.isAvailable }) else {"
 
-        // performConnect is the only place a TCP connection starts, and only
-        // resolveConnection calls it.
-        #expect(executor.components(separatedBy: "ClientBootstrap(").count == 2)
-        #expect(executor.components(separatedBy: "performConnect(").count == 3)
-        let body = try #require(
-            executor.range(of: "func resolveConnection(").flatMap { start in
-                executor.range(of: "private func finishConnectionAttempt(", range: start.upperBound..<executor.endIndex)
-                    .map { String(executor[start.lowerBound..<$0.lowerBound]) }
+    /// `performConnect` opens every SSH connection and is open to any extension of the client, so each function that
+    /// calls it, in whatever file, must refuse first while the trust store is unavailable.
+    @Test
+    func everyConnectionRefusesWithoutTrustStore() throws {
+        var callers = 0
+        var bootstraps: [String] = []
+        for url in try SourceScan.swiftFiles(roots: ["Nodex/"]) {
+            let code = SourceScan.stripCommentsAndStrings(try String(contentsOf: url, encoding: .utf8))
+            let found = Self.connectCallers(in: code)
+            callers += found.count
+            for caller in found {
+                #expect(caller.isGuarded, "\(url.lastPathComponent): \(caller.name) connects without the trust store check")
             }
-        )
-        let guardRange = try #require(body.range(of: "KnownHostsStore.shared.isAvailable"))
-        let connectRange = try #require(body.range(of: "performConnect("))
-        #expect(guardRange.lowerBound < connectRange.lowerBound)
+            let count = code.components(separatedBy: "ClientBootstrap(").count - 1
+            bootstraps += Array(repeating: url.lastPathComponent, count: count)
+        }
+        #expect(callers > 0, "no caller of performConnect was found; the check would be vacuous")
+        // Nothing else opens a connection for the SSH library.
+        #expect(bootstraps == ["RealSSHExecutor.swift"])
+        let connect = try ConnectionLifecycleRuntimeTests.declaration(
+            "func performConnect(", in: "Nodex/Services/SSH/Client/RealSSHExecutor.swift")
+        #expect(connect.contains("ClientBootstrap("))
+
+        let dataContainer = try SourceHarness.text("Nodex/Models/Data/DataContainer.swift")
         #expect(!dataContainer.contains("isStoredInMemoryOnly: true"))
+    }
+
+    /// Every call of `performConnect` in `code` (without comments and strings): the function around it, and whether
+    /// that function checks the trust store before the call.
+    private static func connectCallers(in code: String) -> [(name: String, isGuarded: Bool)] {
+        var callers: [(name: String, isGuarded: Bool)] = []
+        var from = code.startIndex
+        while let call = code.range(of: "performConnect(", range: from..<code.endIndex) {
+            from = call.upperBound
+            let before = code[..<call.lowerBound]
+            if before.hasSuffix("func ") { continue }
+            guard let start = before.range(of: "func ", options: .backwards) else {
+                callers.append((name: "code outside a function", isGuarded: false))
+                continue
+            }
+            let body = before[start.upperBound...]
+            // A function that ended before the call is not the one around it: the call sits in a property, say.
+            var depth = 0
+            let hasEnded = body.contains { character in
+                if character == "{" { depth += 1 }
+                if character == "}" { depth -= 1 }
+                return character == "}" && depth == 0
+            }
+            callers.append((name: String(body.prefix { $0 != "(" }), isGuarded: !hasEnded && body.contains(trustStoreGuard)))
+        }
+        return callers
+    }
+
+    @Test
+    func aConnectionWithoutTheTrustStoreCheckIsFound() {
+        let check = Self.trustStoreGuard + " throw Refused() }"
+        let source = """
+            func checked() async throws { \(check); try await performConnect(to: a) }
+            func late() async throws { try await performConnect(to: a); \(check) }
+            func unchecked() async throws { try await performConnect(to: a) }
+            func other() async throws { \(check) }
+            var channel: Channel { get async throws { try await performConnect(to: a) } }
+            """
+        #expect(Self.connectCallers(in: source).map(\.isGuarded) == [true, false, false, false])
     }
 
     @Test(.timeLimit(.minutes(5)))

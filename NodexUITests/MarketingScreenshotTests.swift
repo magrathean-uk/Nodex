@@ -126,7 +126,7 @@ final class MarketingScreenshotTests: XCTestCase {
     }
 
     private func keyFixture() -> UITestKeyFixture? {
-        UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
+        try? UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
     }
 
     private func fillConnectionDetails(in app: XCUIApplication) {

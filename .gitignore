@@ -26,6 +26,8 @@ xcuserdata/
 # SPM
 .build/
 .swiftpm/
+# Written by "swift test" in QA/fast-checks.sh; the app's own lock file holds the pins.
+/Packages/magrathean-telemetry/Package.resolved
 
 # Signing and build artefacts
 *.mobileprovision
