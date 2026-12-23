@@ -61,6 +61,7 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Helpers.swift", "private func didSaveServer("),
         ("Nodex/App/AppViewModel+Helpers.swift", "func addServer("),
         ("Nodex/App/AppViewModel+Helpers.swift", "func deleteServer("),
+        ("Nodex/App/AppViewModel+Helpers.swift", "func importSSHConfigHosts("),
         ("Nodex/App/AppViewModel+Polling.swift", "func startPolling()"),
         ("Nodex/App/AppViewModel+Polling.swift", "func pollLoop("),
         ("Nodex/App/AppViewModel+Polling.swift", "func performPollOnce()"),
@@ -406,6 +407,19 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// An ssh_config import adds rows only: the connected server stays selected and connected, and the new
+    /// ones wait for credentials. With no server selected, the first imported one is. A key path that an
+    /// earlier version imported asks for the key instead of failing at sign-in.
+    @Test(.timeLimit(.minutes(5)))
+    func importKeepsTheSelectedServerConnected() throws {
+        try Self.expectLines([
+            "import-kept selected=true state=connected polling=true manual=false servers=3",
+            "import-credentials=Add credentials in Settings before connecting.",
+            "import-old-key-path=The SSH key file is not on this device. Add the key in Settings.",
+            "import-first selected=c.example servers=2",
+        ])
+    }
+
     /// D37 (b): onboarding's Test Connection, an explicit user action, shows the first trust prompt for a
     /// host whose saved server is held (that server stays held). The harness cannot build the SwiftUI
     /// onboarding view, so the scenario calls the view model function its Test Connection calls, then runs
@@ -511,6 +525,7 @@ struct ConnectionLifecycleRuntimeTests {
     }
     struct HostConfig: Equatable, Sendable {
         var id = UUID()
+        var displayName = ""
         var hostname = "a.example"
         var port = 22
         var username = "root"
@@ -1420,6 +1435,29 @@ struct ConnectionLifecycleRuntimeTests {
         print("refused-delete-retry result=\(retryResult) selected=\(model.selectedServerID == other.id) held=\(model.sshClient.isHeld(id)) overrides=\(model.alertOverridesByServerID[id] != nil) servers=\(model.servers.count)")
     }
 
+    @MainActor func importBesideAConnectedServer() async {
+        let hosts = [
+            SSHConfigHostCandidate(alias: "c", hostname: "c.example", username: "ops", identityFile: "~/.ssh/id_ed25519"),
+            SSHConfigHostCandidate(alias: "d", hostname: "d.example", username: "ops"),
+        ]
+        let model = makeModel("import")
+        let id = model.hostConfig.id
+        await model.connect()
+        _ = model.importSSHConfigHosts(hosts)
+        print("import-kept selected=\(model.selectedServerID == id) state=\(state(model)) polling=\(model.pollTask != nil) manual=\(model.isManuallyDisconnected) servers=\(model.servers.count)")
+        print("import-credentials=\(model.servers.last.flatMap { model.connectionIssue(for: $0) } ?? "none")")
+        let old = HostConfig(hostname: "e.example", authMethod: .keyFile("~/.ssh/id_ed25519"))
+        print("import-old-key-path=\(model.connectionIssue(for: old) ?? "none")")
+        model.disconnect()
+
+        let empty = makeModel("import-empty")
+        empty.serverStore.servers = []
+        empty.servers = []
+        empty.selectedServerID = nil
+        _ = empty.importSSHConfigHosts(hosts)
+        print("import-first selected=\(empty.servers.first { $0.id == empty.selectedServerID }?.hostname ?? "none") servers=\(empty.servers.count)")
+    }
+
     /// Runs alone, after deletedServerTakesItsHolds.
     @MainActor func onboardingTestOfHeldHost() async {
         let center = HostKeyPromptCenter.shared
@@ -1592,6 +1630,7 @@ struct ConnectionLifecycleRuntimeTests {
                 await closeDuringPromptThenAccept()
             }
             group.addTask { await refusedDeleteKeepsTheServer() }
+            group.addTask { await importBesideAConnectedServer() }
             group.addTask { await retryOfferedAfterSwitchToHeldServer() }
             group.addTask { await servicesResultAfterHold() }
             group.addTask { await connectTappedForAnotherServer() }

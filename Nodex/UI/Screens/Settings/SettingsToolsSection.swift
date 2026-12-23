@@ -114,7 +114,7 @@ extension SettingsView {
                 } label: {
                     CardRow(
                         title: "SSH Config Import",
-                        subtitle: "Parse aliases, identity files, ProxyJump, and local forwards.",
+                        subtitle: "Add servers from the Host blocks of an ssh_config.",
                         leadingIcon: "square.and.arrow.down",
                         leadingIconColor: DS.textSecondary
                     )
