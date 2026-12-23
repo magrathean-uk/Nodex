@@ -118,6 +118,7 @@ extension AppViewModel {
         case .success:
             connectionState = .connected
             monitorSession.markConnected()
+            backgroundSignInWorked(for: target.id)
             if !assumeConnected {
                 hasConnectedOnce = true
             }

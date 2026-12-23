@@ -18,6 +18,8 @@ struct BackgroundAlertsToggle: View {
     @State private var note: Note = .none
     /// Set while iOS allows no background check, whatever the switch says.
     @State private var refreshProblem: String?
+    /// Set while iOS shows no notification from Nodex; read again on each return to the app.
+    @State private var notificationProblem: String?
 
     private enum Note: Equatable {
         case none
@@ -37,11 +39,17 @@ struct BackgroundAlertsToggle: View {
                     .labelsHidden()
             }
         )
-        .task(id: serverID) { reload() }
+        .task(id: serverID) {
+            reload()
+            notificationProblem = await AppViewModel.backgroundNotificationProblem()
+        }
         .onReceive(
             NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)
         ) { _ in
             refreshProblem = AppViewModel.backgroundRefreshProblem
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { notificationProblem = await AppViewModel.backgroundNotificationProblem() }
         }
     }
 
@@ -78,6 +86,7 @@ struct BackgroundAlertsToggle: View {
                     case .unsupportedServer: note = .unsupportedServer
                     }
                     onChange(stored)
+                    notificationProblem = await AppViewModel.backgroundNotificationProblem()
                 }
             }
         )
@@ -96,12 +105,13 @@ struct BackgroundAlertsToggle: View {
         guard isEnabled else {
             return "Notify when \(serverName) stops answering or one of its health rules fails, even with Nodex closed."
         }
+        if let notificationProblem { return notificationProblem }
         if let refreshProblem { return refreshProblem }
         if note == .notScheduled {
             return "iOS did not schedule a check when alerts were turned on. Nodex asks again each time you leave the app."
         }
-        if let lastCheck = viewModel.backgroundAlertsLastCheck(for: serverID) {
-            return "For \(serverName). Last checked \(lastCheck.formatted(.relative(presentation: .named)))."
+        if let checked = viewModel.backgroundCheckNote(for: serverID, rules: HealthRuleStorage.load(for: serverID)) {
+            return "For \(serverName). \(checked)"
         }
         return "For \(serverName). Waiting for iOS to grant the first background check."
     }

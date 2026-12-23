@@ -3,17 +3,23 @@ import NodexCore
 
 // MARK: - Monitoring Service
 
+extension HostConfig {
+    /// Capabilities currently expose docker vs podman. Path variants stay allowlisted in core policy.
+    var containerRuntime: ContainerRuntimeBinary {
+        (try? ContainerRuntimeBinary(discovered: capabilities?.isPodman == true ? "podman" : "docker")) ?? .docker
+    }
+
+    /// Nil when the sign-in account cannot list the containers with its own rights.
+    var ownContainerRuntime: ContainerRuntimeBinary? {
+        capabilities?.dockerNeedsSudo == true ? nil : containerRuntime
+    }
+}
+
 actor MonitoringService {
     private let sshClient: any RemoteCommandExecutor
 
     init(sshClient: any RemoteCommandExecutor) {
         self.sshClient = sshClient
-    }
-
-    private func runtimeBinary(for host: HostConfig) -> ContainerRuntimeBinary {
-        // Capabilities currently expose docker vs podman. Keep path variants allowlisted in core policy.
-        let raw = host.capabilities?.isPodman == true ? "podman" : "docker"
-        return (try? ContainerRuntimeBinary(discovered: raw)) ?? .docker
     }
 
     func fetchFastPollRaw(host: HostConfig) async throws -> String {
@@ -148,7 +154,7 @@ actor MonitoringService {
     }
 
     func fetchDockerContainers(host: HostConfig, access: ContainerAccess) async throws -> [DockerContainer] {
-        let cmd = SSHCommand.dockerList(binary: runtimeBinary(for: host).rawValue)
+        let cmd = SSHCommand.dockerList(binary: host.containerRuntime.rawValue)
         let raw = try await sshClient.execute(
             on: host,
             plan: cmd.plan(timeout: 15, privilege: access.privilege, readOnly: true),
@@ -160,7 +166,7 @@ actor MonitoringService {
     }
 
     func fetchDockerStats(host: HostConfig, access: ContainerAccess) async throws -> [DockerContainerStats] {
-        let cmd = SSHCommand.dockerStats(binary: runtimeBinary(for: host).rawValue)
+        let cmd = SSHCommand.dockerStats(binary: host.containerRuntime.rawValue)
         let raw = try await sshClient.execute(
             on: host,
             plan: cmd.plan(timeout: 15, privilege: access.privilege, readOnly: true),
@@ -178,7 +184,7 @@ actor MonitoringService {
         access: ContainerAccess
     ) async throws -> String {
         let cmd = SSHCommand.dockerAction(
-            binary: runtimeBinary(for: host).rawValue,
+            binary: host.containerRuntime.rawValue,
             action: action.rawValue,
             containerID: containerID
         )
@@ -386,7 +392,7 @@ actor MonitoringService {
         access: ContainerAccess
     ) async throws -> String {
         let command = try DockerLogExplorerPolicy.command(
-            runtime: runtimeBinary(for: host),
+            runtime: host.containerRuntime,
             container: containerID,
             lines: lines,
             sinceMinutes: sinceMinutes,
@@ -409,7 +415,7 @@ actor MonitoringService {
         access: ContainerAccess
     ) async throws -> [DockerContainerEvent] {
         let command = try HardenedCommandBuilder.dockerEvents(
-            binary: runtimeBinary(for: host),
+            binary: host.containerRuntime,
             container: containerID,
             sinceMinutes: sinceMinutes,
             windowEnd: windowEnd
@@ -424,27 +430,24 @@ actor MonitoringService {
         }.value
     }
 
-    /// The probe of the background cycle and of Evaluate Now: one atomic composite
+    /// The health probe for a connected server: one atomic composite
     /// command gathers exactly the facts the on-host rules need (CPU, memory,
     /// disk, failed services, ports, on-host HTTP, GPU, containers). Command shape and
     /// parsing live in `BackgroundHostFactsPolicy` (NodexCore) under
-    /// LogicChecks coverage. Throws when the device is locked (Keychain
-    /// credential read fails inside SSH auth) — callers treat that as
-    /// "no on-host facts this cycle", never as an error to surface.
+    /// LogicChecks coverage. The background cycle sends the same plan on a connection of
+    /// its own (AppViewModel+BackgroundAlerts).
     func fetchBackgroundHostFacts(
         host: HostConfig,
         rules: [HealthRule]
     ) async throws -> (facts: HealthFacts, coverage: BackgroundFactCoverage) {
-        // A list that needs sudo is not read: background checks run as the plain user.
-        let containerRuntime = host.capabilities?.dockerNeedsSudo == true ? nil : runtimeBinary(for: host)
-        guard let command = try BackgroundHostFactsPolicy.command(for: rules, containerRuntime: containerRuntime) else {
-            // No rule needs on-host data, or the only ones that do are
-            // container rules on a host whose container list needs sudo.
+        guard let plan = try BackgroundHostFactsPolicy.plan(for: rules, containerRuntime: host.ownContainerRuntime) else {
+            // No rule needs on-host data, or only container rules do and this
+            // account cannot list the containers by itself.
             return (HealthFacts(), .none)
         }
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 25, channel: .ops, readOnly: true)
+            plan: plan
         )
         return BackgroundHostFactsPolicy.parse(raw)
     }

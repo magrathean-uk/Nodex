@@ -351,7 +351,7 @@ struct AlertDeliveryPolicyTests {
         #expect(decision.newFiring.keys.contains(f.id))
     }
 
-    @Test func snoozedRuleIsSuppressedAndExcludedFromFiring() {
+    @Test func faultFirstSeenDuringASnoozeIsSuppressedAndNotFiring() {
         let f = finding()
         let overrides = [
             f.ruleID: AlertLocalOverridePolicy.snooze(current: nil, duration: 3600, now: now)
@@ -415,8 +415,8 @@ struct AlertDeliveryPolicyTests {
     }
 
     @Test func snoozedButStillFiringAlertIsNotReportedRecovered() {
-        // Snooze hides the finding from firing state, but it is still present
-        // this cycle — it must not be announced as "recovered".
+        // Snooze silences the finding, but it is still present this cycle: it
+        // must not be announced as "recovered".
         let f = finding()
         let prior = [f.id: FiringAlert(ruleID: f.ruleID, title: f.title, severity: .warning)]
         let overrides = [
@@ -734,7 +734,7 @@ struct UnevaluatedRuleStateTests {
         #expect(decision.newOverrides[cpuRule.id] == nil)
     }
 
-    @Test func snoozedSkippedRuleLeavesFiringStateSoItCanNotifyAfterSnooze() {
+    @Test func snoozedSkippedRuleKeepsItsFiringState() {
         let rules = [cpuRule]
         let evaluation = BackgroundCheckEvaluator.evaluate(
             serverDisplayName: "web-01",
@@ -754,7 +754,8 @@ struct UnevaluatedRuleStateTests {
             now: now
         )
         #expect(decision.recovered.isEmpty)
-        #expect(decision.newFiring[priorFinding.id] == nil)
+        // Without the entry nothing would show later that the fault ended.
+        #expect(decision.newFiring[priorFinding.id]?.severity == .critical)
     }
 
     /// Cycle for `cpuRule` that was firing (critical), with a snooze that ran out a

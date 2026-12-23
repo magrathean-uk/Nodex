@@ -134,7 +134,7 @@ failure as a blocker.
 - After a background check, the result and the check time match what the app shows for that server.
 - When every check is more than an hour old, the widget says "Out of date", never "All clear".
 - When some servers are unchecked, out of date, or only partly checked, a clear result says "Clear, incomplete".
-- Turn alerts off for a server, and the widget no longer counts it. Delete another that has alerts on: its result goes at once, and after the next background check the widget no longer counts it as unchecked.
+- Turn alerts off for a server, and the widget no longer counts it. Delete another that has alerts on: its result goes at once, and the widget does not count it as unchecked.
 
 ## Telemetry
 

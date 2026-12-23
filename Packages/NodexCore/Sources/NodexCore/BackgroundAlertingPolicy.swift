@@ -89,7 +89,14 @@ public enum BackgroundProbePlanner {
             return false
         }
 
-        let host = rawHost.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return isPublicHost(rawHost)
+    }
+
+    /// Whether an address plausibly means the same machine on every network. The other addresses only work on
+    /// their own network or VPN, so from this device a silent one says nothing about the server.
+    public static func isPublicHost(_ rawHost: String) -> Bool {
+        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
 
         if host == "localhost" || host.hasSuffix(".localhost") { return false }
 
@@ -134,9 +141,12 @@ public enum BackgroundProbePlanner {
 
 // MARK: - Evaluation
 
-/// Why a TCP dial of a server's SSH endpoint ended the way it did.
+/// Why a dial of a server's SSH endpoint ended the way it did.
 public enum BackgroundDialOutcome: Equatable, Sendable {
+    /// The port opened and an SSH server named itself.
     case connected
+    /// The port opened, but nothing on it spoke SSH: a hung server, or a proxy in front of one that is off.
+    case sshNotAnswering
     case refused
     case timedOut
     case nameNotResolved
@@ -159,15 +169,23 @@ public enum BackgroundDialOutcome: Equatable, Sendable {
     /// nothing about the server, so it was not checked.
     public var judgesServer: Bool {
         switch self {
-        case .connected, .refused, .timedOut: return true
+        case .connected, .sshNotAnswering, .refused, .timedOut: return true
         case .nameNotResolved, .noRoute, .cancelled: return false
         }
+    }
+
+    /// The same for one address. Away from its network or VPN, a private address leads nowhere or to another
+    /// device, so a failed dial counts only if the user asked for that (`alertsWhenPrivateHostIsSilent`).
+    public func judgesServer(host: String, alertsWhenPrivateHostIsSilent: Bool) -> Bool {
+        guard judgesServer else { return false }
+        return self == .connected || alertsWhenPrivateHostIsSilent || BackgroundProbePlanner.isPublicHost(host)
     }
 
     /// Alert text for an outcome that counts as unreachable, else nil.
     public func failureMessage(serverName: String) -> String? {
         switch self {
         case .refused: return "\(serverName): the SSH port refused the connection."
+        case .sshNotAnswering: return "\(serverName): the SSH port is open, but SSH does not answer."
         case .timedOut: return "\(serverName): no answer from this device on the SSH endpoint."
         case .connected, .nameNotResolved, .noRoute, .cancelled: return nil
         }
@@ -176,7 +194,7 @@ public enum BackgroundDialOutcome: Equatable, Sendable {
 
 /// What the phone-side probes observed for one server during a wake cycle.
 public struct BackgroundProbeOutcome: Equatable, Sendable {
-    /// Whether the server's SSH endpoint accepted a TCP connection.
+    /// Whether an SSH server answered on the server's SSH endpoint.
     public var sshReachable: Bool
     /// Results of phone-side HTTP probes, keyed by rule name (the key
     /// `HealthRuleEngine` matches against `HealthFacts.httpResults`).
@@ -266,7 +284,11 @@ public enum BackgroundCheckEvaluator {
 
         let externallyCovered = plan.externallyCoveredRuleIDs
         if !externallyCovered.isEmpty {
-            let externalRules = rules.filter { externallyCovered.contains($0.id) }
+            // A probe that never ran left no result, so its rule was not evaluated.
+            let externalRules = rules.filter {
+                externallyCovered.contains($0.id)
+                    && hasReading(for: $0, in: HealthFacts(httpResults: outcome.httpResults), coverage: .none)
+            }
             evaluated.formUnion(externalRules.map(\.id))
             findings += HealthRuleEngine.evaluate(
                 rules: externalRules,
@@ -448,9 +470,10 @@ public enum AlertDeliveryPolicy {
     /// Semantics:
     /// - A finding notifies when it is new, or when its severity escalated.
     /// - `.info` findings track in firing state but never notify.
-    /// - A snoozed rule is suppressed AND excluded from firing state, so a
-    ///   still-firing alert re-notifies on the first cycle after the snooze
-    ///   expires.
+    /// - A snoozed rule is suppressed. An alert that was already firing stays in
+    ///   firing state, so its recovery is still noticed; a finding first seen
+    ///   during the snooze does not enter it. Either notifies on the first cycle
+    ///   after the snooze expires if it still fires.
     /// - An acknowledged rule is suppressed but stays in firing state ("I
     ///   know, stop alerting until it clears"); the acknowledgement clears
     ///   automatically once the rule stops firing. For a rule with one finding
@@ -474,20 +497,23 @@ public enum AlertDeliveryPolicy {
         now: Date = .now
     ) -> BackgroundAlertDecision {
         var notify: [HealthFinding] = []
-        // Skipped rules keep their firing state, except while snoozed: a snoozed
-        // rule stays out of firing state so it can notify again after the snooze.
-        var newFiring = previouslyFiring.filter {
-            skippedRuleIDs.contains($0.value.ruleID)
-                && !AlertLocalOverridePolicy.isSnoozed(overrides[$0.value.ruleID], now: now)
-        }
+        // Skipped rules keep their firing state.
+        var newFiring = previouslyFiring.filter { skippedRuleIDs.contains($0.value.ruleID) }
         let currentIDs = Set(findings.map(\.id))
         let currentRuleIDs = Set(findings.map(\.ruleID))
 
         for finding in findings {
             let override = overrides[finding.ruleID]
-            if AlertLocalOverridePolicy.isSnoozed(override, now: now) { continue }
-
             let prior = previouslyFiring[finding.id]
+            if AlertLocalOverridePolicy.isSnoozed(override, now: now) {
+                // Kept as it was notified: without the entry nothing would show that the fault ended.
+                if var kept = prior {
+                    kept.severity = finding.severity
+                    newFiring[finding.id] = kept
+                }
+                continue
+            }
+
             // A snooze that has run out is consumed by the first cycle that
             // evaluates the rule: a rule still firing then reminds once, even if
             // no cycle ran during the snooze (the firing entry is then still stored).
@@ -638,12 +664,17 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
     public var lastRunAt: Date?
     /// Findings that recovered within the re-notification cooldown, per server.
     public var recentlyRecovered: [UUID: [String: RecoveredAlertMemory]]
+    /// The last check of each server that evaluated every enabled rule. `lastCheckedAt` also moves when only
+    /// the connection could be checked.
+    public var rulesCheckedAt: [UUID: Date] = [:]
+    /// Why the rules that need a sign-in are not being checked, per server.
+    public var signInProblems: [UUID: BackgroundSignInProblem] = [:]
 
     private enum CodingKeys: String, CodingKey {
-        case firing, overrides, lastCheckedAt, lastRunAt, recentlyRecovered
+        case firing, overrides, lastCheckedAt, lastRunAt, recentlyRecovered, rulesCheckedAt, signInProblems
     }
 
-    /// Decodes state stored before `recentlyRecovered` existed (missing fields default).
+    /// Decodes state stored before the later fields existed (missing fields default).
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         firing = try c.decodeIfPresent([UUID: [String: FiringAlert]].self, forKey: .firing) ?? [:]
@@ -652,6 +683,19 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
         lastRunAt = try c.decodeIfPresent(Date.self, forKey: .lastRunAt)
         recentlyRecovered = try c.decodeIfPresent(
             [UUID: [String: RecoveredAlertMemory]].self, forKey: .recentlyRecovered) ?? [:]
+        rulesCheckedAt = try c.decodeIfPresent([UUID: Date].self, forKey: .rulesCheckedAt) ?? [:]
+        signInProblems = try c.decodeIfPresent(
+            [UUID: BackgroundSignInProblem].self, forKey: .signInProblems) ?? [:]
+    }
+
+    /// Drops everything kept for a server whose alerts were switched off or that was deleted.
+    public mutating func forget(_ serverID: UUID) {
+        firing[serverID] = nil
+        overrides[serverID] = nil
+        lastCheckedAt[serverID] = nil
+        recentlyRecovered[serverID] = nil
+        rulesCheckedAt[serverID] = nil
+        signInProblems[serverID] = nil
     }
 
     public init(

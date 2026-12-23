@@ -486,6 +486,7 @@ actor SSHClient {
         }
         try Task.checkCancellation()
         try HostKeyHoldCheck.verify()  // a hold can have been set meanwhile
+        let trust = KnownHostsTrustAdapter(mayPrompt: HostKeyTrustMode.mayPrompt)
 
         let bootstrap = ClientBootstrap(group: group)
             .connectTimeout(.seconds(30))
@@ -494,7 +495,7 @@ actor SSHClient {
             .channelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .channelInitializer { channel in
                 let authDelegate = signIn.makeDelegate(tracker: authTracker, diagnostics: diagnostics)
-                let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
+                let serverAuth = HostKeyVerifier(server: server, trust: trust, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
                 var configuration = SSHClientConfiguration(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)
                 configuration.preferredHostKeyAlgorithms = savedKeyType.map { [$0] } ?? []
                 let handler = NIOSSHHandler(
