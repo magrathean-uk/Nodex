@@ -112,7 +112,10 @@ struct BackgroundChecksView: View {
                 color: color(for: severity))
         case .outOfDate:
             return Appearance(
-                title: "Out of date", detail: "No finding is stored, but the last check is over an hour old.",
+                title: "Out of date",
+                detail: report.lastChecked == nil
+                    ? "No finding is stored, but the clock of this device was wrong during the last check."
+                    : "No finding is stored, but the last check is over an hour old.",
                 icon: "clock.badge.exclamationmark", color: DS.warning)
         case .snoozed:
             return Appearance(
@@ -126,7 +129,7 @@ struct BackgroundChecksView: View {
         case .incomplete:
             return Appearance(
                 title: "No findings among the checks that ran",
-                detail: "Some rules could not be checked, for example because the device was locked.",
+                detail: "Some rules are not checked yet, for example because they are new or the device was locked.",
                 icon: "circle.dashed", color: DS.textSecondary)
         case .clear:
             return Appearance(title: "All clear", icon: "checkmark.circle.fill", color: DS.success)

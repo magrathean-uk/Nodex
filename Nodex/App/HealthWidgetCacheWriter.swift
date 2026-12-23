@@ -56,6 +56,16 @@ actor HealthWidgetCacheWriter {
         }
     }
 
+    /// After rules were added or changed: a check up to the given date of a server has not read all its rules, so
+    /// its row is no full answer any more.
+    func markPartial(checkedBy dates: [UUID: Date]) {
+        update { snapshot in
+            for (index, row) in snapshot.rows.enumerated() {
+                if let date = dates[row.serverID], row.checkedAt <= date { snapshot.rows[index].partial = true }
+            }
+        }
+    }
+
     /// Records how many servers are opted in, so the widget can tell "all checked" from
     /// "some never checked". A count only; no names.
     func setExpectedServerCount(_ count: Int) {

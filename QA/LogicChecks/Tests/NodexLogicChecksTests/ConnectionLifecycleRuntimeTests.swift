@@ -151,6 +151,8 @@ struct ConnectionLifecycleRuntimeTests {
             "gap2-distro-after-failed-connect=0",
             "d30-state=connected",
             "d30-retry-used=auth-alt-slot",
+            // The background pause ends with every connection of the user's, also with one that a retry made.
+            "d30-sign-ins-reported=1",
             "gap2-distro-after-connect=1",
         ])
     }
@@ -319,8 +321,8 @@ struct ConnectionLifecycleRuntimeTests {
     /// Shortcuts whose own connect meets a rejected key makes that one attempt and leaves the hold; it
     /// connects at most once (an unreachable server gets one attempt too); a later run against the held
     /// server contacts nothing. A host-key failure that lands after Auto-connect was queued leaves the
-    /// hold and the queued connect contacts nothing, nor does the reconnect after an edit. Connect and
-    /// Retry release and connect.
+    /// hold and the queued connect contacts nothing, nor does the reconnect after an edit of the user name.
+    /// Connect and Retry release and connect. So does an edit of the address: the hold belongs to the old one.
     @Test(.timeLimit(.minutes(5)))
     func automaticCallersNeverReleaseTheHold() throws {
         try Self.expectLines([
@@ -333,6 +335,8 @@ struct ConnectionLifecycleRuntimeTests {
             "queued-state=Host key changed. Verify the fingerprint before reconnecting.",
             "queued-edit-attempts=0 held=true",
             "queued-after-retry=connected held=false",
+            "queued-address-edit held=true then=false state=connected",
+            "queued-credential-address-edit then=false",
         ])
     }
 
@@ -893,6 +897,8 @@ struct ConnectionLifecycleRuntimeTests {
         var servicesSeedTaskToken = UUID()
         var publicIPTask: Task<Void, Never>?
         var publicIPTaskToken = UUID()
+        struct AlertsRead { let task: Task<Void, Never> }
+        var alertsRead: AlertsRead?
         var networkStreamTask: Task<Void, Never>?
         var pendingDisconnectTeardownTask: Task<Void, Never>?
         var pendingDisconnectTeardownToken = UUID()
@@ -933,7 +939,8 @@ struct ConnectionLifecycleRuntimeTests {
         func clearPublicIP() { publicIP = nil }
         func recordPublicIPResult(_ ip: String?, at date: Date) { publicIP = ip ?? publicIP }
         func reconcileBackgroundAlertsWhenConnected() {}
-        func backgroundSignInWorked(for serverID: UUID) {}
+        var signInsReported: [UUID] = []
+        func backgroundSignInWorked(for serverID: UUID) { signInsReported.append(serverID) }
         func forgetBackgroundAlerts(for serverID: UUID) {}
         func scheduleBackgroundHealthCheck() {}
         func updateSystemSurfaceCatalog() { surfaceRefreshes += 1 }
@@ -1047,6 +1054,7 @@ struct ConnectionLifecycleRuntimeTests {
         let retries = await model.sshClient.base.directTargets.dropFirst().map(keychainID)
         print("d30-state=\(state(model))")
         print("d30-retry-used=\(retries.joined(separator: ","))")
+        print("d30-sign-ins-reported=\(model.signInsReported.filter { $0 == model.hostConfig.id }.count)")
         print("gap2-distro-after-connect=\(await model.sshClient.base.distroProbes)")
     }
 
@@ -1260,13 +1268,30 @@ struct ConnectionLifecycleRuntimeTests {
         print("queued-attempts=\(await attempts(model) - before) held=\(model.sshClient.isHeld(model.hostConfig.id))")
         print("queued-state=\(state(model))")
         var edited = model.hostConfig
-        edited.port = 2222
+        edited.username = "admin"
         _ = model.commitServerCredentials(edited)  // the detail screen's leave reconnects after an edit
         await pause()
         print("queued-edit-attempts=\(await attempts(model) - before) held=\(model.sshClient.isHeld(model.hostConfig.id))")
         await model.retryConnection(serverID: model.hostConfig.id)
         await pause()
         print("queued-after-retry=\(state(model)) held=\(model.sshClient.isHeld(model.hostConfig.id))")
+
+        model.stopForHostKeyFailure(changedKey, serverID: model.hostConfig.id)
+        let held = model.sshClient.isHeld(model.hostConfig.id)
+        edited.port = 2222
+        _ = model.commitServerCredentials(edited)
+        let after = model.sshClient.isHeld(model.hostConfig.id)
+        await waitFor(2) { model.connectionState == .connected }
+        print("queued-address-edit held=\(held) then=\(after) state=\(state(model))")
+        // A server that is not selected, held by a background check whose sign-in was rejected.
+        let other = HostConfig(hostname: "b.example", authMethod: .password(keychainID: "auth-queued"))
+        model.serverStore.servers.append(other)
+        model.servers = model.serverStore.servers
+        model.sshClient.hold(other.id, after: .authenticationFailed("Wrong username or password."))
+        var moved = other
+        moved.hostname = "c.example"
+        _ = model.commitServerCredentials(moved)
+        print("queued-credential-address-edit then=\(model.sshClient.isHeld(other.id))")
     }
 
     @MainActor func servicesAdmittedBeforeHold() async {

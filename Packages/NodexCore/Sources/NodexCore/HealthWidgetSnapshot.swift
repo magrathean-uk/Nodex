@@ -336,7 +336,7 @@ public struct HealthWidgetTimelinePlan: Equatable, Sendable {
 }
 
 /// Which opted-in servers a short background run should reach first, so a run that
-/// runs out of budget does not always skip the same ones. Pure.
+/// runs out of budget does not always skip the same ones (`BackgroundRunQueue`). Pure.
 public enum BackgroundCheckOrder {
     /// Never-checked servers first, then least recently checked; ties break by identifier
     /// so the order is stable.

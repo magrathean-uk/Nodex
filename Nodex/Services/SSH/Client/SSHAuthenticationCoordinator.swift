@@ -23,6 +23,7 @@ final class AuthAttemptTracker: @unchecked Sendable {
     let offerKind: AuthOfferKind
     private let failureBox = NIOLockedValueBox<AuthFailureReason?>(nil)
     private let offeredBox = NIOLockedValueBox(false)
+    private let acceptedBox = NIOLockedValueBox(false)
 
     init(offerKind: AuthOfferKind) {
         self.offerKind = offerKind
@@ -35,7 +36,13 @@ final class AuthAttemptTracker: @unchecked Sendable {
     /// Whether a credential went to the server on the current socket; each socket starts with none (D40).
     var credentialOffered: Bool { offeredBox.withLockedValue { $0 } }
     func markOffered() { offeredBox.withLockedValue { $0 = true } }
-    func beginSocket() { offeredBox.withLockedValue { $0 = false } }
+    /// Whether the server accepted a credential on the current socket. What fails later is not the sign-in.
+    var credentialAccepted: Bool { acceptedBox.withLockedValue { $0 } }
+    func markAccepted() { acceptedBox.withLockedValue { $0 = true } }
+    func beginSocket() {
+        offeredBox.withLockedValue { $0 = false }
+        acceptedBox.withLockedValue { $0 = false }
+    }
 
     /// The sign-in ran out of time. Once a credential went out that is an outcome of its own: another try would
     /// offer the credential again, which can mean another approval prompt or another counted failure.
@@ -383,6 +390,7 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
         if event is UserAuthSuccessEvent {
             guard !completed else { return }
             completed = true
+            tracker?.markAccepted()
             self.diagnostics.log("SSHAuthCompletionHandler: AUTH SUCCESS — fulfilling promise")
             promise.succeed(())
             _ = context.pipeline.syncOperations.removeHandler(self)
