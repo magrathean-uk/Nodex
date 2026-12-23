@@ -35,12 +35,59 @@ enum ExternalProbe {
         return available
     }
 
+    /// Why a TCP dial of the SSH endpoint ended the way it did.
+    enum TCPOutcome: Equatable, Sendable {
+        case connected
+        case refused
+        case timedOut
+        case nameNotResolved
+        case noRoute
+        case cancelled
+
+        /// False when the dial failed on the phone's side (DNS, routing) or was
+        /// cancelled: that says nothing about the server, so it was not checked.
+        var judgesServer: Bool {
+            switch self {
+            case .connected, .refused, .timedOut: return true
+            case .nameNotResolved, .noRoute, .cancelled: return false
+            }
+        }
+
+        /// Alert text for an outcome that counts as unreachable, else nil.
+        func failureMessage(serverName: String) -> String? {
+            switch self {
+            case .refused: return "\(serverName): the SSH port refused the connection."
+            case .timedOut: return "\(serverName): no answer from this device on the SSH endpoint."
+            case .connected, .nameNotResolved, .noRoute, .cancelled: return nil
+            }
+        }
+    }
+
+    /// Maps the error a waiting or failed connection carries. EHOSTDOWN (a host
+    /// on this network that does not respond) and any unlisted error stay
+    /// "no answer"; only known DNS and routing faults are the phone's.
+    static func tcpOutcome(for error: NWError) -> TCPOutcome {
+        switch error {
+        case .dns:
+            return .nameNotResolved
+        case .posix(let code):
+            switch code {
+            case .ECONNREFUSED: return .refused
+            case .ENETDOWN, .ENETUNREACH, .EHOSTUNREACH, .EADDRNOTAVAIL: return .noRoute
+            case .ECANCELED: return .cancelled
+            default: return .timedOut
+            }
+        default:
+            return .timedOut
+        }
+    }
+
     /// TCP-dials the server's SSH endpoint. A refused or unanswered connection
     /// both count as unreachable: either way the monitored service entry point
-    /// is down from this vantage.
-    static func tcpReachable(host: String, port: Int, timeout: TimeInterval) async -> Bool {
+    /// is down from this vantage. See `TCPOutcome.judgesServer` for the rest.
+    static func tcpProbe(host: String, port: Int, timeout: TimeInterval) async -> TCPOutcome {
         guard port > 0, port <= 65_535, let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
-            return false
+            return .timedOut
         }
         let connection = NWConnection(
             host: NWEndpoint.Host(host),
@@ -48,21 +95,21 @@ enum ExternalProbe {
             using: .tcp
         )
 
-        return await withTaskGroup(of: Bool.self) { group in
+        return await withTaskGroup(of: TCPOutcome.self) { group in
             group.addTask {
-                await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                await withCheckedContinuation { (continuation: CheckedContinuation<TCPOutcome, Never>) in
                     let resumed = OSAllocatedUnfairLock(initialState: false)
                     connection.stateUpdateHandler = { state in
-                        let outcome: Bool?
+                        let outcome: TCPOutcome?
                         switch state {
                         case .ready:
-                            outcome = true
-                        case .failed, .cancelled:
-                            outcome = false
-                        case .waiting:
-                            // No viable route or connection refused; NW would
-                            // keep retrying past our window — treat as down.
-                            outcome = false
+                            outcome = .connected
+                        case .cancelled:
+                            outcome = .cancelled
+                        case .failed(let error), .waiting(let error):
+                            // Waiting: NW would keep retrying past our window,
+                            // so its error is taken as the answer.
+                            outcome = ExternalProbe.tcpOutcome(for: error)
                         case .setup, .preparing:
                             outcome = nil
                         @unknown default:
@@ -82,10 +129,11 @@ enum ExternalProbe {
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
-                return false
+                // A cancelled sleep ends early: that is not a timeout.
+                return Task.isCancelled ? .cancelled : .timedOut
             }
 
-            let first = await group.next() ?? false
+            let first = await group.next() ?? .cancelled
             // Cancelling resolves the pending state-handler continuation (via
             // .cancelled) so the implicit drain below cannot hang.
             connection.cancel()
