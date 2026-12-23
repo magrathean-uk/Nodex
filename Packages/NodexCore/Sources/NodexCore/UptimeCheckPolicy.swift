@@ -204,12 +204,14 @@ public enum UptimeCheckPolicy {
             switch check {
             case .http(_, _, let url, let expected, _):
                 // 51 and 60: the certificate was refused. 77: the server has no certificates to check it with.
+                // 126 and 127 come from the shell: curl is there, but it did not start.
                 http += """
                 if command -v curl >/dev/null 2>&1; then
                   code=$(curl -g -L -s -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 8 \(shellQuoteLossy(url)) 2>/dev/null)
                   case $? in
                     51|60) state=certificate ;;
                     77) state=no-ca ;;
+                    126|127) state=not-run ;;
                     *) [ "$code" = "\(max(100, min(expected, 599)))" ] && state=ok || state=fail ;;
                   esac
                 else
@@ -303,6 +305,8 @@ public enum UptimeCheckPolicy {
             outcome = (.certificateRejected, "")
         case "no-ca":
             outcome = (.notChecked, "curl has no list of trusted certificates on the server")
+        case "not-run":
+            outcome = (.notChecked, "curl did not start on the server")
         case "no-tool":
             outcome = (.notChecked, missingTool(kind))
         case "denied":
