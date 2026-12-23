@@ -287,4 +287,8 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     func getCachedSudoPassword(for server: HostConfig) async -> String? {
         await base.getCachedSudoPassword(for: server)
     }
+
+    func clearCachedSudoPassword(for server: HostConfig) async {
+        await base.clearCachedSudoPassword(for: server)
+    }
 }

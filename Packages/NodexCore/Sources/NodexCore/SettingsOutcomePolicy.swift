@@ -2,26 +2,65 @@ import Foundation
 
 // MARK: - Server edit outcome (#55)
 
+/// Why a save kept the earlier password, key or sudo password while the rest of the server was saved.
+public enum ServerCredentialProblem: Equatable, Sendable, CaseIterable {
+    case passwordMissing
+    case keyMissing
+    case keyDoesNotOpen
+    case keyFileUnreadable
+    case credentialWriteFailed
+    case sudoWriteFailed
+
+    public var message: String {
+        switch self {
+        case .passwordMissing:
+            return "The sign-in method was not changed, because the password is empty."
+        case .keyMissing:
+            return "The sign-in method was not changed, because no key is selected."
+        case .keyDoesNotOpen:
+            return "The key and its passphrase were not saved, because the passphrase does not open the key. The earlier sign-in details were not changed."
+        case .keyFileUnreadable:
+            return "The passphrase was not saved, because the key file could not be read."
+        case .credentialWriteFailed:
+            return "The new sign-in details could not be written to the Keychain. The earlier ones were not changed."
+        case .sudoWriteFailed:
+            return "The new sudo password could not be written to the Keychain."
+        }
+    }
+}
+
 /// What the server detail screen last did with the draft. A failed save keeps the draft and offers Retry;
-/// success is claimed only after the row was saved.
+/// success is claimed only after the row and every credential in the draft were saved.
 public enum ServerEditSaveStatus: Equatable, Sendable {
     case idle
     case saved
+    /// The row was saved, but these parts of the draft were not.
+    case incomplete([ServerCredentialProblem])
     case failed
 
     public var showsRetry: Bool { self == .failed }
+
+    /// Part of the draft is still unsaved.
+    public var isProblem: Bool {
+        switch self {
+        case .idle, .saved: return false
+        case .incomplete, .failed: return true
+        }
+    }
 
     public func message(serverName: String) -> String? {
         switch self {
         case .idle: return nil
         case .saved: return "Changes to \(serverName) are saved."
+        case .incomplete(let problems):
+            return (["Not every change to \(serverName) was saved."] + problems.map(\.message)).joined(separator: " ")
         case .failed: return "Changes to \(serverName) could not be saved. Your edits are kept here. Retry to save them."
         }
     }
 
-    /// Shown in Settings when the screen was left while the save failed (the draft is gone with the screen).
+    /// Shown in Settings when the screen was closed with unsaved changes (the draft is gone with the screen).
     public static func leftUnsavedNotice(serverName: String) -> String {
-        "Changes to \(serverName) were not saved. Open the server and edit again."
+        "Some changes to \(serverName) were not saved. Open the server to enter them again."
     }
 }
 

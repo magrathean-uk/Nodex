@@ -15,7 +15,6 @@ struct DockerView: View {
     @State private var closedDetailNotice: String?
     /// The server a sudo password is being typed for; nil while the prompt is closed.
     @State private var sudoPromptServer: SudoPromptServer?
-    @State private var sudoPassword = ""
     @State private var sudoPasswordError: String?
 
     /// The newest failed container action on this server, until it is dismissed or a later action on the same
@@ -156,7 +155,6 @@ struct DockerView: View {
             title: "Enter Sudo Password",
             message: "Nodex uses it to list containers on \(server.name) until the connection ends. To keep it, save it in the server settings.",
             confirmTitle: "Use",
-            password: $sudoPassword,
             onConfirm: { password in
                 sudoPasswordError = nil
                 Task {
@@ -320,7 +318,6 @@ struct DockerView: View {
                 .foregroundStyle(DS.destructive)
         }
         Button {
-            sudoPassword = ""
             sudoPromptServer = SudoPromptServer(id: viewModel.hostConfig.id, name: viewModel.hostConfig.displayName)
         } label: {
             Label("Enter sudo password", systemImage: "key")

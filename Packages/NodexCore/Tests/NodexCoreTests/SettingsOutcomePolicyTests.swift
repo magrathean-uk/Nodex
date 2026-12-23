@@ -89,6 +89,18 @@ struct SettingsOutcomePolicyTests {
         #expect(ServerEditSaveStatus.idle.message(serverName: "web") == nil)
     }
 
+    @Test func aCredentialThatWasNotSavedIsNamedAndNeverReportedAsSaved() {
+        for problem in ServerCredentialProblem.allCases {
+            let status = ServerEditSaveStatus.incomplete([problem])
+            let message = status.message(serverName: "web") ?? ""
+            #expect(status.isProblem)
+            #expect(message.contains(problem.message))
+            #expect(!message.contains("are saved"))
+        }
+        #expect(ServerEditSaveStatus.failed.isProblem)
+        #expect(!ServerEditSaveStatus.saved.isProblem)
+    }
+
     @Test func appLockCopyDescribesTheReturnPrompt() {
         #expect(AppLockCopy.detail().contains("return"))
         #expect(AppLockCopy.detail().contains("30 seconds"))

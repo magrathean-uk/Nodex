@@ -42,6 +42,10 @@ actor SSHClient {
         await sudoSessions.cachedPassword(for: SSHServerID(server))
     }
 
+    func clearCachedSudoPassword(for server: HostConfig) async {
+        await sudoSessions.clear(for: SSHServerID(server))
+    }
+
     func commandMetricsSnapshot() -> [CommandMetricSample] {
         commandMetricsRecorder.recent
     }
