@@ -8,23 +8,28 @@ A new decision gets the next free number and goes under its subject with its dat
 
 - **D21** (2026-11-25). The Home Screen and Lock Screen widget shows the results of the last background checks from a file in the App Group. It never opens an SSH connection itself, because a widget must not hold credentials.
 - **D26** (2026-11-28). The demo server's detail screen saves no edits, so leaving demo mode deletes only the fixture. An edited row under the demo ID counts as a real server and stays.
-- **D27** (2026-11-28). Leaving the server detail screen makes one decision about the credential: unchanged, save a complete and checked new one, or keep the old one. Saving field by field lost credentials. If a Keychain read fails for any reason other than "not found", the row stays.
+- **D27** (2026-11-28), changed by **D130**. Leaving the server detail screen makes one decision about the credential: unchanged, save a complete and checked new one, or keep the old one. Saving field by field lost credentials. If a Keychain read fails for any reason other than "not found", the row stays.
 - **D66** (2026-11-29). History keeps every sample of the newest 24 hours, then one per 5 minutes up to 7 days. The 7-day range was a shipped promise, and full resolution would load about 20,000 rows. A later change also keeps the peak of each 5 minutes, so spikes stay visible.
 - **D124** (2026-12-02). Nodex is free. StoreKit, purchases and the paywall are gone, and every feature is available. Server capabilities, demo mode, App Lock and confirmations still limit actions. The widget file keeps its old access field so that older files still decode, and ignores its value.
 - **D126** (2026-12-17). Anonymous usage events and crash reports are always on, without a setting. The only gate is a remote switch that fails closed. What may be in them is listed in [SECURITY.md](../.github/SECURITY.md#telemetry).
+- **D129** (2026-12-23). Disk percentages are the capacity column of `df`, everywhere. Computing them again gave another number than the one the user reads on the server, because `df` leaves out reserved blocks. Rows stored earlier keep the old value.
+- **D130** (2026-12-23), changes D27. The server settings save only when the user taps Save. A tab change or a half-typed password no longer replaces a working credential. The screen names what could not be saved.
+- **D143** (2026-12-23). With App Lock on, Shortcuts and Siri list no names. Shortcuts that exist keep working.
+- **D144** (2026-12-23). The public IP lookup is off for new servers, because it asks an outside service. Servers saved before keep their setting.
 
 ## Host keys and holds
 
 A "hold" stops all automatic work for a server until the user acts.
 
 - **D34** (2026-11-28). Every call to a server goes through one gate, which refuses a held server. Checks in each caller missed some. A late error from server A never stops server B, a retry ends when the user switches servers, and nothing is fetched while the app is inactive.
-- **D35** (2026-11-28). Only an explicit tap (Connect, Retry, accepting the key) ends a host-key hold. Shortcuts and Auto-connect never do. The hold is checked again right before contact, and an answer that arrives after it is dropped. The gate's refusal has its own error type, so that it does not count as a new failure or cancel a Retry.
+- **D35** (2026-11-28), narrowed by **D131**. Only an explicit tap (Connect, Retry, accepting the key) ends a host-key hold. Shortcuts and Auto-connect never do. The hold is checked again right before contact, and an answer that arrives after it is dropped. The gate's refusal has its own error type, so that it does not count as a new failure or cancel a Retry.
 - **D36** (2026-11-28). A connection that was already opening when the hold was set may still reach the server: the key check refuses it and no credential is sent. What must hold is what the user sees: one prompt or alert per host, none for a held server, no result applied to a server that is held or no longer selected, and Connect and Retry act only on the server they were tapped for.
 - **D37** (2026-11-29). Deleting a server ends its holds, and the connection test in the setup ends the hold on the host it tests. Otherwise a deleted server blocks its address for good. Retry is offered from the current state of the selected server.
 - **D70** (2026-11-29). If the store refuses to delete a server, nothing else is torn down: the connection, the selection, the holds and the alert settings stay, and the user is told.
 - **D74** (2026-11-30). The sign-in timeout stops while the user reads a trust prompt and starts afresh afterwards. Diagnostic lines are kept per connection, so one connect does not wipe another's. A stream that is stopped while its channel opens closes that channel at once.
 - **D75** (2026-11-30). If a connect ends before the user answers its prompt, the prompt is withdrawn. That is not a rejection and sets no hold; an answer already given counts. The wait for an answer ends after 120 seconds, and a connect that nobody waits for any more is cancelled.
 - **D90** (2026-11-30). A cancelled host-key check records nothing and cannot use the answer meant for another connection. A connect attempt that its last waiter cancelled cannot be joined; the next caller starts its own.
+- **D131** (2026-12-23), narrows D35. An edit of a server's host or port ends its holds, because nobody has asked the new address yet.
 
 ## Sign-in and connections
 
@@ -41,22 +46,28 @@ A "hold" stops all automatic work for a server until the user acts.
 - **D93** (2026-11-30). An attempt that was replaced or cancelled closes its channel and never publishes it. Its replacement starts with fresh sign-in state.
 - **D94** (2026-11-30). Two callers that wait for the same successful attempt share its connection; the second must not close it. The same number covers the temperature fallback below.
 - **D97** (2026-11-30). A waiter shares the published connection only while no newer attempt is running. Otherwise it could return a closed channel as a success.
+- **D132** (2026-12-23), extends D39 and D40. A sign-in that gets no answer after the credential went out is not repeated by itself, because the server may be asking somebody to approve it.
+- **D133** (2026-12-23). RSA keys sign in with SHA-2 only, without a switch for older servers: OpenSSH has refused SHA-1 by default since 8.8. A server is asked first for the type of host key that is already trusted, or another key added beside it would look like a changed one. An SHA-1 signature of the host key is accepted only where the server offers nothing better. AES-CTR is offered only with encrypt-then-MAC, for servers without AES-GCM.
+- **D134** (2026-12-23). While the app is in front a lost connection is opened again without end: ten quick attempts, then one about every five minutes, and at once when a network comes back. The phase of the whole app decides when monitoring stops, not that of one window. An attempt that is running when the app goes to the background gets the 45 seconds of an open session, so that a sign-in can be approved in another app.
+- **D135** (2026-12-23). Accounts with fish, csh or tcsh hand over to `/bin/sh`; every other shell stays. A server that opens no shell within 15 seconds counts as a dead connection, and the waiting command as not sent.
 
 ## Commands, sudo and confirmations
 
 - **D43** (2026-11-29). Numbers and text from a server are parsed without traps: control sequences are removed first, conversions never trap, and sums saturate.
-- **D46** (2026-11-29). Only a command that is marked read-only may be sent again. Capability detection and the support bundle are not read-only, because they create something on the server, and neither is anything with sudo in it. A command that was sent and lost its answer has an "unknown outcome"; one that was still waiting is "not sent". Reboot and shutdown report "initiated" only when the command was sent and the connection then dropped.
-- **D47** (2026-11-29). One policy in NodexCore decides which actions ask first and writes the text, with the server and the target named. Power actions, stop, disable, container stop and restart, and Clear History ask. Start, enable and read actions stay one tap.
+- **D46** (2026-11-29), completed by **D137**. Only a command that is marked read-only may be sent again. Capability detection and the support bundle are not read-only, because they create something on the server, and neither is anything with sudo in it. A command that was sent and lost its answer has an "unknown outcome"; one that was still waiting is "not sent". Reboot and shutdown report "initiated" only when the command was sent and the connection then dropped.
+- **D47** (2026-11-29), changed by **D136**. One policy in NodexCore decides which actions ask first and writes the text, with the server and the target named. Power actions, stop, disable, container stop and restart, and Clear History ask. Start, enable and read actions stay one tap.
 - **D48** (2026-11-29). "Sent" means that the write of the command was confirmed. If the write was not confirmed or Nodex closed the shell itself, the outcome is unknown. No command with sudo is ever repeated, whatever its caller says. A Stop during the start of the network stream leaves no hidden monitor.
 - **D51** (2026-11-29). A snippet's mode decides how it reaches tmux: "insert only" types it without Enter, and "confirm" asks first, naming the server and the command.
 - **D52** (2026-11-29), completed by **D54** and **D76**. A wrong sudo password is reported as such, quickly, and is not kept. The store saves a server row before it deletes what the row no longer uses, and a failed save is shown.
 - **D54** (2026-11-29). See D52: the same fixes, finished in a second round.
 - **D55** (2026-11-29). An action takes the server that its confirmation named, and refuses if another server is active when it starts or right before it sends. Checking only in the dialog let a Shortcut redirect a reboot.
-- **D61** (2026-11-29). Sends to tmux run one at a time. Interleaved sends let the Enter of one submit the text of another.
+- **D61** (2026-11-29), completed by **D138**. Sends to tmux run one at a time. Interleaved sends let the Enter of one submit the text of another.
 - **D62** (2026-11-29). A queued tmux send belongs to the server that was active when it was asked for, and sends nothing if another is active at its turn.
 - **D76** (2026-11-30). The sudo password travels as one line of terminal input, read by `head` and passed to `sudo -S`, never as an argument. Terminal echo is off, and the input is removed from captured output.
 - **D78** (2026-11-30). Whether sudo refused the password is decided on the output before that removal, because a short password also removes letters from sudo's own message.
-- **D87** (2026-11-30). Service actions and process kills are bound to the confirmed server in the same way as D55.
+- **D87** (2026-11-30). Service actions are bound to the confirmed server in the same way as D55. The active server is read once, compared with the confirmed one, and used for the send. The process kill had no button and is gone.
+- **D136** (2026-12-23), changes D47. Restarting a service asks as well. Stop, restart and disable warn when the service carries the SSH connection or the network. A container is never removed by force: it has to be stopped first.
+- **D138** (2026-12-23), completes D61. Text for tmux is terminal input and not an argument, because an argument shows in the process list. It is one line of at most 4,000 bytes, pasted together with its Enter. After "insert only" the next send clears the line first.
 
 ## Keys, secrets and stored data
 
@@ -65,6 +76,8 @@ A "hold" stops all automatic work for a server until the user acts.
 - **D65** (2026-11-29). A key file larger than 64 KB is not read.
 - **D68** (2026-11-29). Averages in History are weighted by time, because thinned samples stand for longer periods. Every write to a store runs in a short-lived context: undoing a failed save in the shared one threw away unrelated changes. A removed host key and its audit entry are saved together.
 - **D83** (2026-11-30). A test result in the setup counts only if the details at its end are those at its start.
+- **D139** (2026-12-23). A key file is read once, up to 64 KB, and checked off the main thread. At launch, passwords and keys that no saved server or key can reach are deleted from the Keychain, except while an unreadable store is kept beside the current one: its servers may come back.
+- **D145** (2026-12-23). The code for SSH agent forwarding is gone; nothing ever switched it on, and Git keeps it. The stored columns `hasLsblkJSON`, `hasIPJSON` and `lastConnectedAt` have no use any more. They stay until the next schema version, because removing them needs a migration.
 
 ## Temperatures
 
@@ -81,6 +94,9 @@ A "hold" stops all automatic work for a server until the user acts.
 - **D107** (2026-12-01). A widget file that is present but unreadable, or from a newer version, is replaced by the next write, also when that write has no rows.
 - **D110** (2026-12-01). The writer refuses a row that is older than the stored one or than the moment the server was removed or switched off.
 - **D112** (2026-12-01). A list of failed services counts only if `systemctl` finished without an error, and it is read in full width, because shortened names hid failures. A foreground check without a service list leaves service alerts alone.
+- **D140** (2026-12-23). Silence at a private address raises no alert unless the user switched "Alert When Silent" on, because the phone is often on another network. An open port without an SSH greeting counts as an outage, one that closes at once does not: `sshd` does that while too many others are signing in.
+- **D141** (2026-12-23). A change of a health rule clears its stored alert without a word. Only a measurement may announce a recovery.
+- **D142** (2026-12-23). Nodex reads half as often in Low Power Mode or at serious heat and a third as often at critical heat, but at least every 120 seconds unless the user chose a longer interval. A reading is live for at least 5 seconds beyond the interval and stale from twice that limit.
 
 ## Checks and releases
 
@@ -94,3 +110,4 @@ A "hold" stops all automatic work for a server until the user acts.
 - **D120** (2026-12-01). Terminal control sequences that Fedora's shell adds are removed from command output before parsing. They had emptied the list of services.
 - **D125** (2026-12-16). The listing text, screenshots and submission need the maintainer's approval before anything goes to Apple.
 - **D128** (2026-12-20). 2027.1.0 shipped as build 7. It replaced the approved builds 5 and 6, so the tag `v2027.1.0` was moved to the commit of build 7.
+- **D146** (2026-12-23). Only the images that the README shows are tracked. The store sets, the preview video and the old icon exports are kept by the tag `v2027.1.0`, so that tag must never be deleted or moved.

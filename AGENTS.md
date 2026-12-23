@@ -1,6 +1,6 @@
 # Nodex
 
-Nodex is a free iPhone and iPad app that monitors Linux servers over SSH. It is agentless: it signs in with the user's own credentials, runs ordinary commands and reads what they print. A widget and background checks show the health of the servers, and a few actions (services, containers, power, tmux) change them after a confirmation.
+Nodex is a free iPhone and iPad app that monitors Linux servers over SSH. It is agentless: it signs in with the user's own credentials, runs ordinary commands and reads what they print. A widget and background checks show the health of the servers, and a few actions (services, containers, power, tmux) change them, the ones that can do harm after a confirmation.
 
 ## Layout
 
@@ -30,8 +30,8 @@ swift test --package-path Packages/NodexCore             # policies and parsers
 swift test --package-path QA/LogicChecks                 # app logic; needs the v6.1.0 and v2027.1.0 tags
 swift test --package-path QA/SSHRuntimeChecks            # SSH, keys, sign-in, host keys
 swift test --package-path Packages/swift-nio-ssh         # the vendored SSH library
-QA/fast-checks.sh                                        # the guards and the four suites above
-swift test --package-path Packages/SSHHybridKEX          # not in fast-checks
+swift test --package-path Packages/SSHHybridKEX          # the hybrid key exchange; needs a Mac
+QA/fast-checks.sh                                        # the guards, these suites and those of the two telemetry packages
 xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
@@ -50,7 +50,7 @@ xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
 
 ## What must stay true
 
-1. **Agentless.** Nothing is installed on a server and no server configuration changes, except an action that the user confirms. That is the promise of the product.
+1. **Agentless.** Nothing is installed on a server and no server configuration changes, except an action that the user asks for. That is the promise of the product.
 2. **The host key comes first.** No credential is sent before the key matched a stored one or the user accepted it, and a changed key stops the connection. Anything else hands the password to whoever answers.
 3. **One send per change.** A command that changes the server or uses sudo is never sent twice (`mayResend`). A lost answer is reported as "Outcome unknown", because a repeated restart or reboot does harm.
 4. **The action belongs to its server.** Capture the server ID when a prompt opens and check it again before sending. The selection can change in between, also through a Shortcut.
