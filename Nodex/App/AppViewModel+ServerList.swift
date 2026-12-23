@@ -160,6 +160,7 @@ extension AppViewModel {
         saveAlertOverrides()
         HealthRuleStore.remove(id)
         ExportFolder.temporary.remove(serverID: id)
+        UptimeCheckStore.remove(id)
 
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs

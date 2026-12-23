@@ -20,12 +20,13 @@ struct FeatureExpansionSourceTests {
             "Discovery",
             "Anomalies",
             "Uptime Checks",
-            "Docker Logs",
             "Integrations",
-            "Shortcuts"
+            "ShortcutsLink()"
         ] {
             #expect(text.contains(required), "Missing settings tool: \(required)")
         }
+        // The Containers tab opens a container's log; a second reader here asked for its name to be typed.
+        #expect(!text.contains("Docker Logs"))
     }
 
     @Test
