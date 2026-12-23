@@ -12,6 +12,17 @@ with the release metadata, not here.
   last findings and check time.
 - **Health rules** can be added, edited, switched off and deleted, with your own thresholds, services, containers, ports
   and web addresses. They cover any failed service, and containers that stop, disappear or fail their health check.
+- **Overview** reads every other saved server once when it opens and when you refresh, if Auto-connect is on. The Fleet
+  Board shows the highest value and age for each one, or why it could not be read, and a tap opens the server. The page
+  is shorter, shows how long the server has been up, and offers sudo only until you decline.
+- **Server settings** save with Save and Cancel, so a half-typed password or address no longer replaces a working one.
+  A corrected credential connects again by itself, and the screen names what could not be saved.
+- **Staying connected:** Nodex keeps trying while it is open and at once when the network returns, and says why it is not
+  connected. Readings from before an absence are no longer averaged into the current ones, and closing one iPad window
+  no longer stops the others. After Power Off it disconnects.
+- **Actions:** restarting a service asks first, and stopping the SSH or network service warns that you can lose access.
+  A lost answer reads "Outcome unknown" instead of "Failed", also after a slow restart. The sudo prompt says why it
+  asks, root logins are never asked, and a password that the server refused is not sent again.
 - **Containers:** root's Podman containers and containers behind a sudo password can be listed and managed. Remove no
   longer deletes a container that has started again, statistics that could not be read are no longer shown as 0, and
   only dead, restarting and unhealthy containers count as a problem.
@@ -24,6 +35,8 @@ with the release metadata, not here.
 - **Sign-in and host keys:** errors name their cause, including a second sign-in step that Nodex does not support. After
   a sign-in that got no answer the credential is not sent again by itself, a trusted server still connects when the
   storage is full, and RSA keys no longer sign with SHA-1, so servers older than OpenSSH 7.2 need an Ed25519 key.
+- **SSH library:** servers whose only host key is RSA, and servers without AES-GCM, can be reached. A protocol error
+  closes the connection at once, and commands that start while the keys are renewed wait and run.
 - **SSH keys** can be created, pasted and added during the first setup, and their public key copied. An encrypted key no
   longer freezes the app. Items saved by the first versions of Nodex can no longer be read while the device is locked,
   and passwords and keys that belong to no server are removed at launch.
@@ -44,6 +57,10 @@ with the release metadata, not here.
   Discovery lists Podman containers. Integrations shows Netdata metrics.
 - **Network:** addresses appear on Alpine and older Linux versions, live rates no longer jump after a stall, and the
   public IP lookup is off for new servers.
+- **Shortcuts** wait for the connection, ask which service or container you mean, and say why one did not run. Siri and
+  the pickers learn about renamed servers, and list no names while App Lock is on.
+- **Also:** turning App Lock off asks for Face ID, Touch ID or the passcode. Nodex reads less often in Low Power Mode and
+  on a hot device. Settings shows the third-party notices without a network. The app icon is no longer cropped.
 - **Support bundles and reports:** the journal is left out unless you add it, recognised secrets are masked, SSH user
   names no longer appear in diagnostics, and shared files are removed at the next launch.
 
