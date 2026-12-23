@@ -77,7 +77,10 @@ extension AppViewModel {
         capabilitiesReady = false
         capabilityDetectionError = nil
         isDemoMode = false
-        servers.forEach { releaseHostKeyHolds(ofDeleted: $0) }
+        servers.forEach {
+            releaseHostKeyHolds(ofDeleted: $0)
+            forgetSudoPassword(of: $0)
+        }
         servers.removeAll()
         selectedServerID = nil
 

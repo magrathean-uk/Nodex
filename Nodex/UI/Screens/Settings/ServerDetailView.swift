@@ -349,8 +349,9 @@ struct ServerDetailView: View {
                                 handlePowerActionTap(action)
                             }
                         )
-                        .disabled(isPowerActionInProgress)
+                        .disabled(isPowerActionInProgress || runningAction != nil)
                     }
+                    if let runningAction { RunningActionRow(running: runningAction) }
                 } else {
                     Text("Connect to this server to use power actions.")
                         .font(DS.rowSubtitleFont)
@@ -444,7 +445,7 @@ struct ServerDetailView: View {
                 confirmRole: .destructive,
                 onConfirm: { password in
                     if let confirmed = selectedPowerAction {
-                        performPowerAction(confirmed, sudoPassword: password)
+                        performPowerAction(confirmed, sudoPassword: password, passwordIsTyped: true)
                     }
                 },
                 onCancel: {
@@ -701,7 +702,8 @@ struct ServerDetailView: View {
         // goes and before the sudo item it reads is overwritten; a failed row save removes only the
         // items written for it and keeps the draft. The screen then says so and offers Retry.
         let rowSaved = settings.commitServerCredentials(
-            attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged)
+            attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged,
+            signInIncomplete: attempt.problems.contains(where: \.keepsEarlierSignIn))
         guard let result = setup.finishSettingsSave(attempt, rowSaved: rowSaved) else {
             saveStatus = .failed
             showSaveProblem = true
@@ -783,7 +785,7 @@ struct ServerDetailView: View {
         selectedPowerAction = confirmed
         Task {
             if let saved = await settings.getSudoPassword() {
-                performPowerAction(confirmed, sudoPassword: saved, allowPromptOnFailure: true)
+                performPowerAction(confirmed, sudoPassword: saved, passwordIsTyped: false)
             } else {
                 let notice = await settings.sudoPromptNotice()
                 await MainActor.run {
@@ -797,14 +799,15 @@ struct ServerDetailView: View {
     private func performPowerAction(
         _ confirmed: PendingPowerConfirmation,
         sudoPassword: String,
-        allowPromptOnFailure: Bool = false
+        passwordIsTyped: Bool
     ) {
         isPowerActionInProgress = true
         powerActionResult = nil
 
         Task {
             let result = await settings.serverPowerAction(
-                confirmed.action, expectedServerID: confirmed.pending.serverID, sudoPassword: sudoPassword)
+                confirmed.action, expectedServerID: confirmed.pending.serverID, sudoPassword: sudoPassword,
+                passwordIsTyped: passwordIsTyped)
             // The sheet opens again only when another password can help; every other refusal stays a plain error.
             var asksForPassword = false
             var notice: String?
@@ -817,7 +820,7 @@ struct ServerDetailView: View {
                 powerActionResult = PowerActionResult(text: error, color: DS.warning)
             case .sudoRefused(let failure, let error):
                 powerActionResult = PowerActionResult(text: "✗ \(error)", color: DS.destructive)
-                asksForPassword = allowPromptOnFailure && SudoPasswordPolicy.passwordCanHelp(failure)
+                asksForPassword = !passwordIsTyped && SudoPasswordPolicy.passwordCanHelp(failure)
                 if asksForPassword { notice = await settings.sudoPromptNotice(afterRejection: true) }
             }
             isPowerActionInProgress = false
@@ -830,6 +833,9 @@ struct ServerDetailView: View {
             }
         }
     }
+
+    /// Also one that was sent before this screen opened, or from another screen.
+    private var runningAction: RunningAction? { settings.runningAction(on: workingServer.id) }
 
     private var powerPromptMessage: String {
         let action = selectedPowerAction?.action.displayName.lowercased() ?? "perform this action"

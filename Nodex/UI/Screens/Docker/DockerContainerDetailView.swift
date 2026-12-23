@@ -136,7 +136,7 @@ struct DockerContainerDetailView: View {
                 titleVisibility: .visible
             ) {
                 if let action = shortcutActionConfirmation {
-                    Button(shortcutActionDisplayName(action), role: action == .remove ? .destructive : nil) {
+                    Button(action.displayName, role: action == .remove ? .destructive : nil) {
                         shortcutActionConfirmation = nil
                         Task { await runAction(action, serverID: serverID, containerID: container.id) }
                     }
@@ -397,12 +397,16 @@ struct DockerContainerDetailView: View {
         }
     }
 
+    /// The action that waits for its outcome on this server, also one that was sent before this detail opened.
+    private var runningAction: RunningAction? { viewModel.runningActions.action(on: serverID) }
+
     private var actionsCard: some View {
         Card(title: "Actions") {
+            if let runningAction, actionInProgress == nil { RunningActionRow(running: runningAction) }
             verificationRow
             ForEach(DockerCommandPolicy.actions(forState: container.status.rawValue), id: \.self) { action in
                 actionRow(
-                    title: shortcutActionDisplayName(action), icon: actionIcon(action), color: actionColor(action),
+                    title: action.displayName, icon: actionIcon(action), color: actionColor(action),
                     action: action)
             }
             CardRow(
@@ -470,7 +474,7 @@ struct DockerContainerDetailView: View {
             leadingIcon: icon,
             leadingIconColor: color,
             role: action == .remove ? .destructive : nil,
-            action: actionInProgress == nil ? { requestAction(action) } : nil,
+            action: actionInProgress == nil && runningAction == nil ? { requestAction(action) } : nil,
             accessory: {
                 if actionInProgress == action {
                     ProgressView().controlSize(.small)
@@ -544,29 +548,13 @@ struct DockerContainerDetailView: View {
     private var shortcutConfirmation: ActionConfirmation? {
         shortcutActionConfirmation.map {
             ActionConfirmationPolicy.shortcut(
-                action: shortcutActionDisplayName($0), target: container.ownedName, server: serverName)
+                action: $0.displayName, target: container.ownedName, server: serverName)
         }
     }
 
     private var shortcutConfirmationTitle: String { shortcutConfirmation?.title ?? "Run Shortcut Action" }
 
     private var actionFailureTitle: String { actionFailure?.title ?? "Container action failed" }
-
-    /// The name of an action on its row and in the Shortcut dialog.
-    private func shortcutActionDisplayName(_ action: DockerCommandAction) -> String {
-        switch action {
-        case .start:
-            return "Start"
-        case .stop:
-            return "Stop"
-        case .restart:
-            return "Restart"
-        case .unpause:
-            return "Resume"
-        case .remove:
-            return "Remove"
-        }
-    }
 
     private func formatBytes(_ bytes: Int64) -> String {
         let kb = Double(bytes) / 1024

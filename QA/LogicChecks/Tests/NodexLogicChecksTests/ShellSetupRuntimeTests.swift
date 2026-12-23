@@ -37,7 +37,7 @@ struct ShellSetupRuntimeTests {
     static let typedScenarios = #"""
         let shell = FakeShell { _ in .exit(0, "") }
         let client = SSHClient(shell: shell)
-        try await client.primeSudoTicket(on: HostConfig(), password: "pw", channel: .ops)
+        try await client.primeSudoTicket(on: HostConfig(), password: "pw", passwordIsTyped: true, channel: .ops)
         let received = await shell.received
         print(received[0], terminator: "")
         print(received[1].split(separator: "\n")[0])

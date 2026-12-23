@@ -124,53 +124,106 @@ enum TmuxWorkspacePolicy {
 }
 
 actor SudoSessionCache {
-    private var passwords: [SSHServerID: String] = [:]
-    /// The hash of the last password sudo rejected, so that a saved one is not tried at every read until the
-    /// account is locked.
-    private var rejected: [SSHServerID: Int] = [:]
-
-    func cachePassword(_ password: String, for serverID: SSHServerID) {
-        passwords[serverID] = password
-    }
+    private var memory = SudoPasswordMemory<SSHServerID>()
+    /// The servers that are being sent a password now, with the callers whose turn comes after it.
+    private var turns: [SSHServerID: [CheckedContinuation<Void, Never>]] = [:]
+    /// How many commands rely on a sudo ticket of the server now, and who waits until none does.
+    private var ticketUsers: [SSHServerID: Int] = [:]
+    private var waitingForNoUser: [SSHServerID: [CheckedContinuation<Void, Never>]] = [:]
 
     func cachedPassword(for serverID: SSHServerID) -> String? {
-        passwords[serverID]
-    }
-
-    func clear(for serverID: SSHServerID) {
-        passwords.removeValue(forKey: serverID)
-        rejected.removeValue(forKey: serverID)
+        memory.acceptedPassword(for: serverID)
     }
 
     func wasRejected(_ password: String, for serverID: SSHServerID) -> Bool {
-        rejected[serverID] == Self.hash(password)
+        memory.wasRejected(password, for: serverID)
     }
 
-    /// Of the bytes: two spellings of one text are equal strings, but different passwords.
-    private static func hash(_ password: String) -> Int {
-        Array(password.utf8).hashValue
+    func connectionEnded(for serverID: SSHServerID) {
+        memory.connectionEnded(for: serverID)
     }
 
-    /// Primes the ticket with `password` and keeps it for the session once sudo has accepted it, never when no
-    /// password was needed: it could be wrong. A session-cached password that sudo rejects as wrong is dropped
-    /// before the error leaves, so the user is asked again rather than the stale one being retried.
+    func credentialsChanged(for serverID: SSHServerID) {
+        memory.credentialsChanged(for: serverID)
+    }
+
+    /// Primes the ticket with `password` and keeps it for the connection once sudo has accepted it, never when no
+    /// password was needed: it could be wrong. One that sudo has rejected is not sent again, unless the user has just
+    /// `typed` it. The password steps of a server run one after another, so that callers that start together with the
+    /// same wrong password cost one failed attempt and not one each.
     func prime(
-        _ session: SudoSession, password: String, for serverID: SSHServerID, channel: SSHClient.CommandChannel
+        _ session: SudoSession, password: String, typed: Bool = false, for serverID: SSHServerID,
+        channel: SSHClient.CommandChannel, timeout: TimeInterval = 10
     ) async throws {
-        do {
-            if try await session.prime(password: password, channel: channel), !password.isEmpty {
-                passwords[serverID] = password
-                rejected.removeValue(forKey: serverID)
+        while true {
+            let start = memory.moment(of: serverID)
+            try refuseRejected(password, typed: typed, for: serverID)
+            // Not part of the turn: this can wait for minutes behind an action on the same shell.
+            guard try await session.needsPassword(channel: channel) else { return }
+
+            await takeTurn(for: serverID)
+            defer { endTurn(for: serverID) }
+            try Task.checkCancellation()
+            try refuseRejected(password, typed: typed, for: serverID)
+            let now = memory.moment(of: serverID)
+            // The user may have disconnected meanwhile: sending would open a new connection.
+            guard now.connection == start.connection else {
+                throw SSHError.connectionFailed(SSHRuntimePolicyLogic.notSentMessage)
             }
-        } catch let refusal as SudoRefusal {
-            if refusal.failure == .wrongPassword {
-                if !password.isEmpty { rejected[serverID] = Self.hash(password) }
-                if let cached = passwords[serverID], cached.utf8.elementsEqual(password.utf8) {
-                    passwords.removeValue(forKey: serverID)
-                }
+            // This terminal may be unlocked by now, and sudo takes any password then without a look at it.
+            guard now.unlocks == start.unlocks else { continue }
+
+            do {
+                try await session.unlock(password: password, channel: channel, timeout: timeout)
+                memory.accept(password, for: serverID, since: start)
+                return
+            } catch let refusal as SudoRefusal {
+                if refusal.failure == .wrongPassword { memory.reject(password, for: serverID) }
+                throw refusal
             }
-            throw refusal
         }
+    }
+
+    private func refuseRejected(_ password: String, typed: Bool, for serverID: SSHServerID) throws {
+        guard memory.maySend(password, typed: typed, to: serverID) else { throw SudoRefusal(failure: .wrongPassword) }
+    }
+
+    private func takeTurn(for serverID: SSHServerID) async {
+        guard turns[serverID] != nil else {
+            turns[serverID] = []
+            return
+        }
+        await withCheckedContinuation { turns[serverID, default: []].append($0) }
+    }
+
+    private func endTurn(for serverID: SSHServerID) {
+        guard var waiting = turns[serverID], !waiting.isEmpty else {
+            turns[serverID] = nil
+            return
+        }
+        let next = waiting.removeFirst()
+        turns[serverID] = waiting
+        next.resume()
+    }
+
+    // MARK: - Tickets in use
+
+    /// From before a command's password step until its result: its ticket must not go in between. One count for all
+    /// shells, because a server can be set to share a ticket between them.
+    func beginTicketUse(on serverID: SSHServerID) {
+        ticketUsers[serverID, default: 0] += 1
+    }
+
+    func endTicketUse(on serverID: SSHServerID) {
+        let left = (ticketUsers[serverID] ?? 1) - 1
+        ticketUsers[serverID] = left > 0 ? left : nil
+        guard left <= 0 else { return }
+        for waiting in waitingForNoUser.removeValue(forKey: serverID) ?? [] { waiting.resume() }
+    }
+
+    func waitUntilTicketsAreUnused(on serverID: SSHServerID) async {
+        guard ticketUsers[serverID] != nil else { return }
+        await withCheckedContinuation { waitingForNoUser[serverID, default: []].append($0) }
     }
 }
 
@@ -195,10 +248,8 @@ struct SudoSession {
         )
     }
 
-    /// True when sudo took the password; false when it asked for none (a root login, a live ticket or
-    /// passwordless sudo), which says nothing about the password.
-    @discardableResult
-    func prime(password: String, channel: SSHClient.CommandChannel, timeout: TimeInterval = 10) async throws -> Bool {
+    /// False when sudo asks for none: a root login, a live ticket or passwordless sudo.
+    func needsPassword(channel: SSHClient.CommandChannel) async throws -> Bool {
         if SudoPasswordPolicy.isRootLogin(server.username) { return false }
         // No terminal input: sudo could otherwise read the shell lines typed behind it.
         let check = try await client.executeWithStatus(
@@ -216,6 +267,12 @@ struct SudoSession {
         {
             throw SudoRefusal(failure: .unavailable)
         }
+        return true
+    }
+
+    /// Sends the password. It returns when sudo took it. SudoSessionCache.prime is its only caller: a live ticket
+    /// would make sudo take any password.
+    func unlock(password: String, channel: SSHClient.CommandChannel, timeout: TimeInterval) async throws {
         let result = try await client.executeWithStatus(
             on: server,
             rawCommand: SSHRuntimePolicyLogic.sudoPrimeCommand,
@@ -228,7 +285,6 @@ struct SudoSession {
         let failure = SSHRuntimePolicyLogic.classifySudoFailure(
             exitCode: result.exitCode, output: result.unstrippedOutput ?? result.output, timedOut: false)
         if let failure { throw SudoRefusal(failure: failure, output: result.output) }
-        return true
     }
 
     private func runUser(
