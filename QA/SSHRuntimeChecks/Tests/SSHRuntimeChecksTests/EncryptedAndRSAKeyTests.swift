@@ -57,7 +57,7 @@ struct EncryptedAndRSAKeyTests {
     func rsaKeySignsForItsPublicKey() throws {
         let key = try Self.makeKey(["-t", "rsa", "-b", "2048"], cipher: nil)
         let variants = try SSHKeyMaterialParser.parseKeyVariants(key.file, passphrase: nil)
-        #expect(variants.count == 3)
+        #expect(variants.count == 2)
         let digest = SHA256.hash(data: Data("sign-in".utf8))
         for variant in variants {
             let signature = try variant.sign(digest: digest)

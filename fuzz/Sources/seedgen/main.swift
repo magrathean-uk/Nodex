@@ -2,7 +2,7 @@
 // host-key signature over the session id verifies, for every host key type the agent accepts. Keys are generated per
 // run and thrown away. Usage: seedgen <output-dir>   (writes <output-dir>/ssh-agent/session-bind-*)
 import Crypto
-import _CryptoExtras
+import CryptoExtras
 import Foundation
 
 func u32(_ v: Int) -> Data { Data([UInt8(truncatingIfNeeded: v >> 24), UInt8(truncatingIfNeeded: v >> 16), UInt8(truncatingIfNeeded: v >> 8), UInt8(truncatingIfNeeded: v)]) }

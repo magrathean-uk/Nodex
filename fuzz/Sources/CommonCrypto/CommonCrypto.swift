@@ -5,7 +5,7 @@
 // Linux, so this module provides just the symbols the parser uses, implemented over swift-crypto's AES._CTR
 // (big-endian 128-bit counter, the same construction OpenSSH and CommonCrypto's kCCModeOptionCTR_BE use).
 import Crypto
-import _CryptoExtras
+import CryptoExtras
 import Foundation
 
 public typealias CCOperation = UInt32

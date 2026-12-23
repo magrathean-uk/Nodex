@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: ECDSA signatures whose r or s value exceeds the curve point size are rejected (GHSA-998x-vgvp-xwpc).
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: ECDSA signatures whose r or s value exceeds the curve point size are rejected (GHSA-998x-vgvp-xwpc), and a signature tells its algorithm name.
 
 import Crypto
 import Foundation
@@ -56,6 +56,22 @@ extension NIOSSHSignature {
 
     /// The prefix of a P521 ECDSA public key.
     fileprivate static let ecdsaP521SignaturePrefix = "ecdsa-sha2-nistp521".utf8
+
+    /// The algorithm name at the start of the encoded signature.
+    internal var algorithmName: String.UTF8View {
+        switch self.backingSignature {
+        case .ed25519:
+            return Self.ed25519SignaturePrefix
+        case .ecdsaP256:
+            return Self.ecdsaP256SignaturePrefix
+        case .ecdsaP384:
+            return Self.ecdsaP384SignaturePrefix
+        case .ecdsaP521:
+            return Self.ecdsaP521SignaturePrefix
+        case .custom(let signature):
+            return signature.signaturePrefix.utf8
+        }
+    }
 }
 
 extension NIOSSHSignature.BackingSignature.RawBytes: Equatable {

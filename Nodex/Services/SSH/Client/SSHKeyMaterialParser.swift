@@ -73,8 +73,8 @@ enum SSHKeyMaterialParser {
             // CryptoKit's own errors say nothing a user could act on.
             throw OpenSSHKeyParserError.invalidKeyData
         }
-        // The last variant of an RSA key carries the type name ssh-rsa, which authorized_keys expects.
-        guard let key = variants.last else { throw OpenSSHKeyParserError.invalidKeyData }
+        // Every variant of an RSA key has the same public line, of the type ssh-rsa that authorized_keys expects.
+        guard let key = variants.first else { throw OpenSSHKeyParserError.invalidKeyData }
         return SSHKeyDetails(
             fingerprint: publicKeyFingerprint(key),
             publicKey: String(openSSHPublicKey: key.publicKey)

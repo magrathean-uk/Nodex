@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added preferredHostKeyAlgorithms.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added preferredHostKeyAlgorithms and the validation of the maximum packet size.
 
 /// Configuration for an SSH client.
 public struct SSHClientConfiguration {
@@ -34,8 +34,16 @@ public struct SSHClientConfiguration {
     /// so that a server with several keys keeps presenting the known one. Names NIOSSH does not support are ignored.
     public var preferredHostKeyAlgorithms: [String] = []
 
-    /// The maximum packet size that this NIOSSH client will accept
-    public var maximumPacketSize = SSHPacketParser.defaultMaximumPacketSize
+    /// The maximum channel data payload size this client will accept and advertise.
+    /// Must be at least 32768 bytes and leave 1024 bytes for SSH framing and padding.
+    public var maximumPacketSize: Int = Constants.defaultMaximumChannelPacketSize {
+        didSet {
+            precondition(self.maximumPacketSize >= Constants.minimumChannelPacketSize,
+                         "maximumPacketSize must be at least 32768 bytes (RFC 4253 §6.1)")
+            precondition(self.maximumPacketSize <= Int(Constants.maximumChannelPacketSize),
+                         "maximumPacketSize must leave room for SSH framing and padding (RFC 4253 §6).")
+        }
+    }
 
     public init(userAuthDelegate: NIOSSHClientUserAuthenticationDelegate,
                 serverAuthDelegate: NIOSSHClientServerAuthenticationDelegate,
