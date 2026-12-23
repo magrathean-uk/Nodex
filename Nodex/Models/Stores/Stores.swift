@@ -243,16 +243,25 @@ actor MonitoringService {
 
     func fetchServices(host: HostConfig) async throws -> [ServiceInfo] {
         let raw = try await sshClient.execute(on: host, plan: SSHCommand.services.plan(timeout: 25, readOnly: true))
-        let sections = Parsers.splitSections(raw: raw)
-        return Parsers.parseServices(
-            allRaw: sections["SERVICES"] ?? raw,
-            failedRaw: sections["SERVICES_FAILED"]
-        )
+        return try parseServiceListing(raw)
     }
 
     func fetchServicesDirect(host: HostConfig) async throws -> [ServiceInfo] {
         let raw = try await sshClient.execute(on: host, plan: SSHCommand.services.directPlan(timeout: 18, readOnly: true))
+        return try parseServiceListing(raw)
+    }
+
+    /// Without [SERVICES_END] systemctl failed (missing, no systemd, bus timeout): that is a failed read,
+    /// never a server with no services.
+    private func parseServiceListing(_ raw: String) throws -> [ServiceInfo] {
         let sections = Parsers.splitSections(raw: raw)
+        guard sections["SERVICES_END"] != nil else {
+            throw NSError(
+                domain: "Nodex",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "systemctl could not list the services on this server."]
+            )
+        }
         return Parsers.parseServices(
             allRaw: sections["SERVICES"] ?? raw,
             failedRaw: sections["SERVICES_FAILED"]
