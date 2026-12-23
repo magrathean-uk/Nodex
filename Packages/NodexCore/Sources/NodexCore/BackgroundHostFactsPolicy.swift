@@ -9,13 +9,18 @@ import Foundation
 /// entirely when facts are absent, so a partial fetch can never produce false
 /// "closed port" or "failed service" findings.
 public enum BackgroundHostFactsPolicy {
-    /// Returns nil when no enabled rule needs on-host facts.
-    public static func command(for rules: [HealthRule]) throws -> String? {
+    /// Returns nil when no enabled rule needs on-host facts. `containerRuntime` is nil when the containers can
+    /// only be listed with sudo, which a check never uses: container rules are then not read at all, because an
+    /// unprivileged list can succeed and still leave them out.
+    public static func command(
+        for rules: [HealthRule], containerRuntime: ContainerRuntimeBinary? = .docker
+    ) throws -> String? {
         var needsCPU = false
         var needsMemory = false
         var needsDisk = false
         var needsFailedServices = false
         var needsGPU = false
+        var needsContainers = false
         var ports: Set<Int> = []
         var httpChecks: [(name: String, url: String)] = []
 
@@ -27,8 +32,10 @@ public enum BackgroundHostFactsPolicy {
                 case .memory: needsMemory = true
                 case .disk: needsDisk = true
                 }
-            case .serviceFailed:
+            case .serviceFailed, .anyServiceFailed:
                 needsFailedServices = true
+            case .containerDown:
+                needsContainers = containerRuntime != nil
             case .portClosed(_, let port, _, _):
                 ports.insert(port)
             case .httpCheck(_, let name, let url, _, _):
@@ -39,7 +46,7 @@ public enum BackgroundHostFactsPolicy {
         }
 
         guard needsCPU || needsMemory || needsDisk || needsFailedServices
-            || needsGPU || !ports.isEmpty || !httpChecks.isEmpty
+            || needsGPU || needsContainers || !ports.isEmpty || !httpChecks.isEmpty
         else {
             return nil
         }
@@ -124,6 +131,16 @@ public enum BackgroundHostFactsPolicy {
             """
             command += "\n"
         }
+        if needsContainers, let containerRuntime {
+            // As for services: only a list that was read to its end can say that a container is missing.
+            command += """
+            printf '[CONTAINERS]\\n'
+            if (\(HardenedCommandBuilder.dockerList(binary: containerRuntime))); then
+              printf '[CONTAINERS_END]\\n'
+            fi
+            """
+            command += "\n"
+        }
 
         return command
     }
@@ -149,8 +166,13 @@ public enum BackgroundHostFactsPolicy {
         var portsUnavailable = false
         var httpResults: [String: Bool] = [:]
         var gpuUsage: Double?
+        var containerLines: [String] = []
+        var containersEnumerated = false
 
-        let markers: Set<String> = ["[CPU1]", "[CPU2]", "[MEM]", "[DISK]", "[FAILED]", "[FAILED_END]", "[PORTS]", "[HTTP]", "[GPU]"]
+        let markers: Set<String> = [
+            "[CPU1]", "[CPU2]", "[MEM]", "[DISK]", "[FAILED]", "[FAILED_END]", "[PORTS]", "[HTTP]", "[GPU]",
+            "[CONTAINERS]", "[CONTAINERS_END]",
+        ]
 
         for line in raw.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -159,6 +181,7 @@ public enum BackgroundHostFactsPolicy {
                 section = trimmed
                 if trimmed == "[PORTS]" { portsRequested = true }
                 if trimmed == "[FAILED_END]" { failedServicesEnumerated = true }
+                if trimmed == "[CONTAINERS_END]" { containersEnumerated = true }
                 continue
             }
 
@@ -207,9 +230,16 @@ public enum BackgroundHostFactsPolicy {
                 }
             case "[GPU]":
                 if gpuUsage == nil, let value = Double(trimmed) { gpuUsage = value }
+            case "[CONTAINERS]":
+                containerLines.append(trimmed)
             default:
                 continue
             }
+        }
+        var containers: [String: HealthContainerState] = [:]
+        for container in DockerOutputParser.containers(raw: containerLines.joined(separator: "\n"))
+        where !container.name.isEmpty {
+            containers[container.name] = HealthContainerState(container)
         }
 
         var cpuUsage: Double?
@@ -238,12 +268,14 @@ public enum BackgroundHostFactsPolicy {
             failedServices: failedServices,
             openPorts: ports,
             httpResults: httpResults,
-            gpuUsage: gpuUsage
+            gpuUsage: gpuUsage,
+            containers: containers
         )
         let coverage = BackgroundFactCoverage(
             // A host running SSH always has a listener, so an empty list means the probe failed.
             portsEnumerated: portsRequested && !portsUnavailable && !ports.isEmpty,
-            failedServicesEnumerated: failedServicesEnumerated
+            failedServicesEnumerated: failedServicesEnumerated,
+            containersEnumerated: containersEnumerated
         )
         return (facts, coverage)
     }

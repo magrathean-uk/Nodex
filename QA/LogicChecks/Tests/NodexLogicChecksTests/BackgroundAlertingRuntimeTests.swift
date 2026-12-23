@@ -104,6 +104,46 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("checked true"), "\(output)")
     }
 
+    /// Changing the rules drops the alerts they no longer raise, so the next check posts no "Resolved" for a
+    /// fault that nobody measured again. The other alerts of the server stay as they were.
+    @Test func ruleChangeClearsItsAlertsWithoutARecoveryNote() throws {
+        let output = try runStore("""
+            let server = UUID(), named = UUID(), disk = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let old: [HealthRule] = [
+                .serviceFailed(id: named, serviceName: "nginx.service", severity: .critical, enabled: true),
+                .threshold(id: disk, metric: .disk, warning: 80, critical: 95, enabled: true),
+            ]
+            let full = finding(disk, "DISK threshold")
+            _ = await cycle(server, [finding(named, "Service failed: nginx.service"), full])
+            BackgroundAlertStore.snoozeRule(serverID: server, ruleID: named, duration: 3600)
+            let cleared = BackgroundAlertStore.rulesChanged(serverID: server, from: old, to: [old[1]])
+            print("cleared", cleared.count, "left", firingTitles(server))
+            print("snooze", BackgroundAlertStore.loadState().overrides[server]?[named] == nil)
+            let next = await cycle(server, [full])
+            print("next", next.posted, next.recovered)
+            """)
+        #expect(output.contains("cleared 1 left [\"DISK threshold\"]"), "\(output)")
+        #expect(output.contains("snooze true"), "\(output)")
+        #expect(output.contains("next [] []"), "\(output)")
+    }
+
+    /// The rule for any failed service has one finding per unit: acknowledging the first must not silence the next.
+    @Test func acknowledgedUnitDoesNotSilenceAnotherUnitOfTheSameRule() throws {
+        let output = try runStore("""
+            let server = UUID(), rule = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let first = finding(rule, "Service failed: a.service", .warning)
+            _ = await cycle(server, [first])
+            BackgroundAlertStore.acknowledgeRule(serverID: server, ruleID: rule)
+            let second = finding(rule, "Service failed: b.service", .warning)
+            print("posted", await cycle(server, [first, second]).posted)
+            print("again", await cycle(server, [first, second]).posted)
+            """)
+        #expect(output.contains("posted [\"Service failed: b.service\"]"), "\(output)")
+        #expect(output.contains("again []"), "\(output)")
+    }
+
     @Test func concurrentUpdatesAreSerialised() throws {
         let output = try runStore("""
             let server = UUID()

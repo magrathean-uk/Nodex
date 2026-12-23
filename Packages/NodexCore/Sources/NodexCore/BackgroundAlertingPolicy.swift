@@ -202,10 +202,16 @@ public struct BackgroundFactCoverage: Equatable, Sendable {
     /// printed its end marker). An empty failed set is only a reading then;
     /// otherwise `serviceFailed` rules are reported as skipped.
     public var failedServicesEnumerated: Bool
+    /// True when the container runtime listed its containers and exited successfully. A container missing from
+    /// the list is only gone then.
+    public var containersEnumerated: Bool
 
-    public init(portsEnumerated: Bool, failedServicesEnumerated: Bool = false) {
+    public init(
+        portsEnumerated: Bool, failedServicesEnumerated: Bool = false, containersEnumerated: Bool = false
+    ) {
         self.portsEnumerated = portsEnumerated
         self.failedServicesEnumerated = failedServicesEnumerated
+        self.containersEnumerated = containersEnumerated
     }
 
     /// Used when no on-host facts were gathered at all (locked device); every
@@ -299,7 +305,9 @@ public enum BackgroundCheckEvaluator {
             }
         case .gpuThreshold: return facts.gpuUsage != nil
         case .httpCheck(_, let name, _, _, _): return facts.httpResults[name] != nil
-        case .serviceFailed: return coverage.failedServicesEnumerated
+        case .serviceFailed, .anyServiceFailed: return coverage.failedServicesEnumerated
+        case .containerDown(_, let name, _, _):
+            return coverage.containersEnumerated && facts.containers[name] != .unknown
         case .portClosed: return true
         }
     }
@@ -392,9 +400,10 @@ public struct BackgroundAlertDecision: Equatable, Sendable {
     public var newOverrides: [UUID: AlertLocalOverrideState]
     /// Recently recovered findings to persist for the cooldown.
     public var newRecentlyRecovered: [String: RecoveredAlertMemory]
-    /// Recovered findings whose recovery was already announced for their last
-    /// notification (a re-breach inside the cooldown that never notified): they
-    /// clear silently, so a flapping rule cannot send a stream of recoveries.
+    /// Recovered findings that clear without a note: their recovery was already
+    /// announced for their last notification (a re-breach inside the cooldown that
+    /// never notified), so a flapping rule cannot send a stream of recoveries; or
+    /// their rule is gone, which says nothing about the fault.
     public var silentRecoveryIDs: Set<String>
 
     public init(
@@ -423,6 +432,16 @@ public enum AlertDeliveryPolicy {
         }
     }
 
+    /// Whether an acknowledgement of the finding's rule covers this finding. A rule can raise one finding per
+    /// failed unit: a unit that fails while another one is acknowledged is news.
+    public static func isCovered(
+        _ finding: HealthFinding, byAcknowledgementIn override: AlertLocalOverrideState?,
+        firing: [String: FiringAlert]
+    ) -> Bool {
+        guard AlertLocalOverridePolicy.isAcknowledged(override) else { return false }
+        return firing[finding.id] != nil || !firing.values.contains { $0.ruleID == finding.ruleID }
+    }
+
     /// Decides which findings become notifications by comparing the current
     /// cycle against the persisted firing state.
     ///
@@ -434,7 +453,10 @@ public enum AlertDeliveryPolicy {
     ///   expires.
     /// - An acknowledged rule is suppressed but stays in firing state ("I
     ///   know, stop alerting until it clears"); the acknowledgement clears
-    ///   automatically once the rule stops firing.
+    ///   automatically once the rule stops firing. For a rule with one finding
+    ///   per unit it covers only what was firing (`isCovered`).
+    /// - `configuredRuleIDs` are the rules in force. A firing alert of any other
+    ///   rule clears silently: the rule went away, not necessarily the fault.
     /// - `skippedRuleIDs` are rules this cycle could not evaluate (missing
     ///   facts): they keep their firing state and acknowledgement and are
     ///   never reported recovered.
@@ -447,6 +469,7 @@ public enum AlertDeliveryPolicy {
         previouslyFiring: [String: FiringAlert],
         overrides: [UUID: AlertLocalOverrideState],
         skippedRuleIDs: Set<UUID> = [],
+        configuredRuleIDs: Set<UUID>? = nil,
         recentlyRecovered: [String: RecoveredAlertMemory] = [:],
         now: Date = .now
     ) -> BackgroundAlertDecision {
@@ -497,7 +520,7 @@ public enum AlertDeliveryPolicy {
 
             let willNotify = isNewOrEscalated
                 && finding.severity != .info
-                && !AlertLocalOverridePolicy.isAcknowledged(override)
+                && !isCovered(finding, byAcknowledgementIn: override, firing: previouslyFiring)
             if willNotify {
                 notifiedSeverity = finding.severity
                 lastNotifiedAt = now
@@ -528,6 +551,10 @@ public enum AlertDeliveryPolicy {
         }
         var silentRecoveryIDs: Set<String> = []
         for (id, alert) in recovered {
+            if let configuredRuleIDs, !configuredRuleIDs.contains(alert.ruleID) {
+                silentRecoveryIDs.insert(id)
+                continue
+            }
             guard let notifiedAt = alert.lastNotifiedAt else { continue }
             // This run never notified: its notification's recovery was already
             // announced. Keep the original recovery time, so the cooldown runs

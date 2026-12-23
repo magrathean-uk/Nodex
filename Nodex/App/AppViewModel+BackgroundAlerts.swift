@@ -294,6 +294,7 @@ extension AppViewModel {
                 previouslyFiring: seenState.firing[serverID] ?? [:],
                 overrides: seenOverrides,
                 skippedRuleIDs: evaluation.skippedRuleIDs,
+                configuredRuleIDs: Set(rules.map(\.id)).union([BackgroundReachabilityRule.ruleID]),
                 recentlyRecovered: seenState.recentlyRecovered[serverID] ?? [:],
                 now: now
             )

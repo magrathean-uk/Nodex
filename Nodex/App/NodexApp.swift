@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftData
 import SwiftUI
 @main
@@ -55,6 +56,11 @@ struct NodexApp: App {
                     .environment(viewModel)
                     .environment(HostKeyPromptCenter.shared)
                     .modelContainer(container)
+                    .onOpenURL { url in
+                        // Without a server there is nothing to list, and onboarding is on screen.
+                        guard HealthWidgetLink.opensBackgroundChecks(url), viewModel.hasAnyServers else { return }
+                        NodexIntentRouteStore.queue(.backgroundChecks)
+                    }
             case .unavailable(let message):
                 StoreUnavailableView(
                     message: message,
