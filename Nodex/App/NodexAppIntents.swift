@@ -12,6 +12,7 @@ struct NodexShortcutServerCatalogEntry: Codable, Equatable, Identifiable, Sendab
     var isFavorite: Bool
 }
 
+/// It holds no state: the list can be days old when someone picks from it, so "active" there would be a guess.
 struct NodexShortcutServiceCatalogEntry: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var serverID: UUID
@@ -19,14 +20,13 @@ struct NodexShortcutServiceCatalogEntry: Codable, Equatable, Identifiable, Senda
     var serverGroupName: String?
     var unitName: String
     var unitDescription: String
-    var activeState: String
-    var isFailed: Bool
 
     static func makeID(serverID: UUID, unitName: String) -> String {
         "\(serverID.uuidString)::\(unitName)"
     }
 }
 
+/// It holds no state, for the same reason as a service entry.
 struct NodexShortcutContainerCatalogEntry: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var serverID: UUID
@@ -35,10 +35,8 @@ struct NodexShortcutContainerCatalogEntry: Codable, Equatable, Identifiable, Sen
     var containerID: String
     var containerName: String
     var image: String
-    var status: String
     var composeProject: String?
     var podName: String?
-    var isRunning: Bool
 
     static func makeID(serverID: UUID, containerID: String) -> String {
         "\(serverID.uuidString)::\(containerID)"
@@ -126,10 +124,13 @@ enum NodexShortcutServerCatalogStore {
 }
 
 enum NodexShortcutServiceCatalogStore {
-    static func saveServices(_ services: [NodexShortcutServiceCatalogEntry], for serverID: UUID) {
+    /// True when the stored list changed. An unchanged one writes nothing.
+    static func saveServices(_ services: [NodexShortcutServiceCatalogEntry], for serverID: UUID) -> Bool {
         var catalog = loadCatalog()
+        guard (catalog[serverID] ?? []) != services else { return false }
         catalog[serverID] = services
         saveCatalog(catalog)
+        return true
     }
 
     static func loadServices() -> [NodexShortcutServiceCatalogEntry] {
@@ -163,10 +164,13 @@ enum NodexShortcutServiceCatalogStore {
 }
 
 enum NodexShortcutContainerCatalogStore {
-    static func saveContainers(_ containers: [NodexShortcutContainerCatalogEntry], for serverID: UUID) {
+    /// True when the stored list changed. An unchanged one writes nothing.
+    static func saveContainers(_ containers: [NodexShortcutContainerCatalogEntry], for serverID: UUID) -> Bool {
         var catalog = loadCatalog()
+        guard (catalog[serverID] ?? []) != containers else { return false }
         catalog[serverID] = containers
         saveCatalog(catalog)
+        return true
     }
 
     static func loadContainers() -> [NodexShortcutContainerCatalogEntry] {
@@ -196,6 +200,14 @@ enum NodexShortcutContainerCatalogStore {
     private static func saveCatalog(_ catalog: [UUID: [NodexShortcutContainerCatalogEntry]]) {
         guard let data = try? JSONEncoder().encode(catalog) else { return }
         NodexSystemSurfaceStorage.defaults.set(data, forKey: NodexSystemSurfaceStorage.containersKey)
+    }
+}
+
+/// What Shortcuts and Siri may list. With App Lock on that is nothing, because anyone holding the unlocked phone could
+/// read the names there without passing the lock. A saved Shortcut still finds its target through `entities(for:)`.
+enum NodexShortcutListing {
+    static var isAllowed: Bool {
+        !NodexSystemSurfaceStorage.defaults.bool(forKey: "com.nodex.appLock.enabled")
     }
 }
 
@@ -277,16 +289,13 @@ struct NodexServerEntity: AppEntity {
     var id: UUID
     var displayName: String
     var groupName: String?
-    var hostname: String
     var tags: [String]
     var hasDocker: Bool
     var isFavorite: Bool
 
     var displayRepresentation: DisplayRepresentation {
-        let subtitle = [groupName, hostname]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        // The address stays out: Shortcuts shows this outside the app.
+        let subtitle = groupName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         return DisplayRepresentation(
             title: "\(displayName)",
@@ -299,7 +308,6 @@ struct NodexServerEntity: AppEntity {
         self.id = entry.id
         self.displayName = entry.displayName
         self.groupName = entry.groupName
-        self.hostname = entry.hostname
         self.tags = entry.tags
         self.hasDocker = entry.hasDocker
         self.isFavorite = entry.isFavorite
@@ -315,6 +323,7 @@ struct NodexServerQuery: EntityStringQuery {
     }
 
     func entities(matching string: String) async throws -> [NodexServerEntity] {
+        guard NodexShortcutListing.isAllowed else { return [] }
         let query = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return try await suggestedEntities() }
         return NodexShortcutServerCatalogStore.loadServers()
@@ -329,12 +338,14 @@ struct NodexServerQuery: EntityStringQuery {
     }
 
     func suggestedEntities() async throws -> [NodexServerEntity] {
-        NodexShortcutServerCatalogStore.loadServers()
+        guard NodexShortcutListing.isAllowed else { return [] }
+        return NodexShortcutServerCatalogStore.loadServers()
             .sorted(by: catalogSort)
             .map(NodexServerEntity.init(entry:))
     }
 
     func defaultResult() async -> NodexServerEntity? {
+        guard NodexShortcutListing.isAllowed else { return nil }
         let servers = NodexShortcutServerCatalogStore.loadServers()
         if let selectedServerID = NodexShortcutServerCatalogStore.selectedServerID(),
            let selected = servers.first(where: { $0.id == selectedServerID }) {
@@ -376,14 +387,11 @@ struct NodexServiceEntity: AppEntity {
     var serverGroupName: String?
     var unitName: String
     var unitDescription: String
-    var activeState: String
-    var isFailed: Bool
 
     var displayRepresentation: DisplayRepresentation {
         let subtitle = [
             serverDisplayName,
-            serverGroupName?.trimmingCharacters(in: .whitespacesAndNewlines),
-            activeState
+            serverGroupName?.trimmingCharacters(in: .whitespacesAndNewlines)
         ]
         .compactMap { $0 }
         .filter { !$0.isEmpty }
@@ -392,7 +400,7 @@ struct NodexServiceEntity: AppEntity {
         return DisplayRepresentation(
             title: "\(unitName)",
             subtitle: subtitle.isEmpty ? nil : "\(subtitle)",
-            image: .init(systemName: isFailed ? "exclamationmark.triangle.fill" : "gearshape.2.fill")
+            image: .init(systemName: "gearshape.2.fill")
         )
     }
 
@@ -403,8 +411,6 @@ struct NodexServiceEntity: AppEntity {
         self.serverGroupName = entry.serverGroupName
         self.unitName = entry.unitName
         self.unitDescription = entry.unitDescription
-        self.activeState = entry.activeState
-        self.isFailed = entry.isFailed
     }
 }
 
@@ -417,6 +423,7 @@ struct NodexServiceQuery: EntityStringQuery {
     }
 
     func entities(matching string: String) async throws -> [NodexServiceEntity] {
+        guard NodexShortcutListing.isAllowed else { return [] }
         let query = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return try await suggestedEntities() }
         return NodexShortcutServiceCatalogStore.loadServices()
@@ -425,35 +432,22 @@ struct NodexServiceQuery: EntityStringQuery {
                     || service.unitDescription.lowercased().contains(query)
                     || service.serverDisplayName.lowercased().contains(query)
                     || (service.serverGroupName?.lowercased().contains(query) == true)
-                    || service.activeState.lowercased().contains(query)
             }
             .sorted(by: serviceCatalogSort)
             .map(NodexServiceEntity.init(entry:))
     }
 
     func suggestedEntities() async throws -> [NodexServiceEntity] {
-        NodexShortcutServiceCatalogStore.loadServices()
+        guard NodexShortcutListing.isAllowed else { return [] }
+        return NodexShortcutServiceCatalogStore.loadServices()
             .sorted(by: serviceCatalogSort)
             .map(NodexServiceEntity.init(entry:))
-    }
-
-    func defaultResult() async -> NodexServiceEntity? {
-        let services = NodexShortcutServiceCatalogStore.loadServices()
-        if let selectedServerID = NodexShortcutServerCatalogStore.selectedServerID(),
-           let selected = services.first(where: { $0.serverID == selectedServerID }) {
-            return NodexServiceEntity(entry: selected)
-        }
-        return services.sorted(by: serviceCatalogSort).first.map(NodexServiceEntity.init(entry:))
     }
 
     private func serviceCatalogSort(
         _ lhs: NodexShortcutServiceCatalogEntry,
         _ rhs: NodexShortcutServiceCatalogEntry
     ) -> Bool {
-        if lhs.isFailed != rhs.isFailed {
-            return lhs.isFailed && !rhs.isFailed
-        }
-
         if lhs.serverDisplayName != rhs.serverDisplayName {
             return lhs.serverDisplayName.localizedCaseInsensitiveCompare(rhs.serverDisplayName) == .orderedAscending
         }
@@ -473,17 +467,14 @@ struct NodexContainerEntity: AppEntity {
     var containerID: String
     var containerName: String
     var image: String
-    var status: String
     var composeProject: String?
     var podName: String?
-    var isRunning: Bool
 
     var displayRepresentation: DisplayRepresentation {
         let subtitle = [
             serverDisplayName,
             composeProject?.trimmingCharacters(in: .whitespacesAndNewlines),
-            podName?.trimmingCharacters(in: .whitespacesAndNewlines),
-            status
+            podName?.trimmingCharacters(in: .whitespacesAndNewlines)
         ]
         .compactMap { $0 }
         .filter { !$0.isEmpty }
@@ -492,7 +483,7 @@ struct NodexContainerEntity: AppEntity {
         return DisplayRepresentation(
             title: "\(containerName)",
             subtitle: subtitle.isEmpty ? nil : "\(subtitle)",
-            image: .init(systemName: isRunning ? "shippingbox.fill" : "shippingbox")
+            image: .init(systemName: "shippingbox.fill")
         )
     }
 
@@ -507,10 +498,8 @@ struct NodexContainerEntity: AppEntity {
         self.containerID = entry.containerID
         self.containerName = entry.containerName
         self.image = entry.image
-        self.status = entry.status
         self.composeProject = entry.composeProject
         self.podName = entry.podName
-        self.isRunning = entry.isRunning
     }
 }
 
@@ -528,6 +517,7 @@ struct NodexContainerQuery: EntityStringQuery {
     }
 
     func entities(matching string: String) async throws -> [NodexContainerEntity] {
+        guard NodexShortcutListing.isAllowed else { return [] }
         let query = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return try await suggestedEntities() }
         return NodexShortcutContainerCatalogStore.loadContainers()
@@ -538,35 +528,22 @@ struct NodexContainerQuery: EntityStringQuery {
                     || (container.serverGroupName?.lowercased().contains(query) == true)
                     || (container.composeProject?.lowercased().contains(query) == true)
                     || (container.podName?.lowercased().contains(query) == true)
-                    || container.status.lowercased().contains(query)
             }
             .sorted(by: containerCatalogSort)
             .map(NodexContainerEntity.init(entry:))
     }
 
     func suggestedEntities() async throws -> [NodexContainerEntity] {
-        NodexShortcutContainerCatalogStore.loadContainers()
+        guard NodexShortcutListing.isAllowed else { return [] }
+        return NodexShortcutContainerCatalogStore.loadContainers()
             .sorted(by: containerCatalogSort)
             .map(NodexContainerEntity.init(entry:))
-    }
-
-    func defaultResult() async -> NodexContainerEntity? {
-        let containers = NodexShortcutContainerCatalogStore.loadContainers()
-        if let selectedServerID = NodexShortcutServerCatalogStore.selectedServerID(),
-           let selected = containers.first(where: { $0.serverID == selectedServerID }) {
-            return NodexContainerEntity(entry: selected)
-        }
-        return containers.sorted(by: containerCatalogSort).first.map(NodexContainerEntity.init(entry:))
     }
 
     private func containerCatalogSort(
         _ lhs: NodexShortcutContainerCatalogEntry,
         _ rhs: NodexShortcutContainerCatalogEntry
     ) -> Bool {
-        if lhs.isRunning != rhs.isRunning {
-            return lhs.isRunning && !rhs.isRunning
-        }
-
         if lhs.serverDisplayName != rhs.serverDisplayName {
             return lhs.serverDisplayName.localizedCaseInsensitiveCompare(rhs.serverDisplayName) == .orderedAscending
         }
@@ -623,17 +600,6 @@ struct OpenServerInNodexIntent: AppIntent {
     var tab: NodexTabIntentValue
 
     init() {
-        self.server = NodexServerEntity(
-            entry: NodexShortcutServerCatalogEntry(
-                id: UUID(),
-                displayName: "Server",
-                groupName: nil,
-                hostname: "host",
-                tags: [],
-                hasDocker: false,
-                isFavorite: false
-            )
-        )
         self.tab = .overview
     }
 
@@ -696,19 +662,7 @@ struct RefreshServerInNodexIntent: AppIntent {
     @Parameter(title: "Server")
     var server: NodexServerEntity
 
-    init() {
-        self.server = NodexServerEntity(
-            entry: NodexShortcutServerCatalogEntry(
-                id: UUID(),
-                displayName: "Server",
-                groupName: nil,
-                hostname: "host",
-                tags: [],
-                hasDocker: false,
-                isFavorite: false
-            )
-        )
-    }
+    init() {}
 
     init(server: NodexServerEntity) {
         self.server = server
@@ -743,20 +697,7 @@ struct OpenServiceInNodexIntent: AppIntent {
     @Parameter(title: "Service")
     var service: NodexServiceEntity
 
-    init() {
-        self.service = NodexServiceEntity(
-            entry: NodexShortcutServiceCatalogEntry(
-                id: NodexShortcutServiceCatalogEntry.makeID(serverID: UUID(), unitName: "service"),
-                serverID: UUID(),
-                serverDisplayName: "Server",
-                serverGroupName: nil,
-                unitName: "service",
-                unitDescription: "Service",
-                activeState: "active",
-                isFailed: false
-            )
-        )
-    }
+    init() {}
 
     init(service: NodexServiceEntity) {
         self.service = service
@@ -790,23 +731,7 @@ struct OpenContainerInNodexIntent: AppIntent {
     @Parameter(title: "Container")
     var container: NodexContainerEntity
 
-    init() {
-        self.container = NodexContainerEntity(
-            entry: NodexShortcutContainerCatalogEntry(
-                id: NodexShortcutContainerCatalogEntry.makeID(serverID: UUID(), containerID: "container"),
-                serverID: UUID(),
-                serverDisplayName: "Server",
-                serverGroupName: nil,
-                containerID: "container",
-                containerName: "container",
-                image: "image:latest",
-                status: "running",
-                composeProject: nil,
-                podName: nil,
-                isRunning: true
-            )
-        )
-    }
+    init() {}
 
     init(container: NodexContainerEntity) {
         self.container = container
@@ -844,18 +769,6 @@ struct RunServiceActionInNodexIntent: AppIntent {
     var action: NodexServiceShortcutActionValue
 
     init() {
-        self.service = NodexServiceEntity(
-            entry: NodexShortcutServiceCatalogEntry(
-                id: NodexShortcutServiceCatalogEntry.makeID(serverID: UUID(), unitName: "service"),
-                serverID: UUID(),
-                serverDisplayName: "Server",
-                serverGroupName: nil,
-                unitName: "service",
-                unitDescription: "Service",
-                activeState: "active",
-                isFailed: false
-            )
-        )
         self.action = .restart
     }
 
@@ -896,21 +809,6 @@ struct RunContainerActionInNodexIntent: AppIntent {
     var action: NodexContainerShortcutActionValue
 
     init() {
-        self.container = NodexContainerEntity(
-            entry: NodexShortcutContainerCatalogEntry(
-                id: NodexShortcutContainerCatalogEntry.makeID(serverID: UUID(), containerID: "container"),
-                serverID: UUID(),
-                serverDisplayName: "Server",
-                serverGroupName: nil,
-                containerID: "container",
-                containerName: "container",
-                image: "image:latest",
-                status: "running",
-                composeProject: nil,
-                podName: nil,
-                isRunning: true
-            )
-        )
         self.action = .restart
     }
 
@@ -947,19 +845,7 @@ struct RunHealthChecksInNodexIntent: AppIntent {
     @Parameter(title: "Server")
     var server: NodexServerEntity
 
-    init() {
-        self.server = NodexServerEntity(
-            entry: NodexShortcutServerCatalogEntry(
-                id: UUID(),
-                displayName: "Server",
-                groupName: nil,
-                hostname: "host",
-                tags: [],
-                hasDocker: false,
-                isFavorite: false
-            )
-        )
-    }
+    init() {}
 
     init(server: NodexServerEntity) {
         self.server = server
@@ -993,19 +879,7 @@ struct OpenLogsInNodexIntent: AppIntent {
     @Parameter(title: "Server")
     var server: NodexServerEntity
 
-    init() {
-        self.server = NodexServerEntity(
-            entry: NodexShortcutServerCatalogEntry(
-                id: UUID(),
-                displayName: "Server",
-                groupName: nil,
-                hostname: "host",
-                tags: [],
-                hasDocker: false,
-                isFavorite: false
-            )
-        )
-    }
+    init() {}
 
     init(server: NodexServerEntity) {
         self.server = server
@@ -1039,19 +913,7 @@ struct RunUptimeChecksInNodexIntent: AppIntent {
     @Parameter(title: "Server")
     var server: NodexServerEntity
 
-    init() {
-        self.server = NodexServerEntity(
-            entry: NodexShortcutServerCatalogEntry(
-                id: UUID(),
-                displayName: "Server",
-                groupName: nil,
-                hostname: "host",
-                tags: [],
-                hasDocker: false,
-                isFavorite: false
-            )
-        )
-    }
+    init() {}
 
     init(server: NodexServerEntity) {
         self.server = server
@@ -1089,17 +951,6 @@ struct CreateSupportBundleInNodexIntent: AppIntent {
     var includeDocker: Bool
 
     init() {
-        self.server = NodexServerEntity(
-            entry: NodexShortcutServerCatalogEntry(
-                id: UUID(),
-                displayName: "Server",
-                groupName: nil,
-                hostname: "host",
-                tags: [],
-                hasDocker: false,
-                isFavorite: false
-            )
-        )
         self.includeDocker = true
     }
 
@@ -1222,5 +1073,13 @@ struct NodexAppShortcuts: AppShortcutsProvider {
             shortTitle: "Create Bundle",
             systemImageName: "shippingbox"
         )
+    }
+}
+
+extension NodexAppShortcuts {
+    /// Tells the system that the names in the phrases changed. It learns them only from this call, so without it a
+    /// server added after the installation is unknown to "Refresh <server> in Nodex".
+    static func phraseNamesDidChange() {
+        updateAppShortcutParameters()
     }
 }

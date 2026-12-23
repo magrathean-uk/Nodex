@@ -92,6 +92,9 @@ struct ServicesView: View {
         .onChange(of: viewModel.pendingServiceRoute) { _, _ in
             consumePendingServiceRoute()
         }
+        .onChange(of: openedRoute) { closed, current in
+            if current == nil { dropPendingRoute(ofClosed: closed) }
+        }
         .navigationDestination(for: ServiceDetailRoute.self) { route in
             ServiceDetailView(service: route.service, serverID: route.serverID)
         }
@@ -429,14 +432,32 @@ struct ServicesView: View {
 
     private func consumePendingServiceRoute() {
         guard let pending = viewModel.pendingServiceRoute else { return }
-        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
+        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else {
+            viewModel.pendingServiceRoute = nil
+            return
+        }
         guard let service = viewModel.services.first(where: {
             $0.id == pending.serviceID || $0.name == pending.serviceID
-        }) else { return }
+        }) else {
+            // It was listed when the route was armed. Kept, the route would open by itself once it is listed again.
+            viewModel.pendingServiceRoute = nil
+            viewModel.explainUnopenedRoute(
+                to: pending.serviceID, on: pending.serverID,
+                target: viewModel.hasServiceListing ? .notListed : .unreadable)
+            return
+        }
         openedRoute = ServiceDetailRoute(serverID: pending.serverID, service: service)
         if pending.actionIdentifier == nil {
             viewModel.pendingServiceRoute = nil
         }
+    }
+
+    /// The detail asks for a Shortcut's action once it has loaded. Closed before that, it takes the question with it.
+    private func dropPendingRoute(ofClosed closed: ServiceDetailRoute?) {
+        guard let closed, let pending = viewModel.pendingServiceRoute, pending.serverID == closed.serverID,
+            pending.serviceID == closed.service.id || pending.serviceID == closed.service.name
+        else { return }
+        viewModel.pendingServiceRoute = nil
     }
 }
 

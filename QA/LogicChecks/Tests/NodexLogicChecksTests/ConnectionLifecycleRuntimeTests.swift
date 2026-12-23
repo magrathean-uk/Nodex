@@ -336,6 +336,16 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// At launch, or on a return to the app, Auto-connect replaces the attempt a Shortcut started. The Shortcut's tool
+    /// opens only after the attempt that replaced it, or it would run without a connection.
+    @Test(.timeLimit(.minutes(5)))
+    func aShortcutWaitsForTheAttemptThatReplacedItsOwn() throws {
+        try Self.expectLines([
+            "overtaken-returned-early=false",
+            "overtaken-state=connected",
+        ])
+    }
+
     /// D35 blocker 2: a Services request the gate admitted before the hold, still inside the transport
     /// when an Overview refresh meets a changed key, makes no contact after the hold and does not set the
     /// screen back to Connected; one whose answer arrives after the hold is discarded the same way.
@@ -1237,6 +1247,30 @@ struct ConnectionLifecycleRuntimeTests {
         print("shortcut-after-connect=\(state(model)) attempts=\(await attempts(model))")
     }
 
+    @MainActor final class Flag { var isSet = false }
+
+    @MainActor func shortcutOvertakenByAutoConnect() async {
+        let model = makeModel("overtaken")
+        let returned = Flag()
+        await model.sshClient.base.holdNext("echo ok", beforeContact: true)
+        let route = Task { @MainActor in
+            await model.performIntentRoute(serverID: nil, shouldConnect: true, shouldRefresh: false, scope: .all)
+            returned.isSet = true
+            return state(model)
+        }
+        await waitFor(2) { await model.sshClient.base.isHoldingCommand }  // the route's own attempt is under way
+        await model.sshClient.base.holdNextDisconnect()
+        let auto = Task { @MainActor in await model.connect() }  // Auto-connect takes over and tears it down
+        await waitFor(2) { await model.sshClient.base.isHoldingDisconnect }
+        await model.sshClient.base.releaseCommand()  // the replaced attempt ends
+        await pause()
+        print("overtaken-returned-early=\(returned.isSet)")
+        await model.sshClient.base.releaseDisconnect()
+        await auto.value
+        print("overtaken-state=\(await route.value)")
+        model.disconnect()
+    }
+
     @MainActor func shortcutRefreshUnreachable() async {
         let model = makeModel("shortcut-down")
         await model.sshClient.base.script([refused])
@@ -1642,6 +1676,7 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await withdrawnDockerStart() }
             group.addTask { await shortcutRefreshAfterRejection() }
             group.addTask { await shortcutRefreshUnreachable() }
+            group.addTask { await shortcutOvertakenByAutoConnect() }
             group.addTask { await hostKeyFailureAfterAutoConnectQueued() }
             group.addTask { await servicesAdmittedBeforeHold() }
             group.addTask { await servicesAnswerAfterHold() }

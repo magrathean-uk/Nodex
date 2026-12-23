@@ -93,10 +93,20 @@ struct NodexTelemetryModifier: ViewModifier {
     let viewModel: AppViewModel
     let theme: Int
     @Environment(\.scenePhase) private var scenePhase
+    /// A scene that iOS starts in the background shows nobody a screen.
+    @State private var hasBeenActive = false
+
+    /// The tab on screen, nil until the tabs are shown for the first time, so the one shown at launch counts too.
+    private var shownTab: RootTab? { hasBeenActive && !viewModel.servers.isEmpty ? tab : nil }
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: tab) { _, newTab in NodexTelemetry.recordScreen(newTab) }
+            .onChange(of: shownTab) { _, shown in
+                if let shown { NodexTelemetry.recordScreen(shown) }
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                if phase == .active { hasBeenActive = true }
+            }
             .onChange(of: viewModel.connectionState) { _, state in
                 if case .error = state, !viewModel.isDemoMode { Telemetry.count(.error, "connection_failed") }
             }

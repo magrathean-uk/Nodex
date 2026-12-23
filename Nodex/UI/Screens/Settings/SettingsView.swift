@@ -45,7 +45,9 @@ struct SettingsView: View {
             }
         }
         .navigationDestination(item: $toolRoute) { route in
+            // A Shortcut run again while its tool is open starts the tool anew instead of leaving the old result.
             SettingsToolRouteDestination(route: route, settings: settings)
+                .id(route.id)
         }
         .sheet(isPresented: $showingOnboarding) {
             OnboardingView(

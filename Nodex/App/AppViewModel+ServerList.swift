@@ -199,6 +199,8 @@ extension AppViewModel {
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
         serverStore.setModelContext(context)
+        // The stored selection is read first, because loading publishes the catalogue without one.
+        let lastSelectedID = NodexShortcutServerCatalogStore.selectedServerID()
         loadServers()
         guard !serversLoadFailed else { return }
         // Demo mode continues only while the saved demo row is exactly the fixture.
@@ -216,7 +218,7 @@ extension AppViewModel {
             }
         }
         if selectedServerID == nil {
-            selectedServerID = servers.first?.id
+            selectedServerID = (servers.first(where: { $0.id == lastSelectedID }) ?? servers.first)?.id
         }
         updateSystemSurfaceCatalog()
     }
