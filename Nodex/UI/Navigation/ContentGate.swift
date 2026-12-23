@@ -94,6 +94,10 @@ struct ContentGate: View {
                 break
             }
         }
+        .onChange(of: appLock.isCovered) { _, isCovered in
+            // Nothing signs in to the other servers behind the cover.
+            if isCovered { viewModel.cancelFleetCheck() }
+        }
         .onChange(of: appLockEnabled) { _, enabled in
             // The settings screen stores a change only after the user authenticated, so this never asks again.
             appLock.setEnabled(enabled, at: .now)

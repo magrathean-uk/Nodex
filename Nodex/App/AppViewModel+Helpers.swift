@@ -61,6 +61,7 @@ extension AppViewModel {
 
     func sceneDidEnterBackground() {
         isSceneActive = false
+        cancelFleetCheck()
         scheduleBackgroundHealthCheck()
         guard !isManuallyDisconnected, connectionState == .connected else { return }
 

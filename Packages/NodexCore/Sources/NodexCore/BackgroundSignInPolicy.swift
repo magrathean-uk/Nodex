@@ -1,7 +1,7 @@
 import Foundation
 
-/// How the sign-in of a background check went. The check runs without the user, so it never asks anything
-/// and never offers a rejected credential again.
+/// How the sign-in of a check that runs without the user went: in the background, or for the Fleet Board. Such a
+/// check never asks anything and never offers a rejected credential again.
 public enum BackgroundSignInOutcome: String, Codable, Equatable, Sendable {
     /// No credential went out (locked phone, no connection): nothing is known.
     case notKnown
@@ -27,6 +27,8 @@ public enum BackgroundSignInOutcome: String, Codable, Equatable, Sendable {
         return ranOutOfTime ? .signInNotAnswered : .signInCutOff
     }
 
+    var isAboutHostKey: Bool { self == .hostKeyChanged || self == .hostKeyNotTrusted }
+
     /// The fixed rules of `BackgroundSignInRule` that this outcome says nothing about: they keep their state.
     public var unjudgedRuleIDs: Set<UUID> {
         switch self {
@@ -42,7 +44,7 @@ public enum BackgroundSignInOutcome: String, Codable, Equatable, Sendable {
 public struct BackgroundSignInProblem: Codable, Equatable, Sendable {
     public var outcome: BackgroundSignInOutcome
     /// Identifies the address and credential that were refused, never what they are. While it still matches,
-    /// no background check signs in; nil means that the next one tries again.
+    /// no such check signs in; nil means that the next one tries again.
     public var pausedFor: String?
     /// The same for a sign-in that was cut off: the next one in a row for this address and credential pauses.
     public var cutOffFor: String?

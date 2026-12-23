@@ -704,7 +704,8 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
     /// The last check of each server that evaluated every enabled rule. `lastCheckedAt` also moves when only
     /// the connection could be checked.
     public var rulesCheckedAt: [UUID: Date] = [:]
-    /// Why the rules that need a sign-in are not being checked, per server.
+    /// How the last sign-in without the user went wrong, per server. Every automatic check reads and writes it, so
+    /// it does not depend on whether alerts are on.
     public var signInProblems: [UUID: BackgroundSignInProblem] = [:]
     /// Findings per server that no notification has reported, because iOS shows none or the run ended first.
     /// Kept apart from `firing`, so that the next check still announces them and none of them "recovers".
@@ -735,14 +736,26 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
         unannounced = try c.decodeIfPresent([UUID: [String: FiringAlert]].self, forKey: .unannounced) ?? [:]
     }
 
-    /// Drops everything kept for a server whose alerts were switched off or that was deleted.
+    /// Drops everything kept for a server that was deleted.
     public mutating func forget(_ serverID: UUID) {
+        forgetAlerts(of: serverID)
+        signInProblems[serverID] = nil
+    }
+
+    /// The user saved another address or credential. What was refused before says nothing about it, even when the
+    /// marker matches again, because Keychain IDs are used in turn. A host key is the same with another credential.
+    public mutating func signInChanged(for serverID: UUID, addressChanged: Bool) {
+        if !addressChanged, signInProblems[serverID]?.outcome.isAboutHostKey == true { return }
+        signInProblems[serverID] = nil
+    }
+
+    /// Drops what the alerts of a server need, once they are switched off. A refused sign-in stays known.
+    public mutating func forgetAlerts(of serverID: UUID) {
         firing[serverID] = nil
         overrides[serverID] = nil
         lastCheckedAt[serverID] = nil
         recentlyRecovered[serverID] = nil
         rulesCheckedAt[serverID] = nil
-        signInProblems[serverID] = nil
         unannounced[serverID] = nil
     }
 
