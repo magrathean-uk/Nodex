@@ -354,7 +354,9 @@ struct FeatureExpansionPolicyTests {
 
         #expect(command.contains("journalctl"))
         #expect(command.contains("--since='-90 minutes'"))
-        #expect(command.contains("--lines=900"))
+        // The limit counts matches: a line limit on journalctl would hide the older part of the window.
+        #expect(command.contains("tail -n 900"))
+        #expect(!command.contains("--lines"))
         #expect(command.contains("-u 'nginx.service'"))
         #expect(command.contains("grep -iF -- 'timeout'"))
         #expect(!command.contains(";rm"))
@@ -394,7 +396,7 @@ struct FeatureExpansionPolicyTests {
         )
 
         #expect(command.contains("docker logs"))
-        #expect(command.contains("--tail 300"))
+        #expect(command.contains("tail -n 300"))
         #expect(command.contains("--since '2023-11-14T20:43:20Z'"))
         #expect(command.contains("--until '2023-11-14T22:13:20Z'"))
         #expect(command.contains("'api'"))
@@ -583,7 +585,7 @@ struct FeatureExpansionPolicyTests {
         )
 
         #expect(command.contains("docker logs"))
-        #expect(command.contains("--tail 2000"))
+        #expect(command.contains("tail -n 2000"))
         #expect(command.contains("--since 180m"))
         #expect(command.contains("grep -iF -- 'error'"))
     }

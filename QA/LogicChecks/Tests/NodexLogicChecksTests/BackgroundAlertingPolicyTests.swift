@@ -930,9 +930,10 @@ struct ServerBoundStateWiringTests {
         #expect(reset.contains("distroDetectionAttempted = false"))
     }
 
-    @Test func deletingAServerRemovesItsHealthRulesOnceTheRowIsGone() throws {
+    @Test func deletingAServerRemovesItsHealthRulesAndUptimeChecksOnceTheRowIsGone() throws {
         let delete = try code("func deleteServer(", in: Self.helpers)
         #expect(try isOrdered("guard serverStore.delete(", "HealthRuleStore.remove(id)", in: delete))
+        #expect(try isOrdered("guard serverStore.delete(", "UptimeCheckStore.remove(id)", in: delete))
     }
 
     /// One server's tool output is cleared on a switch, and a result still on its way is dropped.

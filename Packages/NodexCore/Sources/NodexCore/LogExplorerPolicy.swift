@@ -39,6 +39,27 @@ public struct LogExplorerRequest: Codable, Equatable, Sendable {
     }
 }
 
+/// Log text as it is shown: a service can colour its own lines, and an old systemd colours them on a terminal
+/// whatever it is told.
+public enum LogText {
+    public static func withoutTerminalCodes(_ text: String) -> String {
+        guard text.unicodeScalars.contains("\u{1B}") else { return text }
+        return text.replacingOccurrences(
+            of: "\u{1B}(\\[[0-?]*[ -/]*[@-~]|[@-Z\\\\-_])", with: "", options: .regularExpression)
+    }
+}
+
+/// Searches everything `source` prints and keeps the newest matches. A pipe hides the exit status of the log
+/// command, and a log that could not be read must not look like one without matches, so both statuses take a
+/// descriptor of their own. grep's status 1 only says that nothing matched. The last status is that of the read.
+private func newestMatches(in source: String, search: String, field: String, lines: Int) throws -> String {
+    guard search.count <= 120 else { throw CommandSafetyError.tooLong(field, max: 120) }
+    let grep = "grep -iF -- \(try ShellArgument.quote(search, field: field))"
+    return "{ nodex_read=$( { { \(source); printf '%s:' \"$?\" >&3; } "
+        + "| { \(grep); [ \"$?\" -le 1 ] || printf 'grep' >&3; } | tail -n \(lines) >&4; } 3>&1 ); } 4>&1; "
+        + "[ \"$nodex_read\" = '0:' ]"
+}
+
 public enum LogExplorerPolicy {
     private static let journalDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -52,6 +73,14 @@ public enum LogExplorerPolicy {
         journalDateFormatter.string(from: date)
     }
 
+    /// "nginx" is read as "nginx.service"; a name that already ends in a unit type stays as it is.
+    static func unit(_ raw: String) throws -> String {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let unit = try? SystemdUnitName(name) { return unit.rawValue }
+        return try SystemdUnitName(name + ".service").rawValue
+    }
+
+    /// With a search text the whole window is searched and `lines` limits the matches, not the lines searched.
     public static func command(for request: LogExplorerRequest, now: Date = Date()) throws -> String {
         let lookback = try BoundedRemoteInt.journalLookbackMinutes(request.minutesBack).value
         let count = try BoundedRemoteInt(valueClamped: request.lines, field: "Journal lines", min: 1, max: 2_000)
@@ -60,22 +89,20 @@ public enum LogExplorerPolicy {
         if let effectiveEnd {
             let start = effectiveEnd.addingTimeInterval(-Double(lookback * 60))
             command =
-                "journalctl --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(effectiveEnd), field: "journal date")) --no-pager --output=short-iso --lines=\(count.value)"
+                "\(HardenedCommandBuilder.journalctl) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(effectiveEnd), field: "journal date")) --no-pager --output=short-iso"
         } else {
-            command = "journalctl --since='-\(lookback) minutes' --no-pager --output=short-iso --lines=\(count.value)"
+            command = "\(HardenedCommandBuilder.journalctl) --since='-\(lookback) minutes' --no-pager --output=short-iso"
         }
         if let severity = request.severity {
             command += " -p \(severity.journalPriority)"
         }
         if let service = request.service?.trimmingCharacters(in: .whitespacesAndNewlines), !service.isEmpty {
-            let unit = try SystemdUnitName(service, requireService: true)
-            command += " -u \(try ShellArgument.quote(unit.rawValue))"
+            command += " -u \(try ShellArgument.quote(unit(service)))"
         }
         if let search = request.search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
-            guard search.count <= 120 else { throw CommandSafetyError.tooLong("log search", max: 120) }
-            command += " | grep -iF -- \(try ShellArgument.quote(search, field: "log search")) || true"
+            return try newestMatches(in: command, search: search, field: "log search", lines: count.value)
         }
-        return command
+        return command + " --lines=\(count.value)"
     }
 }
 
@@ -87,6 +114,7 @@ public enum DockerLogExplorerPolicy {
         return formatter.string(from: date)
     }
 
+    /// With a search text the whole window is searched and `lines` limits the matches, not the lines searched.
     public static func command(
         runtime: ContainerRuntimeBinary,
         container: String,
@@ -100,19 +128,23 @@ public enum DockerLogExplorerPolicy {
         let lineCount = BoundedRemoteInt.clamped(lines, min: 1, max: 2_000).value
         let since = BoundedRemoteInt.clamped(sinceMinutes, min: 1, max: 1_440).value
         let effectiveEnd = windowEnd.map { min($0, now) }
-        var command = "\(runtime.shellToken) logs --tail \(lineCount) --timestamps"
+        let target = try ShellArgument.quote(ref.rawValue)
+        var window = "--timestamps"
         if let effectiveEnd {
             let start = effectiveEnd.addingTimeInterval(-Double(since * 60))
-            command += " --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker log date"))"
-            command += " --until \(try ShellArgument.quote(dockerDateString(effectiveEnd), field: "Docker log date"))"
+            window += " --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker log date"))"
+            window += " --until \(try ShellArgument.quote(dockerDateString(effectiveEnd), field: "Docker log date"))"
         } else {
-            command += " --since \(since)m"
+            window += " --since \(since)m"
         }
-        command += " \(try ShellArgument.quote(ref.rawValue)) 2>&1"
         if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
-            guard search.count <= 120 else { throw CommandSafetyError.tooLong("Docker log search", max: 120) }
-            command += " | grep -iF -- \(try ShellArgument.quote(search, field: "Docker log search")) || true"
+            let matches = try newestMatches(
+                in: "\(runtime.shellToken) logs \(window) \(target) 2>&1",
+                search: search, field: "Docker log search", lines: lineCount)
+            // The runtime prints its error among the log lines, where the search drops it: one more read shows it.
+            return matches + " || { printf 'The log was not read completely.\\n'; "
+                + "\(runtime.shellToken) logs --tail 1 \(target) 2>&1; false; }"
         }
-        return command
+        return "\(runtime.shellToken) logs --tail \(lineCount) \(window) \(target) 2>&1"
     }
 }

@@ -265,28 +265,8 @@ final class SettingsState {
         await viewModel.fetchIntegrationMetrics()
     }
 
-    func fetchDockerLogExplorer(
-        containerID: String,
-        lines: Int,
-        sinceMinutes: Int,
-        search: String?,
-        windowEnd: Date? = nil
-    ) async -> String {
-        await viewModel.fetchDockerLogExplorer(
-            containerID: containerID,
-            lines: lines,
-            sinceMinutes: sinceMinutes,
-            search: search,
-            windowEnd: windowEnd
-        )
-    }
-
     func anomalyReport() -> String {
         viewModel.anomalyReport()
-    }
-
-    func shortcutCatalogReport() -> String {
-        viewModel.shortcutCatalogReport()
     }
 
     func getSudoPassword() async -> String? {
