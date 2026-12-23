@@ -20,6 +20,21 @@ struct ServerInputNormalizerTests {
         )
     }
 
+    /// Only the single colon before a port that is still missing goes; "::" ends a valid address.
+    @Test func trailingColonGoesOnlyBeforeAMissingPort() {
+        #expect(ServerInputNormalizerLogic.host("example.com:") == "example.com")
+        #expect(ServerInputNormalizerLogic.host("2001:db8::") == "2001:db8::")
+        #expect(ServerInputNormalizerLogic.host("[2001:db8::]:2222") == "2001:db8::")
+    }
+
+    /// The name of an ssh:// link lands in the username field, so the password of the link must not come with it.
+    @Test func passwordInALinkIsNotPartOfTheUsername() {
+        let components = ServerInputNormalizerLogic.connectionComponents(from: "ssh://alice:secret@example.com:2222")
+        #expect(components.username == "alice")
+        #expect(components.host == "example.com")
+        #expect(components.port == 2222)
+    }
+
     @Test func pastedSSHURLExtractsHostUsernameAndPort() {
         let components = ServerInputNormalizerLogic.connectionComponents(
             from: " ssh://alice@example.com:2222/var/log "

@@ -71,13 +71,25 @@ public struct OnboardingPreflightReport: Equatable, Sendable {
 }
 
 public enum OnboardingPreflightPolicy {
+    /// `unlistedDistro` names a distribution Nodex has no family for. Monitoring does not depend on it, so it
+    /// is an information line and never blocks.
     public static func report(
         capabilities: OnboardingPreflightCapabilities,
         tmuxEnabled: Bool,
         hasSudoPassword: Bool,
-        passwordlessSudo: Bool
+        passwordlessSudo: Bool,
+        unlistedDistro: String? = nil
     ) -> OnboardingPreflightReport {
         var items: [OnboardingPreflightItem] = []
+
+        if let unlistedDistro {
+            items.append(
+                OnboardingPreflightItem(
+                    severity: .info,
+                    message: "\(unlistedDistro) is not tested with Nodex. Some features may be missing."
+                )
+            )
+        }
 
         if tmuxEnabled && !capabilities.tmuxWorks {
             items.append(

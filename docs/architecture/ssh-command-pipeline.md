@@ -5,7 +5,7 @@ Nodex keeps the direct-SSH trust model: new SSH connections pass a host-key veri
 ## Pipeline
 
 1. Resolve the selected `HostConfig` into an `SSHServerID` composed of host, port, and username.
-2. Reuse an active `SSHActiveConnection` if the root channel is still open; otherwise create one connection task per server identity. The onboarding connection test is the exception: `executeOnPrivateConnection` opens its own connection, never pools it and always closes it. A pooled connection is already signed in, so a wrong draft password would pass the test on it.
+2. Reuse an active `SSHActiveConnection` if the root channel is still open; otherwise create one connection task per server identity. The onboarding connection test is the exception: `executeOnPrivateConnection` opens its own connection, never pools it and always closes it. A pooled connection is already signed in, so a wrong draft password would pass the test on it. The checks after the sign-in and the first screen's readings run on a second connection of their own (`PrivateSSHSession`). It closes when the readings are done, or when the test fails, the details change or the user cancels, so no session stays open on a server that is not added.
 3. Build the authentication delegate through `SSHAuthenticationCoordinator`. Password, key-file, and key-data paths stay separate, and auth failures are tracked as unsupported method or bad credentials.
 4. Connect TCP with a 30-second connect timeout and socket keepalive enabled.
 5. Install `NIOSSHHandler` with `HostKeyVerifier` before SSH authentication completes.
@@ -24,7 +24,7 @@ The services command sets SYSTEMD_COLORS=0 because some systemd versions emit AN
 
 ## File boundaries
 
-`RealSSHExecutor.swift` owns the public SSH client surface and the lifecycle of pooled connections. `RealSSHExecutor+PrivateConnection.swift` owns the unpooled onboarding connection, and `RealSSHExecutor+ShellSession.swift` opens shell sessions. `SudoSession` and `SudoSessionCache` in `SSHRuntimePolicy.swift` own the sudo-ticket flow. Focused runtime helpers own diagnostics, auth coordination, host-key verification, direct command channels, streaming channels, retry/reset policy, key material parsing, and timeout handling.
+`RealSSHExecutor.swift` owns the public SSH client surface and the lifecycle of pooled connections. `RealSSHExecutor+PrivateConnection.swift` and `PrivateSSHSession.swift` own the unpooled onboarding connections, and `RealSSHExecutor+ShellSession.swift` opens shell sessions. `SudoSession` and `SudoSessionCache` in `SSHRuntimePolicy.swift` own the sudo-ticket flow. Focused runtime helpers own diagnostics, auth coordination, host-key verification, direct command channels, streaming channels, retry/reset policy, key material parsing, and timeout handling.
 
 ## Validation
 

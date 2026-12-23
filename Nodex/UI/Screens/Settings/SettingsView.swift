@@ -50,7 +50,7 @@ struct SettingsView: View {
         .sheet(isPresented: $showingOnboarding) {
             OnboardingView(
                 onComplete: { result in
-                let decision = settings.addServer(result)
+                guard let decision = settings.addServer(result) else { return false }
                 if decision.shouldConnect {
                     Task {
                         await settings.connect(
@@ -60,6 +60,7 @@ struct SettingsView: View {
                     }
                 }
                 showingOnboarding = false
+                return true
             },
                 onCancel: { showingOnboarding = false }
             )
