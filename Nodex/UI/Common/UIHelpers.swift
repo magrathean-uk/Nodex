@@ -196,16 +196,19 @@ struct NoAutofillTextField: View {
 }
 
 /// A password request in a system form sheet: Cancel and the confirming action sit in the navigation bar.
+/// The typed password lives only in the sheet, so every way of closing it discards the text.
 struct PasswordPromptSheet: View {
     let title: String
     let message: String
     let confirmTitle: String
     var confirmRole: ButtonRole? = nil
-    @Binding var password: String
     let onConfirm: (String) -> Void
+    /// Runs once when the sheet closes without a password, also after a swipe.
     let onCancel: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var isAnswered = false
 
     var body: some View {
         NavigationStack {
@@ -222,21 +225,23 @@ struct PasswordPromptSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .cancel) {
-                        password = ""
+                        isAnswered = true
                         onCancel()
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(confirmTitle, role: confirmRole ?? .confirm) {
-                        let current = password
-                        password = ""
-                        onConfirm(current)
+                        isAnswered = true
+                        onConfirm(password)
                         dismiss()
                     }
                     .disabled(password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+        }
+        .onDisappear {
+            if !isAnswered { onCancel() }
         }
     }
 }

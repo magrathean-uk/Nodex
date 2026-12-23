@@ -54,6 +54,7 @@ struct NetworkStreamGateRuntimeTests {
             func commandMetricsSnapshot() -> [CommandMetricSample] { [] }
             func cacheSudoPassword(for server: HostConfig, password: String) async {}
             func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
+            func clearCachedSudoPassword(for server: HostConfig) async {}
         }
 
         enum ConnectionState: Equatable, Sendable {

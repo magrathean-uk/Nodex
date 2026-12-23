@@ -3,8 +3,8 @@ import Testing
 
 @testable import NodexLogicChecks
 
-/// The server detail screen saves when it disappears. These checks run the real load
-/// (ServerDetailFormState), leave decision (ServerDetailLeavePolicy and the one auth decision
+/// The server detail screen saves with its Save button. These checks run the real load
+/// (ServerDetailFormState), save decision (ServerDetailLeavePolicy and the one auth decision
 /// in ServerDetailAuthPolicy), coordinator and store against an in-memory Keychain.
 /// The "Screen" actions mirror ServerDetailView's handlers; the view's own handlers and
 /// persist() are pinned to the same calls by detailViewUsesTheTestedLoadAndLeaveFunctions.
@@ -89,6 +89,8 @@ struct ServerDetailPersistenceTests {
         let vault: CredentialStore<MemorySecureStore>
         let coordinator: ServerSetupCoordinator
         let store: ServerPersistenceStore
+        /// The result of the last save.
+        var last: ServerSettingsSaveResult?
 
         init(context: ModelContext) {
             vault = CredentialStore(secureStore: secrets)
@@ -104,7 +106,13 @@ struct ServerDetailPersistenceTests {
             return Screen(form: ServerDetailFormState(loading: server, saved: coordinator.savedCredentialState(for: server)))
         }
 
-        /// ServerDetailView.persist() on disappear; true when something was saved.
+        /// ServerDetailView.hasUnsavedChanges
+        func hasUnsavedChanges(_ screen: Screen) -> Bool {
+            ServerDetailLeavePolicy.hasUnsavedChanges(
+                in: screen.form, savedServers: store.servers, isDemoMode: false, demoServerID: demoID)
+        }
+
+        /// ServerDetailView.persist(); true when something was saved.
         @discardableResult
         func leave(_ screen: Screen, isDemoMode: Bool = false) -> Bool {
             guard let edit = ServerDetailLeavePolicy.settingsEdit(
@@ -119,15 +127,20 @@ struct ServerDetailPersistenceTests {
                 // item it reads is overwritten; a failed row save keeps the draft.
                 let result = coordinator.finishSettingsSave(attempt, rowSaved: store.commitCredentials(attempt.server))
             else { return false }
+            last = result
             screen.form.workingServer = result.server
+            screen.form.openedServer = result.server
+            screen.form.portText = result.portText
             screen.form.hasSavedPassword = result.hasSavedPassword
             screen.form.hasSavedSudoPassword = result.hasSavedSudoPassword
             screen.form.shouldClearSavedSudoPassword = result.shouldClearSavedSudoPassword
             screen.form.storedAuth = ServerDetailStoredAuth(server: result.server, saved: coordinator.savedCredentialState(for: result.server))
             if result.committedAuth {
+                screen.form.password = ""
                 screen.form.keyPicked = false
                 screen.form.passphraseEdited = false
             }
+            if !result.problems.contains(.sudoWriteFailed) { screen.form.savedSudoPassword = "" }
             return true
         }
 
@@ -188,20 +201,21 @@ struct ServerDetailPersistenceTests {
             form.authChoice = choice
             if choice == .password { form.password = "" }
             if choice == .sshKey {
-                form.keyData = nil
+                form.keyData = form.storedAuth.keyData
                 form.keyPicked = false
-                form.sshKeyPassphrase = ""
+                form.sshKeyPassphrase = form.storedAuth.keyPassphrase
                 form.passphraseEdited = false
             }
         }
 
-        /// ServerDetailView.importKey: checked with the passphrase in the field; an encrypted key is kept
+        /// ServerDetailView.importKey: checked with a passphrase typed here; an encrypted key is kept
         /// with a prompt for its passphrase; any other problem imports nothing.
         func importKey(_ data: Data) {
-            let passphrase = form.sshKeyPassphrase.isEmpty ? nil : form.sshKeyPassphrase
+            let passphrase = form.sshKeyPassphrase.isEmpty || !form.passphraseEdited ? nil : form.sshKeyPassphrase
             if let problem = keyProblem(data, passphrase), problem != .encryptedKeyUnsupported { return }
             form.keyData = data
             form.keyPicked = true
+            if !form.passphraseEdited { form.sshKeyPassphrase = "" }
         }
 
         /// passphraseFieldBinding
@@ -1087,6 +1101,116 @@ struct ServerDetailPersistenceTests {
         "d31settings:host=box.example,user=root,slot=stable,auth=password,usable=true,password=old-password,poll=30,journal=true",
     ]
 
+    /// What a save reports, what counts as unsaved, and which edits touch the sudo password and the distribution.
+    static let saveOutcomeScenarios = fileStoreProgram("""
+            @MainActor func problems(_ env: Env) -> String {
+                (env.last?.problems ?? []).map { "\\($0)" }.joined(separator: "|")
+            }
+
+            // An untouched screen has nothing to save, also when distro detection lands while it is open; the save
+            // keeps what was detected.
+            do {
+                let container = try open("unsaved")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let screen = env.open(id)
+                let atOpen = env.hasUnsavedChanges(screen)
+                env.detected(.fedora, captured: env.store.server(for: id)!)
+                let afterDetection = env.hasUnsavedChanges(screen)
+                screen.typePassword("new-password")
+                let typed = env.hasUnsavedChanges(screen)
+                env.leave(screen)
+                let fedora = env.store.server(for: id)?.distro == .fedora
+                print("unsaved:open=\\(atOpen),detected=\\(afterDetection),typed=\\(typed),saved=\\(env.hasUnsavedChanges(screen)),fedora=\\(fedora)")
+            }
+
+            // Another sign-in method and back is no change for a stored key.
+            do {
+                let container = try open("toggled")
+                let env = Env(context: container.mainContext)
+                let id = try legacyKeyServer(env)
+                let screen = env.open(id)
+                screen.choose(.password)
+                let away = env.hasUnsavedChanges(screen)
+                screen.choose(.sshKey)
+                print("toggled:away=\\(away),back=\\(env.hasUnsavedChanges(screen))")
+                // A replacement is not tried with the passphrase of the stored key.
+                screen.importKey(Data("ENC:other".utf8))
+                print("replacement:picked=\\(screen.form.keyPicked),passphrase=[\\(screen.form.sshKeyPassphrase)]")
+            }
+
+            // The rest of the server is saved, and each part that was not is named and stays unsaved.
+            do {
+                let container = try open("problems")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env, sudo: true)
+                let screen = env.open(id)
+                screen.form.workingServer.displayName = "renamed"
+                screen.choose(.sshKey)
+                env.leave(screen)
+                print("noKey:\\(problems(env)),name=\\(env.store.server(for: id)?.displayName ?? "nil"),unsaved=\\(env.hasUnsavedChanges(screen))")
+                screen.importKey(Data("ENC:pp".utf8))
+                screen.typePassphrase("wrong")
+                env.leave(screen)
+                print("wrongPassphrase:\\(problems(env)),unsaved=\\(env.hasUnsavedChanges(screen))")
+                screen.typePassphrase("pp")
+                screen.typeSudo("new-sudo")
+                env.secrets.failSaves = [alt(id), KeychainID.sudo(for: id)]
+                env.leave(screen)
+                print("writesFail:\\(problems(env)),unsaved=\\(env.hasUnsavedChanges(screen))")
+                env.secrets.failSaves = []
+                env.leave(screen)
+                print("writesWork:[\\(problems(env))],unsaved=\\(env.hasUnsavedChanges(screen)),\\(describe(env.store, env, id))")
+            }
+
+            // Only another secret reconnects; the same one typed again just moves.
+            do {
+                let container = try open("secret")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                let screen = env.open(id)
+                screen.typePassword("old-password")
+                env.leave(screen)
+                let same = env.last?.secretChanged == true
+                screen.typePassword("new-password")
+                env.leave(screen)
+                print("secret:same=\\(same),new=\\(env.last?.secretChanged == true),sudo=\\(env.last?.sudoChanged == true)")
+            }
+
+            // Passwordless sudo on and off again keeps the saved password; left on, nothing typed stays behind.
+            do {
+                let container = try open("passwordless")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env, sudo: true)
+                let screen = env.open(id)
+                screen.form.passwordlessSudo = true
+                let on = env.hasUnsavedChanges(screen)
+                screen.form.passwordlessSudo = false
+                let off = env.hasUnsavedChanges(screen)
+                env.leave(screen)
+                print("passwordlessTouched:on=\\(on),off=\\(off),sudo=\\(env.vault.readString(id: KeychainID.sudo(for: id)) ?? "nil"),changed=\\(env.last?.sudoChanged == true)")
+                let plainID = try seed(env)
+                let plain = env.open(plainID)
+                plain.typeSudo("typed-first")
+                plain.form.passwordlessSudo = true
+                env.leave(plain)
+                print("passwordlessOn:item=\\(env.vault.hasSecret(id: KeychainID.sudo(for: plainID))),ref=\\(env.store.server(for: plainID)?.sudoKeychainID != nil),changed=\\(env.last?.sudoChanged == true)")
+            }
+    """)
+
+    static let saveOutcomeExpected = [
+        "unsaved:open=false,detected=false,typed=true,saved=false,fedora=true",
+        "toggled:away=true,back=false",
+        "replacement:picked=true,passphrase=[]",
+        "noKey:keyMissing,name=renamed,unsaved=true",
+        "wrongPassphrase:keyDoesNotOpen,unsaved=true",
+        "writesFail:credentialWriteFailed|sudoWriteFailed,unsaved=true",
+        "writesWork:[],unsaved=false,slot=alternate,auth=key,usable=true",
+        "secret:same=false,new=true,sudo=false",
+        "passwordlessTouched:on=true,off=false,sudo=old-sudo,changed=false",
+        "passwordlessOn:item=false,ref=false,changed=true",
+    ]
+
     static let sourceFiles = [
         "Nodex/UI/Screens/Onboarding/ServerSetupCoordinator.swift",
         "Nodex/UI/Screens/Onboarding/ServerDraft.swift",
@@ -1169,6 +1293,14 @@ struct ServerDetailPersistenceTests {
     func credentialReferencesChangeOnlyThroughTheDetailScreenCommit() throws {
         let lines = try Self.run(scenarios: Self.credentialReferenceScenarios)
         for line in Self.credentialReferenceExpected {
+            #expect(lines.contains(line), "missing \(line) in \(lines)")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aSaveNamesWhatItDidNotSaveAndOnlyRealEditsCountAsUnsaved() throws {
+        let lines = try Self.run(scenarios: Self.saveOutcomeScenarios)
+        for line in Self.saveOutcomeExpected {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
     }
@@ -1270,11 +1402,11 @@ struct ServerDetailPersistenceTests {
     /// Every production line that names a credential-commit entry point.
     static let credentialCommitLines = [
         "ServerPersistenceStore.swift: func commitCredentials(_ server: HostConfig) -> Bool {",
-        "AppViewModel+ServerList.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
+        "AppViewModel+ServerList.swift: func commitServerCredentials(_ server: HostConfig, secretChanged: Bool = false, sudoChanged: Bool = false) -> Bool {",
         "AppViewModel+ServerList.swift: let saved = serverStore.commitCredentials(server)",
-        "SettingsState.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
-        "SettingsState.swift: viewModel.commitServerCredentials(server)",
-        "ServerDetailView.swift: let result = setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))",
+        "SettingsState.swift: func commitServerCredentials(_ server: HostConfig, secretChanged: Bool, sudoChanged: Bool) -> Bool {",
+        "SettingsState.swift: viewModel.commitServerCredentials(server, secretChanged: secretChanged, sudoChanged: sudoChanged)",
+        "ServerDetailView.swift: let rowSaved = settings.commitServerCredentials(",
     ]
 
     /// Round 4: the app code the Env actions mirror (distro detection, the reconnect check, persist()).
@@ -1286,13 +1418,14 @@ struct ServerDetailPersistenceTests {
         let distro = Self.section(polling, from: "func detectAndUpdateDistro()", to: "\n    }\n")
         #expect(distro.contains("updateServerFields(config.id, [.distro(detected)])"))
         let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
-        let didSave = Self.section(helpers, from: "private func didSaveServer(from previous: HostConfig)", to: "func deleteServer")
+        let didSave = Self.section(helpers, from: "private func didSaveServer(from previous: HostConfig", to: "func deleteServer")
         #expect(didSave.contains("ServerReconnectPolicy.requiresReconnect(from: previous, to: server)"))
         #expect(!didSave.contains("previous.authMethod != server.authMethod"))
         let services = try SourceHarness.text("Nodex/App/AppViewModel+Services.swift")
         #expect(Self.section(services, from: "func persistJournalUseRoot(", to: "\n    }\n").contains("updateServerFields(id, [.journalUseRoot(value)])"))
         let persistBody = Self.section(try Self.viewSource(), from: "private func persist()", to: "private func handlePowerActionTap")
-        #expect(persistBody.contains("setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))"))
+        #expect(persistBody.contains("attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged)"))
+        #expect(persistBody.contains("setup.finishSettingsSave(attempt, rowSaved: rowSaved)"))
     }
 
     /// The text between two markers, or "" when either is missing (so every check still runs).

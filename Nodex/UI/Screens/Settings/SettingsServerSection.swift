@@ -16,7 +16,7 @@ extension SettingsView {
             }
         } else {
             ForEach(Array(serverSections.enumerated()), id: \.element.title) { index, section in
-                Card(title: section.title.isEmpty ? "Servers" : section.title) {
+                Card(title: title(of: section, isOnlySection: serverSections.count == 1)) {
                     if index == 0, selectedServer == nil {
                         CardRow(title: "No server selected")
                     }
@@ -29,6 +29,12 @@ extension SettingsView {
                 }
             }
         }
+    }
+
+    /// "Ungrouped" says something only beside real groups.
+    private func title(of section: ServerGroupSection, isOnlySection: Bool) -> String {
+        let hasNoGroup = section.servers.allSatisfy { ($0.groupName ?? "").isEmpty }
+        return section.title.isEmpty || (isOnlySection && hasNoGroup) ? "Servers" : section.title
     }
 
     private func serverRow(_ server: HostConfig) -> some View {

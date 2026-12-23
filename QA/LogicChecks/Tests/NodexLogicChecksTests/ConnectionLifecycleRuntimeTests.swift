@@ -192,6 +192,12 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// Settings: a corrected password signs in without a tap on Retry.
+    @Test(.timeLimit(.minutes(5)))
+    func aNewSecretReconnectsAndForgetsTheSessionSudoPassword() throws {
+        try Self.expectLines(["newsecret-held=true state=connected sudo-cleared=newsecret.example"])
+    }
+
     /// D40, round-2 blocker 2: the socket closes while the first-contact prompt is on screen, so the attempt
     /// ends as a retryable failure and the backoff starts before the user answers. A rejection then holds the
     /// server as the user decides (through the real trust adapter and presenter): the backoff's retry
@@ -714,6 +720,8 @@ struct ConnectionLifecycleRuntimeTests {
         func commandMetricsSnapshot() -> [CommandMetricSample] { [] }
         func cacheSudoPassword(for server: HostConfig, password: String) async {}
         func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
+        private(set) var clearedSudoHosts: [String] = []
+        func clearCachedSudoPassword(for server: HostConfig) async { clearedSudoHosts.append(server.hostname) }
     }
 
     /// Remote reads run on the view model's gated client, as MonitoringService does, so each one
@@ -1572,6 +1580,24 @@ struct ConnectionLifecycleRuntimeTests {
         print("credhold-after-retry=\(state(model))")
     }
 
+    /// A corrected password (the same kind of credential, another secret) reconnects by itself and drops the sudo
+    /// password kept for the session.
+    @MainActor func newSecretReconnects() async {
+        let model = makeModel("newsecret", host: "newsecret.example")
+        await model.sshClient.base.script([SSHError.authenticationFailed("Wrong username or password.")])
+        await model.connect()
+        let held = model.sshClient.isHeld(model.hostConfig.id)
+        var changed = model.hostConfig
+        changed.authMethod = .password(keychainID: "auth-newsecret-2")
+        AppCredentialStore.live.ids.insert("auth-newsecret-2")
+        _ = model.commitServerCredentials(changed, secretChanged: true, sudoChanged: true)
+        await waitFor(4) { state(model) == "connected" }
+        await pause()
+        let cleared = await model.sshClient.base.clearedSudoHosts.joined(separator: ",")
+        print("newsecret-held=\(held) state=\(state(model)) sudo-cleared=\(cleared)")
+        model.disconnect()
+    }
+
     /// Runs alone, after onboardingTestOfHeldHost. D40 blocker 2: the socket closes while the first-contact
     /// prompt is on screen (a retryable failure: the backoff starts), then the user rejects the key. The
     /// rejection holds the server as the user decides: the backoff's retry contacts nothing and no second
@@ -1662,6 +1688,7 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await reconnectStopsOnRejectedCredential() }
             group.addTask { await failedTrustStoreStopsReconnect() }
             group.addTask { await credentialHoldStopsAutomaticCallers() }
+            group.addTask { await newSecretReconnects() }
         }
         exit(0)
     }

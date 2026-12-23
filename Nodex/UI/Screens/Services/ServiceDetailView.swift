@@ -64,7 +64,6 @@ struct ServiceDetailView: View {
     /// One owner per open detail, so closing one never stops the services poll of another.
     @State private var servicesPollOwner = "serviceDetail-\(UUID().uuidString)"
     @State private var showPasswordPrompt = false
-    @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
     @State private var shortcutActionConfirmation: ServiceAction?
     /// The server active when the Shortcut confirmation was created, and when the sudo prompt was opened.
@@ -169,9 +168,7 @@ struct ServiceDetailView: View {
                 title: "Enter Sudo Password",
                 message: "Enter your sudo password to \(selectedAction?.rawValue ?? "perform this action") on \(service.name).",
                 confirmTitle: "Execute",
-                password: $sudoPassword,
                 onConfirm: { password in
-                    sudoPassword = password
                     if let action = selectedAction, let serverID = passwordPromptServerID {
                         performAction(action, expectedServerID: serverID, sudoPassword: password)
                     }
@@ -628,7 +625,6 @@ struct ServiceDetailView: View {
                 case .failure(let error):
                     let shouldPrompt = allowPromptOnFailure && shouldPromptForSudo(error)
                     if shouldPrompt {
-                        self.sudoPassword = ""
                         showPasswordPrompt = true
                         selectedAction = action
                         shouldClearSelection = false
@@ -637,7 +633,6 @@ struct ServiceDetailView: View {
                     }
                 }
                 isPerformingAction = false
-                self.sudoPassword = ""
                 if shouldClearSelection {
                     selectedAction = nil
                 }
