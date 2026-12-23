@@ -48,7 +48,7 @@ swift test --package-path QA/SSHRuntimeChecks
 - Password or imported private-key authentication.
 - SSH host-key check before authentication; unknown keys need an explicit trust decision and a changed key blocks the connection.
 - Overview metrics, network data, services, service logs, alerts and metric history.
-- Docker and Podman detection, with container status, images, logs, events and guarded actions.
+- Docker and Podman detection, with container status, logs, events and guarded actions.
 - Service actions and CSV history export, each behind confirmation and server capability checks.
 - Sudo-backed operations through a separate PTY password step; passwords never appear in command text.
 - Background health checks and local notifications when enabled.
@@ -56,12 +56,10 @@ swift test --package-path QA/SSHRuntimeChecks
 ## Screenshots
 
 <p>
-  <img src="artifacts/appstore-screens-2027.1.0/asc_out/_framed/iphone/01-overview_framed.png" width="200" alt="Server overview">
-  <img src="artifacts/appstore-screens-2027.1.0/asc_out/_framed/iphone/04-services_framed.png" width="200" alt="Services">
-  <img src="artifacts/appstore-screens-2027.1.0/asc_out/_framed/iphone/03-docker_framed.png" width="200" alt="Docker containers">
+  <img src="artifacts/screenshots/overview.png" width="200" alt="Server overview">
+  <img src="artifacts/screenshots/services.png" width="200" alt="Services">
+  <img src="artifacts/screenshots/docker.png" width="200" alt="Docker containers">
 </p>
-
-More are in [artifacts/appstore-screens-2027.1.0](artifacts/appstore-screens-2027.1.0/asc_out/_framed).
 
 ## Security
 

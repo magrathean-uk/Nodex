@@ -15,6 +15,11 @@ extension SettingsView {
             Link(destination: Self.termsURL) {
                 Label("Terms of Service", systemImage: "doc.text.fill")
             }
+            NavigationLink {
+                ThirdPartyNoticesView()
+            } label: {
+                Label("Third-Party Notices", systemImage: "doc.on.doc.fill")
+            }
             ContactSupportLink()
         }
     }
@@ -55,6 +60,80 @@ enum AppBuild {
         return withUnsafeBytes(of: system.machine) { bytes in
             String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
         }
+    }
+}
+
+/// The licences and notices of the third-party code. They are copied into the app, so they open without a network.
+struct ThirdPartyNoticesView: View {
+    private struct Row: Identifiable {
+        let id: Int
+        let block: NoticesDocument.Block
+    }
+
+    /// The summary, the full inventory with the upstream notices, and the Apache License 2.0.
+    private static let files: [(name: String, type: String?)] = [
+        ("NOTICE", nil), ("third-party-notices", "md"), ("LICENSE", "txt"),
+    ]
+    private static let onlineURL =
+        URL(string: "https://github.com/magrathean-uk/Nodex/blob/main/docs/legal/third-party-notices.md")!
+
+    @State private var rows: [Row] = []
+    @State private var isIncomplete = false
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: AppSpacing.m) {
+                if isIncomplete {
+                    incompleteNotice
+                }
+                ForEach(rows) { row in
+                    blockText(row.block)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(AppSpacing.screenPadding)
+            .textSelection(.enabled)
+        }
+        .navigationTitle("Third-Party Notices")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { load() }
+    }
+
+    @ViewBuilder
+    private func blockText(_ block: NoticesDocument.Block) -> some View {
+        switch block {
+        case .heading(let text):
+            Text(verbatim: text)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+        case .text(let text):
+            Text(verbatim: text)
+                .font(.footnote)
+                .foregroundStyle(DS.textSecondary)
+        }
+    }
+
+    private var incompleteNotice: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            Label("Some of the notices could not be opened.", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(DS.warning)
+            Link("Read them online", destination: Self.onlineURL)
+        }
+    }
+
+    private func load() {
+        guard rows.isEmpty else { return }
+        var blocks: [NoticesDocument.Block] = []
+        for file in Self.files {
+            guard let url = Bundle.main.url(forResource: file.name, withExtension: file.type),
+                let text = try? String(contentsOf: url, encoding: .utf8)
+            else {
+                isIncomplete = true
+                continue
+            }
+            blocks += NoticesDocument.blocks(from: text)
+        }
+        rows = blocks.enumerated().map { Row(id: $0.offset, block: $0.element) }
     }
 }
 
