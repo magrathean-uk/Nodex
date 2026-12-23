@@ -234,6 +234,7 @@ extension AppViewModel {
         alertHistoryByServerID.removeValue(forKey: id)
         alertOverridesByServerID.removeValue(forKey: id)
         saveAlertOverrides()
+        HealthRuleStore.remove(id)
 
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
@@ -1110,6 +1111,10 @@ extension AppViewModel {
         lastPingLatency = nil
         lastServicesUpdated = nil
         lastServicesListed = nil
+        // A failed listing belongs to its server: the next one may never fetch (no credentials, or held).
+        servicesError = nil
+        // The next connection may be to another server, whose distribution was not read yet.
+        distroDetectionAttempted = false
         clearPublicIP()
         lastMetricPersistedAt = nil
         lastMetricPersistenceSnapshot = nil

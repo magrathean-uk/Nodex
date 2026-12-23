@@ -524,6 +524,57 @@ public enum HealthRulePackPolicy {
     }
 }
 
+/// The health rules saved per server. Snoozes, acknowledgements and firing alerts are keyed by rule ID, so the
+/// first load saves the default rules: every later load then returns the same IDs.
+public enum HealthRuleStore {
+    public static let key = "com.nodex.healthRulesByServer"
+    private static let legacyKey = "com.nodex.healthRules"
+
+    public static func load(for serverID: UUID, defaults: UserDefaults = .standard) -> [HealthRule] {
+        let stored = loadAll(defaults)
+        if let saved = stored?[serverID] {
+            let scoped = HealthRulePackPolicy.withoutRetiredDefaults(saved)
+            if !scoped.isEmpty { return scoped }
+        }
+        if let data = defaults.data(forKey: legacyKey),
+            let decoded = try? JSONDecoder().decode([HealthRule].self, from: data)
+        {
+            let legacy = HealthRulePackPolicy.withoutRetiredDefaults(decoded)
+            if !legacy.isEmpty { return legacy }
+        }
+        let rules = HealthRulePackPolicy.pack(id: .baseline).rules
+        // Rules that could not be read stay as stored: a load never replaces them with defaults.
+        if stored != nil { save(rules, for: [serverID], defaults: defaults) }
+        return rules
+    }
+
+    public static func save(_ rules: [HealthRule], for serverIDs: [UUID], defaults: UserDefaults = .standard) {
+        guard !serverIDs.isEmpty else { return }
+        var all = loadAll(defaults) ?? [:]
+        for serverID in serverIDs {
+            all[serverID] = rules
+        }
+        write(all, to: defaults)
+    }
+
+    /// A deleted server's rules go with it.
+    public static func remove(_ serverID: UUID, defaults: UserDefaults = .standard) {
+        guard var all = loadAll(defaults), all.removeValue(forKey: serverID) != nil else { return }
+        write(all, to: defaults)
+    }
+
+    /// Empty when nothing was saved yet; nil when the saved rules cannot be read.
+    private static func loadAll(_ defaults: UserDefaults) -> [UUID: [HealthRule]]? {
+        guard let data = defaults.data(forKey: key) else { return [:] }
+        return try? JSONDecoder().decode([UUID: [HealthRule]].self, from: data)
+    }
+
+    private static func write(_ all: [UUID: [HealthRule]], to defaults: UserDefaults) {
+        guard let data = try? JSONEncoder().encode(all) else { return }
+        defaults.set(data, forKey: key)
+    }
+}
+
 public enum HealthRuleEngine {
     /// `firing` maps a rule to the severity it was firing at last time. A
     /// threshold rule keeps that severity until its reading falls
