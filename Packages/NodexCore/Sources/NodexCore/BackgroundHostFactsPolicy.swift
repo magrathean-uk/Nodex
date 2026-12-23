@@ -9,6 +9,21 @@ import Foundation
 /// entirely when facts are absent, so a partial fetch can never produce false
 /// "closed port" or "failed service" findings.
 public enum BackgroundHostFactsPolicy {
+    /// The one request a check sends to the host: read-only and with the user's own rights, because it runs
+    /// unattended. Returns nil when no enabled rule needs on-host facts.
+    public static func plan(
+        for rules: [HealthRule], containerRuntime: ContainerRuntimeBinary? = .docker
+    ) throws -> RemoteCommandPlan? {
+        try command(for: rules, containerRuntime: containerRuntime)
+            .map { RemoteCommandPlan.shell($0, timeout: 25, channel: .ops, readOnly: true) }
+    }
+
+    /// The plan's command for a channel without a login shell: run by `sh` whatever shell the user has, with the
+    /// folders that a login adds to the path. It ends well, because each section reports its own failure.
+    public static func execCommand(for plan: RemoteCommandPlan) throws -> String {
+        "sh -c " + (try ShellArgument.quote("PATH=\"$PATH:/usr/sbin:/sbin\"\n\(plan.rawCommand)\ntrue"))
+    }
+
     /// Returns nil when no enabled rule needs on-host facts. `containerRuntime` is nil when the containers can
     /// only be listed with sudo, which a check never uses: container rules are then not read at all, because an
     /// unprivileged list can succeed and still leave them out.

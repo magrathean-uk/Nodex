@@ -316,7 +316,7 @@ struct HealthWidgetSnapshotTests {
             HealthWidgetRow(serverID: UUID(), checkedAt: t0.addingTimeInterval(TimeInterval(i * 60) - hour),
                             status: .clear, partial: false)
         }
-        rows.append(row(.warning, age: -2 * hour)) // checked in the future: fresh until expiry and beyond
+        rows.append(row(.warning, age: -2 * hour)) // dated in the future: its boundary comes last
         let snap = snapshot(rows, access: .until(expiry))
         let plan = HealthWidgetTimelinePlan.make(snapshot: snap, now: t0, limit: 10)
         #expect(plan.dates.count <= 10)

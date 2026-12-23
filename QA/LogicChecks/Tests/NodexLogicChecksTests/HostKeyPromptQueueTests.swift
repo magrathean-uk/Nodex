@@ -165,6 +165,9 @@ struct HostKeyPromptQueueTests {
             "reject-then-cancel outcome=rejected rejected=true",
             "cancelled-check-other-key outcome=cancelled rejected=false held=false prompt=owner",
             "cancelled-follower outcome=cancelled before-answer=true rejections=1 owner=rejected",
+            "unattended-unknown outcome=rejected prompt=none held=false recorded=false",
+            "unattended-changed outcome=changed alert=none",
+            "unattended-known outcome=trusted",
         ] {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
@@ -183,11 +186,12 @@ struct HostKeyPromptQueueTests {
     }
     @MainActor var heldHosts: [String] = []
     /// One handshake's host-key step, as HostKeyVerifier runs it (its own main-actor task).
-    func handshake(_ host: String, _ fingerprint: String) -> Task<String, Never> {
+    /// `mayPrompt` false is a background check's.
+    func handshake(_ host: String, _ fingerprint: String, mayPrompt: Bool = true) -> Task<String, Never> {
         Task { @MainActor in
             do {
                 try await HostKeyHoldCheck.$userRejected.withValue({ _ in heldHosts.append(host) }) {
-                    try await KnownHostsTrustAdapter(records: FakeKnownHosts.shared)
+                    try await KnownHostsTrustAdapter(records: FakeKnownHosts.shared, mayPrompt: mayPrompt)
                         .validate(host: host, port: 22, username: "root", info: key(fingerprint))
                 }
                 return "trusted"
@@ -203,7 +207,22 @@ struct HostKeyPromptQueueTests {
         }
     }
 
+    /// A background check runs without the user: an unknown key ends the attempt at once and records no
+    /// decision, a changed one shows no alert, and the next server is checked as usual.
+    @MainActor func unattended() async {
+        let center = HostKeyPromptCenter.shared
+        let unknown = await handshake("n.example", "SHA256:k", mayPrompt: false).value
+        let prompt = center.activePrompt == nil ? "none" : "shown"
+        let recorded = FakeKnownHosts.shared.rejected.contains("n.example")
+        print("unattended-unknown outcome=\(unknown) prompt=\(prompt) held=\(heldHosts.contains("n.example")) recorded=\(recorded)")
+        FakeKnownHosts.shared.fingerprints["c.example"] = "SHA256:old"
+        let changed = await handshake("c.example", "SHA256:new", mayPrompt: false).value
+        print("unattended-changed outcome=\(changed) alert=\(center.activeMismatch == nil ? "none" : "shown")")
+        print("unattended-known outcome=\(await handshake("c.example", "SHA256:old", mayPrompt: false).value)")
+    }
+
     @MainActor func scenarios() async {
+        await unattended()
         let center = HostKeyPromptCenter.shared
         FakeKnownHosts.shared.fingerprints["m.example"] = "SHA256:old"
 

@@ -91,7 +91,6 @@ struct CommandFallbackRuntimeTests {
         "func fetchServiceDetails(",
         "func fetchLogExplorer(",
         "func fetchDockerStats(",
-        "private func runtimeBinary(for host: HostConfig)",
     ]
 
     static let callerPrelude = #"""

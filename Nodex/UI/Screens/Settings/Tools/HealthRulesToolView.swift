@@ -16,6 +16,7 @@ struct HealthRulesToolView: View {
     @State private var resetTarget: HostConfig?
     @State private var editor: RuleEditor?
     @State private var backgroundAlertsEnabled = false
+    @State private var alertsWhenPrivateHostIsSilent = false
 
     /// An open editor, bound to the server it was opened for.
     private struct RuleEditor: Identifiable {
@@ -130,15 +131,7 @@ struct HealthRulesToolView: View {
                 serverID: settings.selectedServerID, title: "Background Alerts",
                 onChange: { backgroundAlertsEnabled = $0 })
             if backgroundAlertsEnabled {
-                CardRow(
-                    title: "Server reachability",
-                    subtitle: "Checked from this device, even while it is locked.",
-                    leadingIcon: "dot.radiowaves.left.and.right",
-                    leadingIconColor: DS.textSecondary,
-                    accessory: {
-                        DSChip(text: "Any time", style: .tagSecondary)
-                    }
-                )
+                reachabilityRows
             }
         }
     }
@@ -184,6 +177,45 @@ struct HealthRulesToolView: View {
             guard case .anyServiceFailed(_, _, _, true) = rule else { return false }
             return true
         }
+    }
+
+    @ViewBuilder
+    private var reachabilityRows: some View {
+        let dependsOnNetwork = settings.backgroundChecksDependOnNetwork(for: settings.selectedServerID)
+        CardRow(
+            title: "Server reachability",
+            subtitle: dependsOnNetwork
+                ? "Checked from this device. This address only works on its own network or VPN: elsewhere the server "
+                    + "counts as not checked, and no alert appears."
+                : "Checked from this device, even while it is locked.",
+            leadingIcon: "dot.radiowaves.left.and.right",
+            leadingIconColor: DS.textSecondary,
+            accessory: {
+                DSChip(text: "Any time", style: .tagSecondary)
+            }
+        )
+        if dependsOnNetwork {
+            CardRow(
+                title: "Alert When Silent",
+                subtitle: "Report the server as unreachable whenever it does not answer, also from another network.",
+                leadingIcon: "house",
+                leadingIconColor: DS.textSecondary,
+                accessory: {
+                    Toggle("Alert When Silent", isOn: privateHostBinding)
+                        .labelsHidden()
+                }
+            )
+        }
+    }
+
+    private var privateHostBinding: Binding<Bool> {
+        Binding(
+            get: { alertsWhenPrivateHostIsSilent },
+            set: { newValue in
+                alertsWhenPrivateHostIsSilent = newValue
+                settings.setAlertsWhenPrivateHostIsSilent(newValue, for: settings.selectedServerID)
+            }
+        )
     }
 
     @ViewBuilder
@@ -386,6 +418,7 @@ struct HealthRulesToolView: View {
         rules = HealthRuleStorage.load(for: settings.selectedServerID)
         outcome = nil
         backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: settings.selectedServerID)
+        alertsWhenPrivateHostIsSilent = settings.alertsWhenPrivateHostIsSilent(for: settings.selectedServerID)
     }
 
     /// Background-coverage label for a rule: phone-side probes run "Any time"
