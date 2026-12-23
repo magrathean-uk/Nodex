@@ -438,6 +438,8 @@ struct OnboardingFlow: View {
                 return "Host key changed. Verify the server fingerprint before continuing."
             case .hostKeyNotTrusted:
                 return "Host key was not trusted."
+            case .hostKeyStoreFailed(let message):
+                return message
             }
         }
         let lower = error.localizedDescription.lowercased()

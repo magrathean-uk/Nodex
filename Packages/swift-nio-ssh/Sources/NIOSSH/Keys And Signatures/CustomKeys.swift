@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: a custom public key can name its key format separately from its algorithm (RFC 8332).
 
 import Foundation
 import NIO
@@ -49,6 +50,11 @@ public protocol NIOSSHPublicKeyProtocol {
     /// The returned value MUST NOT overlap with other public key implementations or a specifications that the public key does not implement.
     static var publicKeyPrefix: String { get }
 
+    /// The key format name at the start of the encoded key. It differs from ``publicKeyPrefix`` where one key format
+    /// serves several algorithms: an RSA key is always encoded as `ssh-rsa`, also for `rsa-sha2-512` (RFC 8332).
+    /// The default is ``publicKeyPrefix``.
+    static var keyFormatPrefix: String { get }
+
     /// The raw reprentation of this publc key as a blob.
     var rawRepresentation: Data { get }
 
@@ -63,9 +69,19 @@ public protocol NIOSSHPublicKeyProtocol {
     static func read(from buffer: inout ByteBuffer) throws -> Self
 }
 
+public extension NIOSSHPublicKeyProtocol {
+    static var keyFormatPrefix: String {
+        Self.publicKeyPrefix
+    }
+}
+
 internal extension NIOSSHPublicKeyProtocol {
     var publicKeyPrefix: String {
         Self.publicKeyPrefix
+    }
+
+    var keyFormatPrefix: String {
+        Self.keyFormatPrefix
     }
 }
 

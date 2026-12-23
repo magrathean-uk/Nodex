@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: tells the delegate when the server accepted an offer but wants a further method.
 
 import NIOCore
 
@@ -35,4 +36,13 @@ public protocol NIOSSHClientUserAuthenticationDelegate {
     ///     - availableMethods: The authentication methods the server is willing to accept.
     ///     - nextChallengePromise: An `EventLoopPromise` to be fulfilled with the next authentication offer.
     func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods, nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>)
+
+    /// Called when the server accepted the last offer but requires a further authentication method (RFC 4252,
+    /// "partial success"). ``nextAuthenticationType(availableMethods:nextChallengePromise:)`` follows with the
+    /// methods that can continue. The default implementation does nothing.
+    func lastOfferWasPartiallySuccessful()
+}
+
+extension NIOSSHClientUserAuthenticationDelegate {
+    public func lastOfferWasPartiallySuccessful() {}
 }

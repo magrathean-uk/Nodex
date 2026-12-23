@@ -261,10 +261,6 @@ final class KnownHostKeyRecord {
     static func makeKey(host: String, port: Int) -> String {
         "\(host.lowercased())|\(port)"
     }
-
-    static func legacyKey(host: String, port: Int, username: String) -> String {
-        "\(host.lowercased())|\(port)|\(username.lowercased())"
-    }
 }
 
 @Model

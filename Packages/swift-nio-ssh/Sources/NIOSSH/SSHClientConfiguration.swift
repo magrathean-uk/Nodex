@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added preferredHostKeyAlgorithms.
 
 /// Configuration for an SSH client.
 public struct SSHClientConfiguration {
@@ -28,6 +29,10 @@ public struct SSHClientConfiguration {
 
     /// The enabled KeyExchangeAlgorithms
     public var keyExchangeAlgorithms: [NIOSSHKeyExchangeAlgorithmProtocol.Type] = SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations
+
+    /// Host key algorithms to offer before the others, for example that of the key already trusted for the server,
+    /// so that a server with several keys keeps presenting the known one. Names NIOSSH does not support are ignored.
+    public var preferredHostKeyAlgorithms: [String] = []
 
     /// The maximum packet size that this NIOSSH client will accept
     public var maximumPacketSize = SSHPacketParser.defaultMaximumPacketSize

@@ -6,12 +6,14 @@ enum SSHConnectionErrorMapper {
         server: HostConfig,
         authTracker: AuthAttemptTracker?
     ) -> SSHError {
-        // Host-key decisions must reach callers unchanged: reconnect and the
-        // mismatch/untrusted UI only stop on these cases.
+        // Host-key decisions, and a trust store that cannot be used, must reach callers unchanged:
+        // reconnect and the mismatch/untrusted UI only stop on these cases.
         if let sshError = error as? SSHError {
             switch sshError {
-            case .hostKeyMismatch, .hostKeyNotTrusted:
+            case .hostKeyMismatch, .hostKeyNotTrusted, .hostKeyStoreFailed:
                 return sshError
+            case .timeout:
+                authTracker?.signInTimedOut()
             default:
                 break
             }

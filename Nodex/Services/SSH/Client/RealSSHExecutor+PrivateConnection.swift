@@ -24,7 +24,7 @@ extension SSHClient {
                 return try await runOnPrivateConnection(on: server, rawCommand: rawCommand, timeout: timeout)
             } catch let error as SSHError {
                 switch error {
-                case .authenticationFailed, .parseError, .hostKeyMismatch, .hostKeyNotTrusted:
+                case .authenticationFailed, .parseError, .hostKeyMismatch, .hostKeyNotTrusted, .hostKeyStoreFailed:
                     throw error
                 default:
                     if attempt >= maxRetries { throw error }
