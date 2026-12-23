@@ -69,6 +69,8 @@ struct NetworkStreamGateRuntimeTests {
             var network: [NetworkInterfaceSample] = []
             var isNetworkStreaming = false
             var lastNetworkFrameAt: Date?
+            var networkStreamRequestedAt: Date?
+            var isDemoMode = false
             var networkStreamTask: Task<Void, Never>?
             var networkStreamToken = UUID()
             var stops: [(serverID: UUID, error: Error)] = []
@@ -111,7 +113,7 @@ struct NetworkStreamGateRuntimeTests {
         /// Starts the live stream for server A through the app's own startNetworkStreaming. `switchTo` selects
         /// another server before the queued start runs, as a server switch does.
         @MainActor
-        func start(_ label: String, hold: SSHError? = nil, streamFails failure: Error?, switchTo other: HostConfig? = nil)
+        func start(_ label: String, hold: SSHError? = nil, streamFails failure: Error?, switchTo other: HostConfig? = nil, demo: Bool = false)
             async -> Run
         {
             let base = SSHClient()
@@ -119,6 +121,7 @@ struct NetworkStreamGateRuntimeTests {
             let gate = HostKeyGatedSSHClient(base: base)
             if let hold { gate.hold(serverA.id, after: hold) }
             let vm = AppViewModel(sshClient: gate, hostConfig: serverA)
+            vm.isDemoMode = demo
             vm.startNetworkStreaming()
             if let other { vm.hostConfig = other }
             return Run(label: label, base: base, vm: vm)
@@ -130,6 +133,7 @@ struct NetworkStreamGateRuntimeTests {
             await start("rejected-credential", streamFails: SSHError.authenticationFailed("rejected")),
             await start("untrusted-key", streamFails: SSHError.hostKeyNotTrusted(host: "a.example")),
             await start("dropped-connection", streamFails: SSHError.connectionFailed("reset")),
+            await start("demo", streamFails: nil, demo: true),
         ]
         let switched = await start("server-switch", streamFails: SSHError.authenticationFailed("rejected"), switchTo: serverB)
         // The stream waits 2 s before it opens another connection: 3.5 s shows whether it did.
@@ -140,6 +144,7 @@ struct NetworkStreamGateRuntimeTests {
             let streaming = run.vm.isNetworkStreaming ? "on" : "ended"
             print("\(run.label) opened=\(opened) stopped=\(stopped) streaming=\(streaming)")
             print("\(run.label) retried=\(opened >= 2)")
+            print("\(run.label) readings=\(run.vm.lastNetworkFrameAt != nil)")
             await run.vm.stopNetworkStreaming()
         }
         let streamed = await switched.base.streamHosts
@@ -151,7 +156,10 @@ struct NetworkStreamGateRuntimeTests {
             "actor NetworkMonitorService {", in: "Nodex/Models/Stores/Stores.swift")
         let sample = try ConnectionLifecycleRuntimeTests.declaration(
             "struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
-        let viewModel = try ["func startNetworkStreaming() {", "func stopNetworkStreaming() async {"].map {
+        let viewModel = try [
+            "func startNetworkStreaming() {", "func stopNetworkStreaming() async {",
+            "func runDemoNetworkStream(", "func applyNetworkStreamRates(",
+        ].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/App/AppViewModel+Helpers.swift")
         }
         let error = try ConnectionLifecycleRuntimeTests.declaration(
@@ -261,6 +269,12 @@ struct NetworkStreamGateRuntimeTests {
             "untrusted-key opened=1 stopped=hostKey streaming=ended",
             "dropped-connection retried=true",
         ])
+    }
+
+    /// Demo mode makes its live rates up: the demo server does not exist, so nothing is opened for it.
+    @Test(.timeLimit(.minutes(5)))
+    func demoStreamShowsReadingsWithoutAConnection() throws {
+        try Self.expectLines(["demo opened=0 stopped=none streaming=on", "demo readings=true"])
     }
 
     /// D48 medium 3: Stop while a Start awaits its subscription. When the Start resumes it starts no monitor, so

@@ -192,9 +192,7 @@ extension AppViewModel {
         guard isDemoMode, selectedServerID == serverID, !Task.isCancelled else { return }
         
         // Demo public IP
-        if publicIP == nil {
-            recordPublicIPResult("203.0.113.42", at: Date())
-        }
+        recordPublicIPResult("203.0.113.42", at: Date())
         
         // Mock Services if empty
         if services.isEmpty {

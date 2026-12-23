@@ -475,7 +475,8 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     var journalUseRoot: Bool = false
     var pollIntervalSeconds: Int
     var alertLookbackMinutes: Int
-    var publicIPEnabled: Bool = true
+    /// Off unless the user turns it on: the lookup makes the server call outside services.
+    var publicIPEnabled: Bool = false
     var distro: DistroFamily = .debian
     var capabilities: ServerCapabilities?
     var tmuxEnabled: Bool = false
@@ -495,7 +496,7 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
         journalUseRoot: Bool = false,
         pollIntervalSeconds: Int,
         alertLookbackMinutes: Int,
-        publicIPEnabled: Bool = true,
+        publicIPEnabled: Bool = false,
         distro: DistroFamily = .debian,
         capabilities: ServerCapabilities? = nil,
         tmuxEnabled: Bool = false,
@@ -546,6 +547,7 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
         journalUseRoot = try container.decodeIfPresent(Bool.self, forKey: .journalUseRoot) ?? false
         pollIntervalSeconds = try container.decode(Int.self, forKey: .pollIntervalSeconds)
         alertLookbackMinutes = try container.decode(Int.self, forKey: .alertLookbackMinutes)
+        // A server saved before the setting existed keeps the lookup it had.
         publicIPEnabled = try container.decodeIfPresent(Bool.self, forKey: .publicIPEnabled) ?? true
         distro = try container.decodeIfPresent(DistroFamily.self, forKey: .distro) ?? .debian
         capabilities = try container.decodeIfPresent(ServerCapabilities.self, forKey: .capabilities)
