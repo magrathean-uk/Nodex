@@ -125,6 +125,16 @@ struct KeyIntegerBoundsTests {
         _ = try OpenSSHPrivateKeyParser.parse(GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "2048"])).privateKey, passphrase: nil)
     }
 
+    /// Numbers that do not belong together: the private exponent of one key with the modulus of another. Such a
+    /// key cannot sign, which sign-in would report as a key the server rejected.
+    @Test func rsaKeyThatCannotSignIsRefused() throws {
+        let recipe = GeneratedKey.Recipe.sshKeygen(["-t", "rsa", "-b", "2048"])
+        var parts = try Self.parts(of: GeneratedKey.make(recipe).privateKey, fieldCount: 8)
+        parts.fields[3] = try Self.parts(of: GeneratedKey.make(recipe).privateKey, fieldCount: 8).fields[3]
+        let mixed = Self.rebuild(parts)
+        #expect(throws: OpenSSHKeyParserError.invalidKeyData) { _ = try OpenSSHPrivateKeyParser.parse(mixed, passphrase: nil) }
+    }
+
     // MARK: RSA (PKCS#1 PEM): the same bounds on the DER integers
 
     private static func derLength(_ length: Int) -> Data {

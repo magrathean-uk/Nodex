@@ -77,12 +77,22 @@ enum DataContainer {
     /// open next to the old -wal file.
     private static let storeFileSuffixes = ["", "-wal", "-shm"]
 
+    private static let setAsidePrefix = "\(storeName)-unreadable-"
+
+    /// Whether an unreadable store waits beside `store`, or that could not be checked. Its rows still name
+    /// their Keychain items.
+    static func hasStoreSetAside(beside store: URL) -> Bool {
+        let directory = store.deletingLastPathComponent().path
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return true }
+        return names.contains { $0.hasPrefix(setAsidePrefix) }
+    }
+
     /// Moves the store files into a new dated folder beside them and returns that folder. Deletes nothing.
     /// When one file cannot be moved, the others go back and this throws.
     static func setStoreAside(_ store: URL, now: Date = .now) throws -> URL {
         let directory = store.deletingLastPathComponent()
         let stamp = now.formatted(Date.ISO8601FormatStyle(timeSeparator: .omitted))
-        let folder = directory.appendingPathComponent("\(storeName)-unreadable-\(stamp)", isDirectory: true)
+        let folder = directory.appendingPathComponent(setAsidePrefix + stamp, isDirectory: true)
         // Throws when the folder exists, so an earlier set-aside store is never mixed with this one.
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         // A folder left behind empty would block the next attempt within the same second.

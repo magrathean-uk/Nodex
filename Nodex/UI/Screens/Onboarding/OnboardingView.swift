@@ -27,6 +27,7 @@ struct OnboardingFlow: View {
     @State private var authTestConfig: HostConfig?
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
+    @State private var isCheckingKey = false
     @State private var didCompleteOnboarding = false
     @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
     @State private var onboardingPrefetchKey: String?
@@ -156,6 +157,7 @@ struct OnboardingFlow: View {
                 preflightReport: $preflightReport,
                 isDocumentPickerPresented: $isDocumentPickerPresented,
                 keyImportError: $keyImportError,
+                isCheckingKey: isCheckingKey,
                 sshDiagLog: $sshDiagLog,
                 authTask: $authTask,
                 cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dump(for: $0) } ?? "" },
@@ -481,7 +483,7 @@ struct OnboardingFlow: View {
 
     private func beginKeyImport() {
         if let fixture = UITestBootstrap.keyFixture {
-            importKeyData(Data(fixture.text.utf8), sourceName: fixture.name)
+            Task { await importKeyData(Data(fixture.text.utf8), sourceName: fixture.name) }
             return
         }
         isDocumentPickerPresented = true
@@ -497,9 +499,7 @@ struct OnboardingFlow: View {
                     }
                     return try Data(contentsOf: url)
                 }.value
-                await MainActor.run {
-                    importKeyData(data, sourceName: url.lastPathComponent)
-                }
+                await importKeyData(data, sourceName: url.lastPathComponent)
             } catch {
                 await MainActor.run {
                     keyImportError = "Invalid private key: \(error.localizedDescription)"
@@ -508,35 +508,21 @@ struct OnboardingFlow: View {
         }
     }
 
-    private func importKeyData(_ data: Data, sourceName: String?) {
-        let passphrase = normalizedSSHKeyPassphrase()
-
-        do {
-            try validatePrivateKeyData(data, passphrase: passphrase)
-            draft.keyData = data
-            if passphrase == nil {
-                draft.sshKeyPassphrase = ""
-            }
-            keyImportError = nil
-            testPassed = false
-            authTestStatus = nil
-            authTestSucceeded = false
-        } catch let sshError as SSHError {
-            let message = sshError.localizedDescription
-            if message.localizedCaseInsensitiveContains("encrypted") {
-                draft.keyData = data
-                keyImportError = "Encrypted private key imported. Enter its passphrase to continue."
-                testPassed = false
-                authTestStatus = nil
-                authTestSucceeded = false
-            } else {
-                let prefix = sourceName.map { "\($0): " } ?? ""
-                keyImportError = "Invalid private key: \(prefix)\(message)"
-            }
-        } catch {
+    /// Keeps the file as the key when it opens, or when only its passphrase is missing.
+    private func importKeyData(_ data: Data, sourceName: String?) async {
+        isCheckingKey = true
+        defer { isCheckingKey = false }
+        let problem = await SSHKeyCheck.run(data, passphrase: normalizedSSHKeyPassphrase()).problem
+        if let problem, problem != .encryptedKeyUnsupported {
             let prefix = sourceName.map { "\($0): " } ?? ""
-            keyImportError = "Invalid private key: \(prefix)\(error.localizedDescription)"
+            keyImportError = "Invalid private key: \(prefix)\(problem.localizedDescription)"
+            return
         }
+        draft.keyData = data
+        keyImportError = problem == nil ? nil : "Encrypted private key imported. Enter its passphrase to continue."
+        testPassed = false
+        authTestStatus = nil
+        authTestSucceeded = false
     }
 
     private func finishAndConnect() {

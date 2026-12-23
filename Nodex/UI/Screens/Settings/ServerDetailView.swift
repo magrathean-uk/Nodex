@@ -25,6 +25,9 @@ struct ServerDetailView: View {
     /// The credential as stored when the screen opened or last saved; the leave decision compares against it.
     @State private var storedAuth: ServerDetailStoredAuth
     @State private var keyImportError: String?
+    /// The last key and passphrase checked off the main thread; leaving the screen uses the answer.
+    @State private var keyCheck: SSHKeyCheck?
+    @State private var isCheckingKey = false
     @State private var showingPicker = false
     @State private var showKeyLibraryPicker = false
     @State private var showPowerActionAlert = false
@@ -198,7 +201,7 @@ struct ServerDetailView: View {
                     }
                 case .sshKey:
                     Label {
-                        Text(keyData != nil ? "Key loaded" : "No key selected")
+                        Text(keyStatusText)
                             .foregroundStyle(keyData != nil ? DS.textPrimary : DS.textSecondary)
                     } icon: {
                         Image(systemName: keyData != nil ? "checkmark.circle.fill" : "key.fill")
@@ -213,6 +216,7 @@ struct ServerDetailView: View {
                         )
                         .multilineTextAlignment(.trailing)
                     }
+                    .task(id: sshKeyPassphrase) { await checkEditedPassphrase() }
                     if let keyImportError {
                         Text(keyImportError)
                             .font(.subheadline)
@@ -434,45 +438,23 @@ struct ServerDetailView: View {
                             }
                             return try Data(contentsOf: url)
                         }.value
-                        let passphrase = normalizedSSHKeyPassphrase()
-                        do {
-                            try validatePrivateKeyData(data, passphrase: passphrase)
-                            await MainActor.run {
-                                keyData = data
-                                keyPicked = true
-                                if passphrase == nil {
-                                    sshKeyPassphrase = ""
-                                }
-                                keyImportError = nil
-                            }
-                        } catch let sshError as SSHError {
-                            let message = sshError.localizedDescription
-                            if message.localizedCaseInsensitiveContains("encrypted") {
-                                await MainActor.run {
-                                    keyData = data
-                                    keyPicked = true
-                                    keyImportError = "Encrypted private key imported. Enter its passphrase to save it."
-                                }
-                            } else {
-                                throw sshError
-                            }
-                        }
+                        await importKey(data)
                     } catch {
                         Logger.ui.error("Key import failed: \(error.localizedDescription)")
+                        keyImportError = "Key import failed: \(error.localizedDescription)"
                     }
                 }
             case .failure(let error):
                 Logger.ui.error("Key import failed: \(error.localizedDescription)")
+                keyImportError = "Key import failed: \(error.localizedDescription)"
             }
         }
         .sheet(isPresented: $showKeyLibraryPicker) {
-            KeyLibraryPickerSheet { record in
-                if let data = SSHKeyStore.shared.keyData(for: record) {
-                    keyData = data
-                    keyPicked = true
-                    sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
-                    keyImportError = nil
-                }
+            KeyLibraryPickerSheet { data, passphrase in
+                keyData = data
+                keyPicked = true
+                sshKeyPassphrase = passphrase
+                keyImportError = nil
                 showKeyLibraryPicker = false
             }
         }
@@ -526,6 +508,40 @@ struct ServerDetailView: View {
         sshKeyPassphrase.isEmpty ? nil : sshKeyPassphrase
     }
 
+    private var keyStatusText: String {
+        if isCheckingKey { return "Checking key…" }
+        return keyData != nil ? "Key loaded" : "No key selected"
+    }
+
+    /// Keeps the file as the key when it opens, or when only its passphrase is missing.
+    private func importKey(_ data: Data) async {
+        isCheckingKey = true
+        defer { isCheckingKey = false }
+        let check = await SSHKeyCheck.run(data, passphrase: normalizedSSHKeyPassphrase())
+        keyCheck = check
+        if let problem = check.problem, problem != .encryptedKeyUnsupported {
+            Logger.ui.error("Key import failed: \(problem.localizedDescription)")
+            keyImportError = "Key import failed: \(problem.localizedDescription)"
+            return
+        }
+        keyData = data
+        keyPicked = true
+        keyImportError = check.problem == nil ? nil : "Encrypted private key imported. Enter its passphrase to save it."
+    }
+
+    /// Checks the key with a typed passphrase once typing pauses, so a wrong one is shown here and leaving
+    /// the screen has the answer already. Leaving earlier checks it then.
+    private func checkEditedPassphrase() async {
+        guard passphraseEdited || keyPicked, let data = keyData, let passphrase = normalizedSSHKeyPassphrase()
+        else { return }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled else { return }
+        let check = await SSHKeyCheck.run(data, passphrase: passphrase)
+        guard !Task.isCancelled, data == keyData else { return }
+        keyCheck = check
+        keyImportError = check.problem?.localizedDescription
+    }
+
     private var statusText: String {
         if settings.selectedServerID != workingServer.id {
             return "Inactive"
@@ -562,7 +578,10 @@ struct ServerDetailView: View {
             savedServers: settings.servers,
             isDemoMode: settings.isDemoMode,
             demoServerID: settings.demoServerID,
-            keyOpens: { data, passphrase in (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil },
+            keyOpens: { data, passphrase in
+                if let keyCheck, keyCheck.isFor(data, passphrase: passphrase) { return keyCheck.problem == nil }
+                return (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil
+            },
             readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
         ), let attempt = setup.saveSettingsEdit(edit) else { return }
         // The one credential commit: the row is saved before any Keychain item it stops referencing

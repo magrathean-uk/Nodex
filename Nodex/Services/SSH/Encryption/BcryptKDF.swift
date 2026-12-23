@@ -1,5 +1,8 @@
 import Crypto
 import Foundation
+#if canImport(CBcrypt)
+import CBcrypt  // the test packages; the app has the C function from its bridging header
+#endif
 
 enum BcryptKDFError: Error {
     case deriveFailed

@@ -36,6 +36,9 @@ struct NodexApp: App {
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
         SSHKeyStore.shared.configure(context: context)
+        // After both lists are loaded, and before any screen can write a new item.
+        KeychainHousekeeping.run(
+            servers: viewModel.servers, serversLoadFailed: viewModel.serversLoadFailed, keyStore: SSHKeyStore.shared)
     }
 
     private func retryStoreLoad() {

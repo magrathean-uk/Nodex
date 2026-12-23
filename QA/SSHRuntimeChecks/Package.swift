@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Compiles the app's real SSH key parser, auth coordinator and error mapper (symlinked into
+// Compiles the app's real SSH key parser, bcrypt key derivation, auth coordinator and error mapper (symlinked into
 // Sources/SSHRuntimeChecks) against the vendored swift-nio-ssh, so behaviour tests exercise
 // shipped code instead of copies. Stubs.swift supplies only the app types those files reference.
 let package = Package(
@@ -16,9 +16,12 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", "1.0.0"..<"4.0.0"),
     ],
     targets: [
+        // A symlink to the app's C sources; the app compiles these two files.
+        .target(name: "CBcrypt", sources: ["bcrypt-kdf.c", "blf.c"]),
         .target(
             name: "SSHRuntimeChecks",
             dependencies: [
+                "CBcrypt",
                 "NodexCore",
                 .product(name: "NIOSSH", package: "swift-nio-ssh"),
                 .product(name: "NIOCore", package: "swift-nio"),

@@ -98,16 +98,6 @@ enum AppCredentialStore {
     static let live = CredentialStore(secureStore: MemorySecureStore())
 }
 
-enum BcryptKDF {
-    /// The real KDF (Citadel's C bcrypt) is not in this package, so tests assert which round counts reach it.
-    static let requestedRounds = NIOLockedValueBox<[UInt32]>([])
-
-    static func deriveKey(password: Data, salt: Data, rounds: UInt32, length: Int) throws -> Data {
-        requestedRounds.withLockedValue { $0.append(rounds) }
-        throw OpenSSHKeyParserError.unsupportedCipher
-    }
-}
-
 func redactedSSHLogMessage(_ message: String) -> String {
     RedactionLogic.redactedSSHLogMessage(message)
 }
