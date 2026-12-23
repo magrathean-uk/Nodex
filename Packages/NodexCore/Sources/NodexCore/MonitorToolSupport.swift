@@ -41,6 +41,8 @@ enum ProbeState: String {
     case denied
     case failed
     case stale
+    /// The package manager holds no stored package list to compare with.
+    case noCache = "no-cache"
 }
 
 func probeState(_ section: String) -> ProbeState? {
@@ -70,24 +72,6 @@ func listeningPort(_ line: String) -> Int? {
         .last
     else { return nil }
     return Int(portPart)
-}
-
-func label(_ key: String, in text: String) -> String? {
-    let prefix = "\(key)="
-    guard let range = text.range(of: prefix) else { return nil }
-    let rest = text[range.upperBound...]
-    let end = rest.firstIndex(where: { $0 == "," || $0 == "\"" }) ?? rest.endIndex
-    let value = rest[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
-    return value.isEmpty ? nil : value
-}
-
-func jsonString(_ key: String, in text: String) -> String? {
-    guard let data = text.data(using: .utf8),
-          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let value = object[key] as? String,
-          !value.isEmpty
-    else { return nil }
-    return value
 }
 
 func formatMonitorNumber(_ value: Double) -> String {

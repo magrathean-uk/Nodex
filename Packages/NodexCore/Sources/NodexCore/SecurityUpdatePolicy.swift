@@ -34,6 +34,10 @@ public enum SecurityUpdatePolicy {
     public static var command: String {
         // Each section ends in its ProbeState. check-update exits 100 when updates exist and 1 on an error;
         // checkupdates exits 2 when there are none. `</dev/null` keeps a prompt from reading the next lines.
+        // dnf and zypper read the package lists stored on the server, as apt does: a check downloads nothing
+        // there. `dnf -C` also lets a login other than root read the lists that root keeps up to date.
+        // One failed SSH login is one count: sshd writes "Invalid user" and "Failed password" for the same
+        // attempt, so an unknown user counts only for a session without a refused password.
         """
         set +e
         export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
@@ -43,11 +47,11 @@ public enum SecurityUpdatePolicy {
           _nx_out=$(printf '%s\\n' "$_nx_out" | grep 'upgradable from')
         elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
           _nx_pm=yum; command -v dnf >/dev/null 2>&1 && _nx_pm=dnf
-          _nx_out=$(LC_ALL=C timeout 25 "$_nx_pm" -q check-update 2>/dev/null </dev/null); _nx_rc=$?
+          _nx_out=$(LC_ALL=C timeout 25 "$_nx_pm" -C -q check-update 2>/dev/null </dev/null); _nx_rc=$?
           _nx_out=$(printf '%s\\n' "$_nx_out" | awk '/^Obsoleting/ {exit} /^[^ ]+\\.[A-Za-z0-9_]+( |$)/ {print $1}')
-          case "$_nx_rc:$_nx_out" in 0:*|100:?*) _nx_st=ok ;; *) _nx_st=failed ;; esac
+          case "$_nx_rc:$_nx_out" in 0:*|100:?*) _nx_st=ok ;; 1:*) _nx_st=no-cache ;; *) _nx_st=failed ;; esac
         elif command -v zypper >/dev/null 2>&1; then
-          _nx_out=$(LC_ALL=C timeout 25 zypper --non-interactive list-updates 2>/dev/null </dev/null) && _nx_st=ok || _nx_st=failed
+          _nx_out=$(LC_ALL=C timeout 25 zypper --non-interactive --no-refresh list-updates 2>/dev/null </dev/null) && _nx_st=ok || _nx_st=failed
           _nx_out=$(printf '%s\\n' "$_nx_out" | grep '^v ')
         elif command -v checkupdates >/dev/null 2>&1; then
           _nx_out=$(timeout 25 checkupdates 2>/dev/null </dev/null)
@@ -66,7 +70,11 @@ public enum SecurityUpdatePolicy {
         if ! command -v journalctl >/dev/null 2>&1; then printf 'NODEX:no-tool\\n'
         elif [ -z "$(journalctl -u ssh -u sshd --since='-24 hours' -q -n 1 --no-pager 2>/dev/null)" ]; then printf 'NODEX:denied\\n'
         else
-          journalctl -u ssh -u sshd --since='-24 hours' -q --no-pager 2>/dev/null | grep -Ei 'failed password|invalid user' | tail -n 100
+          journalctl -u ssh -u sshd --since='-24 hours' -q --no-pager 2>/dev/null | LC_ALL=C awk '
+            { pid = match($0, /sshd[a-z-]*\\[[0-9]+\\]/) ? substr($0, RSTART, RLENGTH) : NR }
+            /: Failed password for / { count++; refused[pid] = 1 }
+            /: Invalid user / { unknown[pid] = 1 }
+            END { for (pid in unknown) count += (pid in refused) ? 0 : 1; print count + 0 }'
           printf 'NODEX:ok\\n'
         fi
         printf '\\n[REBOOT]\\n'; _nx_st=no-tool
@@ -75,7 +83,7 @@ public enum SecurityUpdatePolicy {
           if [ -e /etc/kernel/postinst.d/unattended-upgrades ] || [ -e /usr/share/update-notifier/notify-reboot-required ]; then _nx_st=ok; fi
         elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
           if command -v needs-restarting >/dev/null 2>&1; then _nx_out=$(LC_ALL=C timeout 10 needs-restarting -r 2>/dev/null </dev/null); _nx_rc=$?
-          else _nx_out=$(LC_ALL=C timeout 10 dnf needs-restarting -r 2>/dev/null </dev/null); _nx_rc=$?; fi
+          else _nx_out=$(LC_ALL=C timeout 10 dnf -C needs-restarting -r 2>/dev/null </dev/null); _nx_rc=$?; fi
           case "$_nx_rc:$_nx_out" in 0:*) _nx_st=ok ;; 1:*'Reboot is required'*) printf 'required\\n'; _nx_st=ok ;; esac
         elif command -v zypper >/dev/null 2>&1; then
           timeout 10 zypper --non-interactive needs-rebooting >/dev/null 2>&1 </dev/null
@@ -101,6 +109,7 @@ public enum SecurityUpdatePolicy {
                     .filter { !$0.hasPrefix(ProbeState.prefix) && !isBlank($0) }
             case .noTool: unread[probe] = noTool
             case .denied: unread[probe] = denied
+            case .noCache: unread[probe] = "the server has no usable stored package list; dnf makecache or yum makecache creates one"
             case .stale: unread[probe] = "the package list may be old; checkupdates from pacman-contrib is not installed"
             default: unread[probe] = "the check failed on the server"
             }
@@ -109,10 +118,15 @@ public enum SecurityUpdatePolicy {
 
         let pending = lines("UPDATES", .updates, noTool: "no supported package manager").count
         let ports = Set(lines("PORTS", .openPorts, noTool: "ss and netstat are not installed").compactMap(listeningPort))
-        let failedLogins = lines(
+        let failedLoginLines = lines(
             "SSH_FAILURES", .failedLogins, noTool: "the server has no systemd journal",
             denied: "this login cannot read the SSH server's journal, or it has no entries for the last day"
-        ).count
+        )
+        let failedLoginCount = failedLoginLines.first.flatMap { Int($0) }
+        if failedLoginCount == nil, unread[.failedLogins] == nil {
+            unread[.failedLogins] = "the check failed on the server"
+        }
+        let failedLogins = max(0, failedLoginCount ?? 0)
         let reboot = lines("REBOOT", .reboot, noTool: "the server has no tool that reports it").contains("required")
 
         var findings: [LinuxMonitorFinding] = []

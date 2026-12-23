@@ -471,8 +471,7 @@ struct FeatureExpansionPolicyTests {
         LISTEN 0 128 0.0.0.0:5432 0.0.0.0:*
         NODEX:ok
         [SSH_FAILURES]
-        Failed password for root from 203.0.113.10 port 441 ssh2
-        Invalid user admin from 198.51.100.2 port 512 ssh2
+        2
         NODEX:ok
         [REBOOT]
         required
@@ -496,15 +495,12 @@ struct FeatureExpansionPolicyTests {
         nginx.service loaded active running nginx
         postgresql.service loaded active running postgres
         [CONTAINERS]
-        {"Names":"web","Image":"nginx:latest","Labels":"com.docker.compose.project=site,com.docker.compose.service=web"}
-        [PORTS]
-        0.0.0.0:80
-        0.0.0.0:5432
+        {"ID":"0123456789ab","Names":"web","Image":"nginx:latest","Labels":"com.docker.compose.project=site,com.docker.compose.service=web"}
         [PROCESSES]
-        981 redis-server
+        redis-server
         """
 
-        let discovered = AutoDiscoveryPolicy.discover(from: raw)
+        let discovered = AutoDiscoveryPolicy.discover(from: raw).workloads
 
         #expect(discovered.contains { $0.kind == .web && $0.name == "nginx" })
         #expect(discovered.contains { $0.kind == .database && $0.name == "postgresql" })
@@ -518,9 +514,13 @@ struct FeatureExpansionPolicyTests {
         let normal = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: samples, current: 12)
         let spike = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: samples, current: 35)
 
-        #expect(normal == nil)
-        #expect(spike?.severity == .critical)
-        #expect(spike?.title == "CPU anomaly")
+        #expect(normal == .normal)
+        guard case .anomaly(let finding) = spike else {
+            Issue.record("a jump from 10 to 35 is an anomaly, not \(spike)")
+            return
+        }
+        #expect(finding.severity == .critical)
+        #expect(finding.title == "CPU anomaly")
     }
 
     @Test
