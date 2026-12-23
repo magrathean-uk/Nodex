@@ -2,11 +2,9 @@ import XCTest
 
 @testable import NodexCore
 
-/// Pure-logic coverage for `MetricPersistencePolicy.shouldPersist` and
-/// `HistoryDecimationPolicy`. Both lived in NodexCore without direct
-/// tests — these methods are on the hot path for metric retention and
-/// history bucketing, so any drift would silently affect storage
-/// behavior without breaking visible tests.
+/// Pure-logic coverage for `MetricPersistencePolicy.shouldPersist`, which decides
+/// for every poll whether a history row is stored. `HistoryRetentionPolicyTests`
+/// covers what is kept afterwards.
 final class MetricPersistencePolicyTests: XCTestCase {
     private let baseTime = Date(timeIntervalSince1970: 1_000_000)
 
@@ -190,71 +188,5 @@ final class MetricPersistencePolicyTests: XCTestCase {
                 previous: nil
             )
         )
-    }
-
-    // MARK: - HistoryDecimationPolicy: bucket-size boundaries
-
-    func testBucketSize10sUnderOneHour() {
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 0), 10)
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 60), 10)
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 3_599), 10)
-    }
-
-    func testBucketSize60sUnderOneDay() {
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 3_600), 60)
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 86_399), 60)
-    }
-
-    func testBucketSize300sUnderOneWeek() {
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 86_400), 300)
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 604_799), 300)
-    }
-
-    func testBucketSize900sBeyondOneWeek() {
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 604_800), 900)
-        XCTAssertEqual(HistoryDecimationPolicy.bucketSize(forAge: 999_999), 900)
-    }
-
-    // MARK: - HistoryDecimationPolicy: bucket-start alignment
-
-    func testBucketStartAlignsTo10sUnderOneHour() {
-        // age 5min, bucket size 10s. A timestamp at 1_000_000 + 35
-        // rounds down to 1_000_030 (the nearest 10s boundary below).
-        let now = Date(timeIntervalSince1970: 1_000_000 + 600)  // 10min later
-        let date = Date(timeIntervalSince1970: 1_000_000 + 35)
-        let bucket = HistoryDecimationPolicy.bucketStart(for: date, now: now)
-        XCTAssertEqual(bucket.timeIntervalSince1970, 1_000_030)
-    }
-
-    func testBucketStartAlignsTo60sUnderOneDay() {
-        // age 2h, bucket size 60s.
-        let now = Date(timeIntervalSince1970: 2_000_000)
-        let date = Date(timeIntervalSince1970: 2_000_000 - 7_200 + 17)  // 17s past a minute boundary
-        let bucket = HistoryDecimationPolicy.bucketStart(for: date, now: now)
-        // Expect alignment to the 60s boundary below `date`.
-        XCTAssertEqual(
-            bucket.timeIntervalSince1970,
-            floor((2_000_000.0 - 7_200 + 17) / 60) * 60
-        )
-        XCTAssertEqual(bucket.timeIntervalSince1970.truncatingRemainder(dividingBy: 60), 0)
-    }
-
-    func testBucketStartAlignsTo900sBeyondOneWeek() {
-        let now = Date(timeIntervalSince1970: 10_000_000)
-        let date = Date(timeIntervalSince1970: 10_000_000 - 700_000 + 47)  // > 1w old
-        let bucket = HistoryDecimationPolicy.bucketStart(for: date, now: now)
-        XCTAssertEqual(bucket.timeIntervalSince1970.truncatingRemainder(dividingBy: 900), 0)
-        XCTAssertLessThanOrEqual(bucket.timeIntervalSince1970, date.timeIntervalSince1970)
-    }
-
-    func testBucketStartHandlesFutureDateGracefully() {
-        // If `date` is somehow in the future (clock skew), `age` clamps
-        // to 0 and we use the smallest bucket size (10s). The returned
-        // bucket-start should still be ≤ date.
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let future = Date(timeIntervalSince1970: 1_000_000 + 60)
-        let bucket = HistoryDecimationPolicy.bucketStart(for: future, now: now)
-        XCTAssertLessThanOrEqual(bucket.timeIntervalSince1970, future.timeIntervalSince1970)
-        XCTAssertEqual(bucket.timeIntervalSince1970.truncatingRemainder(dividingBy: 10), 0)
     }
 }
