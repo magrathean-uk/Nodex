@@ -839,3 +839,213 @@ struct UnevaluatedRuleStateTests {
         #expect(decision.newOverrides[cpuRule.id] == nil)
     }
 }
+
+/// F-069: the rules saved per server. Snoozes and firing alerts are keyed by rule ID, so a server whose rules
+/// were never edited must still get the same IDs on every load.
+struct HealthRuleStoreTests {
+    private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
+        let name = "nodex-health-rules-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        try body(defaults)
+    }
+
+    @Test func snoozeOnADefaultRuleHoldsAtTheNextLoad() throws {
+        try withDefaults { defaults in
+            let server = UUID()
+            let now = Date(timeIntervalSince1970: 1_750_000_000)
+            let facts = HealthFacts(cpuUsage: 99)
+            let first = HealthRuleStore.load(for: server, defaults: defaults)
+            let snoozed = try #require(HealthRuleEngine.evaluate(rules: first, facts: facts).first)
+
+            let next = HealthRuleStore.load(for: server, defaults: defaults)
+            #expect(next == first)
+            let decision = AlertDeliveryPolicy.decide(
+                findings: HealthRuleEngine.evaluate(rules: next, facts: facts),
+                previouslyFiring: [:],
+                overrides: [snoozed.ruleID: AlertLocalOverridePolicy.snooze(current: nil, duration: 3600, now: now)],
+                now: now)
+            #expect(decision.notify.isEmpty)
+        }
+    }
+
+    @Test func removingAServerDropsOnlyItsRules() throws {
+        try withDefaults { defaults in
+            let deleted = UUID()
+            let kept = UUID()
+            let custom: [HealthRule] = [.portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)]
+            HealthRuleStore.save(custom, for: [deleted, kept], defaults: defaults)
+
+            HealthRuleStore.remove(deleted, defaults: defaults)
+
+            #expect(HealthRuleStore.load(for: kept, defaults: defaults) == custom)
+            #expect(HealthRuleStore.load(for: deleted, defaults: defaults) != custom)
+        }
+    }
+
+    @Test func rulesSavedBeforePerServerStorageAreStillUsed() throws {
+        try withDefaults { defaults in
+            let legacy: [HealthRule] = [.gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)]
+            defaults.set(try JSONEncoder().encode(legacy), forKey: "com.nodex.healthRules")
+            #expect(HealthRuleStore.load(for: UUID(), defaults: defaults) == legacy)
+        }
+    }
+
+    /// The "HTTPS health" default of earlier versions fails on every healthy web server.
+    @Test func retiredDefaultsAreDroppedFromSavedRules() throws {
+        try withDefaults { defaults in
+            let server = UUID()
+            let retired = HealthRule.httpCheck(
+                id: UUID(), name: "HTTPS health", url: "https://127.0.0.1/", severity: .critical, enabled: true)
+            let own = HealthRule.portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)
+            HealthRuleStore.save([retired, own], for: [server], defaults: defaults)
+            #expect(HealthRuleStore.load(for: server, defaults: defaults) == [own])
+        }
+    }
+
+    /// A load never writes over rules it could not read.
+    @Test func loadingNeverOverwritesRulesItCannotRead() throws {
+        try withDefaults { defaults in
+            let unreadable = Data("not rules".utf8)
+            defaults.set(unreadable, forKey: HealthRuleStore.key)
+            #expect(!HealthRuleStore.load(for: UUID(), defaults: defaults).isEmpty)
+            #expect(defaults.data(forKey: HealthRuleStore.key) == unreadable)
+        }
+    }
+}
+
+/// F-065: rows deleted through the context leave the store's own list behind, so it must be loaded again; saving
+/// it wrote every deleted server back.
+struct ResetAppServerListTests {
+    /// The real store against an on-disk container: rows deleted, list loaded again, then an add and a relaunch.
+    @Test(.timeLimit(.minutes(5)))
+    func deletedServersStayGoneAfterAnAddAndARelaunch() throws {
+        let program = DemoModeDisableTests.prelude + DemoModeDisableTests.actions + #"""
+
+            let storeURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nodex-reset-\(UUID().uuidString).store")
+
+            @MainActor
+            func server(_ name: String) -> HostConfig {
+                HostConfig(
+                    id: UUID(), displayName: name, hostname: "\(name).example", port: 22, username: "root",
+                    pollIntervalSeconds: 5, alertLookbackMinutes: 60
+                )
+            }
+
+            @MainActor
+            func launch() throws -> (ServerPersistenceStore, ModelContext, ModelContainer) {
+                let schema = Schema([
+                    ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
+                ])
+                let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: storeURL)])
+                let context = ModelContext(container)
+                let store = makeStore(MemorySecureStore())
+                store.setModelContext(context)
+                store.load()
+                return (store, context, container)
+            }
+
+            Task { @MainActor in
+                do {
+                    let (store, context, container) = try launch()
+                    store.add(server("old"))
+                    for record in try context.fetch(FetchDescriptor<ServerConfigRecord>()) { context.delete(record) }
+                    try context.save()
+                    store.load()
+                    print("reset:listed=\(store.servers.count)")
+                    store.add(server("new"))
+                    let (relaunched, _, relaunchedContainer) = try launch()
+                    let names = relaunched.servers.map { $0.displayName }.joined(separator: "+")
+                    print("reset:relaunched=\(names)")
+                    _ = (container, relaunchedContainer)
+                    exit(0)
+                } catch {
+                    print(error)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """#
+        let output = try SourceHarness.run(
+            sourceFiles: [
+                "Nodex/Models/Stores/ServerPersistenceStore.swift",
+                "Nodex/Models/Stores/HostKeyTrustStore.swift",
+                "Nodex/Models/Stores/MetricsStore.swift",
+                "Nodex/Models/Stores/CredentialStore.swift",
+                "Nodex/Models/Data/PersistentModels.swift",
+                "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Models/Models.swift",
+                "Nodex/Core/Utils/Logging.swift",
+            ],
+            program: program,
+            linkNodexCore: true
+        )
+        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
+        #expect(lines.contains("reset:listed=0"), "\(lines)")
+        #expect(lines.contains("reset:relaunched=new"), "\(lines)")
+    }
+}
+
+/// The app side of F-065, F-066 and F-069. AppViewModel and the SwiftUI screens cannot be compiled by the
+/// harness, so these check the wiring in the source with comments and strings blanked.
+struct ServerBoundStateWiringTests {
+    private static let helpers = "Nodex/App/AppViewModel+Helpers.swift"
+    private static let tools = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"
+
+    private func code(_ start: String, in path: String) throws -> String {
+        SourceScan.stripCommentsAndStrings(try ConnectionLifecycleRuntimeTests.declaration(start, in: path))
+    }
+
+    private func isOrdered(_ first: String, _ second: String, in text: String) throws -> Bool {
+        let earlier = try #require(text.range(of: first), "missing \(first)")
+        let later = try #require(text.range(of: second), "missing \(second)")
+        return earlier.lowerBound < later.lowerBound
+    }
+
+    @Test func resetAppReloadsTheServerListAndNeverSavesTheOldOne() throws {
+        let reset = try code("func resetAppData()", in: "Nodex/App/AppViewModel+Demo.swift")
+        #expect(try isOrdered("serverStore.reset()", "servers = serverStore.servers", in: reset))
+        #expect(!reset.contains("saveServers()"))
+    }
+
+    /// A switch disconnects first, and that clears the previous server's Services error and lets the next
+    /// server's distribution be read.
+    @Test func switchingServersClearsTheServicesErrorAndTheDistroCheck() throws {
+        let select = try code("func selectServer(", in: Self.helpers)
+        #expect(try isOrdered("disconnect()", "selectedServerID = id", in: select))
+        let disconnect = try code("func disconnect(", in: "Nodex/App/AppViewModel+Connection.swift")
+        #expect(disconnect.contains("resetLiveData()"))
+        let reset = try code("func resetLiveData()", in: Self.helpers)
+        #expect(reset.contains("servicesError = nil"))
+        #expect(reset.contains("distroDetectionAttempted = false"))
+    }
+
+    @Test func deletingAServerRemovesItsHealthRulesOnceTheRowIsGone() throws {
+        let delete = try code("func deleteServer(", in: Self.helpers)
+        #expect(try isOrdered("guard serverStore.delete(", "HealthRuleStore.remove(id)", in: delete))
+    }
+
+    /// One server's tool output is cleared on a switch, and a result still on its way is dropped.
+    @Test func toolResultsStayWithTheServerTheyWereReadFrom() throws {
+        for (view, cleared) in [
+            ("private struct TmuxWorkspaceView: View", "outputAt = nil"),
+            ("private struct DiagnosticsToolView: View", "clearReport()"),
+            ("private struct MonitorToolView: View", "outputAt = nil"),
+        ] {
+            let source = try code(view, in: Self.tools)
+            let change = try #require(source.range(of: ".onChange(of: settings.selectedServerID)"), "\(view)")
+            #expect(source[change.upperBound...].prefix(600).contains(cleared), "\(view)")
+        }
+        let sameServer = "serverID == settings.selectedServerID else { return }"
+        #expect(try isOrdered(sameServer, "output = message", in: code("private func runAction(", in: Self.tools)))
+        #expect(try isOrdered(sameServer, "report = output", in: code("private func generate()", in: Self.tools)))
+    }
+
+    /// Two saved searches tapped in a row: only the latest run may publish.
+    @Test func onlyTheLatestMonitorRunShowsItsResult() throws {
+        let run = try code("private func run() async", in: Self.tools)
+        #expect(try isOrdered("requests.begin(serverID: settings.selectedServerID)", "switch kind", in: run))
+        #expect(try isOrdered("guard requests.isCurrent(token)", "output = result", in: run))
+    }
+}

@@ -467,16 +467,28 @@ private struct DiagnosticsToolView: View {
                 ToolOutputCard(title: "Report", output: report, completedAt: reportAt)
             }
         }
+        .onChange(of: settings.selectedServerID) { _, _ in
+            // A report describes the server it was generated for.
+            clearReport()
+            isWorking = false
+        }
     }
 
-    private func generate() async {
-        isWorking = true
-        defer { isWorking = false }
-        // The previous report goes first, so it cannot stand in for this run.
+    private func clearReport() {
         report = ""
         reportAt = nil
         reportURL = nil
+    }
+
+    private func generate() async {
+        let serverID = settings.selectedServerID
+        isWorking = true
+        // The previous report goes first, so it cannot stand in for this run.
+        clearReport()
         let output = await settings.localDiagnosticsReport()
+        // Another server was selected meanwhile: this report is not about the one on screen.
+        guard serverID == settings.selectedServerID else { return }
+        isWorking = false
         report = output
         reportAt = Date()
         do {
@@ -983,11 +995,8 @@ private struct HealthRulesToolView: View {
 // Internal (not private): the background health-check cycle in
 // AppViewModel+BackgroundAlerts reads each opted-in server's rules through
 // this same storage, so foreground and background always evaluate one source
-// of truth.
+// of truth. HealthRuleStore (NodexCore) saves them under com.nodex.healthRulesByServer.
 enum HealthRuleStorage {
-    private static let key = "com.nodex.healthRulesByServer"
-    private static let legacyKey = "com.nodex.healthRules"
-
     static func defaultRules() -> [HealthRule] {
         HealthRulePackPolicy.pack(id: .baseline).rules
     }
@@ -1001,16 +1010,7 @@ enum HealthRuleStorage {
 
     static func load(for serverID: UUID?) -> [HealthRule] {
         guard let serverID else { return defaultRules() }
-        if let saved = loadAll()[serverID] {
-            let scoped = HealthRulePackPolicy.withoutRetiredDefaults(saved)
-            if !scoped.isEmpty { return scoped }
-        }
-        guard let data = UserDefaults.standard.data(forKey: legacyKey),
-              let decoded = try? JSONDecoder().decode([HealthRule].self, from: data),
-              case let legacy = HealthRulePackPolicy.withoutRetiredDefaults(decoded),
-              !legacy.isEmpty
-        else { return defaultRules() }
-        return legacy
+        return HealthRuleStore.load(for: serverID)
     }
 
     static func save(_ rules: [HealthRule], for serverID: UUID?) {
@@ -1019,23 +1019,7 @@ enum HealthRuleStorage {
     }
 
     static func save(_ rules: [HealthRule], for serverIDs: [UUID]) {
-        let targetIDs = Array(Set(serverIDs))
-        guard !targetIDs.isEmpty else { return }
-
-        var all = loadAll()
-        for serverID in targetIDs {
-            all[serverID] = rules
-        }
-        if let data = try? JSONEncoder().encode(all) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
-    }
-
-    private static func loadAll() -> [UUID: [HealthRule]] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([UUID: [HealthRule]].self, from: data)
-        else { return [:] }
-        return decoded
+        HealthRuleStore.save(rules, for: serverIDs)
     }
 }
 
@@ -1445,8 +1429,9 @@ private struct MonitorToolView: View {
     let initialAutoRun: Bool
     @State private var output = ""
     @State private var outputAt: Date?
+    @State private var outputServerName: String?
+    @State private var requests = ShareRequestTracker()
     @State private var isWorking = false
-    @State private var runGeneration = 0
     /// What the newest log run asked for: the log shown, or the one being fetched in its place.
     @State private var logScope: LogReadScope?
     @State private var service = ""
@@ -1473,13 +1458,21 @@ private struct MonitorToolView: View {
             }
             if !output.isEmpty, let outputAt {
                 ToolOutputCard(
-                    title: logScope.map { "Result, \($0.summary)" } ?? "Result", output: output, completedAt: outputAt)
+                    title: resultTitle, output: output, completedAt: outputAt)
             }
         }
         .task {
             guard initialAutoRun, !didAutoRun else { return }
             didAutoRun = true
             await run()
+        }
+        .onChange(of: settings.selectedServerID) { _, serverID in
+            // A result, shown or still on its way, belongs to the server it was read from.
+            _ = requests.begin(serverID: serverID)
+            output = ""
+            outputAt = nil
+            logScope = nil
+            isWorking = false
         }
         // A stepped window reads the log again once the stepping stops; the first run stays on demand.
         .task(id: logWindowMinutes) {
@@ -1610,6 +1603,11 @@ private struct MonitorToolView: View {
         }
     }
 
+    /// Names the server the result was read from, and for a log its window and search.
+    private var resultTitle: String {
+        "Result" + (outputServerName.map { " for \($0)" } ?? "") + (logScope.map { ", \($0.summary)" } ?? "")
+    }
+
     private var showsSavedSearches: Bool {
         kind == .logs || kind == .dockerLogs
     }
@@ -1679,8 +1677,7 @@ private struct MonitorToolView: View {
 
     private func run() async {
         // A submitted search or a settled window may start while a run is in flight: only the newest run shows.
-        runGeneration += 1
-        let generation = runGeneration
+        let token = requests.begin(serverID: settings.selectedServerID)
         isWorking = true
         // An earlier result is cleared while the next one runs, so it cannot pass for a fresh success.
         output = ""
@@ -1723,10 +1720,13 @@ private struct MonitorToolView: View {
         case .shortcuts:
             result = settings.shortcutCatalogReport()
         }
-        guard generation == runGeneration else { return }
+        guard requests.isCurrent(token), token.serverID == settings.selectedServerID else { return }
+        isWorking = false
         output = result
         outputAt = Date()
-        isWorking = false
+        // The shortcut catalogue covers every server; any other result is about this one.
+        outputServerName = kind == .shortcuts
+            ? nil : settings.servers.first { $0.id == token.serverID }?.displayName
     }
 
     private func defaultUptimeChecks() -> [UptimeCheck] {
