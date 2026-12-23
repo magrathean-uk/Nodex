@@ -127,7 +127,8 @@ struct RootTabView: View {
             beginInitialSync()
             Task {
                 try? await Task.sleep(nanoseconds: 100_000_000)
-                await viewModel.connect()
+                // A queued Shortcut connects by itself, and a second attempt would tear that one down.
+                if !viewModel.isConnectionAttemptRunning { await viewModel.connect() }
             }
         }
         updateActiveTabSideEffects(for: selectedTab)
@@ -173,12 +174,9 @@ struct RootTabView: View {
     }
     private var colorSchemeOverride: ColorScheme? {
         switch themeSelection {
-        case 1:
-            return .light
-        case 2:
-            return .dark
-        default:
-            return nil
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
         }
     }
     private func consumePendingIntentRoute() {
@@ -208,13 +206,13 @@ struct RootTabView: View {
                 shouldRefresh: route.shouldRefresh,
                 scope: targetTab.refreshScope
             )
-            finishIntentRoute(route)
+            finishIntentRoute(route, target: await viewModel.routeTarget(for: route))
         }
     }
 
     /// Arms the route's tool, service and container destinations only for the server selected after the switch,
     /// or tells the user why nothing ran. Nothing falls back to the previous selection (issues #26 item 33, #35).
-    private func finishIntentRoute(_ route: NodexIntentRoute) {
+    private func finishIntentRoute(_ route: NodexIntentRoute, target: IntentRouteTarget = .ready) {
         // An opened alert was already explained and arms nothing.
         guard route.alertFindingID == nil else { return }
         let outcome = IntentRouteOutcome.resolve(
@@ -228,6 +226,10 @@ struct RootTabView: View {
             if hasDestination, let message = outcome.userMessage {
                 viewModel.intentRouteNotice = .init(title: "Shortcut did not run", message: message)
             }
+            return
+        }
+        if let name = route.serviceID ?? route.containerID, target != .ready {
+            viewModel.explainUnopenedRoute(to: name, on: serverID, target: target)
             return
         }
         if let settingsToolIdentifier = route.settingsToolIdentifier {

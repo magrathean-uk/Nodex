@@ -176,8 +176,13 @@ extension AppViewModel {
     /// with an identical message, or an attempt that ends where it started, still offers it.
     var offersConnectionRetry: Bool {
         guard case .error = connectionState else { return false }
-        guard let attempt = connectAttemptInFlight else { return true }
-        return attempt.token != connectionAttemptToken || attempt.serverID != selectedServerID
+        return !isConnectionAttemptRunning
+    }
+
+    /// A connect attempt for the selected server is running now. A cancelled or replaced one does not count.
+    var isConnectionAttemptRunning: Bool {
+        guard let attempt = connectAttemptInFlight else { return false }
+        return attempt.token == connectionAttemptToken && attempt.serverID == selectedServerID
     }
 
     /// Onboarding's Test Connection, an explicit user action (D37): the host it tests may show a trust
@@ -213,6 +218,13 @@ extension AppViewModel {
             await switchServerAndReconnect(serverID)
         } else if shouldConnect, connectionState != .connected, canConnectSelectedServer {
             await connect()
+        }
+        if shouldConnect {
+            // Auto-connect, or a return to the app, can replace this route's attempt with one of its own. What the
+            // route opens needs the connection, so it waits for whichever attempt runs last.
+            while isConnectionAttemptRunning, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
         }
         guard shouldRefresh, selectedServerID != nil, connectionState == .connected else { return }
         await refreshNow(scope: scope)

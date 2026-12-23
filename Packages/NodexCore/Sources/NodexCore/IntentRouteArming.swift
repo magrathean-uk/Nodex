@@ -42,6 +42,42 @@ public enum IntentRouteOutcome: Equatable, Sendable {
     }
 }
 
+/// Whether the service or container that a Shortcut names can be opened on its server. Only a listed one is armed:
+/// a route left waiting for a list would open, and ask to run its action, at some later and unrelated moment.
+public enum IntentRouteTarget: Equatable, Sendable {
+    case ready
+    /// Connected, but no list has been read yet, so nothing is known about the target.
+    case waiting
+    case notConnected
+    /// The list could not be read. That does not mean the target is gone.
+    case unreadable
+    /// The list was read and the target is not in it.
+    case notListed
+
+    public static func resolve(
+        isConnected: Bool, isListed: Bool, hasListing: Bool, listingFailed: Bool
+    ) -> IntentRouteTarget {
+        guard isConnected else { return .notConnected }
+        if isListed { return .ready }
+        if listingFailed { return .unreadable }
+        return hasListing ? .notListed : .waiting
+    }
+
+    /// Why the target was not opened, or nil when it is.
+    public func userMessage(item: String, server: String) -> String? {
+        switch self {
+        case .ready:
+            return nil
+        case .notConnected:
+            return "Nodex is not connected to \(server), so it did not open \(item)."
+        case .waiting, .unreadable:
+            return "Nodex could not read the list on \(server), so it did not open \(item)."
+        case .notListed:
+            return "\(item) is not in the list on \(server). It may have been removed or renamed."
+        }
+    }
+}
+
 /// Issue #35: what opening a background-alert notification should tell the user.
 public enum AlertOpenOutcome: Equatable, Sendable {
     case finding(serverName: String, title: String)

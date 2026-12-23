@@ -181,10 +181,20 @@ struct DockerView: View {
 
     private func consumePendingContainerRoute() {
         guard let pending = viewModel.pendingContainerRoute else { return }
-        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
+        guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else {
+            viewModel.pendingContainerRoute = nil
+            return
+        }
         guard let container = viewModel.dockerContainers.first(where: {
             $0.id == pending.containerID || $0.shortID == pending.containerID || $0.name == pending.containerID
-        }) else { return }
+        }) else {
+            // It was listed when the route was armed. Kept, the route would open by itself once it is listed again.
+            viewModel.pendingContainerRoute = nil
+            viewModel.explainUnopenedRoute(
+                to: pending.containerID, on: pending.serverID,
+                target: viewModel.dockerContainersLoaded ? .notListed : .unreadable)
+            return
+        }
         closedDetailNotice = nil
         selectedContainer = container
         if pending.actionIdentifier == nil {
