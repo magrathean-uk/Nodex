@@ -35,6 +35,11 @@ struct NetworkView: View {
     }
 }
 
+/// A rate needs two readings; until the second one there is none, which is not the same as no traffic.
+private func networkRateText(_ rate: Double?) -> String {
+    rate.map { ByteFormatter.bytesPerSecond($0) } ?? "Waiting"
+}
+
 private extension AppViewModel {
     func networkStreamStatus(at now: Date) -> NetworkStreamStatus {
         NetworkStreamPolicy.status(
@@ -138,7 +143,7 @@ private extension NetworkView {
                         if start {
                             viewModel.startNetworkStreaming()
                         } else {
-                            Task { await viewModel.stopNetworkStreaming() }
+                            Task { await viewModel.endNetworkStreaming() }
                         }
                     }
                 )) {
@@ -326,8 +331,8 @@ private struct InterfaceDetail: View {
 
     private func currentTrafficSection(_ interface: NetworkInterface) -> some View {
         Card(title: "Current Traffic") {
-            CardRow(title: "RX Rate", value: ByteFormatter.bytesPerSecond(interface.rxRate), isMonospaced: true)
-            CardRow(title: "TX Rate", value: ByteFormatter.bytesPerSecond(interface.txRate), isMonospaced: true)
+            CardRow(title: "RX Rate", value: networkRateText(interface.rxRate), isMonospaced: true)
+            CardRow(title: "TX Rate", value: networkRateText(interface.txRate), isMonospaced: true)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 CardRow(title: "Live streaming", subtitle: viewModel.networkStreamStatus(at: context.date).detail)
             }
@@ -399,7 +404,7 @@ private struct NetworkInterfaceRow: View {
                 HStack(spacing: AppSpacing.xs) {
                     Image(systemName: "arrow.up")
                         .imageScale(.small)
-                    Text(ByteFormatter.bytesPerSecond(interface.txRate))
+                    Text(networkRateText(interface.txRate))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(DS.valueChange, value: interface.txRate)
@@ -410,7 +415,7 @@ private struct NetworkInterfaceRow: View {
                 HStack(spacing: AppSpacing.xs) {
                     Image(systemName: "arrow.down")
                         .imageScale(.small)
-                    Text(ByteFormatter.bytesPerSecond(interface.rxRate))
+                    Text(networkRateText(interface.rxRate))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(DS.valueChange, value: interface.rxRate)

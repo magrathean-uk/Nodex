@@ -77,7 +77,7 @@ struct NetworkReadinessRuntimeTests {
     var rolling = withState
     for _ in 0..<5 { rolling = PollingService.rateAwareNetwork(from: noState, previous: rolling) }
     print("rateHistory rx=\(rolling.map { $0.rxHistory.count }.reduce(0, +)) tx=\(rolling.map { $0.txHistory.count }.reduce(0, +))")
-    print("merge rx=\(merged[0].rxBytesPerSec) speed=\(merged[0].speed ?? "nil") history=\(merged[0].rxHistory)")
+    print("merge rx=\(merged[0].rxBytesPerSec ?? -1) speed=\(merged[0].speed ?? "nil") history=\(merged[0].rxHistory)")
     """#
 
     @Test func linkStateComesFromReportedOperstate() throws {

@@ -36,8 +36,9 @@ struct RootTabView: View {
                 InitialSyncOverlay(
                     startDate: initialSyncStart,
                     onRetry: {
-                        beginInitialSync()
-                        Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) }
+                        // Connected: the attempt goes on, or the reading that is on its way would not count.
+                        if viewModel.connectionState != .connected { beginInitialSync() }
+                        Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryInitialSync(serverID: serverID) }
                     },
                     onSettings: {
                         viewModel.shouldNavigateToSettings = true
@@ -91,17 +92,10 @@ struct RootTabView: View {
             if showInitialSync { beginInitialSync() }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            switch newPhase {
-            case .active:
-                viewModel.cancelBackgroundDisconnect()
-                if appLock.isCovered { isActivationHeld = true } else { handleActivation() }
-            case .background:
-                viewModel.sceneDidEnterBackground()
-            case .inactive:
-                viewModel.sceneDidBecomeInactive()
-            @unknown default:
-                break
-            }
+            // The other phases count only once no window is active, so NodexApp handles them.
+            guard newPhase == .active else { return }
+            viewModel.cancelBackgroundDisconnect()
+            if appLock.isCovered { isActivationHeld = true } else { handleActivation() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             consumePendingIntentRoute()
@@ -113,7 +107,7 @@ struct RootTabView: View {
     }
     private func handleActivation() {
         isActivationHeld = false
-        if showInitialSync { beginInitialSync() }
+        if showInitialSync, viewModel.connectionState != .connected { beginInitialSync() }
         viewModel.sceneDidBecomeActive()
         consumePendingIntentRoute()
     }
@@ -122,12 +116,16 @@ struct RootTabView: View {
             selectedTab = .settings
             viewModel.shouldNavigateToSettings = false
         }
+        if scenePhase == .active { viewModel.screensAreInFront() }
         viewModel.loadData()
-        if viewModel.autoConnect, !viewModel.servers.isEmpty, viewModel.canConnectSelectedServer {
-            beginInitialSync()
+        // A second window can open on a server that is connected already.
+        if viewModel.autoConnect, !viewModel.servers.isEmpty, viewModel.canConnectSelectedServer,
+            viewModel.connectionState != .connected
+        {
+            if !viewModel.isDemoMode { beginInitialSync() }
             Task {
                 try? await Task.sleep(nanoseconds: 100_000_000)
-                await viewModel.connect()
+                await viewModel.connectAutomatically()
             }
         }
         updateActiveTabSideEffects(for: selectedTab)
@@ -144,7 +142,11 @@ struct RootTabView: View {
         viewModel.dockerTabActive = (tab == .docker)
     }
     private func updateNetworkStreaming(for tab: RootTab) {
-        if tab != .network || viewModel.connectionState != .connected {
+        if tab != .network {
+            Task { await viewModel.endNetworkStreaming() }
+        } else if viewModel.connectionState == .connected {
+            viewModel.resumeNetworkStreaming()
+        } else {
             Task { await viewModel.stopNetworkStreaming() }
         }
     }
@@ -223,9 +225,9 @@ struct RootTabView: View {
             available: Set(viewModel.servers.map(\.id))
         )
         guard case .armed(let serverID) = outcome else {
-            let hasDestination =
-                route.settingsToolIdentifier != nil || route.serviceID != nil || route.containerID != nil
-            if hasDestination, let message = outcome.userMessage {
+            let promisedSomething = route.serverID != nil || route.settingsToolIdentifier != nil
+                || route.serviceID != nil || route.containerID != nil
+            if promisedSomething, let message = outcome.userMessage {
                 viewModel.intentRouteNotice = .init(title: "Shortcut did not run", message: message)
             }
             return

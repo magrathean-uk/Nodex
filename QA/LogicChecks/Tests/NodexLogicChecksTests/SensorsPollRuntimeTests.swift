@@ -72,6 +72,7 @@ struct SensorsPollRuntimeTests {
             var isReconnecting = false
             var reconnectDeadline: Date?
             var latencyHistory: [TimeInterval] = []
+            var lastPingLatency: TimeInterval?
             var connectionQuality: ConnectionQuality = .unknown
             var hasConnectedOnce = false
             var previousCPUSummary: CPUSummary?
