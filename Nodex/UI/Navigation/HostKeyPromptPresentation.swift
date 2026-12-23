@@ -9,6 +9,8 @@ private struct HostKeyPromptPresentation: ViewModifier {
     @State private var removalFailure: String?
     /// The mismatch whose removal failed, kept so Try Again acts on the same server and user.
     @State private var failedRemoval: HostKeyMismatchAlert?
+    /// The prompt whose sheet is on screen. By the time a sheet closes the next one in the queue may be active.
+    @State private var presentedPromptID: UUID?
 
     func body(content: Content) -> some View {
         content
@@ -30,13 +32,15 @@ private struct HostKeyPromptPresentation: ViewModifier {
                 item: Binding(
                     get: { appLock.isLocked ? nil : hostKeyPromptCenter.activePrompt },
                     set: { newValue in
-                        if !appLock.isLocked, newValue == nil, let current = hostKeyPromptCenter.activePrompt {
-                            hostKeyPromptCenter.respondToPrompt(id: current.id, trust: false)
+                        // Closing a sheet rejects only the prompt it showed; one already answered stays answered.
+                        if !appLock.isLocked, newValue == nil, let presentedPromptID {
+                            hostKeyPromptCenter.respondToPrompt(id: presentedPromptID, trust: false)
                         }
                     }
                 )
             ) { prompt in
                 HostKeyTrustPromptView(prompt: prompt)
+                    .onChange(of: prompt.id, initial: true) { _, id in presentedPromptID = id }
             }
             .alert(
                 item: Binding(

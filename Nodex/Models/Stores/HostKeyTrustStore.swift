@@ -48,6 +48,8 @@ struct KnownHostTrustedRecordSnapshot: Identifiable, Equatable {
 enum HostKeyTrustAuditAction: String, Codable, CaseIterable {
     case trusted
     case rejected
+    /// Turned down without asking the user.
+    case refused
     case mismatchDetected
     case forgotten
 
@@ -57,6 +59,8 @@ enum HostKeyTrustAuditAction: String, Codable, CaseIterable {
             return "Trusted"
         case .rejected:
             return "Rejected"
+        case .refused:
+            return "Refused"
         case .mismatchDetected:
             return "Mismatch"
         case .forgotten:
@@ -77,9 +81,11 @@ struct HostKeyTrustAuditEvent: Identifiable, Equatable {
     let timestamp: Date
 }
 
-/// The user's answer to a trust prompt, or its withdrawal: the connect that asked ended before any answer (D75).
-enum HostKeyTrustAnswer: Sendable {
+/// The user's answer to a trust prompt, its withdrawal (the connect that asked ended before any answer, D75), or
+/// a refusal that never reached the user.
+enum HostKeyTrustAnswer: Equatable, Sendable {
     case trusted, rejected, withdrawn
+    case refused(HostKeyAutomaticRefusal)
 }
 
 @MainActor
@@ -121,9 +127,9 @@ final class HostKeyPromptCenter {
         // record a rejection and hold the server) nor waits on a prompt it could consume the answer of (D90).
         if Task.isCancelled { return .withdrawn }
         let endpoint = Self.endpoint(prompt.host, prompt.port)
-        if heldEndpoints.values.contains(endpoint) { return .rejected }
+        if heldEndpoints.values.contains(endpoint) { return .refused(.endpointHeld) }
         if let pending = promptValues.values.first(where: { Self.endpoint($0.host, $0.port) == endpoint }) {
-            guard pending.fingerprint == prompt.fingerprint else { return .rejected }
+            guard pending.fingerprint == prompt.fingerprint else { return .refused(.otherKeyPending) }
             let followerID = UUID()
             let answer = await withTaskCancellationHandler(operation: {
                 await withCheckedContinuation { continuation in
@@ -173,24 +179,6 @@ final class HostKeyPromptCenter {
     }
 
     func clearMismatch() {
-        activeMismatch = nil
-    }
-
-    func resetForTesting() {
-        var promptIDs = promptQueueState.queuedPrompts.map(\.id)
-        if let activeID = promptQueueState.activePrompt?.id {
-            promptIDs.insert(activeID, at: 0)
-        }
-        promptQueueState = HostKeyPromptQueueState()
-        activePrompt = nil
-        promptValues.removeAll()
-        for promptID in promptIDs {
-            continuations.removeValue(forKey: promptID)?.resume(returning: .rejected)
-        }
-        continuations.removeAll()
-        promptFollowers.values.joined().forEach { $0.continuation.resume(returning: .rejected) }
-        promptFollowers.removeAll()
-        heldEndpoints.removeAll()
         activeMismatch = nil
     }
 
@@ -332,6 +320,20 @@ final class KnownHostsStore {
         )
     }
 
+    func recordRefused(
+        host: String, port: Int, username: String, info: HostKeyInfo, reason: HostKeyAutomaticRefusal
+    ) throws {
+        try appendAuditEvent(
+            host: host,
+            port: port,
+            username: username,
+            keyType: info.keyType,
+            fingerprint: info.fingerprint,
+            action: .refused,
+            detail: reason.auditDetail
+        )
+    }
+
     private func appendAuditEvent(
         host: String,
         port: Int,
@@ -451,6 +453,13 @@ final class KnownHostsStore {
             username: username,
             context: try readContext()
         ).map(snapshot)
+    }
+
+    /// The type of the key saved for the host, which a new connection asks the server for first. Nil when none is
+    /// saved or the store cannot be read; the check of the presented key then decides alone.
+    func savedKeyType(host: String, port: Int, username: String) -> String? {
+        guard let saved = try? candidateSnapshots(host: host, port: port, username: username) else { return nil }
+        return HostKeyTrustLogic.resolveRecord(host: host, port: port, username: username, records: saved)?.keyType
     }
 
     /// Finds the preferred record and stages its clean-up (key, duplicates) on `context`; the caller saves.
@@ -614,8 +623,8 @@ final class KnownHostsStore {
         // The audit entries and the deletions are staged on one short-lived context and saved once: either
         // both persist or neither does, and the shared context is never touched on failure.
         try StorePersistence.commitThrowing(context, changes: { scratch in
-            let records = try scratch.fetch(descriptor)
-            for record in records {
+            // Without a saved key nothing is removed, so nothing is recorded either.
+            for record in try scratch.fetch(descriptor) {
                 try stageAuditEvent(
                     in: scratch,
                     host: record.host,
@@ -628,18 +637,6 @@ final class KnownHostsStore {
                 )
                 scratch.delete(record)
             }
-            if records.isEmpty {
-                try stageAuditEvent(
-                    in: scratch,
-                    host: normalizedHost,
-                    port: port,
-                    username: username,
-                    keyType: "unknown",
-                    fingerprint: "unknown",
-                    action: .forgotten,
-                    detail: "Saved host key was removed from the trust store."
-                )
-            }
         }, save: save)
     }
 
@@ -649,101 +646,3 @@ final class KnownHostsStore {
         return try context.fetch(descriptor).count
     }
 }
-
-#if DEBUG
-@MainActor
-enum HostKeyMigrationHarness {
-    struct Report {
-        let legacyMigration: Bool
-        let duplicatesCollapsed: Bool
-        let errorMessage: String?
-    }
-
-    static func run() -> Report {
-        do {
-            let schema = Schema([KnownHostKeyRecord.self, KnownHostTrustEventRecord.self])
-            let config = ModelConfiguration(
-                "HostKeyMigrationHarness",
-                schema: schema,
-                isStoredInMemoryOnly: true,
-                cloudKitDatabase: .none
-            )
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let context = container.mainContext
-            let store = KnownHostsStore()
-            store.configure(context: context)
-
-            let host = "example.com"
-            let port = 22
-            let legacy = KnownHostKeyRecord(
-                host: host,
-                port: port,
-                username: "alice",
-                keyType: "ssh-ed25519",
-                fingerprint: "fp-legacy",
-                publicKey: "pub-legacy"
-            )
-            legacy.key = KnownHostKeyRecord.legacyKey(host: host, port: port, username: "alice")
-            context.insert(legacy)
-            try context.save()
-
-            _ = try store.fetch(host: host, port: port, username: "alice")
-            let migratedKey = KnownHostKeyRecord.makeKey(host: host, port: port)
-            var migratedDescriptor = FetchDescriptor<KnownHostKeyRecord>(
-                predicate: #Predicate { $0.key == migratedKey }
-            )
-            migratedDescriptor.fetchLimit = 1
-            let legacyMigration = (try context.fetch(migratedDescriptor).first != nil)
-
-            let dupHost = "dup.example.com"
-            let older = KnownHostKeyRecord(
-                host: dupHost,
-                port: port,
-                username: "bob",
-                keyType: "ssh-ed25519",
-                fingerprint: "fp-old",
-                publicKey: "pub-old",
-                trustedAt: Date().addingTimeInterval(-600),
-                lastSeenAt: Date().addingTimeInterval(-60)
-            )
-            older.key = KnownHostKeyRecord.legacyKey(host: dupHost, port: port, username: "bob")
-
-            let newer = KnownHostKeyRecord(
-                host: dupHost,
-                port: port,
-                username: "carol",
-                keyType: "ssh-ed25519",
-                fingerprint: "fp-new",
-                publicKey: "pub-new",
-                trustedAt: Date().addingTimeInterval(-300),
-                lastSeenAt: Date()
-            )
-            newer.key = KnownHostKeyRecord.legacyKey(host: dupHost, port: port, username: "carol")
-
-            context.insert(older)
-            context.insert(newer)
-            try context.save()
-
-            _ = try store.fetch(host: dupHost, port: port, username: "carol")
-            let normalizedDupHost = dupHost.lowercased()
-            let dupDescriptor = FetchDescriptor<KnownHostKeyRecord>(
-                predicate: #Predicate { $0.host == normalizedDupHost && $0.port == port }
-            )
-            let dupRecords = try context.fetch(dupDescriptor)
-            let duplicatesCollapsed = dupRecords.count == 1 && dupRecords.first?.fingerprint == "fp-new"
-
-            return Report(
-                legacyMigration: legacyMigration,
-                duplicatesCollapsed: duplicatesCollapsed,
-                errorMessage: nil
-            )
-        } catch {
-            return Report(
-                legacyMigration: false,
-                duplicatesCollapsed: false,
-                errorMessage: error.localizedDescription
-            )
-        }
-    }
-}
-#endif

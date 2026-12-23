@@ -45,6 +45,12 @@ final class OnboardingStatusPolicyTests: XCTestCase {
         XCTAssertNil(OnboardingContinuationPolicy.disabledReason(hasHost: true, hasUsername: true, credential: .later))
     }
 
+    /// The hints of the host key prompt and the key picker name the group and the row as Settings shows them.
+    func testSettingsHintsNameAnExistingGroup() {
+        XCTAssertEqual(SettingsPlace.knownHosts, "Settings › Connection Management › Known Hosts")
+        XCTAssertEqual(SettingsPlace.sshKeys, "Settings › Connection Management › SSH Keys")
+    }
+
     func testChangedMessageLabelsEarlierAndPresentedValues() {
         let text = HostKeyConfirmationText.changedMessage(host: "a.example", port: 22, keyType: "ssh-ed25519", earlier: "SHA256:old", presented: "SHA256:new")
         XCTAssertTrue(text.contains("Earlier (trusted) fingerprint: SHA256:old"))

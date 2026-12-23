@@ -377,7 +377,8 @@ extension AppViewModel {
         }
     }
 
-    /// The one decision for a rejected or changed host key (#8), or a rejected credential (#18, D40):
+    /// The one decision for a rejected or changed host key (#8), a trust store that failed, or a rejected
+    /// credential (#18, D40):
     /// hold the server whose request failed
     /// (`serverID`), end every automatic attempt on it (poll loop, heartbeat, reconnect backoff, feature
     /// polls, seeds) and keep the message on screen. Until the user's Connect or Retry releases the
@@ -391,7 +392,7 @@ extension AppViewModel {
         if error is HostKeyHoldRefusal { return true }
         guard let sshError = error as? SSHError else { return false }
         switch sshError {
-        case .hostKeyMismatch, .hostKeyNotTrusted, .authenticationFailed:
+        case .hostKeyMismatch, .hostKeyNotTrusted, .hostKeyStoreFailed, .authenticationFailed:
             break
         default:
             return false

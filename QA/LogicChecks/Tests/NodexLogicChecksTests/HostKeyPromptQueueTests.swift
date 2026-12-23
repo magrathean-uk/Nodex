@@ -60,6 +60,9 @@ struct HostKeyPromptQueueTests {
         func markSeen(host: String, port: Int, username: String) throws {}
         func upsert(host: String, port: Int, username: String, info: HostKeyInfo) throws {}
         func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws {}
+        func recordRefused(
+            host: String, port: Int, username: String, info: HostKeyInfo, reason: HostKeyAutomaticRefusal
+        ) throws {}
         func recordMismatch(
             host: String, port: Int, username: String, keyType: String, oldFingerprint: String, newFingerprint: String
         ) throws {}
@@ -69,6 +72,10 @@ struct HostKeyPromptQueueTests {
         var fingerprints: [String: String] = [:]
         var rejected: Set<String> = []
         var rejections: [String: Int] = [:]
+        var refusals: [String: HostKeyAutomaticRefusal] = [:]
+        /// Hosts whose rows cannot be saved, as on a full disk.
+        var unwritable: Set<String> = []
+        struct DiskFull: Error {}
         func snapshots(host: String, port: Int, username: String) throws -> [KnownHostRecordSnapshot] {
             guard let fingerprint = fingerprints[host] else { return [] }
             return [KnownHostRecordSnapshot(
@@ -76,13 +83,21 @@ struct HostKeyPromptQueueTests {
                 keyType: "ssh-ed25519", fingerprint: fingerprint, lastSeenAt: Date()
             )]
         }
-        func markSeen(host: String, port: Int, username: String) throws {}
+        func markSeen(host: String, port: Int, username: String) throws {
+            if unwritable.contains(host) { throw DiskFull() }
+        }
         func upsert(host: String, port: Int, username: String, info: HostKeyInfo) throws {
+            if unwritable.contains(host) { throw DiskFull() }
             fingerprints[host] = info.fingerprint
         }
         func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws {
             rejected.insert(host)
             rejections[host, default: 0] += 1
+        }
+        func recordRefused(
+            host: String, port: Int, username: String, info: HostKeyInfo, reason: HostKeyAutomaticRefusal
+        ) throws {
+            refusals[host] = reason
         }
         func recordMismatch(
             host: String, port: Int, username: String, keyType: String, oldFingerprint: String, newFingerprint: String
@@ -97,7 +112,7 @@ struct HostKeyPromptQueueTests {
             "struct HostKeyInfo: Equatable {",
             "struct HostKeyTrustPrompt: Identifiable, Equatable {",
             "struct HostKeyMismatchAlert: Identifiable, Equatable {",
-            "enum HostKeyTrustAnswer: Sendable {",
+            "enum HostKeyTrustAnswer: Equatable, Sendable {",
         ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: store) }
         let center = try ConnectionLifecycleRuntimeTests.declaration("final class HostKeyPromptCenter {", in: store)
         return values.joined(separator: "\n\n") + "\n\n@MainActor\n@Observable\n" + center
@@ -108,6 +123,8 @@ struct HostKeyPromptQueueTests {
     /// mismatch shows; a second for the same host while it is on screen does not replace it (the handshake
     /// still fails). Two handshakes to an unknown host at once raise one prompt and both take the user's one
     /// answer; a different key for that host while the prompt is pending fails closed without a prompt.
+    /// What the user was never asked is not recorded as the user's rejection, and a second answer for a prompt
+    /// (its sheet closing after the first) leaves the next one in the queue alone.
     @Test(.timeLimit(.minutes(5)))
     func presenterShowsOneAlertOrPromptPerHost() throws {
         let program = """
@@ -118,6 +135,7 @@ struct HostKeyPromptQueueTests {
         enum SSHError: Error, LocalizedError, Sendable {
             case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
             case hostKeyNotTrusted(host: String)
+            case hostKeyStoreFailed(String)
             var errorDescription: String? { "\\(self)" }
         }
         enum HostKeyHoldCheck { @TaskLocal static var userRejected: (@MainActor @Sendable (SSHError) -> Void)? }
@@ -137,6 +155,11 @@ struct HostKeyPromptQueueTests {
             "prompt-after-answer=none",
             "prompt-outcomes=trusted,trusted",
             "other-key-prompt=none outcome=rejected",
+            "other-key-audit rejected=false refused=otherKeyPending",
+            "held-host prompt=none outcome=rejected rejected=false refused=endpointHeld",
+            "closing-sheet next-prompt=two.example first=trusted second=trusted",
+            "unsaved-last-seen outcome=trusted",
+            "unsaved-key outcome=store-failed rejected=false",
             "withdrawn-prompt=gone outcome=cancelled rejected=false",
             "withdrawn-owner follower-prompt=shown outcome=trusted rejected=false",
             "reject-then-cancel outcome=rejected rejected=true",
@@ -170,6 +193,8 @@ struct HostKeyPromptQueueTests {
                 return "trusted"
             } catch SSHError.hostKeyMismatch {
                 return "changed"
+            } catch SSHError.hostKeyStoreFailed {
+                return "store-failed"
             } catch is CancellationError {
                 return "cancelled"
             } catch {
@@ -209,6 +234,46 @@ struct HostKeyPromptQueueTests {
         if let prompt = another { center.respondToPrompt(id: prompt.id, trust: true) }
         _ = await c.value
         print("other-key-prompt=\(another == nil ? "none" : "shown") outcome=\(await d.value)")
+        let vRejected = FakeKnownHosts.shared.rejected.contains("v.example")
+        let vRefusal = FakeKnownHosts.shared.refusals["v.example"].map { "\($0)" } ?? "none"
+        print("other-key-audit rejected=\(vRejected) refused=\(vRefusal)")
+
+        // A host the app holds: nothing is shown, and the refusal is not the user's.
+        center.holdPresentation(for: UUID(), host: "h.example", port: 22)
+        let heldTask = handshake("h.example", "SHA256:k")
+        await pause()
+        let heldPrompt = center.activePrompt
+        if let prompt = heldPrompt { center.respondToPrompt(id: prompt.id, trust: true) }
+        let heldOutcome = await heldTask.value
+        let hRejected = FakeKnownHosts.shared.rejected.contains("h.example")
+        let hRefusal = FakeKnownHosts.shared.refusals["h.example"].map { "\($0)" } ?? "none"
+        print("held-host prompt=\(heldPrompt == nil ? "none" : "shown") outcome=\(heldOutcome) rejected=\(hRejected) refused=\(hRefusal)")
+
+        // Two unknown hosts at once: the first sheet closes after its answer, when the second is already active.
+        let one = handshake("one.example", "SHA256:k")
+        await waitFor(2) { center.activePrompt != nil }
+        let two = handshake("two.example", "SHA256:k")
+        await pause()
+        if let shown = center.activePrompt {
+            center.respondToPrompt(id: shown.id, trust: true)
+            center.respondToPrompt(id: shown.id, trust: false)
+        }
+        await pause()
+        let nextPrompt = center.activePrompt
+        if let prompt = nextPrompt { center.respondToPrompt(id: prompt.id, trust: true) }
+        let oneOutcome = await one.value
+        let twoOutcome = await two.value
+        print("closing-sheet next-prompt=\(nextPrompt?.host ?? "none") first=\(oneOutcome) second=\(twoOutcome)")
+
+        // A full disk: a key that matches is still trusted; one the user has just accepted is not used unsaved.
+        FakeKnownHosts.shared.fingerprints["full.example"] = "SHA256:k"
+        FakeKnownHosts.shared.unwritable = ["full.example", "new.example"]
+        print("unsaved-last-seen outcome=\(await handshake("full.example", "SHA256:k").value)")
+        let unsaved = handshake("new.example", "SHA256:k")
+        await waitFor(2) { center.activePrompt != nil }
+        if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: true) }
+        let unsavedOutcome = await unsaved.value
+        print("unsaved-key outcome=\(unsavedOutcome) rejected=\(FakeKnownHosts.shared.rejected.contains("new.example"))")
 
         // D74: the connect that asked ends (auth timeout, cancel, close) while its prompt is up.
         let e = handshake("w.example", "SHA256:k")

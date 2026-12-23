@@ -60,11 +60,12 @@ public enum RSAKeySupport {
             signature: RSASignature<RSASHA512Algorithm>.self)
     }
 
+    /// What sign-in offers for an RSA key. No SHA-1 (`ssh-rsa`) signature: the server alone would decide whether
+    /// it gets one, and OpenSSH has refused it by default since 8.8.
     public static func privateKeys(from material: RSAKeyMaterial) -> [NIOSSHPrivateKey] {
         [
             NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA512Algorithm>(material: material)),
             NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA256Algorithm>(material: material)),
-            NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA1Algorithm>(material: material)),
         ]
     }
 
@@ -182,6 +183,8 @@ private struct RSASignature<Algorithm: RSAAlgorithm>: NIOSSHSignatureProtocol, S
 
 private struct RSAPublicKey<Algorithm: RSAAlgorithm>: NIOSSHPublicKeyProtocol, Sendable, Hashable {
     static var publicKeyPrefix: String { Algorithm.publicKeyPrefix }
+    /// RFC 8332: the key itself is encoded as ssh-rsa whatever signs with it.
+    static var keyFormatPrefix: String { RSASHA1Algorithm.publicKeyPrefix }
     let material: RSAKeyMaterial
 
     var rawRepresentation: Data {

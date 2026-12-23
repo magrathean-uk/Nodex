@@ -98,7 +98,7 @@ actor NetworkMonitorService {
     private static func endsStream(_ error: Error) -> Bool {
         if error is HostKeyHoldRefusal { return true }
         switch error as? SSHError {
-        case .authenticationFailed?, .hostKeyMismatch?, .hostKeyNotTrusted?: return true
+        case .authenticationFailed?, .hostKeyMismatch?, .hostKeyNotTrusted?, .hostKeyStoreFailed?: return true
         default: return false
         }
     }
