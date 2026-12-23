@@ -101,7 +101,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.interruptionLevel = .passive
 
         let request = UNNotificationRequest(
-            identifier: "nodex-bg-recovered|\(serverID.uuidString)|\(alert.ruleID.uuidString)",
+            // With the title: the rule for any failed service can recover for several services at once.
+            identifier: "nodex-bg-recovered|\(serverID.uuidString)|\(alert.ruleID.uuidString)|\(alert.title)",
             content: content,
             trigger: nil
         )

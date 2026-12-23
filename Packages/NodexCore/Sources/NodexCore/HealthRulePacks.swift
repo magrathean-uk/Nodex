@@ -168,6 +168,8 @@ public enum HealthRulePackPolicy {
     ) -> [HealthRulePackID] {
         let normalized = ([groupName].compactMap { $0 } + tags)
             .map { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current) }
+        // Short terms count as whole words only: "mail" and "html" are no AI hosts.
+        let words = Set(normalized.flatMap { $0.split { !$0.isLetter && !$0.isNumber }.map(String.init) })
 
         var ids: [HealthRulePackID] = [.baseline]
 
@@ -179,7 +181,7 @@ public enum HealthRulePackPolicy {
             ids.append(.webStack)
         }
 
-        if normalized.contains(where: { $0.contains("gpu") || $0.contains("ml") || $0.contains("ai") || $0.contains("llm") }) {
+        if normalized.contains(where: { $0.contains("gpu") || $0.contains("llm") }) || !words.isDisjoint(with: ["ai", "ml"]) {
             ids.append(.gpuWorker)
         }
 
@@ -187,19 +189,19 @@ public enum HealthRulePackPolicy {
     }
 
     public static func mergedRules(for ids: [HealthRulePackID]) -> [HealthRule] {
-        var merged: [HealthRule] = []
-        var seen: Set<String> = []
+        ids.reduce(into: []) { merged, id in merged = adding(pack(id: id).rules, to: merged) }
+    }
 
-        for id in ids {
-            for rule in pack(id: id).rules {
-                let signature = ruleSignature(rule)
-                guard !seen.contains(signature) else { continue }
-                seen.insert(signature)
-                merged.append(rule)
-            }
-        }
+    /// The rules of `candidates` whose subject has no rule yet. A rule that is there but changed or switched off
+    /// counts: that was the user's decision.
+    public static func missing(_ candidates: [HealthRule], in rules: [HealthRule]) -> [HealthRule] {
+        var known = Set(rules.map(\.subject))
+        return candidates.filter { known.insert($0.subject).inserted }
+    }
 
-        return merged
+    /// `rules` as they are, IDs included, followed by what `missing` finds.
+    public static func adding(_ candidates: [HealthRule], to rules: [HealthRule]) -> [HealthRule] {
+        rules + missing(candidates, in: rules)
     }
 
     /// Fixed identities: the baseline is rebuilt on every load while nothing is saved, and stored alerts,
@@ -217,15 +219,21 @@ public enum HealthRulePackPolicy {
         }
     }
 
+    /// Part of the baseline, so that turning on alerts reports a failed service without further setup.
+    static var failedServiceDefault: HealthRule {
+        .anyServiceFailed(id: baselineRuleID(4), excluding: [], severity: .warning, enabled: true)
+    }
+
     private static func baselinePack() -> HealthRulePack {
         HealthRulePack(
             id: .baseline,
             title: "Baseline",
-            subtitle: "CPU, memory, and disk thresholds for every box.",
+            subtitle: "CPU, memory and disk thresholds, and any failed service.",
             rules: [
                 .threshold(id: baselineRuleID(1), metric: .cpu, warning: 80, critical: 95, enabled: true),
                 .threshold(id: baselineRuleID(2), metric: .memory, warning: 85, critical: 95, enabled: true),
-                .threshold(id: baselineRuleID(3), metric: .disk, warning: 80, critical: 95, enabled: true)
+                .threshold(id: baselineRuleID(3), metric: .disk, warning: 80, critical: 95, enabled: true),
+                failedServiceDefault
             ]
         )
     }
@@ -266,20 +274,5 @@ public enum HealthRulePackPolicy {
                 .gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)
             ]
         )
-    }
-
-    private static func ruleSignature(_ rule: HealthRule) -> String {
-        switch rule {
-        case .threshold(_, let metric, let warning, let critical, let enabled):
-            return "threshold|\(metric.rawValue)|\(warning)|\(critical)|\(enabled)"
-        case .serviceFailed(_, let serviceName, let severity, let enabled):
-            return "service|\(serviceName)|\(severity.rawValue)|\(enabled)"
-        case .portClosed(_, let port, let severity, let enabled):
-            return "port|\(port)|\(severity.rawValue)|\(enabled)"
-        case .httpCheck(_, let name, let url, let severity, let enabled):
-            return "http|\(name)|\(url)|\(severity.rawValue)|\(enabled)"
-        case .gpuThreshold(_, let warning, let critical, let enabled):
-            return "gpu|\(warning)|\(critical)|\(enabled)"
-        }
     }
 }

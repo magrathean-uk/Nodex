@@ -206,23 +206,8 @@ final class SettingsState {
         await viewModel.evaluateHealthRulesOutcome(rules)
     }
 
-    func evaluateHealthRules(_ rules: [HealthRule]) async -> [HealthFinding] {
-        await viewModel.evaluateHealthRules(rules)
-    }
-
     func isBackgroundAlertsEnabled(for serverID: UUID?) -> Bool {
         viewModel.isBackgroundAlertsEnabled(for: serverID)
-    }
-
-    func setBackgroundAlerts(
-        enabled: Bool,
-        for serverID: UUID?
-    ) async -> AppViewModel.BackgroundAlertsToggleResult {
-        await viewModel.setBackgroundAlerts(enabled: enabled, for: serverID)
-    }
-
-    func backgroundAlertsLastCheck(for serverID: UUID?) -> Date? {
-        viewModel.backgroundAlertsLastCheck(for: serverID)
     }
 
     func createSupportBundle(includeDocker: Bool) async throws -> URL {

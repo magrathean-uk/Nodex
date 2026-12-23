@@ -1,7 +1,6 @@
 import Foundation
 import NodexCore
 import SwiftUI
-import UIKit
 
 struct HealthRulesToolView: View {
     let settings: SettingsState
@@ -13,16 +12,17 @@ struct HealthRulesToolView: View {
     @State private var didAutoRun = false
     @State private var pendingPack: HealthRulePack?
     @State private var showingApplyDialog = false
+    /// The server whose rules the open reset prompt named.
+    @State private var resetTarget: HostConfig?
+    @State private var editor: RuleEditor?
     @State private var backgroundAlertsEnabled = false
-    @State private var backgroundAlertsNote: BackgroundAlertsNote = .none
-    /// Set while iOS allows no background check, whatever the switch says.
-    @State private var backgroundRefreshProblem: String?
 
-    private enum BackgroundAlertsNote: Equatable {
-        case none
-        case notScheduled
-        case authorizationDenied
-        case unsupportedServer
+    /// An open editor, bound to the server it was opened for.
+    private struct RuleEditor: Identifiable {
+        let serverID: UUID
+        let draft: HealthRuleDraft
+        let isNew: Bool
+        var id: UUID { draft.id }
     }
 
     init(settings: SettingsState, initialAutoRun: Bool = false) {
@@ -33,79 +33,15 @@ struct HealthRulesToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "Health Rules",
-            subtitle: "Local thresholds plus optional remote probes."
+            subtitle: "What Nodex checks on the active server."
         ) {
             if !suggestedPacks.isEmpty {
                 suggestedPacksSection
             }
 
-            Card {
-                CardRow(
-                    title: "Evaluate Now",
-                    subtitle: "Checks current metrics, failed services, ports, and GPU when connected.",
-                    leadingIcon: "play.circle",
-                    leadingIconColor: DS.textSecondary,
-                    action: { Task { await evaluate() } },
-                    accessory: { if isEvaluating { ProgressView().controlSize(.small) } }
-                )
-                CardRow(
-                    title: "Add Probe Defaults",
-                    subtitle: "Adds HTTPS port and GPU rules.",
-                    leadingIcon: "plus.circle",
-                    leadingIconColor: DS.textSecondary,
-                    action: addProbeDefaults
-                )
-                CardRow(
-                    title: "Reset Rules",
-                    leadingIcon: "arrow.counterclockwise",
-                    leadingIconColor: DS.textSecondary,
-                    action: resetRules
-                )
-            }
-
-            Card {
-                CardRow(
-                    title: "Background Alerts",
-                    subtitle: backgroundAlertsSubtitle,
-                    leadingIcon: "bell.badge",
-                    leadingIconColor: backgroundAlertsEnabled ? DS.success : DS.textSecondary,
-                    accessory: {
-                        Toggle("Background Alerts", isOn: backgroundAlertsBinding)
-                            .labelsHidden()
-                    }
-                )
-                if backgroundAlertsEnabled {
-                    CardRow(
-                        title: "Server reachability",
-                        subtitle: "Checked from this device — works even while it is locked.",
-                        leadingIcon: "dot.radiowaves.left.and.right",
-                        leadingIconColor: DS.textSecondary,
-                        accessory: {
-                            DSChip(text: "Any time", style: .tagSecondary)
-                        }
-                    )
-                }
-            }
-
-            Card(footer: backgroundAlertsEnabled && hasOnHostRule
-                ? "Rules marked “While unlocked” need an unlocked device and are skipped during a background check when this iPhone is locked."
-                : nil
-            ) {
-                ForEach(Array(rules.enumerated()), id: \.element.id) { index, rule in
-                    CardRow(
-                        title: title(for: rule),
-                        subtitle: subtitle(for: rule),
-                        value: rule.enabled ? "On" : "Off",
-                        leadingIcon: "checklist",
-                        leadingIconColor: rule.enabled ? DS.success : DS.textTertiary,
-                        accessory: {
-                            if backgroundAlertsEnabled, rule.enabled {
-                                DSChip(text: backgroundChipText(for: rule), style: .tagSecondary)
-                            }
-                        }
-                    )
-                }
-            }
+            checkSection
+            backgroundAlertsSection
+            rulesSection
 
             if let outcome {
                 outcomeSection(outcome)
@@ -119,15 +55,9 @@ struct HealthRulesToolView: View {
         }
         .onChange(of: settings.selectedServerID) { _, _ in
             // A run for the previous server must not leave its results on this one.
-            evaluationGeneration += 1
-            outcome = nil
-            isEvaluating = false
+            discardOutcome()
+            showingApplyDialog = false
             reloadRules()
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)
-        ) { _ in
-            backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
         }
         .confirmationDialog(
             pendingPack.map { "Apply \($0.title)" } ?? "Apply Pack",
@@ -141,8 +71,118 @@ struct HealthRulesToolView: View {
             }
         } message: {
             if let pendingPack {
-                Text("Applies baseline plus \(pendingPack.title.lowercased()) rules locally.")
+                Text("Adds the baseline and \(pendingPack.title) rules a server does not have yet. Its own rules stay as they are.")
             }
+        }
+        .confirmationDialog(
+            "Reset the rules of \(resetTarget?.displayName ?? "this server")?",
+            isPresented: Binding(get: { resetTarget != nil }, set: { if !$0 { resetTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: resetTarget
+        ) { server in
+            Button("Reset Rules", role: .destructive) { resetRules(of: server.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Removes every rule you added or changed and restores the baseline.")
+        }
+        .sheet(item: $editor) { editor in
+            HealthRuleEditorView(
+                draft: editor.draft,
+                isNew: editor.isNew,
+                existing: HealthRuleStorage.load(for: editor.serverID),
+                onSave: { rule in store(rule, for: editor.serverID) },
+                onDelete: { id in changeRules(of: [editor.serverID]) { rules in rules.filter { $0.id != id } } }
+            )
+        }
+    }
+
+    private var checkSection: some View {
+        Card {
+            CardRow(
+                title: "Evaluate Now",
+                subtitle: "Runs every enabled rule once when connected.",
+                leadingIcon: "play.circle",
+                leadingIconColor: DS.textSecondary,
+                action: { Task { await evaluate() } },
+                accessory: { if isEvaluating { ProgressView().controlSize(.small) } }
+            )
+            if !missingProbes.isEmpty, settings.selectedServerID != nil {
+                CardRow(
+                    title: "Add Probe Defaults",
+                    subtitle: "Adds: \(missingProbes.map(title(for:)).joined(separator: ", ")).",
+                    leadingIcon: "plus.circle",
+                    leadingIconColor: DS.textSecondary,
+                    action: addProbeDefaults
+                )
+            }
+            CardRow(
+                title: "Reset Rules",
+                leadingIcon: "arrow.counterclockwise",
+                leadingIconColor: DS.textSecondary,
+                action: { resetTarget = selectedServer }
+            )
+        }
+    }
+
+    private var backgroundAlertsSection: some View {
+        Card(footer: coversFailedServices ? nil : "No rule covers failed services, so a failed unit raises no alert.") {
+            BackgroundAlertsToggle(
+                serverID: settings.selectedServerID, title: "Background Alerts",
+                onChange: { backgroundAlertsEnabled = $0 })
+            if backgroundAlertsEnabled {
+                CardRow(
+                    title: "Server reachability",
+                    subtitle: "Checked from this device, even while it is locked.",
+                    leadingIcon: "dot.radiowaves.left.and.right",
+                    leadingIconColor: DS.textSecondary,
+                    accessory: {
+                        DSChip(text: "Any time", style: .tagSecondary)
+                    }
+                )
+            }
+        }
+    }
+
+    private var rulesSection: some View {
+        Card(title: "Rules", footer: rulesFooter) {
+            ForEach(rules) { rule in
+                CardRow(
+                    title: title(for: rule),
+                    subtitle: subtitle(for: rule),
+                    value: rule.enabled ? "On" : "Off",
+                    leadingIcon: "checklist",
+                    leadingIconColor: rule.enabled ? DS.success : DS.textTertiary,
+                    action: { edit(HealthRuleDraft(rule), isNew: false) },
+                    accessory: {
+                        if backgroundAlertsEnabled, rule.enabled {
+                            DSChip(text: backgroundChipText(for: rule), style: .tagSecondary)
+                        }
+                    }
+                )
+                .accessibilityHint("Edits this rule")
+            }
+            CardRow(
+                title: "New Rule",
+                leadingIcon: "plus",
+                leadingIconColor: DS.accentPrimary,
+                action: { edit(HealthRuleDraft(), isNew: true) }
+            )
+        }
+    }
+
+    private var rulesFooter: String? {
+        if rules.isEmpty {
+            return "No rules. Background alerts then only tell you when the server does not answer."
+        }
+        return backgroundAlertsEnabled && hasOnHostRule
+            ? "Rules marked “While unlocked” need an unlocked device and are skipped during a background check when this iPhone is locked."
+            : nil
+    }
+
+    private var coversFailedServices: Bool {
+        rules.contains { rule in
+            guard case .anyServiceFailed(_, _, _, true) = rule else { return false }
+            return true
         }
     }
 
@@ -208,6 +248,7 @@ struct HealthRulesToolView: View {
         case .noReading: return "The server did not return a reading."
         case .portsNotEnumerated: return "The server could not list its listening ports."
         case .servicesNotListed: return "The server could not list failed services."
+        case .containersNotListed: return "The server could not list its containers without sudo."
         }
     }
 
@@ -253,24 +294,66 @@ struct HealthRulesToolView: View {
 
     private var suggestedPacksSection: some View {
         Card(title: "Suggested Packs") {
-            ForEach(Array(suggestedPacks.enumerated()), id: \.element.id) { index, pack in
+            ForEach(suggestedPacks) { pack in
                 CardRow(
                     title: pack.title,
                     subtitle: pack.subtitle,
                     leadingIcon: "heart.text.square",
                     leadingIconColor: DS.textSecondary,
-                    action: { presentApplyTargets(for: pack) },
+                    action: canApply(pack) ? { presentApplyTargets(for: pack) } : nil,
                     accessory: {
-                        DSChip(text: bulkTargets.count > 1 ? "Apply Pack" : "This Server", style: .tagAccent)
+                        if canApply(pack) {
+                            DSChip(text: bulkTargets.count > 1 ? "Apply Pack" : "This Server", style: .tagAccent)
+                        } else {
+                            DSChip(text: "Added", style: .statusSuccess)
+                        }
                     }
                 )
             }
         }
     }
 
+    /// False when this server has every rule of the pack and there is no other server to apply it to.
+    private func canApply(_ pack: HealthRulePack) -> Bool {
+        bulkTargets.count > 1
+            || !HealthRulePackPolicy.missing(HealthRuleBulkApplyPolicy.ruleSet(for: pack.id), in: rules).isEmpty
+    }
+
+    private var missingProbes: [HealthRule] {
+        HealthRulePackPolicy.missing(HealthRuleStorage.probeDefaults(), in: rules)
+    }
+
     private func addProbeDefaults() {
-        rules.append(contentsOf: HealthRuleStorage.probeDefaults())
-        HealthRuleStorage.save(rules, for: settings.selectedServerID)
+        guard let serverID = settings.selectedServerID else { return }
+        changeRules(of: [serverID]) { HealthRulePackPolicy.adding(HealthRuleStorage.probeDefaults(), to: $0) }
+    }
+
+    private func edit(_ draft: HealthRuleDraft, isNew: Bool) {
+        guard let serverID = settings.selectedServerID else { return }
+        editor = RuleEditor(serverID: serverID, draft: draft, isNew: isNew)
+    }
+
+    private func store(_ rule: HealthRule, for serverID: UUID) {
+        changeRules(of: [serverID]) { rules in
+            rules.contains { $0.id == rule.id } ? rules.map { $0.id == rule.id ? rule : $0 } : rules + [rule]
+        }
+    }
+
+    /// The one way rules change: each server's own stored rules are the starting point, and an earlier result, or
+    /// one still on its way, never stands beside rules it was not made with.
+    private func changeRules(of serverIDs: [UUID], _ change: ([HealthRule]) -> [HealthRule]) {
+        for serverID in serverIDs {
+            HealthRuleStorage.save(change(HealthRuleStorage.load(for: serverID)), for: serverID)
+        }
+        guard let selected = settings.selectedServerID, serverIDs.contains(selected) else { return }
+        discardOutcome()
+        rules = HealthRuleStorage.load(for: selected)
+    }
+
+    private func discardOutcome() {
+        evaluationGeneration += 1
+        isEvaluating = false
+        outcome = nil
     }
 
     private func presentApplyTargets(for pack: HealthRulePack) {
@@ -289,84 +372,20 @@ struct HealthRulesToolView: View {
     }
 
     private func applyPack(_ pack: HealthRulePack, to target: HealthRuleBulkTarget) {
-        let next = HealthRuleBulkApplyPolicy.ruleSet(for: pack.id)
-        HealthRuleStorage.save(next, for: target.serverIDs)
-        if target.serverIDs.contains(where: { $0 == settings.selectedServerID }) {
-            rules = next
+        changeRules(of: target.serverIDs) {
+            HealthRulePackPolicy.adding(HealthRuleBulkApplyPolicy.ruleSet(for: pack.id), to: $0)
         }
-        outcome = nil
         pendingPack = nil
     }
 
-    private func resetRules() {
-        rules = HealthRuleStorage.defaultRules()
-        outcome = nil
-        HealthRuleStorage.save(rules, for: settings.selectedServerID)
+    private func resetRules(of serverID: UUID) {
+        changeRules(of: [serverID]) { _ in HealthRuleStorage.defaultRules() }
     }
 
     private func reloadRules() {
         rules = HealthRuleStorage.load(for: settings.selectedServerID)
         outcome = nil
         backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: settings.selectedServerID)
-        backgroundAlertsNote = .none
-        backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
-    }
-
-    private var backgroundAlertsBinding: Binding<Bool> {
-        Binding(
-            get: { backgroundAlertsEnabled },
-            set: { newValue in
-                // Write the intended state synchronously so the switch tracks
-                // the gesture immediately, then reconcile from the source of
-                // truth after the async attempt. The optimistic write + truth
-                // re-read guarantees a value change even on a repeat denial,
-                // so the switch never sticks ON for a server that isn't armed.
-                backgroundAlertsEnabled = newValue
-                backgroundAlertsNote = .none
-                backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
-                let serverID = settings.selectedServerID
-                Task {
-                    let result = await settings.setBackgroundAlerts(enabled: newValue, for: serverID)
-                    // After a server switch the switch and note belong to the new server (reloadRules).
-                    guard settings.selectedServerID == serverID else { return }
-                    backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: serverID)
-                    switch result {
-                    case .applied: backgroundAlertsNote = .none
-                    case .notScheduled: backgroundAlertsNote = .notScheduled
-                    case .authorizationDenied: backgroundAlertsNote = .authorizationDenied
-                    case .unsupportedServer: backgroundAlertsNote = .unsupportedServer
-                    }
-                }
-            }
-        )
-    }
-
-    private var backgroundAlertsSubtitle: String {
-        switch backgroundAlertsNote {
-        case .authorizationDenied:
-            return "Notifications are off. Allow them for Nodex in iOS Settings."
-        case .unsupportedServer:
-            return "Background alerts aren't available for the demo server."
-        case .none, .notScheduled:
-            break
-        }
-        let serverName = selectedServer?.displayName
-        guard backgroundAlertsEnabled else {
-            if let serverName {
-                return "Notify when checks fail on \(serverName), even with Nodex closed."
-            }
-            return "Notify when checks fail, even with Nodex closed."
-        }
-        if let backgroundRefreshProblem { return backgroundRefreshProblem }
-        if backgroundAlertsNote == .notScheduled {
-            return "iOS did not schedule a check when alerts were turned on. Nodex asks again each time you leave the app."
-        }
-        let scope = serverName.map { "For \($0). " } ?? ""
-        if let lastCheck = settings.backgroundAlertsLastCheck(for: settings.selectedServerID) {
-            let relative = lastCheck.formatted(.relative(presentation: .named))
-            return "\(scope)Last checked \(relative)."
-        }
-        return "\(scope)Waiting for iOS to grant the first background check."
     }
 
     /// Background-coverage label for a rule: phone-side probes run "Any time"
@@ -390,6 +409,8 @@ struct HealthRulesToolView: View {
         case .portClosed(_, let port, _, _): return "Port \(port)"
         case .httpCheck(_, let name, _, _, _): return "HTTP \(name)"
         case .gpuThreshold: return "GPU threshold"
+        case .anyServiceFailed: return "Any failed service"
+        case .containerDown(_, let name, _, _): return "Container \(name)"
         }
     }
 
@@ -399,8 +420,13 @@ struct HealthRulesToolView: View {
             return "Warn \(Int(warning))%, critical \(Int(critical))%"
         case .serviceFailed(_, _, let severity, _),
              .portClosed(_, _, let severity, _),
-             .httpCheck(_, _, _, let severity, _):
+             .httpCheck(_, _, _, let severity, _),
+             .containerDown(_, _, let severity, _):
             return "Raises \(severity.rawValue)"
+        case .anyServiceFailed(_, let excluding, let severity, _):
+            return excluding.isEmpty
+                ? "Raises \(severity.rawValue)"
+                : "Raises \(severity.rawValue), except for \(excluding.joined(separator: ", "))"
         case .gpuThreshold(_, let warning, let critical, _):
             return "Warn \(Int(warning))%, critical \(Int(critical))%"
         }
@@ -436,12 +462,15 @@ enum HealthRuleStorage {
         return HealthRuleStore.load(for: serverID)
     }
 
+    /// Saves the rules of one server. Alerts the new rules no longer raise go with their delivered notifications,
+    /// so that the next check does not call them resolved.
+    @MainActor
     static func save(_ rules: [HealthRule], for serverID: UUID?) {
         guard let serverID else { return }
-        save(rules, for: [serverID])
-    }
-
-    static func save(_ rules: [HealthRule], for serverIDs: [UUID]) {
-        HealthRuleStore.save(rules, for: serverIDs)
+        let previous = HealthRuleStore.load(for: serverID)
+        guard rules != previous else { return }
+        HealthRuleStore.save(rules, for: [serverID])
+        let outdated = BackgroundAlertStore.rulesChanged(serverID: serverID, from: previous, to: rules)
+        NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: outdated)
     }
 }

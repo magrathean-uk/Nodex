@@ -1,0 +1,108 @@
+import Foundation
+import NodexCore
+import SwiftUI
+import UIKit
+
+/// The switch for one server's background alerts, with the state behind it. Used wherever a server is set up or
+/// watched, so the wording and the permission handling are the same everywhere.
+struct BackgroundAlertsToggle: View {
+    @Environment(AppViewModel.self) private var viewModel
+    let serverID: UUID?
+    var title = "Notify Me About This Server"
+    /// Called with the stored state after the user moved the switch.
+    var onChange: @MainActor (Bool) -> Void = { _ in }
+
+    @State private var isEnabled = false
+    /// The server `isEnabled` and `note` belong to.
+    @State private var shownServerID: UUID?
+    @State private var note: Note = .none
+    /// Set while iOS allows no background check, whatever the switch says.
+    @State private var refreshProblem: String?
+
+    private enum Note: Equatable {
+        case none
+        case notScheduled
+        case authorizationDenied
+        case unsupportedServer
+    }
+
+    var body: some View {
+        CardRow(
+            title: title,
+            subtitle: subtitle,
+            leadingIcon: "bell.badge",
+            leadingIconColor: isEnabled ? DS.success : DS.textSecondary,
+            accessory: {
+                Toggle(title, isOn: binding)
+                    .labelsHidden()
+            }
+        )
+        .task(id: serverID) { reload() }
+        .onReceive(
+            NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)
+        ) { _ in
+            refreshProblem = AppViewModel.backgroundRefreshProblem
+        }
+    }
+
+    private func reload() {
+        shownServerID = serverID
+        isEnabled = viewModel.isBackgroundAlertsEnabled(for: serverID)
+        note = .none
+        refreshProblem = AppViewModel.backgroundRefreshProblem
+    }
+
+    private var binding: Binding<Bool> {
+        Binding(
+            get: { isEnabled },
+            set: { newValue in
+                // Write the intended state synchronously so the switch tracks
+                // the gesture immediately, then reconcile from the source of
+                // truth after the async attempt. The optimistic write + truth
+                // re-read guarantees a value change even on a repeat denial,
+                // so the switch never sticks ON for a server that isn't armed.
+                isEnabled = newValue
+                note = .none
+                refreshProblem = AppViewModel.backgroundRefreshProblem
+                let changedID = serverID
+                Task {
+                    let result = await viewModel.setBackgroundAlerts(enabled: newValue, for: changedID)
+                    let stored = viewModel.isBackgroundAlertsEnabled(for: changedID)
+                    // After a server switch the switch and note belong to the new server (reload).
+                    guard shownServerID == changedID else { return }
+                    isEnabled = stored
+                    switch result {
+                    case .applied: note = .none
+                    case .notScheduled: note = .notScheduled
+                    case .authorizationDenied: note = .authorizationDenied
+                    case .unsupportedServer: note = .unsupportedServer
+                    }
+                    onChange(stored)
+                }
+            }
+        )
+    }
+
+    private var subtitle: String {
+        switch note {
+        case .authorizationDenied:
+            return "Notifications are off. Allow them for Nodex in iOS Settings."
+        case .unsupportedServer:
+            return "Background alerts aren't available for the demo server."
+        case .none, .notScheduled:
+            break
+        }
+        let serverName = viewModel.servers.first { $0.id == serverID }?.displayName ?? "the server"
+        guard isEnabled else {
+            return "Notify when \(serverName) stops answering or one of its health rules fails, even with Nodex closed."
+        }
+        if let refreshProblem { return refreshProblem }
+        if note == .notScheduled {
+            return "iOS did not schedule a check when alerts were turned on. Nodex asks again each time you leave the app."
+        }
+        if let lastCheck = viewModel.backgroundAlertsLastCheck(for: serverID) {
+            return "For \(serverName). Last checked \(lastCheck.formatted(.relative(presentation: .named)))."
+        }
+        return "For \(serverName). Waiting for iOS to grant the first background check."
+    }
+}

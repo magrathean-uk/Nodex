@@ -55,6 +55,9 @@ struct DockerContainerDetailView: View {
                 if let s = stats { statsCard(s) }
                 if !container.ports.isEmpty { portsCard }
                 actionsCard
+                Card(title: "Alerts") {
+                    AlertRuleToggle(subject: .container(container.name), serverID: serverID)
+                }
                 eventsCard
                 activityTimelineCard
             }
