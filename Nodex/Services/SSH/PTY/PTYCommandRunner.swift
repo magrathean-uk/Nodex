@@ -7,7 +7,7 @@ struct PTYCommandResult {
     let output: String
     let exitCode: Int
     /// Set only for a command that was sent input: the output before that input was stripped from it. Only
-    /// SudoSession.prime reads it, to classify sudo's own words; nothing shown or stored uses it.
+    /// SudoSession.unlock reads it, to classify sudo's own words; nothing shown or stored uses it.
     var unstrippedOutput: String? = nil
 }
 
@@ -114,6 +114,13 @@ actor PTYCommandRunner {
         try await ensureSession()
         insertSetupIfNeeded()
         await startNextIfIdle()
+    }
+
+    /// Makes sudo ask for the password again on this shell, after the commands already here. Without an open shell
+    /// there is no ticket, and none is opened for this.
+    func endSudoTicket() async {
+        guard session != nil, !isRetired else { return }
+        _ = try? await runWithStatus(command: "sudo -k </dev/null", timeout: 5)
     }
 
     /// Closes the shell after the commands that still use it: one of them may be a change on the server, which

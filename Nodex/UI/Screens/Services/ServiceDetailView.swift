@@ -177,7 +177,7 @@ struct ServiceDetailView: View {
                 confirmTitle: "Execute",
                 onConfirm: { password in
                     if let action = selectedAction, let serverID = passwordPromptServerID {
-                        performAction(action, expectedServerID: serverID, sudoPassword: password)
+                        performAction(action, expectedServerID: serverID, sudoPassword: password, passwordIsTyped: true)
                     }
                 },
                 onCancel: {
@@ -458,7 +458,12 @@ struct ServiceDetailView: View {
         }
     }
 
+    /// The action that waits for its outcome on this server, also one that was sent before this page opened.
+    private var runningAction: RunningAction? { viewModel.runningActions.action(on: serverID) }
+
+    @ViewBuilder
     private var quickActionsGrid: some View {
+        if let runningAction { RunningActionRow(running: runningAction) }
         ForEach([ServiceAction.start, .stop, .restart, .enable, .disable, .status], id: \.self) { action in
             actionButton(for: action)
         }
@@ -476,7 +481,8 @@ struct ServiceDetailView: View {
                 Label(action.displayName, systemImage: action.icon)
             }
         }
-        .disabled(isPerformingAction || viewModel.connectionState != .connected)
+        .disabled(
+            isPerformingAction || (runningAction != nil && action != .status) || viewModel.connectionState != .connected)
     }
     
     private func actionHistoryRow(_ entry: ServiceActionLogEntry) -> some View {
@@ -603,7 +609,7 @@ struct ServiceDetailView: View {
         if action.requiresSudo {
             Task {
                 if let saved = await viewModel.getSudoPassword() {
-                    performAction(action, expectedServerID: serverID, sudoPassword: saved, allowPromptOnFailure: true)
+                    performAction(action, expectedServerID: serverID, sudoPassword: saved, passwordIsTyped: false)
                 } else {
                     let notice = await viewModel.sudoPromptNotice()
                     await MainActor.run {
@@ -613,7 +619,7 @@ struct ServiceDetailView: View {
                 }
             }
         } else {
-            performAction(action, expectedServerID: serverID, sudoPassword: nil)
+            performAction(action, expectedServerID: serverID, sudoPassword: nil, passwordIsTyped: false)
         }
     }
 
@@ -621,7 +627,7 @@ struct ServiceDetailView: View {
         _ action: ServiceAction,
         expectedServerID: UUID,
         sudoPassword: String?,
-        allowPromptOnFailure: Bool = false
+        passwordIsTyped: Bool
     ) {
         isPerformingAction = true
         let entryID = appendActionHistory(for: action, sudoPassword: sudoPassword)
@@ -632,12 +638,13 @@ struct ServiceDetailView: View {
                 service.name,
                 action: action,
                 expectedServerID: expectedServerID,
-                sudoPassword: sudoPassword
+                sudoPassword: sudoPassword,
+                passwordIsTyped: passwordIsTyped
             )
             // The sheet opens again only when another password can help; every other refusal stays a plain error.
             var asksForPassword = false
             var notice: String?
-            if allowPromptOnFailure, case .sudoRefused(let failure, _) = result,
+            if !passwordIsTyped, case .sudoRefused(let failure, _) = result,
                 SudoPasswordPolicy.passwordCanHelp(failure)
             {
                 asksForPassword = true

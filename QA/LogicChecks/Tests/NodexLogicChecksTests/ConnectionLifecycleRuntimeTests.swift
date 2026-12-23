@@ -81,6 +81,7 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Services.swift", "func stopAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServices()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServicesForPolling()"),
+        ("Nodex/App/AppViewModel+Services.swift", "func forgetSudoPassword("),
         ("Nodex/App/AppViewModel+Docker.swift", "func startDockerPolling()"),
         ("Nodex/App/AppViewModel+Docker.swift", "func stopDockerPolling()"),
     ]
@@ -591,7 +592,18 @@ struct ConnectionLifecycleRuntimeTests {
     /// The pool knows a connection by host, port and user, so an edit closes the one opened before it.
     @Test(.timeLimit(.minutes(5)))
     func editedServerClosesItsOldConnection() throws {
-        try Self.expectLines(["edit-closed=a.example then=b.example"])
+        try Self.expectLines(["edit-closed=a.example then=b.example", "edit-sudo-cleared=a.example action-noted=false"])
+    }
+
+    /// The new password or key could not be saved, so the row still names the old server's. The new address is not
+    /// offered it, also not on the next return to the app, until the user connects or the save is complete.
+    @Test(.timeLimit(.minutes(5)))
+    func anIncompleteSaveDoesNotConnect() throws {
+        try Self.expectLines([
+            "incomplete-state=disconnected closed=a.example new-contacts=0",
+            "incomplete-after-return=disconnected new-contacts=0",
+            "incomplete-completed=connected",
+        ])
     }
 
     /// D35 blocker 2, the real transport (it cannot be built here): SSHClient runs the gate's hold check
@@ -798,11 +810,14 @@ struct ConnectionLifecycleRuntimeTests {
             try await reach(server, "plan")
             return "ok"
         }
+        func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String?, passwordIsTyped: Bool) async throws -> String {
+            try await execute(on: server, plan: plan, sudoPassword: sudoPassword)
+        }
         func executeWithSudo(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String {
             try await reach(server, rawCommand)
             return "ok"
         }
-        func primeSudoTicket(on server: HostConfig, password: String, channel: CommandChannel = .ops) async throws {
+        func primeSudoTicket(on server: HostConfig, password: String, passwordIsTyped: Bool, channel: CommandChannel = .ops) async throws {
             try await reach(server, "sudo")
         }
         private(set) var closed: [String] = []
@@ -819,7 +834,6 @@ struct ConnectionLifecycleRuntimeTests {
             return AsyncThrowingStream { $0.finish() }
         }
         func commandMetricsSnapshot() -> [CommandMetricSample] { [] }
-        func cacheSudoPassword(for server: HostConfig, password: String) async {}
         func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
         private(set) var clearedSudoHosts: [String] = []
         func clearCachedSudoPassword(for server: HostConfig) async { clearedSudoHosts.append(server.hostname) }
@@ -983,6 +997,7 @@ struct ConnectionLifecycleRuntimeTests {
         var reconnectDeadline: Date?
         var reconnectAttempt = 0
         var journalUseRoot = false
+        var runningActions = RunningActions()
         func savedCredentialsDidChange() {}
         var pollTask: Task<Void, Never>?
         var pollTaskToken = UUID()
@@ -1993,10 +2008,42 @@ struct ConnectionLifecycleRuntimeTests {
         let before = await model.sshClient.base.closed.count
         var edited = model.hostConfig
         edited.hostname = "b.example"
+        _ = model.runningActions.begin(
+            RunningAction(serverID: edited.id, action: "stop", target: "web", title: "Stop web"))
         _ = model.commitServerCredentials(edited)
+        let noted = model.runningActions.action(on: edited.id) != nil
         await waitFor(2) { model.connectionState == .connected }
         let closed = await model.sshClient.base.closed.dropFirst(before)
         print("edit-closed=\(closed.first ?? "none") then=\(closed.dropFirst().first ?? "none")")
+        await pause()
+        let cleared = await model.sshClient.base.clearedSudoHosts.joined(separator: ",")
+        print("edit-sudo-cleared=\(cleared) action-noted=\(noted)")
+    }
+
+    @MainActor func incompleteSaveDoesNotConnect() async {
+        let model = makeModel("incomplete")
+        await model.connect()
+        await pause()
+        let before = await model.sshClient.base.closed.count
+        var edited = model.hostConfig
+        edited.hostname = "b.example"
+        _ = model.commitServerCredentials(edited, signInIncomplete: true)
+        await pause(500)
+        func newContacts() async -> Int {
+            await model.sshClient.base.contacts.filter { $0.hasPrefix("b.example") }.count
+        }
+        let closed = await model.sshClient.base.closed.dropFirst(before).joined(separator: ",")
+        print("incomplete-state=\(state(model)) closed=\(closed) new-contacts=\(await newContacts())")
+        model.sceneDidEnterBackground()
+        model.sceneDidBecomeActive()
+        await pause(500)
+        print("incomplete-after-return=\(state(model)) new-contacts=\(await newContacts())")
+        edited.authMethod = .password(keychainID: "auth-incomplete-2")
+        AppCredentialStore.live.ids.insert("auth-incomplete-2")
+        _ = model.commitServerCredentials(edited, secretChanged: true)
+        await waitFor(2) { model.connectionState == .connected }
+        print("incomplete-completed=\(state(model))")
+        model.disconnect()
     }
 
     DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
@@ -2054,6 +2101,7 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await demoReturns() }
             group.addTask { await routeToUnavailableServer() }
             group.addTask { await editClosesTheOldConnection() }
+            group.addTask { await incompleteSaveDoesNotConnect() }
         }
         exit(0)
     }

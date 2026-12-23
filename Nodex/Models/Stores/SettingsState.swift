@@ -115,8 +115,11 @@ final class SettingsState {
     /// The server detail screen's save, the one settings path that may change the server's
     /// credential references. False when the server could not be saved.
     @discardableResult
-    func commitServerCredentials(_ server: HostConfig, secretChanged: Bool, sudoChanged: Bool) -> Bool {
-        viewModel.commitServerCredentials(server, secretChanged: secretChanged, sudoChanged: sudoChanged)
+    func commitServerCredentials(
+        _ server: HostConfig, secretChanged: Bool, sudoChanged: Bool, signInIncomplete: Bool
+    ) -> Bool {
+        viewModel.commitServerCredentials(
+            server, secretChanged: secretChanged, sudoChanged: sudoChanged, signInIncomplete: signInIncomplete)
     }
 
     /// False when the server was not deleted; nothing else changed then.
@@ -158,8 +161,16 @@ final class SettingsState {
         viewModel.disconnect()
     }
 
-    func serverPowerAction(_ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String) async -> QuickActionResult {
-        await viewModel.serverPowerAction(action, expectedServerID: expectedServerID, sudoPassword: sudoPassword)
+    func serverPowerAction(
+        _ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String, passwordIsTyped: Bool
+    ) async -> QuickActionResult {
+        await viewModel.serverPowerAction(
+            action, expectedServerID: expectedServerID, sudoPassword: sudoPassword, passwordIsTyped: passwordIsTyped)
+    }
+
+    /// The service, container or power action that waits for its outcome on this server.
+    func runningAction(on serverID: UUID) -> RunningAction? {
+        viewModel.runningActions.action(on: serverID)
     }
 
     func tmuxSessionName(for server: HostConfig) -> String {

@@ -81,9 +81,12 @@ extension AppViewModel {
     /// The server detail screen's save: the one caller that may change the row's connection
     /// settings and credential references (ServerPersistenceStore.commitCredentials). `secretChanged`: the
     /// credential is another one than before, not the same one in its other slot. `sudoChanged`: the sudo password
-    /// was cleared or replaced. False as for updateServerFields.
+    /// was cleared or replaced. `signInIncomplete`: the new password or key could not be saved, so the row still names
+    /// the earlier one. False as for updateServerFields.
     @discardableResult
-    func commitServerCredentials(_ server: HostConfig, secretChanged: Bool = false, sudoChanged: Bool = false) -> Bool {
+    func commitServerCredentials(
+        _ server: HostConfig, secretChanged: Bool = false, sudoChanged: Bool = false, signInIncomplete: Bool = false
+    ) -> Bool {
         guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return false }
         let previous = servers[idx]
         if isDemoMode && server.id == Self.demoServerConfig.id {
@@ -93,6 +96,7 @@ extension AppViewModel {
             servers = serverStore.servers
             guard saved else { return false }
         }
+        var forgetsSudoPassword = sudoChanged
         if let saved = servers.first(where: { $0.id == server.id }) {
             resetCapabilitiesIfTargetChanged(from: previous, to: saved)
             // Nobody has asked the new address yet, so what the old one met does not hold it.
@@ -109,19 +113,27 @@ extension AppViewModel {
             if addressChanged || credentialChanged {
                 forgetRefusedSignIn(of: saved.id, addressChanged: addressChanged)
             }
+            if addressChanged || saved.username != previous.username {
+                // What sudo said belongs to the account it was asked for.
+                forgetsSudoPassword = true
+                // Nor may a check of this server take the earlier credential to the new account by itself.
+                if signInIncomplete {
+                    sshClient.hold(saved.id, after: .authenticationFailed("The new password or key is not saved yet."))
+                }
+            }
         }
-        if sudoChanged {
-            // The session's copy would go on answering for the password that was cleared or replaced.
-            Task { await self.sshClient.clearCachedSudoPassword(for: previous) }
-        }
+        // The session's copy would go on answering for the password that was cleared or replaced.
+        if forgetsSudoPassword { forgetSudoPassword(of: previous) }
         savedCredentialsDidChange()
-        didSaveServer(from: previous, secretChanged: secretChanged)
+        didSaveServer(from: previous, secretChanged: secretChanged, signInIncomplete: signInIncomplete)
         return true
     }
 
     /// After a server's row changed: refresh the system surfaces; for the selected server, reset the
     /// public IP when its lookup was toggled and reconnect when a connection setting or the secret changed.
-    private func didSaveServer(from previous: HostConfig, secretChanged: Bool = false) {
+    private func didSaveServer(
+        from previous: HostConfig, secretChanged: Bool = false, signInIncomplete: Bool = false
+    ) {
         updateSystemSurfaceCatalog()
         // A widget row belongs to the endpoint it was checked against (host, port, user).
         if let saved = servers.first(where: { $0.id == previous.id }),
@@ -143,8 +155,10 @@ extension AppViewModel {
             // Prefetched data (counters for the first CPU and network rates) belongs to the endpoint it was
             // read from, so it is kept only when the host and port are unchanged (issue #26 item 26).
             let sameEndpoint = previous.hostname == server.hostname && previous.port == server.port
-            disconnect(markManual: false, preservePrefetch: sameEndpoint, closing: previous)
-            if canConnectSelectedServer {
+            // With an incomplete save the new address would be offered the password or key of the old one. Only the
+            // user connects then, or a save that completes the edit.
+            disconnect(markManual: signInIncomplete, preservePrefetch: sameEndpoint, closing: previous)
+            if !signInIncomplete, canConnectSelectedServer {
                 Task { await self.connect(preservePrefetch: sameEndpoint) }
             }
         }
@@ -170,6 +184,7 @@ extension AppViewModel {
         }
         if let removed {
             releaseHostKeyHolds(ofDeleted: removed)
+            forgetSudoPassword(of: removed)
         }
 
         // Remove alert history for this server

@@ -155,6 +155,15 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         try await gated(server) { try await base.execute(on: server, plan: plan, sudoPassword: sudoPassword) }
     }
 
+    func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String?, passwordIsTyped: Bool)
+        async throws -> String
+    {
+        try await gated(server) {
+            try await base.execute(
+                on: server, plan: plan, sudoPassword: sudoPassword, passwordIsTyped: passwordIsTyped)
+        }
+    }
+
     func execute(
         on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10,
         channel: SSHClient.CommandChannel = .ops
@@ -209,10 +218,13 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         try await gated(server) { try await base.executeStream(on: server, command: command) }
     }
 
-    func primeSudoTicket(on server: HostConfig, password: String, channel: SSHClient.CommandChannel = .ops)
-        async throws
-    {
-        try await gated(server) { try await base.primeSudoTicket(on: server, password: password, channel: channel) }
+    func primeSudoTicket(
+        on server: HostConfig, password: String, passwordIsTyped: Bool, channel: SSHClient.CommandChannel = .ops
+    ) async throws {
+        try await gated(server) {
+            try await base.primeSudoTicket(
+                on: server, password: password, passwordIsTyped: passwordIsTyped, channel: channel)
+        }
     }
 
     func prewarmChannels(for server: HostConfig) async {
@@ -233,14 +245,11 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         await base.commandMetricsSnapshot()
     }
 
-    func cacheSudoPassword(for server: HostConfig, password: String) async {
-        await base.cacheSudoPassword(for: server, password: password)
-    }
-
     func getCachedSudoPassword(for server: HostConfig) async -> String? {
         await base.getCachedSudoPassword(for: server)
     }
 
+    /// Reaches only shells that are open already, to end their sudo tickets.
     func clearCachedSudoPassword(for server: HostConfig) async {
         await base.clearCachedSudoPassword(for: server)
     }
