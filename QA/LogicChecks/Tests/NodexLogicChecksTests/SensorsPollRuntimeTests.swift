@@ -266,7 +266,7 @@ struct SensorsPollRuntimeTests {
     @Test
     func slowPollCallsTheSensorsFallbackAfterTheStaticResult() throws {
         func code(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
                 .split(separator: "\n", omittingEmptySubsequences: false)
                 .map { line -> String in
                     var s = String(line)

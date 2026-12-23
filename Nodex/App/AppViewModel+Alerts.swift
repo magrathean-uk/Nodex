@@ -1,0 +1,241 @@
+import Foundation
+import NodexCore
+import SwiftUI
+
+extension AppViewModel {
+    func startAlertsPolling() {
+        monitorSession.requestFeature(.alerts)
+        let serverID = hostConfig.id
+        featurePollCoordinator.start(
+            feature: .alerts,
+            configuredPollInterval: { self.configuredPollInterval },
+            serverPollInterval: { self.hostConfig.pollIntervalSeconds },
+            canContinue: { self.featurePollMayContinue(.alerts, on: serverID) },
+            poll: { await self.refreshAlertsForPolling() }
+        )
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
+    }
+
+    func stopAlertsPolling() {
+        monitorSession.withdrawFeature(.alerts)
+        featurePollCoordinator.stop(feature: .alerts)
+        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
+    }
+
+    /// A screen wants live alerts (the Overview disclosure or the full list). The poll runs while any
+    /// owner holds it, and the journal is read deeply only while one does.
+    func requestAlertsPolling(owner: String) {
+        if alertsPollOwners.add(owner) {
+            startAlertsPolling()
+        }
+        alertsExpanded = true
+    }
+
+    func releaseAlertsPolling(owner: String) {
+        if alertsPollOwners.remove(owner) {
+            stopAlertsPolling()
+        }
+        alertsExpanded = !alertsPollOwners.isEmpty
+    }
+
+    func refreshAlertsForPolling() async -> FeaturePollCoordinator.PollResult {
+        return await refreshAlertsNow()
+    }
+
+    @discardableResult
+    func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult {
+        if isDemoMode {
+            alertsCheck = AlertsCheckStatus(lastSuccess: .now, windowMinutes: hostConfig.alertLookbackMinutes)
+            return .success()
+        }
+        guard connectionState == .connected else { return .skipped }
+        let host = hostConfig
+        let serverID = host.id
+        let lookbackMinutes = host.alertLookbackMinutes
+        let useRoot = journalUseRoot
+        alertsChecksInFlight += 1
+        alertsCheck.isChecking = true
+        defer {
+            alertsChecksInFlight = max(0, alertsChecksInFlight - 1)
+            if selectedServerID == serverID { alertsCheck.isChecking = alertsChecksInFlight > 0 }
+        }
+        // Alerts are judged against the service list, so each check reads it first.
+        let listingFailure: String?
+        switch await refreshServices() {
+        case .success:
+            // A systemd host always lists services: an empty list is a failed read, not a healthy server.
+            listingFailure = services.isEmpty ? "The server returned no services." : nil
+        case .failure(let message, _):
+            listingFailure = "The service list could not be read. \(message)"
+        case .skipped:
+            return .skipped
+        }
+        if let listingFailure {
+            alertsCheck.failure = listingFailure
+            featurePollCoordinator.recordError(.alerts, message: listingFailure)
+            return .failure(listingFailure)
+        }
+        let servicesSnapshot = services
+        do {
+            let now = Date()
+            // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
+            let lineCount = alertsExpanded ? 400 : 50
+            let events = try await monitoringService.fetchRecentLogs(
+                host: host,
+                minutesBack: lookbackMinutes,
+                lines: lineCount,
+                useRoot: useRoot
+            )
+            guard mayApplyResult(for: serverID) else { return .skipped }
+            let historySnapshot = alertHistoryByServerID[serverID] ?? [:]
+            let retentionSeconds = alertRetentionSeconds
+            let alertEngine = alertEngine
+
+            let result = await Task.detached(priority: .userInitiated) {
+                    var history = historySnapshot
+                    let incomingAlerts = alertEngine.aggregateAlerts(
+                        events: events,
+                        services: servicesSnapshot,
+                        lookbackMinutes: lookbackMinutes
+                    )
+                    var newKeys = Set<String>()
+
+                    func serviceState(for name: String?) -> ServiceState {
+                        guard let name,
+                            let match = servicesSnapshot.first(where: { $0.name == name })
+                        else { return .other("inactive") }
+                        return match.state
+                    }
+
+                    for alert in incomingAlerts {
+                        let key = Self.alertKey(for: alert)
+                        newKeys.insert(key)
+                        if var existing = history[key] {
+                            existing.lastSeen = max(existing.lastSeen, alert.lastSeen)
+                            existing.firstSeen = min(existing.firstSeen, alert.firstSeen)
+                            existing.occurrenceCount = max(existing.occurrenceCount, alert.occurrenceCount)
+                            existing.currentServiceState = alert.currentServiceState
+                            existing.severity = Self.maxSeverity(existing.severity, alert.severity)
+                            existing.timestamp = alert.timestamp
+                            existing.message = alert.message
+                            existing.title = alert.title
+                            existing.rawLog = alert.rawLog
+                            existing.relatedLogs = alert.relatedLogs
+                            existing.category = alert.category
+                            history[key] = existing
+                        } else {
+                            history[key] = alert
+                        }
+                    }
+
+                    let windowStart = now.addingTimeInterval(-Double(lookbackMinutes) * 60)
+                    for (key, var alert) in history {
+                        if let serviceName = alert.serviceName {
+                            alert.currentServiceState = serviceState(for: serviceName)
+                        } else if !newKeys.contains(key), alert.lastSeen < windowStart {
+                            // Inside the window it may only have been pushed out by the line limit.
+                            alert.currentServiceState = .other("inactive")
+                        }
+                        history[key] = alert
+                    }
+
+                    let cutoff = now.addingTimeInterval(-retentionSeconds)
+                    history = history.filter { _, alert in
+                        if alert.isResolved {
+                            return alert.lastSeen >= cutoff
+                        }
+                        return true
+                    }
+
+                    let sortedAlerts = history.values.sorted { $0.lastSeen > $1.lastSeen }
+                    return AlertsAggregationResult(history: history, alerts: sortedAlerts)
+            }.value
+
+            guard mayApplyResult(for: serverID) else { return .skipped }
+            alertHistoryByServerID[serverID] = result.history
+            alerts = result.alerts
+            alertsCheck.lastSuccess = Date()
+            alertsCheck.windowMinutes = lookbackMinutes
+            alertsCheck.failure = nil
+            applyAlertOverridesForSelectedServer(now: now)
+            featurePollCoordinator.recordSuccess(.alerts)
+            return .success()
+        } catch {
+            guard mayApplyResult(for: serverID) else { return .skipped }
+            alertsCheck.failure = error.localizedDescription
+            featurePollCoordinator.recordError(.alerts, message: error.localizedDescription)
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    /// Same binding as `manageService`: the password goes only to the server its prompt named.
+    func enableJournalRoot(password: String, expectedServerID: UUID) async -> Bool {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else { return false }
+        if isDemoMode {
+            journalUseRoot = true
+            return true
+        }
+        // The server the sudo ticket is primed on; its journal setting is saved by ID after the await.
+        let server = hostConfig
+        // For passwordless sudo users, skip primeSudoTicket entirely
+        if server.passwordlessSudo {
+            journalUseRoot = true
+            persistJournalUseRoot(true, for: server.id)
+            return true
+        }
+        do {
+            try await sshClient.primeSudoTicket(
+                on: server, password: password, channel: .ops)
+            await sshClient.cacheSudoPassword(for: server, password: password)
+            // The live setting belongs to the server on screen, which may have changed during the awaits.
+            if hostConfig.id == server.id { journalUseRoot = true }
+            persistJournalUseRoot(true, for: server.id)
+            return true
+        } catch {
+            // Ticket priming failed but mark as enabled anyway if sudo appears to work
+            // (e.g. first call on a new channel). The caller will surface the error only
+            // if we return false.
+            return false
+        }
+    }
+
+    func disableJournalRoot() {
+        journalUseRoot = false
+        persistJournalUseRoot(false, for: hostConfig.id)
+    }
+
+    func persistJournalUseRoot(_ value: Bool, for id: UUID) {
+        updateServerFields(id, [.journalUseRoot(value)])
+    }
+
+    func fetchServiceJournal(
+        serviceName: String,
+        lines: Int = 200,
+        minutesBack: Int = 120,
+        windowEnd: Date? = nil
+    ) async throws -> [String] {
+        if isDemoMode {
+            return [
+                "Oct 10 10:00:00 demo systemd[1]: Starting \(serviceName)...",
+                "Oct 10 10:00:01 demo systemd[1]: Started \(serviceName).",
+                "Oct 10 10:05:00 demo \(serviceName)[1234]: Processing incoming request...",
+                "Oct 10 10:10:00 demo \(serviceName)[1234]: Request handled successfully."
+            ]
+        }
+        guard connectionState == .connected else {
+            throw NSError(
+                domain: "Nodex",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Not connected to the server."]
+            )
+        }
+        return try await monitoringService.fetchServiceJournal(
+            host: hostConfig,
+            serviceName: serviceName,
+            lines: lines,
+            minutesBack: minutesBack,
+            windowEnd: windowEnd,
+            useRoot: journalUseRoot
+        )
+    }
+}

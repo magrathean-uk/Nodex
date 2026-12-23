@@ -4,7 +4,7 @@ import Testing
 /// Wiring guards for App Lock. The decisions are tested by calling NodexCore (`AppLockStateTests`).
 struct AppLockWiringTests {
     private func source(_ path: String) throws -> String {
-        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     private func body(of function: String, in code: String) throws -> String {

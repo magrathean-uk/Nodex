@@ -69,7 +69,7 @@ struct OnboardingTestedCapabilitiesTests {
     @Test
     func onboardingTestClosesThePoolAndDropsStaleResults() throws {
         let view = SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Onboarding/OnboardingView.swift"), encoding: .utf8))
+            try SourceHarness.text("Nodex/UI/Screens/Onboarding/OnboardingView.swift"))
         let test = try #require(view.range(of: "private func testAuthentication() async {"))
         let end = try #require(view.range(of: "private func preflightCapabilities("))
         let body = String(view[test.upperBound..<end.lowerBound])
@@ -101,7 +101,7 @@ struct OnboardingTestedCapabilitiesTests {
     @Test
     func privateConnectionNeverEntersThePool() throws {
         let source = SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor+PrivateConnection.swift"), encoding: .utf8))
+            try SourceHarness.text("Nodex/Services/SSH/Client/RealSSHExecutor+PrivateConnection.swift"))
         let start = try #require(source.range(of: "func executeOnPrivateConnection("))
         let body = String(source[start.lowerBound...])
         for pooled in ["connections", "authTrackers", "shellRunners", "resolveConnection(", "disconnect("] {

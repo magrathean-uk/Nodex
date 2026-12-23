@@ -335,8 +335,7 @@ struct BackgroundAlertingRuntimeTests {
     /// saves a whole state or configuration loaded earlier. The behaviour is
     /// tested above; this source check (comment-stripped) only guards the wiring.
     @Test func healthCheckUsesTheStoreDeliveryAndPrunesOnlyStaleServers() throws {
-        let raw = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+BackgroundAlerts.swift"), encoding: .utf8)
+        let raw = try SourceHarness.text("Nodex/App/AppViewModel+BackgroundAlerts.swift")
         let source = SourceScan.stripCommentsAndStrings(raw)
         #expect(source.contains("BackgroundAlertStore.deliver("))
         #expect(source.contains("BackgroundAlertStore.removeServers("))
@@ -347,7 +346,7 @@ struct BackgroundAlertingRuntimeTests {
         #expect(!source.contains("saveConfig("), "callers must not write a configuration copy")
 
         let store = SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile("Nodex/App/BackgroundAlertStore.swift"), encoding: .utf8))
+            try SourceHarness.text("Nodex/App/BackgroundAlertStore.swift"))
         let foreground = try body(of: "reconcileForeground(", in: store)
         #expect(foreground.contains("beginEvaluation()") && foreground.contains("checkedAt: nil, stamp: stamp"))
         #expect(store.contains("private static func saveState("))
@@ -390,7 +389,7 @@ struct BackgroundAlertingRuntimeTests {
 
     private func stripped(_ path: String) throws -> String {
         SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+            try SourceHarness.text(path))
     }
 
     /// `AppViewModel` cannot be compiled by the harness, so the wiring is checked in comment-stripped

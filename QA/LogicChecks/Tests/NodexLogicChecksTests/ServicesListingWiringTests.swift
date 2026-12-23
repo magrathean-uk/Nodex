@@ -4,7 +4,7 @@ import Testing
 /// Wiring guards for #49. The decisions are tested by calling NodexCore (`ServicesListingPolicyTests`).
 struct ServicesListingWiringTests {
     private func source(_ path: String) throws -> String {
-        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     @Test func failedRefreshNeverAdvancesTheListedTime() throws {

@@ -1199,7 +1199,7 @@ struct ServerDetailPersistenceTests {
 
         // The store's entry points that take a whole server.
         let store = Self.section(
-            try String(contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/ServerPersistenceStore.swift"), encoding: .utf8),
+            try SourceHarness.text("Nodex/Models/Stores/ServerPersistenceStore.swift"),
             from: "final class ServerPersistenceStore {", to: "\n}\n"
         )
         let signature = try Regex(#"(?m)^    (?:@\w+ )*func (\w+)\(([^)]*)\)"#)
@@ -1209,7 +1209,7 @@ struct ServerDetailPersistenceTests {
         #expect(wholeServerEntryPoints.sorted() == ["add", "addFixture", "commitCredentials", "removeUntouchedFixture"], "\(wholeServerEntryPoints)")
 
         func source(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
         }
         let helpers = try source("Nodex/App/AppViewModel+Helpers.swift")
         let polling = try source("Nodex/App/AppViewModel+Polling.swift")
@@ -1251,7 +1251,7 @@ struct ServerDetailPersistenceTests {
         }
         #expect(found.sorted() == Self.credentialCommitLines.sorted(), "\(found.sorted())")
 
-        let helpers = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"), encoding: .utf8)
+        let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
         let fields = Self.section(helpers, from: "func updateServerFields(", to: "func commitServerCredentials(")
         #expect(fields.contains("serverStore.update(id, changes)"))
         let tmux = Self.section(helpers, from: "func setTmuxWorkspaceEnabled(", to: "func captureTmuxWorkspace(")
@@ -1262,8 +1262,8 @@ struct ServerDetailPersistenceTests {
     /// Every production line that names a credential-commit entry point.
     static let credentialCommitLines = [
         "ServerPersistenceStore.swift: func commitCredentials(_ server: HostConfig) -> Bool {",
-        "AppViewModel+Helpers.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
-        "AppViewModel+Helpers.swift: let saved = serverStore.commitCredentials(server)",
+        "AppViewModel+ServerList.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
+        "AppViewModel+ServerList.swift: let saved = serverStore.commitCredentials(server)",
         "SettingsState.swift: func commitServerCredentials(_ server: HostConfig) -> Bool {",
         "SettingsState.swift: viewModel.commitServerCredentials(server)",
         "ServerDetailView.swift: let result = setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))",
@@ -1272,16 +1272,16 @@ struct ServerDetailPersistenceTests {
     /// Round 4: the app code the Env actions mirror (distro detection, the reconnect check, persist()).
     @Test
     func backgroundWritesAndReconnectUseTheSavedRowAndIgnoreKeychainSlots() throws {
-        let polling = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Polling.swift"), encoding: .utf8)
+        let polling = try SourceHarness.text("Nodex/App/AppViewModel+Polling.swift")
         let capabilities = Self.section(polling, from: "func refreshCapabilities()", to: "\n    }\n")
         #expect(capabilities.contains("updateServerFields(config.id, [.capabilities(caps)])"))
         let distro = Self.section(polling, from: "func detectAndUpdateDistro()", to: "\n    }\n")
         #expect(distro.contains("updateServerFields(config.id, [.distro(detected)])"))
-        let helpers = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Helpers.swift"), encoding: .utf8)
+        let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
         let didSave = Self.section(helpers, from: "private func didSaveServer(from previous: HostConfig)", to: "func deleteServer")
         #expect(didSave.contains("ServerReconnectPolicy.requiresReconnect(from: previous, to: server)"))
         #expect(!didSave.contains("previous.authMethod != server.authMethod"))
-        let services = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+Services.swift"), encoding: .utf8)
+        let services = try SourceHarness.text("Nodex/App/AppViewModel+Services.swift")
         #expect(Self.section(services, from: "func persistJournalUseRoot(", to: "\n    }\n").contains("updateServerFields(id, [.journalUseRoot(value)])"))
         let persistBody = Self.section(try Self.viewSource(), from: "private func persist()", to: "private func handlePowerActionTap")
         #expect(persistBody.contains("setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))"))
@@ -1296,7 +1296,7 @@ struct ServerDetailPersistenceTests {
     }
 
     private static func viewSource() throws -> String {
-        try String(contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/ServerDetailView.swift"), encoding: .utf8)
+        try SourceHarness.text("Nodex/UI/Screens/Settings/ServerDetailView.swift")
     }
 
     /// Finding 5: the view gathers inputs and applies the result of the tested functions, with the

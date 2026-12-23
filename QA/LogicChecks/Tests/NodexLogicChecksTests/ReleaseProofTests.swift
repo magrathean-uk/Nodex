@@ -4,10 +4,7 @@ import Testing
 struct ReleaseProofTests {
     @Test
     func localChecklistNamesTheFastProof() throws {
-        let checklist = try String(
-            contentsOf: SourceHarness.repoFile("QA/ReleaseSmokeChecklist.md"),
-            encoding: .utf8
-        )
+        let checklist = try SourceHarness.text("QA/ReleaseSmokeChecklist.md")
 
         #expect(checklist.contains("## Release proof interface"))
         #expect(checklist.contains("swift test --package-path Packages/NodexCore"))
@@ -18,10 +15,7 @@ struct ReleaseProofTests {
 
     @Test
     func localFastChecksScriptExposesReleaseProofSteps() throws {
-        let script = try String(
-            contentsOf: SourceHarness.repoFile("QA/fast-checks.sh"),
-            encoding: .utf8
-        )
+        let script = try SourceHarness.text("QA/fast-checks.sh")
 
         #expect(script.contains("swift test -j 4 --package-path Packages/NodexCore"))
         #expect(script.contains("swift test -j 4 --package-path QA/LogicChecks"))

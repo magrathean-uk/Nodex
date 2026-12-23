@@ -87,10 +87,7 @@ struct UITestGateSourceTests {
 
     @Test
     func uiTestResetKeychainWipeIsDebugOnly() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/UITestBootstrap.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/App/UITestBootstrap.swift")
         let outside = Self.linesOutsideDebug(text).map(\.1)
         #expect(text.contains("KeychainHelper.deleteAll()"), "the reset path moved: update this check")
         #expect(
@@ -101,10 +98,7 @@ struct UITestGateSourceTests {
 
     @Test
     func releaseStubsKeepTheBootstrapAPIInert() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/UITestBootstrap.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/App/UITestBootstrap.swift")
         let outside = Self.linesOutsideDebug(text).map(\.1).joined(separator: "\n")
         // The non-DEBUG branch still declares every call site's symbol, all inert.
         #expect(outside.contains("static var isEnabled: Bool { false }"))

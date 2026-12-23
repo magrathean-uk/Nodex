@@ -105,7 +105,7 @@ struct NetworkReadinessRuntimeTests {
 
     @Test func routineRefreshesReuseCataloguesOrderAndRows() throws {
         func text(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
         }
         let fast = try ConnectionLifecycleRuntimeTests.declaration(
             "func applyFastPollResult(", in: "Nodex/App/AppViewModel+Polling.swift")
@@ -122,8 +122,7 @@ struct NetworkReadinessRuntimeTests {
     }
 
     @Test func streamOnlyCountsFramesWithAReadableInterface() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/Stores.swift"), encoding: .utf8)
+        let source = try SourceHarness.text("Nodex/Models/Stores/Stores.swift")
         let body = try ConnectionLifecycleRuntimeTests.declaration("private func processSnapshot(", in: "Nodex/Models/Stores/Stores.swift")
         #expect(!source.isEmpty)
         #expect(body.contains("guard sawInterface else { return }"))
@@ -131,7 +130,7 @@ struct NetworkReadinessRuntimeTests {
 
     @Test func guidanceAndStreamStateAreWiredThroughTheViews() throws {
         func text(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
         }
         let network = try text("Nodex/UI/Screens/Network/NetworkView.swift")
         #expect(network.contains("NetworkStreamPolicy.status("))

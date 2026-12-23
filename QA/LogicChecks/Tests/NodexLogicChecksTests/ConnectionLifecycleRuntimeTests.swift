@@ -12,7 +12,7 @@ import Testing
 struct ConnectionLifecycleRuntimeTests {
     /// The source of one declaration, from start through its matching closing brace.
     static func declaration(_ start: String, in path: String) throws -> String {
-        let text = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        let text = try SourceHarness.text(path)
         guard let range = text.range(of: start) else {
             throw SourceHarnessError.compileFailed("missing \(start) in \(path)")
         }
@@ -205,13 +205,12 @@ struct ConnectionLifecycleRuntimeTests {
     /// HostKeyVerifier binds it around the trust adapter across the event-loop hop.
     @Test
     func userRejectionReachesTheGateThroughTheRealTransport() throws {
-        let model = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel.swift"), encoding: .utf8)
+        let model = try SourceHarness.text("Nodex/App/AppViewModel.swift")
         #expect(model.contains(Self.rejectionWiring))
         let connect = try Self.declaration("func performConnect(", in: "Nodex/Services/SSH/Client/RealSSHExecutor.swift")
         #expect(connect.contains("let userRejected = HostKeyHoldCheck.userRejected"))
         #expect(connect.contains("HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)"))
-        let verifier = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/HostKeyVerifier.swift"), encoding: .utf8)
+        let verifier = try SourceHarness.text("Nodex/Services/SSH/Client/HostKeyVerifier.swift")
         #expect(verifier.contains("HostKeyHoldCheck.$userRejected.withValue(userRejected)"))
     }
 
@@ -428,7 +427,7 @@ struct ConnectionLifecycleRuntimeTests {
     @Test
     func cancelShowLogShowsTheTestedServersLog() throws {
         func code(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8).split(separator: "\n")
+            try SourceHarness.text(path).split(separator: "\n")
                 .map { line in line.range(of: "//").map { line[..<$0.lowerBound] } ?? line }
                 .joined(separator: "\n")
         }
@@ -455,8 +454,7 @@ struct ConnectionLifecycleRuntimeTests {
             "overlay-retry-after-switch=true same-message=true",
             "overlay-retry-after-discarded-attempt=true",
         ])
-        let overlay = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/InitialSyncOverlay.swift"), encoding: .utf8)
+        let overlay = try SourceHarness.text("Nodex/UI/Navigation/InitialSyncOverlay.swift")
         #expect(overlay.contains("viewModel.offersConnectionRetry"))
         #expect(!overlay.contains("@State private var hasError"))
     }
@@ -471,7 +469,7 @@ struct ConnectionLifecycleRuntimeTests {
         let afterTrustStore = resolve.range(of: "isAvailable").map { resolve[$0.upperBound...] } ?? ""
         #expect(afterTrustStore.range(of: check).map { afterTrustStore[..<$0.lowerBound].contains("connections[id]") } == false)
         #expect(resolve.contains(check + "\n            return try await performConnect("))
-        let text = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        let text = try SourceHarness.text(path)
         #expect(text.contains("try await resolveConnection(for: server)\n        \(check)\n        do {\n            let output = try await runDirectCommand("))
         #expect(text.contains("try await runner(for: server, channel: channel)\n        \(check)\n        do {\n            let output = try await runner.run("))
         #expect(text.contains("try await runner(for: server, channel: channel)\n        \(check)\n        do {\n            let result = try await runner.runWithStatus("))

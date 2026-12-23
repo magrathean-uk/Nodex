@@ -5,13 +5,7 @@ import Testing
 /// has to follow the selected server.
 struct TmuxWorkspaceServerSwitchTests {
     private func workspaceSource() throws -> String {
-        let text = SourceScan.stripCommentsAndStrings(try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsToolsSection.swift"),
-            encoding: .utf8
-        ))
-        let start = try #require(text.range(of: "struct TmuxWorkspaceView"))
-        let end = try #require(text.range(of: "struct DiagnosticsToolView"))
-        return String(text[start.lowerBound..<end.lowerBound])
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text("Nodex/UI/Screens/Settings/Tools/TmuxWorkspaceView.swift"))
     }
 
     @Test

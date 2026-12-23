@@ -31,7 +31,7 @@ struct DemoModeDisableTests {
     }
 
     private static func source(_ path: String) throws -> String {
-        try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        try SourceHarness.text(path)
     }
 
     /// Finding 3: AppViewModel's entry never adopts a different row under the demo ID, and Exit
@@ -97,7 +97,7 @@ struct DemoModeDisableTests {
 
     /// The fixture exactly as AppViewModel declares it.
     private static func demoFixtureExpression() throws -> String {
-        let text = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel.swift"), encoding: .utf8)
+        let text = try SourceHarness.text("Nodex/App/AppViewModel.swift")
         let start = try #require(text.range(of: "static let demoServerConfig = "))
         var depth = 0
         var index = start.upperBound

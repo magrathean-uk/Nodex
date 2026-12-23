@@ -22,7 +22,7 @@ struct BackgroundAlertingChecksTests {
     private static let taskIdentifier = "com.magrathean.nodexApp.healthcheck"
 
     private func sourceText(_ relativePath: String) throws -> String {
-        try String(contentsOf: SourceHarness.repoFile(relativePath), encoding: .utf8)
+        try SourceHarness.text(relativePath)
     }
 
     @Test func infoPlistPermitsTheHealthCheckTaskIdentifier() throws {

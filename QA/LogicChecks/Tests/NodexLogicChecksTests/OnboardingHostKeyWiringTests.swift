@@ -5,7 +5,7 @@ import Testing
 /// (`OnboardingStatusPolicyTests`); these check the screens use them.
 struct OnboardingHostKeyWiringTests {
     private func source(_ path: String) throws -> String {
-        try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        try SourceHarness.text(path)
     }
 
     @Test func onboardingSharesTheMainHostKeyPresentation() throws {

@@ -16,7 +16,7 @@ struct StoreIsolationTests {
 
     private static func stripped(_ path: String) throws -> String {
         SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
         )
     }
 

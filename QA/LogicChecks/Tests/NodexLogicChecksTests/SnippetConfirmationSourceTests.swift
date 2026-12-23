@@ -9,7 +9,7 @@ struct SnippetConfirmationSourceTests {
     @Test
     func tapOpensTheConfirmationAndOnlyItsConfirmButtonSends() throws {
         let path = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"
-        let text = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        let text = try SourceHarness.text(path)
         let code = DestructiveActionConfirmationSourceTests.stripCommentsAndStrings(text)
         let body = DestructiveActionConfirmationSourceTests.functionBody
         let tap = body(code, "tap")
@@ -42,7 +42,7 @@ struct SnippetConfirmationSourceTests {
     @Test
     func changingTheActiveServerDismissesAnOpenConfirmation() throws {
         let path = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"
-        let text = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        let text = try SourceHarness.text(path)
         let code = DestructiveActionConfirmationSourceTests.stripCommentsAndStrings(text)
         let change = closure(code, after: ".onChange(of: settings.snippetTargetID)")
         #expect(change.contains("isCurrent(shownServerID: activeID)"), "\(change)")
