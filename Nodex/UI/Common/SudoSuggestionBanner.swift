@@ -14,12 +14,18 @@ struct SudoSuggestionBanner: View {
     let serverID: UUID
     /// The measurements limited without sudo, when the capability check has confirmed them.
     let limitedMeasurements: [String]
+    /// A password was saved, but it is not on this device, as after a restore to a new one.
+    let isPasswordMissing: Bool
     let onGoToSettings: () -> Void
     @AppStorage(SudoSuggestionPolicy.declinedKey) private var declined = ""
 
-    init(serverID: UUID, limitedMeasurements: [String] = [], onGoToSettings: @escaping () -> Void) {
+    init(
+        serverID: UUID, limitedMeasurements: [String] = [], isPasswordMissing: Bool = false,
+        onGoToSettings: @escaping () -> Void
+    ) {
         self.serverID = serverID
         self.limitedMeasurements = limitedMeasurements
+        self.isPasswordMissing = isPasswordMissing
         self.onGoToSettings = onGoToSettings
     }
 
@@ -31,7 +37,7 @@ struct SudoSuggestionBanner: View {
             } label: {
                 Label {
                     VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                        Text("Enable sudo for full stats")
+                        Text(isPasswordMissing ? SudoPasswordPolicy.missingPasswordNotice : "Enable sudo for full stats")
                         if !limitedMeasurements.isEmpty {
                             Text("Limited: " + limitedMeasurements.joined(separator: ", "))
                                 .font(.subheadline)

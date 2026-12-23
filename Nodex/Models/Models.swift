@@ -1039,6 +1039,10 @@ struct SystemSnapshot: Equatable, Sendable {
 enum QuickActionResult: Sendable {
     case success(String)
     case failure(String)
+    /// The command was sent, but its answer was lost: it may have worked.
+    case unknown(String)
+    /// sudo refused, so the command was not sent.
+    case sudoRefused(SudoPrimeFailure, String)
 }
 
 enum ServiceAction: String, CaseIterable, Equatable, Sendable {

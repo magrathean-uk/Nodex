@@ -48,8 +48,9 @@ swift test --package-path QA/SSHRuntimeChecks
 - Password or imported private-key authentication.
 - SSH host-key check before authentication; unknown keys need an explicit trust decision and a changed key blocks the connection.
 - Overview metrics, network data, services, service logs, alerts and metric history.
-- Docker and Podman detection, with container status, logs, events and guarded actions.
-- Service actions and CSV history export, each behind confirmation and server capability checks.
+- Docker and Podman detection, with container status, images, logs, events and guarded actions.
+- Service actions: stopping, restarting or disabling a service asks for confirmation first; starting or enabling one runs at once.
+- CSV export of the metric history.
 - Sudo-backed operations through a separate PTY password step; passwords never appear in command text.
 - Background health checks and local notifications when enabled.
 

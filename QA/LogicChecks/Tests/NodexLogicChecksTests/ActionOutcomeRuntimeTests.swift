@@ -4,7 +4,7 @@ import Testing
 /// D46: what the user is told after the shell loses a command. Compiles the app's real PTYCommandRunner, SSHClient's
 /// execute functions and executeWithStatus (cut by name from RealSSHExecutor.swift), SudoSession and
 /// SSHRuntimePolicy, and for the power test the real AppViewModel.serverPowerAction (cut from
-/// AppViewModel+Services.swift), against a fake remote shell that answers the runner's wrapped commands, stays
+/// AppViewModel+ServiceActions.swift), against a fake remote shell that answers the runner's wrapped commands, stays
 /// silent, or drops the connection after a command arrives. Only the shell and the direct channel are fakes.
 struct ActionOutcomeRuntimeTests {
     static let executor = "Nodex/Services/SSH/Client/RealSSHExecutor.swift"
@@ -198,6 +198,7 @@ struct ActionOutcomeRuntimeTests {
             + [ConnectionLifecycleRuntimeTests.declaration("func cacheSudoPassword(", in: executor)]
             + [ConnectionLifecycleRuntimeTests.declaration("func getCachedSudoPassword(", in: executor)]
             + [ConnectionLifecycleRuntimeTests.declaration("func clearCachedSudoPassword(", in: executor)]
+            + [ConnectionLifecycleRuntimeTests.declaration("func sudoRejected(", in: executor)]
             + [ConnectionLifecycleRuntimeTests.declaration("func primeSudoTicket(", in: executor)]
         return prelude + error + "\n" + channel + "\n\nextension SSHClient {\n" + members.joined(separator: "\n\n")
             + "\n}\n" + extra + scenarios
@@ -313,12 +314,15 @@ struct ActionOutcomeRuntimeTests {
         ])
     }
 
-    static let viewModel = #"""
-        enum QuickActionResult: Sendable {
-            case success(String)
-            case failure(String)
-        }
+    /// The app's result type with its reading of an error.
+    static func quickActionResult() throws -> String {
+        try ConnectionLifecycleRuntimeTests.declaration(
+            "enum QuickActionResult: Sendable {", in: "Nodex/Models/Models.swift") + "\n\n"
+            + ConnectionLifecycleRuntimeTests.declaration(
+                "extension QuickActionResult {", in: "Nodex/App/AppViewModel+Services.swift") + "\n\n"
+    }
 
+    static let viewModel = #"""
         /// The members serverPowerAction uses; everything it decides is its own code.
         @MainActor
         final class AppViewModel {
@@ -330,7 +334,6 @@ struct ActionOutcomeRuntimeTests {
             var disconnects = 0
             func refreshServices() async {}
             func applySimulatedServiceState<A>(_ serviceName: String, action: A) {}
-            /// Simulates an Open Server Shortcut landing while the action is between its two checks.
             init(sshClient: SSHClient) { self.sshClient = sshClient }
             func triggerHaptic(_ event: HapticEvent) {}
             func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
@@ -373,7 +376,8 @@ struct ActionOutcomeRuntimeTests {
             let shown: String
             switch result {
             case .success(let message): shown = "tick:\(message)"
-            case .failure(let message): shown = describe(SSHError.commandFailed(message))
+            case .failure(let message), .unknown(let message), .sudoRefused(_, let message):
+                shown = describe(SSHError.commandFailed(message))
             }
             let sent = await shell.sent(action.command)
             let entries = await vm.transcript
@@ -406,18 +410,19 @@ struct ActionOutcomeRuntimeTests {
             "enum ServerPowerAction: String, CaseIterable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
         let handler = try ConnectionLifecycleRuntimeTests.declaration(
             "func serverPowerAction(", in: "Nodex/App/AppViewModel+Services.swift")
-        let extra = Self.viewModel + models + "\n\nextension AppViewModel {\n" + handler + "\n}\n"
+        let extra = try Self.quickActionResult() + Self.viewModel + models
+            + "\n\nextension AppViewModel {\n" + handler + "\n}\n"
         Self.expect(try Self.run(extra: extra, scenarios: Self.powerScenarios), [
             "reboot-dropped sent=1 shown=tick:Reboot initiated (disconnected) transcript=success disconnected=true",
             "poweroff-dropped sent=1 shown=tick:Power Off initiated (disconnected) transcript=success disconnected=true",
             "reboot-sudo-rejected sent=0 shown=wrong-sudo-password transcript=failure disconnected=false",
-            "shutdown-timeout sent=1 shown=outcome-unknown transcript=failure disconnected=false",
+            "shutdown-timeout sent=1 shown=outcome-unknown transcript=unknown disconnected=false",
             "reboot-returned sent=1 shown=tick:Reboot initiated transcript=success disconnected=true",
             // Every accepted power action ends the session: the server is going away on purpose.
             "poweroff-returned sent=1 shown=tick:Power Off initiated transcript=success disconnected=true",
-            "poweroff-write-pending sent=0 shown=outcome-unknown transcript=failure disconnected=false",
-            "poweroff-local-reset sent=1 shown=outcome-unknown transcript=failure disconnected=false",
-            // D55: the confirmation named another server, or the active one changed after the first check.
+            "poweroff-write-pending sent=0 shown=outcome-unknown transcript=unknown disconnected=false",
+            "poweroff-local-reset sent=1 shown=outcome-unknown transcript=unknown disconnected=false",
+            // D55: the confirmation named another server than the active one.
             "reboot-other-server sent=0 shown=other:SSH command failed: The active server changed. Nothing was sent. transcript=none disconnected=false",
             // Issue #26 item 23 (D80): the command was sent on A and the user switched to B while it ran, so B stays connected.
             "reboot-returned-after-switch sent=1 shown=tick:Reboot initiated transcript=success disconnected=false",
@@ -426,25 +431,39 @@ struct ActionOutcomeRuntimeTests {
     }
 
     static let serviceScenarios = #"""
-        /// manageService on the confirmed server and on another one.
-        func guarded(_ label: String, expectOther: Bool = false) async -> String {
+        /// manageService on the confirmed server and on another one. `root`: a root login, which has no sudo password.
+        func guarded(
+            _ label: String, expectOther: Bool = false, root: Bool = false, probe: Int = 0,
+            prime: Reply = .exit(0, ""), reply: Reply = .exit(0, "")
+        ) async -> String {
             let command = "systemctl stop"
+            let password = root ? "" : "pw"
             let shell = FakeShell { line in
-                if line.contains("sudo -S -p") || line.contains("sudo -n true") { return .exit(0, "") }
-                if line.contains(command) { return .exit(0, "") }
+                if line.contains("sudo -S -p") { return prime }
+                if line.contains("sudo -n true") { return .exit(probe, probe == 0 ? "" : "sudo: a password is required") }
+                if line.contains(command) { return reply }
                 return .exit(0, "")
             }
             let vm = await AppViewModel(sshClient: SSHClient(shell: shell))
+            if root { await MainActor.run { vm.hostConfig.username = "root" } }
             let expected = expectOther ? UUID() : await vm.hostConfig.id
-            let result = await vm.manageService("nginx.service", action: .stop, expectedServerID: expected, sudoPassword: "pw")
-            let shown: String
-            switch result {
-            case .success(let message): shown = "tick:\(message)"
-            case .failure(let message): shown = "fail:\(message)"
-            }
+            let result = await vm.manageService("nginx.service", action: .stop, expectedServerID: expected, sudoPassword: password)
             let sent = await shell.sent(command)
-            let transcript = await vm.transcript.last.map { "\($0.outcome)" } ?? "none"
-            return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript)"
+            let entry = await vm.transcript.last
+            let transcript = entry.map { "\($0.outcome)" } ?? "none"
+            let line = "\(label) sent=\(sent) shown=\(shown(result)) transcript=\(transcript)"
+            guard root else { return line }
+            let sudoLines = await shell.sent("sudo")
+            return line + " sudo=\(sudoLines)"
+        }
+
+        func shown(_ result: QuickActionResult) -> String {
+            switch result {
+            case .success(let message): return "tick:\(message)"
+            case .failure(let message): return "fail:\(message)"
+            case .unknown: return "unknown"
+            case .sudoRefused(let failure, _): return "sudo:\(failure)"
+            }
         }
 
         /// Status asks a question: every state is an answer, an error message is not. An unusable name sends nothing.
@@ -453,12 +472,7 @@ struct ActionOutcomeRuntimeTests {
             let vm = await AppViewModel(sshClient: SSHClient(shell: shell))
             let expected = await vm.hostConfig.id
             let result = await vm.manageService(name, action: .status, expectedServerID: expected, sudoPassword: nil)
-            let shown: String
-            switch result {
-            case .success(let message): shown = "tick:\(message)"
-            case .failure(let message): shown = "fail:\(message)"
-            }
-            return "\(label) sent=\(await shell.sent("is-active")) shown=\(shown)"
+            return "\(label) sent=\(await shell.sent("is-active")) shown=\(shown(result))"
         }
 
         async let s1 = status("status-stopped", answer: "inactive")
@@ -469,21 +483,35 @@ struct ActionOutcomeRuntimeTests {
         async let a = guarded("service-confirmed-server")
         async let b = guarded("service-other-server", expectOther: true)
         for line in await [a, b] { print(line) }
+
+        async let lost = guarded("service-lost", reply: .drop)
+        async let rejected = guarded("service-wrong-password", probe: 1, prime: .exit(1, "Sorry, try again."))
+        async let refused = guarded(
+            "service-not-in-sudoers", probe: 1, prime: .exit(1, "bob is not in the sudoers file."))
+        // A minimal server without sudo: a probe would fail, so nothing may ask it.
+        async let root = guarded("service-root-login", root: true, probe: 127)
+        for line in await [lost, rejected, refused, root] { print(line) }
         """#
 
     /// Issue #26 item 33 (D87): a confirmed service action runs only on the server the user
     /// confirmed it for; a server mismatch at entry sends nothing. A status check reports the state it was told.
+    /// A lost answer is unknown, not a failure; a refusal by sudo keeps its reason; a root login never meets sudo.
     @Test(.timeLimit(.minutes(5)))
     func serviceActionsRunOnlyOnTheConfirmedServer() throws {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
             "enum ServiceAction: String, CaseIterable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
         let manage = try ConnectionLifecycleRuntimeTests.declaration(
             "func manageService(", in: "Nodex/App/AppViewModel+Services.swift")
-        let extra = Self.viewModel + models + "\n\nextension AppViewModel {\n" + manage + "\n}\n"
+        let extra = try Self.quickActionResult() + Self.viewModel + models
+            + "\n\nextension AppViewModel {\n" + manage + "\n}\n"
         let refusal = "fail:The active server changed. Nothing was sent."
         Self.expect(try Self.run(extra: extra, scenarios: Self.serviceScenarios), [
             "service-confirmed-server sent=1 shown=tick:Done transcript=success",
             "service-other-server sent=0 shown=\(refusal) transcript=none",
+            "service-lost sent=1 shown=unknown transcript=unknown",
+            "service-wrong-password sent=0 shown=sudo:wrongPassword transcript=failure",
+            "service-not-in-sudoers sent=0 shown=sudo:notInSudoers transcript=failure",
+            "service-root-login sent=1 shown=tick:Done transcript=success sudo=0",
             "status-stopped sent=1 shown=tick:inactive",
             "status-no-bus sent=1 shown=fail:SSH command failed: Failed to connect to bus",
             "status-bad-name sent=0 shown=fail:Nothing was sent: systemd unit contains unsupported characters.",
@@ -520,7 +548,11 @@ struct ActionOutcomeRuntimeTests {
             init(monitoring: DockerMonitoring) { monitoringService = monitoring }
             func triggerHaptic(_ event: HapticEvent) { haptics.append(event) }
             func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
-            @discardableResult func refreshDockerNow() async -> Int { 0 }
+            var refreshes = 0
+            @discardableResult func refreshDockerNow() async -> Int {
+                refreshes += 1
+                return refreshes
+            }
             func applySimulatedContainerAction(_ action: DockerCommandAction, containerID: String) {}
             /// Set to select another server while the sudo password is looked up.
             var switchesServerDuringLookup = false
@@ -546,11 +578,16 @@ struct ActionOutcomeRuntimeTests {
             switch result {
             case .success(let message): shown = "success:\(message)"
             case .failure(let message): shown = "failure:\(message)"
+            case .unknown: shown = "unknown"
+            case .sudoRefused(let failure, _): shown = "sudo:\(failure)"
             }
             let sent = await monitoring.sent.count
             let transcript = await vm.transcript.last.map { "\($0.outcome)" } ?? "none"
             let haptic = await vm.haptics.last.map { "\($0)" } ?? "none"
-            return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript) haptic=\(haptic)"
+            // After a failure the list is read in a task of its own.
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            let refreshes = await vm.refreshes
+            return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript) haptic=\(haptic) refreshes=\(refreshes)"
         }
 
         async let ok = docker("docker-ok")
@@ -558,24 +595,30 @@ struct ActionOutcomeRuntimeTests {
         async let other = docker("docker-other-server", otherServer: true)
         async let switched = docker("docker-switched-during-lookup", switchesDuringLookup: true)
         for line in await [ok, failed, other, switched] { print(line) }
+        let lostAnswer = RemoteCommandOutcomeUnknown(lostBecause: "SSH command timed out", connectionDropped: false)
+        async let lost = docker("docker-lost", outcome: .failure(lostAnswer))
+        async let refused = docker("docker-sudo-refused", outcome: .failure(SudoRefusal(failure: .wrongPassword)))
+        for line in await [lost, refused] { print(line) }
         """#
 
-    /// Issue #26 item 25: preserve the screen result, haptic and transcript for Docker actions.
+    /// Issue #26 item 25: preserve the screen result, haptic and transcript for Docker actions. The list is read
+    /// again after every action that was sent, also when it failed or its answer was lost.
     @Test(.timeLimit(.minutes(5)))
     func dockerActionsReportSuccessAndFailure() throws {
         let connection = try ConnectionLifecycleRuntimeTests.declaration(
             "enum ConnectionState: Equatable, Sendable {", in: "Nodex/Models/Models.swift")
-        let result = try ConnectionLifecycleRuntimeTests.declaration(
-            "enum QuickActionResult: Sendable {", in: "Nodex/Models/Models.swift")
+        let result = try Self.quickActionResult()
         let handler = try ConnectionLifecycleRuntimeTests.declaration(
             "func performDockerAction(", in: "Nodex/App/AppViewModel+Docker.swift")
         let extra = connection + "\n\n" + result + "\n\n" + Self.dockerViewModel
             + "extension AppViewModel {\n" + handler + "\n}\n"
         Self.expect(try Self.run(extra: extra, scenarios: Self.dockerScenarios), [
-            "docker-ok sent=1 shown=success:Done transcript=success haptic=success",
-            "docker-failed sent=1 shown=failure:Error response from daemon: No such container transcript=failure haptic=error",
-            "docker-other-server sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning",
-            "docker-switched-during-lookup sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning",
+            "docker-ok sent=1 shown=success:Done transcript=success haptic=success refreshes=1",
+            "docker-failed sent=1 shown=failure:Error response from daemon: No such container transcript=failure haptic=error refreshes=1",
+            "docker-other-server sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning refreshes=0",
+            "docker-switched-during-lookup sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning refreshes=0",
+            "docker-lost sent=1 shown=unknown transcript=unknown haptic=warning refreshes=1",
+            "docker-sudo-refused sent=1 shown=sudo:wrongPassword transcript=failure haptic=error refreshes=0",
         ])
     }
 
@@ -688,6 +731,30 @@ struct ActionOutcomeRuntimeTests {
             print("\(label) result=\(outcome) cache=\(after)")
         }
 
+        /// The way an action takes: the password goes with the command's plan. Only one that sudo took is kept, and
+        /// a rejected one is remembered, so that a saved password is not sent again and again.
+        func cacheAfterPlan(_ label: String, cached: String?, used: String, probe: Int, reply: Reply) async {
+            let shell = FakeShell { line in
+                if line.contains("sudo -S -p") { return reply }
+                if line.contains("sudo -n true") { return .exit(probe, probe == 0 ? "" : "sudo: a password is required") }
+                return .exit(0, "")
+            }
+            let client = SSHClient(shell: shell)
+            let host = HostConfig()
+            if let cached { await client.cacheSudoPassword(for: host, password: cached) }
+            let plan = RemoteCommandPlan.shell("systemctl restart nginx", timeout: 5, privilege: .sudo)
+            let outcome: String
+            do {
+                _ = try await client.execute(on: host, plan: plan, sudoPassword: used)
+                outcome = "ok"
+            } catch {
+                outcome = describe(error)
+            }
+            let after = await client.getCachedSudoPassword(for: host) ?? "none"
+            let rejected = await client.sudoRejected(used, for: host)
+            print("\(label) result=\(outcome) cache=\(after) rejected=\(rejected) sent=\(await shell.sent("systemctl restart"))")
+        }
+
         async let wrong: Void = prime("wrong", reply: .exit(1, "Sorry, try again."))
         async let slowWrong: Void = prime("wrong-still-reading", reply: .partial("Sorry, try again."), timeout: 0.5)
         async let silent: Void = prime("silent", reply: .silent, timeout: 0.5)
@@ -715,6 +782,11 @@ struct ActionOutcomeRuntimeTests {
         // Same bytes, different Unicode spelling: not the cached password, so the cache stays.
         async let composed: Void = cacheAfterPrime("cache-unicode", cached: "caf\u{e9}", typed: "cafe\u{301}", reply: .exit(1, "Sorry, try again."))
         _ = await (evictsWrong, keepsOther, keepsSudoers, keepsOk, oneLetter, oneLetterCache, composed)
+
+        async let planWrong: Void = cacheAfterPlan("plan-wrong", cached: "old", used: "old", probe: 1, reply: .exit(1, "Sorry, try again."))
+        async let planRight: Void = cacheAfterPlan("plan-right", cached: nil, used: "good", probe: 1, reply: .exit(0, ""))
+        async let planUnverified: Void = cacheAfterPlan("plan-unverified", cached: nil, used: "typo", probe: 0, reply: .silent)
+        _ = await (planWrong, planRight, planUnverified)
 
         /// An empty password is still one input line (the newline), so the line-reading command returns.
         func emptyPassword() async {
@@ -775,6 +847,9 @@ struct ActionOutcomeRuntimeTests {
             "one-letter-wrong fed=1 leak=false fast=true result=wrong-sudo-password",
             "cache-one-letter result=wrong-sudo-password cache=none",
             "cache-unicode result=wrong-sudo-password cache=caf\u{e9}",
+            "plan-wrong result=wrong-sudo-password cache=none rejected=true sent=0",
+            "plan-right result=ok cache=good rejected=false sent=1",
+            "plan-unverified result=ok cache=none rejected=false sent=1",
             "empty-line blanks=1 result=wrong-sudo-password",
         ])
     }

@@ -28,7 +28,7 @@ key_files=$(git -c core.quotePath=false grep -lIE -e '-----BEGIN [A-Z0-9 ]*PRIVA
   { echo "git grep failed" >&2; exit 1; }
 [ -n "$key_files" ] || { echo "git grep missed the known key markers" >&2; exit 1; }
 if printf '%s\n' "$key_files" | grep -vxE \
-  -e 'Nodex/Services/SSH/Encryption/OpenSSHKeyParser\.swift' \
+  -e '\.gitleaks\.toml' -e 'Nodex/Services/SSH/Encryption/OpenSSHKeyParser\.swift' \
   -e 'QA/LogicChecks/Tests/NodexLogicChecksTests/(RedactionPropertyTests|SourceRedactionChecksTests)\.swift' \
   -e 'QA/SSHRuntimeChecks/Tests/SSHRuntimeChecksTests/OpenSSHKeyHeaderBoundsTests\.swift' \
   -e 'fuzz/(seeds|crashes-smoke|dicts)/.*|fuzz/Sources/openssh-key/Harness\.swift'; then

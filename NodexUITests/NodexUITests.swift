@@ -479,6 +479,7 @@ final class NodexUITests: XCTestCase {
 
         let restart = scrollToElement(in: app, identifier: "Restart", fallbackLabel: "Restart", timeout: 15)
         tap(restart)
+        confirmRestart(in: app)
         if let sudoPassword, !useSavedSudo {
             XCTAssertTrue(app.staticTexts["Enter Sudo Password"].waitForExistence(timeout: 10))
             let passwordField = app.secureTextFields["Password"]
@@ -510,6 +511,7 @@ final class NodexUITests: XCTestCase {
 
         let restart = scrollToElement(in: app, identifier: "Restart", fallbackLabel: "Restart", timeout: 15)
         tap(restart)
+        confirmRestart(in: app)
         let prompt = app.staticTexts["Enter Sudo Password"]
         XCTAssertTrue(prompt.waitForExistence(timeout: 10))
         let passwordField = app.secureTextFields["Password"]
@@ -522,6 +524,21 @@ final class NodexUITests: XCTestCase {
         let failed = scrollToElement(in: app, identifier: "Failed", fallbackLabel: "Failed", timeout: 45)
         XCTAssertTrue(failed.exists, "Wrong sudo password was accepted")
         liveSaveScreenshot("sudo-wrong-password-\(live.name)")
+    }
+
+    /// Restart asks first. The dialog's button carries the same name as the row that opened it and comes after it.
+    @MainActor
+    private func confirmRestart(in app: XCUIApplication) {
+        let question = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "interrupts what it is serving")
+        ).firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 5), "Restart ran without asking")
+        let buttons = app.buttons.matching(NSPredicate(format: "label == %@", "Restart")).allElementsBoundByIndex
+        guard let confirm = buttons.last(where: { $0.isHittable }) else {
+            XCTFail("The restart dialog has no button")
+            return
+        }
+        tap(confirm)
     }
 
     @MainActor

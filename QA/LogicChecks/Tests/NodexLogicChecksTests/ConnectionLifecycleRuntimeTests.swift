@@ -813,6 +813,7 @@ struct ConnectionLifecycleRuntimeTests {
         func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
         private(set) var clearedSudoHosts: [String] = []
         func clearCachedSudoPassword(for server: HostConfig) async { clearedSudoHosts.append(server.hostname) }
+        func sudoRejected(_ password: String, for server: HostConfig) async -> Bool { false }
     }
 
     /// Remote reads run on the view model's gated client, as MonitoringService does, so each one
@@ -972,6 +973,7 @@ struct ConnectionLifecycleRuntimeTests {
         var reconnectDeadline: Date?
         var reconnectAttempt = 0
         var journalUseRoot = false
+        func savedCredentialsDidChange() {}
         var pollTask: Task<Void, Never>?
         var pollTaskToken = UUID()
         var inFlightPollOnceTask: Task<Void, Error>?

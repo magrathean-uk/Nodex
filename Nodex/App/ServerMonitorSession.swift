@@ -128,6 +128,8 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     /// Connected and no late error counts as a new host-key failure (D35).
     func gated<T: Sendable>(_ server: HostConfig, _ call: () async throws -> T) async throws -> T {
         let serverID = server.id
+        // Whatever a demo screen forgets to simulate ends here instead of dialling the made-up host.
+        guard server.hostname != DemoServer.hostname else { throw SSHError.connectionFailed(DemoServer.refusal) }
         let generation = try admit(serverID)
         let check: @Sendable () throws -> Void = { [self] in
             try recheck(serverID, admittedAt: generation)
@@ -240,5 +242,9 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
 
     func clearCachedSudoPassword(for server: HostConfig) async {
         await base.clearCachedSudoPassword(for: server)
+    }
+
+    func sudoRejected(_ password: String, for server: HostConfig) async -> Bool {
+        await base.sudoRejected(password, for: server)
     }
 }

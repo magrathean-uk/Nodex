@@ -117,7 +117,8 @@ struct ServicesView: View {
         {
             SudoSuggestionBanner(
                 serverID: viewModel.hostConfig.id,
-                limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements
+                limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements,
+                isPasswordMissing: viewModel.isSavedSudoPasswordMissing
             ) {
                 viewModel.openSelectedServerSettings()
             }

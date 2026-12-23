@@ -55,6 +55,7 @@ struct NetworkStreamGateRuntimeTests {
             func cacheSudoPassword(for server: HostConfig, password: String) async {}
             func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
             func clearCachedSudoPassword(for server: HostConfig) async {}
+            func sudoRejected(_ password: String, for server: HostConfig) async -> Bool { false }
         }
 
         enum ConnectionState: Equatable, Sendable {
@@ -169,6 +170,16 @@ struct NetworkStreamGateRuntimeTests {
         await kept.vm.endNetworkStreaming()
         kept.vm.resumeNetworkStreaming()
         print("kept interrupted=\(interrupted) resumed=\(resumed) other-server=\(onOtherServer) after-end=\(kept.vm.isNetworkStreaming)")
+        // A demo screen that forgot to simulate its reading asks for the made-up host.
+        let demoBase = SSHClient()
+        var demoRefused = false
+        do {
+            _ = try await HostKeyGatedSSHClient(base: demoBase)
+                .executeStream(on: HostConfig(hostname: DemoServer.hostname), command: "cat /proc/net/dev")
+        } catch {
+            demoRefused = true
+        }
+        print("demo-gate refused=\(demoRefused) opened=\(await demoBase.streamsOpened)")
         """#
 
     static func run(prelude: String, scenarios: String) throws -> [String] {
@@ -300,6 +311,12 @@ struct NetworkStreamGateRuntimeTests {
     @Test(.timeLimit(.minutes(5)))
     func demoStreamShowsReadingsWithoutAConnection() throws {
         try Self.expectLines(["demo opened=0 stopped=none streaming=on", "demo readings=true"])
+    }
+
+    /// The safeguard behind every demo screen: the gate refuses the demo host, whatever asks for it.
+    @Test(.timeLimit(.minutes(5)))
+    func theGateNeverDialsTheDemoHost() throws {
+        try Self.expectLines(["demo-gate refused=true opened=0"])
     }
 
     /// D48 medium 3: Stop while a Start awaits its subscription. When the Start resumes it starts no monitor, so

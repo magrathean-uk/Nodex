@@ -8,7 +8,7 @@ The folder map is in [AGENTS.md](../AGENTS.md#layout), and the
 edit them here. These folders are not in the map:
 
 - `scripts/`: upload of crash-report symbols for a release
-- `marketing/app-store/`: App Store listing text and "What's New" for each version
+- `marketing/app-store/`: App Store listing text and "What's New" for each version; `next` holds corrections for the coming one
 - `artifacts/screenshots/`: the images that the main README shows
 
 ## Fast checks

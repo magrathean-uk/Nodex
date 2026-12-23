@@ -46,6 +46,11 @@ actor SSHClient {
         await sudoSessions.clear(for: SSHServerID(server))
     }
 
+    /// Whether sudo rejected this password since the connection opened.
+    func sudoRejected(_ password: String, for server: HostConfig) async -> Bool {
+        await sudoSessions.wasRejected(password, for: SSHServerID(server))
+    }
+
     func commandMetricsSnapshot() -> [CommandMetricSample] {
         commandMetricsRecorder.recent
     }
@@ -157,7 +162,8 @@ actor SSHClient {
         if plan.privilege == .sudo {
             let session = sudoSession(for: server)
             if let sudoPassword {
-                try await session.prime(password: sudoPassword, channel: plan.sudoChannel)
+                try await sudoSessions.prime(
+                    session, password: sudoPassword, for: SSHServerID(server), channel: plan.sudoChannel)
             }
             return try await session.run(
                 rawCommand: plan.rawCommand,

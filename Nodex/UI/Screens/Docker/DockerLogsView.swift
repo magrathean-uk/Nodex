@@ -108,7 +108,7 @@ struct DockerLogsView: View {
         case .success(let text):
             logs = text
             loadFailure = nil
-        case .failure(let message):
+        case .failure(let message), .unknown(let message), .sudoRefused(_, let message):
             logs = ""
             loadFailure = message
         }
