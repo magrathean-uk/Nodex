@@ -115,9 +115,10 @@ extension AppViewModel {
             avg < 0.2 ? .excellent : (avg < 0.5 ? .good : (avg < 1.0 ? .fair : .poor))
     }
 
-    /// Stores one history row for a core poll. Only what this poll measured is written: `cpuUsage` is nil
-    /// until a counter delta exists, the root disk is recorded only when the poll carried mounts, and the
-    /// temperature only when `freshTemperature` was read now. Everything else stays a gap, never a zero.
+    /// Notes the latest readings of a core poll and stores a history row when enough changed. Only what this
+    /// poll measured is written: `cpuUsage` is nil until a counter delta exists, the root disk is recorded only
+    /// when the poll carried mounts, and the temperature only when `freshTemperature` was read now. Everything
+    /// else stays a gap, never a zero.
     func persistMetricSnapshot(
         fullSnapshot: SystemSnapshot,
         cpuUsage: Double?,
@@ -125,7 +126,7 @@ extension AppViewModel {
         now: Date = Date(),
         serverID: UUID
     ) {
-        guard !isDemoMode, selectedServerID == serverID else { return }
+        guard selectedServerID == serverID else { return }
 
         let rootVolume = fullSnapshot.mounts.first(where: { $0.mountPoint == "/" })
         let readings = MetricReadingPolicy.polledReadings(
@@ -136,6 +137,11 @@ extension AppViewModel {
             freshRoot: rootVolume.map { (used: $0.usedBytes, total: $0.totalBytes) },
             freshTemperature: freshTemperature
         )
+        // Every poll counts as a sign of life, also one that adds no row to the history below.
+        metricsStore.recordLatestReading(
+            serverId: serverID, cpu: readings.cpu, memory: readings.memory, disk: readings.disk,
+            diskObservedAt: readings.diskObservedAt, timestamp: now)
+        guard !isDemoMode else { return }
         let hasNetwork = !fullSnapshot.interfaces.isEmpty
         let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.rxTotalBytes) }
         let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.txTotalBytes) }

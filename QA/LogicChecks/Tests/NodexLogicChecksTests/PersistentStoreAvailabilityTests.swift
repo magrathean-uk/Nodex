@@ -87,29 +87,70 @@ struct PersistentStoreAvailabilityTests {
         #expect(result == "RESULT:true,true,unavailable,false,true,ready,true", "\(output)")
     }
 
-    /// Creates a store the way 6.1.0 did (unversioned Schema, 6.1.0 model sources)
-    /// in one process, then opens it through the versioned container in another.
+    /// 6.1.0 created its store with an unversioned schema and without the availability columns.
     @Test(.timeLimit(.minutes(5)))
     func unversionedStoreFrom610OpensThroughVersionedContainer() throws {
+        // MetricsStore comes from the release too: its MetricRecord matches the MetricRecordData bridge of
+        // that release (later releases made MetricRecord fields optional, #32).
+        let result = try Self.upgrade(
+            from: "v6.1.0",
+            sources: [
+                "Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Models/Stores/MetricsStore.swift",
+            ],
+            open: """
+            let schema = Schema([
+                ServerConfigRecord.self,
+                MetricRecordData.self,
+                KnownHostKeyRecord.self,
+                KnownHostTrustEventRecord.self,
+                SSHKeyRecord.self
+            ])
+            let config = ModelConfiguration("Nodex", schema: schema, url: url, cloudKitDatabase: .none)
+            let container = try ModelContainer(for: schema, configurations: [config])
+            """,
+            metric: "MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 1, memoryUsage: 2, diskUsage: 3)"
+        )
+        #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,1.0/2.0/3.0/nil,1,saved=2"#)
+    }
+
+    /// 2027.1.0 wrote the present columns under the version number of the older shape.
+    @Test(.timeLimit(.minutes(5)))
+    func storeFrom202710OpensAndKeepsItsMissingReadings() throws {
+        let result = try Self.upgrade(
+            from: "v2027.1.0",
+            sources: [
+                "Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Models/Stores/MetricsStore.swift", "Nodex/Models/Data/DataContainer.swift",
+            ],
+            open: "let container = try DataContainer.openPersistentStore(url: url)",
+            metric: """
+            MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 0, memoryUsage: 2, diskUsage: 3,
+                             cpuTemperature: 41, cpuMeasured: false, memoryMeasured: true, diskMeasured: true)
+            """
+        )
+        #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,nil/2.0/3.0/41.0,1,saved=2"#)
+    }
+
+    /// Creates a store with the sources of a release in one process, then opens it through the present
+    /// container in another one. Returns what that one read.
+    private static func upgrade(
+        from tag: String, sources paths: [String], open: String, metric: String
+    ) throws -> String {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-schema-compat-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Nodex.store")
 
-        var shippedSources: [String] = []
-        // MetricsStore comes from 6.1.0 too: its MetricRecord matches the 6.1.0 MetricRecordData bridge
-        // (later releases made MetricRecord fields optional, #32).
-        for path in [
-            "Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Data/MetricRecordData.swift",
-            "Nodex/Models/Stores/MetricsStore.swift",
-        ] {
-            let target = directory.appendingPathComponent("v610-" + URL(fileURLWithPath: path).lastPathComponent)
-            try Data(try Self.gitShow("v6.1.0:" + path).utf8).write(to: target)
-            shippedSources.append(target.path)
+        let shippedSources = try paths.map { path in
+            let target = directory.appendingPathComponent("shipped-" + URL(fileURLWithPath: path).lastPathComponent)
+            try Data(try gitShow("\(tag):\(path)").utf8).write(to: target)
+            return target.path
         }
 
         let created = try SourceHarness.run(
-            sourceFiles: shippedSources + Self.modelSources.filter { !$0.hasSuffix("MetricsStore.swift") },
+            sourceFiles: shippedSources + modelSources.filter { !$0.hasSuffix("MetricsStore.swift") },
             program: """
             import Darwin
             import Foundation
@@ -117,21 +158,8 @@ struct PersistentStoreAvailabilityTests {
 
             Task { @MainActor in
                 do {
-                    // Same schema and configuration as 6.1.0's DataContainer, at a test URL.
-                    let schema = Schema([
-                        ServerConfigRecord.self,
-                        MetricRecordData.self,
-                        KnownHostKeyRecord.self,
-                        KnownHostTrustEventRecord.self,
-                        SSHKeyRecord.self
-                    ])
-                    let config = ModelConfiguration(
-                        "Nodex",
-                        schema: schema,
-                        url: URL(fileURLWithPath: "\(storeURL.path)"),
-                        cloudKitDatabase: .none
-                    )
-                    let container = try ModelContainer(for: schema, configurations: [config])
+                    let url = URL(fileURLWithPath: "\(storeURL.path)")
+                    \(open)
                     let context = container.mainContext
                     let server = HostConfig(
                         id: UUID(),
@@ -143,7 +171,7 @@ struct PersistentStoreAvailabilityTests {
                         alertLookbackMinutes: 60
                     )
                     context.insert(ServerConfigRecord(from: server))
-                    context.insert(MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 1, memoryUsage: 2, diskUsage: 3))
+                    context.insert(\(metric))
                     context.insert(KnownHostKeyRecord(host: "db.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:shipped", publicKey: "ssh-ed25519 AAAA"))
                     context.insert(KnownHostTrustEventRecord(host: "db.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:shipped", actionRaw: "trusted"))
                     context.insert(SSHKeyRecord(name: "laptop", fingerprint: "SHA256:key", keychainID: "kc", keyType: "ed25519"))
@@ -166,7 +194,7 @@ struct PersistentStoreAvailabilityTests {
                 "Nodex/Models/Data/DataContainer.swift",
                 "Nodex/Models/Data/PersistentModels.swift",
                 "Nodex/Models/Data/MetricRecordData.swift",
-            ] + Self.modelSources,
+            ] + modelSources,
             program: """
             import Darwin
             import Foundation
@@ -174,16 +202,24 @@ struct PersistentStoreAvailabilityTests {
 
             Task { @MainActor in
                 do {
-                    let container = try DataContainer.openPersistentStore(url: URL(fileURLWithPath: "\(storeURL.path)"))
+                    let url = URL(fileURLWithPath: "\(storeURL.path)")
+                    let container = try DataContainer.openPersistentStore(url: url)
                     let context = container.mainContext
                     let servers = try context.fetch(FetchDescriptor<ServerConfigRecord>())
                     let trust = try context.fetch(FetchDescriptor<KnownHostKeyRecord>())
                     let events = try context.fetchCount(FetchDescriptor<KnownHostTrustEventRecord>())
-                    let metrics = try context.fetchCount(FetchDescriptor<MetricRecordData>())
+                    let metrics = try context.fetch(FetchDescriptor<MetricRecordData>()).map { row -> String in
+                        let record = row.toMetricRecord()
+                        let values = [record.cpuUsage, record.memoryUsage, record.diskUsage, record.cpuTemperature]
+                        return values.map { value in value.map { "\\($0)" } ?? "nil" }.joined(separator: "/")
+                    }
                     let keys = try context.fetchCount(FetchDescriptor<SSHKeyRecord>())
                     context.insert(KnownHostKeyRecord(host: "web.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:new", publicKey: "ssh-ed25519 BBBB"))
                     try context.save()
-                    print("RESULT:\\(servers.map(\\.hostname)),\\(trust.map(\\.fingerprint)),\\(events),\\(metrics),\\(keys),saved")
+                    // The upgraded store must open again as well.
+                    let again = try DataContainer.openPersistentStore(url: url)
+                    let saved = try again.mainContext.fetchCount(FetchDescriptor<KnownHostKeyRecord>())
+                    print("RESULT:\\(servers.map(\\.hostname)),\\(trust.map(\\.fingerprint)),\\(events),\\(metrics.joined(separator: ";")),\\(keys),saved=\\(saved)")
                     exit(0)
                 } catch {
                     print("open failed: \\(error)")
@@ -194,8 +230,7 @@ struct PersistentStoreAvailabilityTests {
             """,
             linkNodexCore: true
         )
-        let result = opened.split(whereSeparator: \.isNewline).first { $0.hasPrefix("RESULT:") }
-        #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,1,1,saved"#, "\(opened)")
+        return opened.split(whereSeparator: \.isNewline).first { $0.hasPrefix("RESULT:") }.map(String.init) ?? opened
     }
 
     private static func gitShow(_ object: String) throws -> String {
@@ -209,7 +244,7 @@ struct PersistentStoreAvailabilityTests {
         let data = stdout.fileHandleForReading.readDataToEndOfFile()
         git.waitUntilExit()
         guard git.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else {
-            throw SourceHarnessError.runFailed("git show \(object) failed; the v6.1.0 tag is required")
+            throw SourceHarnessError.runFailed("git show \(object) failed; the release tag is required")
         }
         return text
     }

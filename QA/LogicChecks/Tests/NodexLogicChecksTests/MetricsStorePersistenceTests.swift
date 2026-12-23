@@ -5,7 +5,7 @@ import Testing
 
 struct MetricsStorePersistenceTests {
     @Test(.timeLimit(.minutes(5)))
-    func scheduledSaveKeepsColdHistoryAndEveryQueuedSample() throws {
+    func flushKeepsColdHistoryAndEveryQueuedSample() throws {
         let output = try SourceHarness.run(
             sourceFiles: [
                 "Nodex/Models/Stores/MetricsStore.swift",
@@ -62,5 +62,108 @@ struct MetricsStorePersistenceTests {
         )
 
         #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "3,3")
+    }
+
+    /// The app only saves through the timer, so it must fire, and again for samples that come after a save.
+    @Test(.timeLimit(.minutes(5)))
+    func theTimerSavesQueuedSamplesMoreThanOnce() throws {
+        let output = try Self.run("""
+                store.saveDelay = .milliseconds(20)
+                @MainActor func waitForSave() async throws {
+                    let deadline = Date().addingTimeInterval(30)
+                    while store.pendingRecordCount > 0, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+                }
+                let serverID = UUID()
+                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30)
+                store.addRecord(serverId: serverID, cpu: 11, memory: 21, disk: 31)
+                print("queued=\\(store.pendingRecordCount)")
+                try await waitForSave()
+                store.addRecord(serverId: serverID, cpu: 12, memory: 22, disk: 32)
+                try await waitForSave()
+                let rows = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>())
+                print("saved=\\(rows.map(\\.cpuUsage).sorted()) queued=\\(store.pendingRecordCount)")
+        """)
+        #expect(output == ["queued=2", "saved=[10.0, 11.0, 12.0] queued=0"])
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aFailedReadDoesNotPassTheNewestSamplesOffAsTheWholeHistory() throws {
+        let output = try Self.run("""
+                let serverID = UUID()
+                let now = Date()
+                let seed = ModelContext(container)
+                seed.insert(MetricRecordData(
+                    serverId: serverID, timestamp: now.addingTimeInterval(-120), cpuUsage: 9, memoryUsage: 19, diskUsage: 29))
+                try seed.save()
+
+                var failures = 1
+                store.fetchRows = { context, descriptor in
+                    if failures > 0 { failures -= 1; throw Boom() }
+                    return try context.fetch(descriptor)
+                }
+                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30, timestamp: now.addingTimeInterval(-60))
+                print("failures=\\(failures) queued=\\(store.pendingRecordCount)")
+                store.addRecord(serverId: serverID, cpu: 11, memory: 21, disk: 31, timestamp: now)
+                print("history=\\(store.records(for: serverID, since: .distantPast).compactMap(\\.cpuUsage))")
+                store.flush()
+                store.setModelContext(ModelContext(container))
+                print("stored=\\(store.records(for: serverID, since: .distantPast).compactMap(\\.cpuUsage))")
+        """)
+        #expect(output == ["failures=0 queued=1", "history=[9.0, 10.0, 11.0]", "stored=[9.0, 10.0, 11.0]"])
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aFailedClearSaysSoAndDropsNothing() throws {
+        let output = try Self.run("""
+                let serverID = UUID()
+                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30)
+                @MainActor func state() -> String {
+                    let shown = store.records(for: serverID, since: .distantPast).count
+                    return "shown=\\(shown) queued=\\(store.pendingRecordCount) latest=\\(store.latestReadings[serverID] != nil)"
+                }
+                let failed = store.clearRecords(for: serverID, save: { _ in throw Boom() })
+                print("cleared=\\(failed) \\(state())")
+                let cleared = store.clearRecords(for: serverID)
+                print("cleared=\\(cleared) \\(state())")
+        """)
+        #expect(output == [
+            "cleared=false shown=1 queued=1 latest=true",
+            "cleared=true shown=0 queued=0 latest=false",
+        ])
+    }
+
+    /// Runs `body` with `store`, the real MetricsStore, on an empty in-memory `container`.
+    private static func run(_ body: String) throws -> [String] {
+        try SourceHarness.run(
+            sourceFiles: [
+                "Nodex/Models/Stores/MetricsStore.swift",
+                "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Core/Utils/Logging.swift",
+            ],
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            struct Boom: Error {}
+
+            Task { @MainActor in
+                do {
+                    let container = try ModelContainer(
+                        for: Schema([MetricRecordData.self]),
+                        configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                    let store = MetricsStore.shared
+                    store.setModelContext(container.mainContext)
+            \(body)
+                    exit(0)
+                } catch {
+                    print(error)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        ).split(whereSeparator: \.isNewline).map(String.init)
     }
 }

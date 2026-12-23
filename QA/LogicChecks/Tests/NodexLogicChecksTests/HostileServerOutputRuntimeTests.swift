@@ -49,6 +49,9 @@ struct HostileServerOutputRuntimeTests {
             serverId: UUID, cpu: Double?, memory: Double?, disk: Double?, temperature: Double?,
             networkRx: Int64?, networkTx: Int64?, diskObservedAt: Date?, temperatureObservedAt: Date?, timestamp: Date
         ) { self.networkRx = networkRx }
+        func recordLatestReading(
+            serverId: UUID, cpu: Double?, memory: Double?, disk: Double?, diskObservedAt: Date?, timestamp: Date
+        ) {}
     }
     @MainActor final class AppViewModel {
         let isDemoMode = false

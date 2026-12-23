@@ -15,7 +15,7 @@ public struct FleetLatestReadings: Equatable, Sendable {
     public var cpu: FleetTimedValue?
     public var memory: FleetTimedValue?
     public var disk: FleetTimedValue?
-    /// When the newest stored sample of any kind was taken, measured or not.
+    /// When the newest sample of any kind was taken: measured or not, stored in history or not.
     public var lastSampleAt: Date?
 
     public init(

@@ -98,7 +98,9 @@ public enum HistoryDatasetBuilder {
             }
             return HistorySeriesData(metric: metric,
                                      plot: ChartSeriesPolicy.plot(samples, budget: budget),
-                                     summary: HistorySeriesSummary(samples))
+                                     summary: HistorySeriesSummary(
+                                        samples,
+                                        averaging: HistoryRetentionPolicy.averagingSamples(samples, now: now)))
         }
         return HistoryDataset(
             key: key, count: ordered.count, oldest: ordered.first?.timestamp,

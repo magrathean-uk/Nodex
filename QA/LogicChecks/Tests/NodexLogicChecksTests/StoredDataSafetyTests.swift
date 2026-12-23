@@ -73,7 +73,7 @@ struct StoredDataSafetyTests {
                 }
                 @MainActor func counts() throws -> [Int] {
                     var result: [Int] = []
-                    for model in NodexSchemaV1.models { result.append(try count(model)) }
+                    for model in NodexCurrentSchema.models { result.append(try count(model)) }
                     return result
                 }
 
