@@ -17,7 +17,7 @@ SSH credentials use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` in `Nodex/Mod
 
 Nothing but the greeting is read and nothing is sent in the reachability check. A port that opens without a greeting counts as unreachable ("the SSH port is open, but SSH does not answer"), because the kernel accepts connections for a hung server and a proxy does so for one that is off.
 
-The planner treats private address ranges, loopback, link-local addresses, local-style suffixes, and bare hostnames conservatively as on-host checks. Public HTTP checks use the phone's network vantage in the background and the host's vantage in the foreground, so results can differ.
+The addresses of the two HTTP checks are those that the user enters in a Web address rule in Health Rules. The planner treats private address ranges, loopback, link-local addresses, local-style suffixes, and bare hostnames conservatively as on-host checks. Public HTTP checks use the phone's network vantage in the background and the host's vantage in the foreground, so results can differ.
 
 ## Wake cycle
 

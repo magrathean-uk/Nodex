@@ -301,10 +301,11 @@ final class AppViewModel {
     }
 
     /// True if sudo commands can be attempted (either passwordless or password is saved or journal root already granted).
+    /// The demo simulates every sudo action with success, so nothing is limited there.
     var hasSudoAccess: Bool {
         // Use self.journalUseRoot (the live @Observable property) not hostConfig.journalUseRoot
         // so the banner dismisses immediately when enableJournalRoot() is called.
-        hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || journalUseRoot
+        isDemoMode || hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || journalUseRoot
     }
 
     /// What the capability check means for the Enhanced tools section, from confirmed facts only.

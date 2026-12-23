@@ -13,13 +13,13 @@
 
 Both suites ran on macOS with Swift 6.4.2 and reported zero failures. UI tests were skipped in the initial pass; see the simulator walk for the later capture run.
 
-Each test, build and simulator command ran inside `hostload.sh run`. SwiftPM scratch and DerivedData were under `$CLEAN_DEV_BUILDS/ios27-health`. The environment supplied the paths because the sibling build helper was absent and Clean Development 1.0 no longer has a `run` command.
+SwiftPM scratch and DerivedData were outside the repository.
 
 ```sh
 xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
   -destination "platform=iOS Simulator,id=$sim_udid" \
-  -derivedDataPath "$CLEAN_DEV_BUILDS/ios27-health/DerivedData" \
-  -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE/Nodex" \
+  -derivedDataPath "$BUILD_DIR/DerivedData" \
+  -clonedSourcePackagesDirPath "$BUILD_DIR/SourcePackages" \
   -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build
 ```
 
