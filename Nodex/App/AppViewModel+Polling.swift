@@ -175,6 +175,7 @@ extension AppViewModel {
                     }
                 }
                 if error is HostKeyHoldRefusal { throw error }
+                if mayApplyResult(for: config.id) { overview.volumesIncomplete = true }
                 logger.warning("Static poll fetch failed: \(error.localizedDescription)")
             }
 
@@ -189,7 +190,7 @@ extension AppViewModel {
             let shouldFetchPublicIP = config.publicIPEnabled
                 && isSceneActive
                 && !lowPowerMode
-                && (publicIPAge ?? .infinity) >= 300
+                && (publicIPAge ?? .infinity) >= PublicIPPolicy.repeatInterval(after: publicIPRecord)
             if shouldFetchPublicIP {
                 publicIPTask?.cancel()
                 let token = UUID()
@@ -201,7 +202,7 @@ extension AppViewModel {
                             self.publicIPTask = nil
                         }
                     }
-                    let ip = try? await self.monitoringService.fetchPublicIP(host: config)
+                    let ip = try? await self.monitoringService.fetchPublicIPDirect(host: config)
                     guard self.mayApplyResult(for: config.id) else { return }
                     self.recordPublicIPResult(ip, at: Date())
                 }
@@ -211,6 +212,8 @@ extension AppViewModel {
 
     func applyStaticPollEnrichment(parsed: StaticPollResult, for serverID: UUID) {
         guard selectedServerID == serverID else { return }
+        // Before the volumes, and also without any: those on screen are then the last ones that were read.
+        overview.volumesIncomplete = parsed.mountsIncomplete
         let mounts = parsed.mounts
         if !mounts.isEmpty {
             let rootVolume = mounts.first(where: { $0.mountPoint == "/" })
@@ -373,6 +376,7 @@ extension AppViewModel {
             newOverview.rootTotalBytes = overview.rootTotalBytes
             // Keep the age of the cached capacity: this poll did not measure it again.
             newOverview.rootObservedAt = overview.rootObservedAt
+            newOverview.volumesIncomplete = overview.volumesIncomplete
         }
         overview = newOverview
         persistMetricSnapshot(
@@ -600,7 +604,7 @@ extension AppViewModel {
             try await performPollOnce()
             guard mayApplyResult(for: config.id) else { return }
             if config.publicIPEnabled, publicIP == nil {
-                let ip = try? await monitoringService.fetchPublicIP(host: config)
+                let ip = try? await monitoringService.fetchPublicIPDirect(host: config)
                 guard mayApplyResult(for: config.id) else { return }
                 recordPublicIPResult(ip, at: Date())
             }
@@ -683,7 +687,7 @@ extension AppViewModel {
                 fullSnapshot, cpuTemp: temps.cpu?.currentCelsius, cpuIsWaiting: true)
             let publicIP: String?
             if config.publicIPEnabled {
-                publicIP = try? await monitoringService.fetchPublicIP(host: config)
+                publicIP = try? await monitoringService.fetchPublicIPDirect(host: config)
             } else {
                 publicIP = nil
             }

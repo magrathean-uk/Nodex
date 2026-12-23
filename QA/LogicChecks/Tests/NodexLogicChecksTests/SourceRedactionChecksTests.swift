@@ -79,7 +79,7 @@ struct SourceRedactionChecksTests {
         let commandRunner = try SourceHarness.text("Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift")
 
         #expect(executor.split(separator: "\n").count < 650)
-        #expect(executor.contains("SSHAuthenticationCoordinator.createDelegate"))
+        #expect(executor.contains("SSHAuthenticationCoordinator.loadOffers"))
         #expect(executor.contains("HostKeyVerifier(server:"))
         #expect(auth.contains("final class AuthAttemptTracker"))
         #expect(hostKey.contains("final class HostKeyVerifier"))

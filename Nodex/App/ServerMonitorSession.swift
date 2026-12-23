@@ -258,6 +258,11 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         _ = try? await gated(server) { await base.prewarmChannels(for: server) }
     }
 
+    /// What the transport measured on the last core poll; it contacts nothing.
+    func roundTrip(for server: HostConfig) async -> TimeInterval? {
+        await base.roundTrip(for: server)
+    }
+
     /// Closing a connection and the local caches never contact the host.
     func disconnect(server: HostConfig) async {
         await base.disconnect(server: server)

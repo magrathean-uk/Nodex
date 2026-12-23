@@ -6,15 +6,25 @@ Nodex keeps the direct-SSH trust model: new SSH connections pass a host-key veri
 
 1. Resolve the selected `HostConfig` into an `SSHServerID` composed of host, port, and username.
 2. Reuse an active `SSHActiveConnection` if the root channel is still open; otherwise create one connection task per server identity. The onboarding connection test is the exception: `executeOnPrivateConnection` opens its own connection, never pools it and always closes it. A pooled connection is already signed in, so a wrong draft password would pass the test on it.
-3. Build the authentication delegate through `SSHAuthenticationCoordinator`. Password, key-file, and key-data paths stay separate, and auth failures are tracked as unsupported method or bad credentials.
+3. Build the authentication delegate through `SSHAuthenticationCoordinator`. Password, key-file, and key-data paths stay separate, and auth failures are tracked as unsupported method or bad credentials. The credential is read, and an encrypted key decrypted, once for the connect and off the event loop, which all connections share.
 4. Connect TCP with a 30-second connect timeout and socket keepalive enabled.
 5. Install `NIOSSHHandler` with `HostKeyVerifier` before SSH authentication completes.
 6. `HostKeyVerifier` checks SwiftData-backed known hosts. Matching keys are marked seen, mismatches report a blocking alert, and unknown keys request explicit user trust.
 7. Wait for `UserAuthSuccessEvent` via the `SSHAuthCompletionHandler` of the connection attempt that won NIO's Happy Eyeballs race (each attempt has its own, kept by `SSHAuthPromiseBox`); map failures through `SSHConnectionErrorMapper`. The message never carries the diagnostic log, which names the sign-in method; screens that show the redacted log read it from `SSHDiagnosticLog`.
 8. Run command work through either cached PTY shell runners or `SSHDirectCommandRunner` fallback channels. Only a read-only `RemoteCommandPlan` (`isReadOnly`, false by default) is sent again on a direct channel when the shell loses it (timeout, closed shell session, unreadable status). A mutating or privileged command is never re-sent: it ends with `RemoteCommandOutcomeUnknown`, which the UI shows as "Outcome unknown". Privileged means any plan run through `SudoSession` (sudo privilege, also for a root login) and any read with sudo in its command text (root journal, service-log, service-detail and log-explorer reads are not read-only); capability discovery (tmux probe) and the support bundle (remote archive) change the server and are not read-only either (D46). When the shell closes, only the command in flight has an unknown outcome; commands still queued in the runner fail with "Not sent" (a read-only one may use the direct channel). Reboot, Shutdown and Power Off show "initiated" when the command returned or the connection dropped after the runner confirmed its write; a rejected sudo password, an unsent command, a timed-out answer, a close before the write was confirmed or a shell Nodex reset itself is an error (D48). The policy (`SSHRuntimePolicyLogic.mayResend`) refuses a re-send for any command with sudo in its text or with input, on every route (shell execute, `executeWithStatus`, plans and raw commands), so the sudo ticket probe never falls back; `executeWithStatus` makes at most one direct attempt (D48).
 9. For status-bearing commands, parse the `__NODEX_STATUS__` marker from direct fallback output.
-10. Reset shell runners only for timeout, broken shell, and channel corruption signals. Authentication and parse failures do not retry silently.
+10. Reset shell runners only for timeout, broken shell, and channel corruption signals. Authentication and parse failures do not retry silently. Only the runner that lost the command is replaced, and other commands on it finish before its shell closes.
 11. Disconnect closes shell runners, clears auth trackers, clears in-memory sudo tickets, and closes the root channel.
+
+## Shell sessions
+
+A new shell is asked for within 15 seconds. A server that does not answer the request for a shell or an exec channel is on a dead connection, so that connection leaves the pool and the next command dials again. NIOSSH refuses every channel that the server opens.
+
+The first line typed into a shell (`LoginShellPolicy.handOverLine`) puts `/bin/sh` in the place of fish, csh or tcsh and leaves any other shell as it is. The runner waits for its end marker, then types the setup. Each command starts from the PATH the setup saved, so the folders that commands add do not pile up. The multi-line scripts sent on an exec channel go through `LoginShellPolicy.portableScript`, which every login shell passes on to `sh` unchanged.
+
+The latency in the Overview is the time from the write of the last core poll to its begin marker. The `.fast` shell runs only the polls, so other commands do not count as network time. The public address lookup always uses its own exec channel.
+
+`df` can wait without end on a network drive whose server is gone. It runs last in its script and under `timeout 5`; the static poll then lists the local file systems and adds `[DF_INCOMPLETE]`, which the storage screens show.
 
 ## Sudo constraints
 
@@ -24,7 +34,7 @@ The services command sets SYSTEMD_COLORS=0 because some systemd versions emit AN
 
 ## File boundaries
 
-`RealSSHExecutor.swift` owns the public SSH client surface and the lifecycle of pooled connections. `RealSSHExecutor+PrivateConnection.swift` owns the unpooled onboarding connection, and `RealSSHExecutor+ShellSession.swift` opens shell sessions. `SudoSession` and `SudoSessionCache` in `SSHRuntimePolicy.swift` own the sudo-ticket flow. Focused runtime helpers own diagnostics, auth coordination, host-key verification, direct command channels, streaming channels, retry/reset policy, key material parsing, and timeout handling.
+`RealSSHExecutor.swift` owns the public SSH client surface and the lifecycle of pooled connections. `RealSSHExecutor+PrivateConnection.swift` owns the unpooled onboarding connection, and `RealSSHExecutor+ShellSession.swift` owns the shell runners and opens shell sessions. `SudoSession` and `SudoSessionCache` in `SSHRuntimePolicy.swift` own the sudo-ticket flow. Focused runtime helpers own diagnostics, auth coordination, host-key verification, direct command channels, streaming channels, retry/reset policy, key material parsing, and timeout handling.
 
 ## Validation
 

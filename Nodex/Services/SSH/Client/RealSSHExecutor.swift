@@ -23,9 +23,10 @@ actor SSHClient {
     let sharedEventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
 
 
-    private var connections: [SSHServerID: SSHActiveConnection] = [:]
-    private var authTrackers: [SSHServerID: AuthAttemptTracker] = [:]
-    private var shellRunners: [SSHServerID: [CommandChannel: PTYCommandRunner]] = [:]
+    // The three below are also read by RealSSHExecutor+ShellSession.swift.
+    var connections: [SSHServerID: SSHActiveConnection] = [:]
+    var authTrackers: [SSHServerID: AuthAttemptTracker] = [:]
+    var shellRunners: [SSHServerID: [CommandChannel: PTYCommandRunner]] = [:]
     private let sudoSessions = SudoSessionCache()
     private var commandMetricsRecorder = CommandMetricsRecorder(maxEntries: 200)
 
@@ -143,7 +144,7 @@ actor SSHClient {
                 throw authError
             }
             if SSHRuntimePolicy.shouldFallback(for: error, command: rawCommand, readOnly: readOnly) {
-                await resetRunner(for: server, channel: channel)
+                await resetRunner(runner, for: server, channel: channel)
                 let connection = try await resolveConnection(for: server)
                 do {
                     let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
@@ -167,7 +168,7 @@ actor SSHClient {
                 }
             }
             if SSHRuntimePolicy.shouldResetRunner(for: error) {
-                await resetRunner(for: server, channel: channel)
+                await resetRunner(runner, for: server, channel: channel)
             }
             recordCommandMetric(
                 label: "shell.\(channel.metricLabel)",
@@ -318,7 +319,7 @@ actor SSHClient {
                 throw authError
             }
             if SSHRuntimePolicy.shouldFallback(for: error, command: rawCommand, readOnly: readOnly, input: input) {
-                await resetRunner(for: server, channel: channel)
+                await resetRunner(runner, for: server, channel: channel)
                 return try await runWithStatusFallback(
                     on: server,
                     rawCommand: rawCommand,
@@ -326,7 +327,7 @@ actor SSHClient {
                 )
             }
             if SSHRuntimePolicy.shouldResetRunner(for: error) {
-                await resetRunner(for: server, channel: channel)
+                await resetRunner(runner, for: server, channel: channel)
             }
             throw error
         }
@@ -498,49 +499,6 @@ actor SSHClient {
         }
     }
 
-    private func runner(for server: HostConfig, channel: CommandChannel) async throws
-        -> PTYCommandRunner
-    {
-        let id = SSHServerID(server)
-        if let runner = shellRunners[id]?[channel] {
-            return runner
-        }
-
-        let runner = PTYCommandRunner { [weak self] in
-            guard let self else {
-                throw SSHError.connectionFailed("SSH client unavailable")
-            }
-            return try await self.openShellSession(for: server)
-        }
-
-        var runners = shellRunners[id] ?? [:]
-        runners[channel] = runner
-        shellRunners[id] = runners
-        return runner
-    }
-
-    /// Open the .fast and .ops channels in parallel so the first poll has no cold-start delay.
-    func prewarmChannels(for server: HostConfig) async {
-        async let fastRunner = try? runner(for: server, channel: .fast)
-        async let opsRunner = try? runner(for: server, channel: .ops)
-        _ = await (fastRunner, opsRunner)
-    }
-
-    private func resetRunner(for server: HostConfig, channel: CommandChannel) async {
-        let id = SSHServerID(server)
-        guard var runners = shellRunners[id],
-            let runner = runners.removeValue(forKey: channel)
-        else {
-            return
-        }
-        if runners.isEmpty {
-            shellRunners.removeValue(forKey: id)
-        } else {
-            shellRunners[id] = runners
-        }
-        await runner.close()
-    }
-
     private func authFailureError(for server: HostConfig) -> SSHError? {
         let id = SSHServerID(server)
         guard let tracker = authTrackers[id],
@@ -603,28 +561,38 @@ actor SSHClient {
         defer { authPause.finish() }
         let userRejected = HostKeyHoldCheck.userRejected  // the calling gate's, for a trust prompt (D40)
 
+        // Off the event loop and off this actor: decrypting a key can take seconds, and every connection would
+        // wait for it. Once for the connect, not once for each address NIO tries.
+        let signIn: SSHSignInOffers
+        do {
+            signIn = try await Task.detached(priority: .userInitiated) {
+                try SSHAuthenticationCoordinator.loadOffers(for: server, diagnostics: diagnostics)
+            }.value
+        } catch {
+            diagnostics.log("performConnect: credentials not ready: \(error)")
+            throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
+        }
+        try Task.checkCancellation()
+        try HostKeyHoldCheck.verify()  // a hold can have been set meanwhile
+
         let bootstrap = ClientBootstrap(group: group)
             .connectTimeout(.seconds(30))
             // TCP-level keepalive: tells the OS to probe and detect dead connections.
-            // The app's 60s heartbeat prevents NAT timeouts; SO_KEEPALIVE ensures OS-level detection.
+            // The core poll prevents NAT timeouts; SO_KEEPALIVE ensures OS-level detection.
             .channelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .channelInitializer { channel in
-                let authDelegate: NIOSSHClientUserAuthenticationDelegate
-                do {
-                    authDelegate = try SSHAuthenticationCoordinator.createDelegate(
-                        for: server, tracker: authTracker, diagnostics: diagnostics)
-                    diagnostics.log("performConnect: authDelegate created OK — \(type(of: authDelegate))")
-                } catch {
-                    diagnostics.log("performConnect: createAuthDelegate FAILED — \(error)")
-                    return channel.eventLoop.makeFailedFuture(error)
-                }
-
+                let authDelegate = signIn.makeDelegate(tracker: authTracker, diagnostics: diagnostics)
                 let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
                 let handler = NIOSSHHandler(
                     role: .client(
                         .init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),
                     allocator: channel.allocator,
-                    inboundChildChannelInitializer: nil
+                    // A client refuses channels that the server opens (RFC 4254, 6.1). Without this NIOSSH accepts
+                    // each one, so a hostile server could open them until the app runs out of memory.
+                    inboundChildChannelInitializer: { inbound, _ in
+                        inbound.eventLoop.makeFailedFuture(
+                            SSHError.connectionFailed("Nodex accepts no channel from the server."))
+                    }
                 )
 
                 do {

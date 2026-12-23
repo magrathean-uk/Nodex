@@ -48,6 +48,7 @@ struct NetworkStreamGateRuntimeTests {
             func executeWithSudo(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String { "" }
             func primeSudoTicket(on server: HostConfig, password: String, channel: CommandChannel = .ops) async throws {}
             func prewarmChannels(for server: HostConfig) async {}
+            func roundTrip(for server: HostConfig) async -> TimeInterval? { nil }
             func disconnect(server: HostConfig) async {}
             func commandMetricsSnapshot() -> [CommandMetricSample] { [] }
             func cacheSudoPassword(for server: HostConfig, password: String) async {}

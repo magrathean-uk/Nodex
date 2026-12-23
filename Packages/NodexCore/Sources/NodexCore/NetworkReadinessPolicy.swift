@@ -146,6 +146,12 @@ public enum PublicIPDisplay: Equatable, Sendable {
 }
 
 public enum PublicIPPolicy {
+    /// How long an automatic lookup waits after the last one. A failed lookup can take many seconds, and a
+    /// server whose firewall drops outgoing traffic fails every one, so the next one waits longer.
+    public static func repeatInterval(after record: PublicIPRecord) -> TimeInterval {
+        record.lastAttemptFailed ? 1_800 : 300
+    }
+
     public static func display(
         enabled: Bool, isConnected: Bool, lookupPaused: Bool, record: PublicIPRecord
     ) -> PublicIPDisplay {
