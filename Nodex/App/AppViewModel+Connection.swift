@@ -359,6 +359,10 @@ extension AppViewModel {
         cancelReconnectAttempt()
         featurePollCoordinator.cancelAll()
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
+        // The read runs in a task of its own. Left alone it would send its command again after a disconnect, and
+        // sign in to the server the user has just left.
+        alertsRead?.task.cancel()
+        alertsRead = nil
         seedTask?.cancel()
         seedTask = nil
         seedTaskToken = UUID()

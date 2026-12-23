@@ -186,21 +186,36 @@ struct PersistentStoreAvailabilityTests {
                 "Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Data/MetricRecordData.swift",
                 "Nodex/Models/Stores/MetricsStore.swift",
             ],
-            open: """
-            let schema = Schema([
-                ServerConfigRecord.self,
-                MetricRecordData.self,
-                KnownHostKeyRecord.self,
-                KnownHostTrustEventRecord.self,
-                SSHKeyRecord.self
-            ])
-            let config = ModelConfiguration("Nodex", schema: schema, url: url, cloudKitDatabase: .none)
-            let container = try ModelContainer(for: schema, configurations: [config])
-            """,
+            open: Self.unversionedContainer,
             metric: "MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 1, memoryUsage: 2, diskUsage: 3)"
         )
         #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,1.0/2.0/3.0/nil,1,saved=2"#)
     }
+
+    /// The releases before 4.0 lack columns of the server row, so their stores match no version of the plan.
+    @Test(.timeLimit(.minutes(5)))
+    func storeFromBeforeTheSchemaVersionsOpens() throws {
+        let result = try Self.upgrade(
+            from: "release-2026-05-06",
+            sources: ["Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Stores/MetricsStore.swift"],
+            open: Self.unversionedContainer,
+            metric: "MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 1, memoryUsage: 2, diskUsage: 3)"
+        )
+        #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,1.0/2.0/3.0/nil,1,saved=2"#)
+    }
+
+    /// How the releases before 2026.12.0 opened their store.
+    private static let unversionedContainer = """
+        let schema = Schema([
+            ServerConfigRecord.self,
+            MetricRecordData.self,
+            KnownHostKeyRecord.self,
+            KnownHostTrustEventRecord.self,
+            SSHKeyRecord.self
+        ])
+        let config = ModelConfiguration("Nodex", schema: schema, url: url, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        """
 
     /// 2027.1.0 wrote the present columns under the version number of the older shape.
     @Test(.timeLimit(.minutes(5)))

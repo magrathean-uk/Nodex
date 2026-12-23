@@ -105,6 +105,7 @@ extension AppViewModel {
         }
         // Without a listing the journal is still read, because a broken systemd is when its errors matter most.
         // The check counts as failed, and nothing is said about services.
+        guard connectionState == .connected else { return .skipped }
         let hasListing = listingFailure == nil
         let servicesSnapshot = services
         do {

@@ -4,7 +4,7 @@ public enum RedactionLogic {
     public static func redactedSSHLogMessage(_ message: String) -> String {
         var value = message
         value = redactingRegex(
-            pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)"#,
+            pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s;]+)"#,
             in: value,
             template: "$1=[redacted]"
         )

@@ -102,7 +102,13 @@ extension AppViewModel {
         }
         guard host.capabilities?.isPodman == true else { return (listed, .sharedDaemon) }
         guard access.privilege == .user, host.username.lowercased() != "root" else { return (listed, .rootOnly) }
-        guard let rootAccess = await sudoAccess(on: host) else { return (listed, .notRead) }
+        guard let rootAccess = await sudoAccess(on: host) else {
+            // Root's containers on screen would vanish as if they were gone: they are unread since sudo refused.
+            if dockerRefusedSudoPassword != nil, dockerContainers.contains(where: \.runsAsRoot) {
+                throw SSHError.commandFailed("sudo refused the saved password, so root's containers were not read again.")
+            }
+            return (listed, .notRead)
+        }
         do {
             var ownedByRoot = try await monitoringService.fetchDockerContainers(host: host, access: rootAccess)
             let known = Set(listed.map(\.id))

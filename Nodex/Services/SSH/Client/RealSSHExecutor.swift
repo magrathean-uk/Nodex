@@ -23,10 +23,12 @@ actor SSHClient {
     let sharedEventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
 
 
-    // The three below are also read by RealSSHExecutor+ShellSession.swift.
+    // The four below are also read by RealSSHExecutor+ShellSession.swift.
     var connections: [SSHServerID: SSHActiveConnection] = [:]
     var authTrackers: [SSHServerID: AuthAttemptTracker] = [:]
     var shellRunners: [SSHServerID: [CommandChannel: PTYCommandRunner]] = [:]
+    /// Replaced after they lost a command, but still at work on others.
+    var retiredRunners: [SSHServerID: [PTYCommandRunner]] = [:]
     private let sudoSessions = SudoSessionCache()
     private var commandMetricsRecorder = CommandMetricsRecorder(maxEntries: 200)
 
@@ -104,7 +106,9 @@ actor SSHClient {
                 await resetRunner(runner, for: server, channel: channel)
                 let connection = try await resolveConnection(for: server)
                 do {
-                    let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
+                    // Without the shell runner the account's own login shell reads the command.
+                    let output = try await runDirectCommand(
+                        LoginShellPolicy.portableScript(rawCommand), using: connection, timeout: timeout)
                     recordCommandMetric(
                         for: server, label: "shell.\(channel.metricLabel)",
                         started: started,
@@ -276,16 +280,11 @@ actor SSHClient {
 
     func disconnect(server: HostConfig) async {
         let id = SSHServerID(server)
-        let runners = shellRunners.removeValue(forKey: id)
         let connection = connections.removeValue(forKey: id)
         authTrackers.removeValue(forKey: id)
 
         await sudoSessions.clear(for: id)
-        if let runners {
-            for runner in runners.values {
-                await runner.close()
-            }
-        }
+        await closeRunners(for: id)
         if let connection {
             await connection.close()
         }
