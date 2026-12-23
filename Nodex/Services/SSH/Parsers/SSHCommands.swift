@@ -32,8 +32,8 @@ enum SSHCommand {
         printf '\\n[MEMINFO]\\n';     cat /proc/meminfo;
         printf '\\n[CPU_STAT]\\n';    cat /proc/stat;
         printf '\\n[NET_DEV]\\n';     cat /proc/net/dev;
-        printf '\\n[IP_ADDR]\\n';     ip -color=never -o addr show;
-        printf '\\n[IP_ROUTE]\\n';    ip -color=never route show default;
+        printf '\\n[IP_ADDR]\\n';     ip -o addr show | cat;
+        printf '\\n[IP_ROUTE]\\n';    ip route show default | cat;
         printf '\\n[DISKSTATS]\\n';   cat /proc/diskstats;
         printf '\\n[DF]\\n';          df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';     sh -c 'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/temp" 2>/dev/null) && echo "$(cat "$z/type" 2>/dev/null):$t"; done' 2>/dev/null || true;
@@ -53,14 +53,15 @@ enum SSHCommand {
     case .staticPoll:
       return """
         export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
-        printf '[IP_ADDR]\\n';     ip -color=never -o addr show;
-        printf '\\n[IP_ROUTE]\\n';  ip -color=never route show default;
+        printf '[IP_ADDR]\\n';     ip -o addr show | cat;
+        printf '\\n[IP_ROUTE]\\n';  ip route show default | cat;
         printf '\\n[DF]\\n';        df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';   sh -c 'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/temp" 2>/dev/null) && echo "$(cat "$z/type" 2>/dev/null):$t"; done' 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n'; grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
         printf '\\n[NET_STATE]\\n'; grep -H "" /sys/class/net/*/operstate 2>/dev/null || true;
         """
     case .slowPoll:
+      // The wget of BusyBox knows neither --version nor -4. The pattern below rejects an IPv6 answer.
       return """
         printf '\\n[PUBLIC_IP]\\n';
         ip='';
@@ -68,6 +69,8 @@ enum SSHCommand {
           [ -n "$ip" ] && break;
           if command -v curl >/dev/null 2>&1; then
             candidate=$(curl -4 -fsS --connect-timeout 2 --max-time 3 "$url" 2>/dev/null | tr -d '\\r\\n' | head -c 15);
+          elif command -v wget >/dev/null 2>&1 && [ -z "$(wget --version 2>/dev/null)" ]; then
+            candidate=$(wget -qO- -T 3 "$url" 2>/dev/null | tr -d '\\r\\n' | head -c 15);
           elif command -v wget >/dev/null 2>&1; then
             candidate=$(wget -4 -qO- --timeout=3 "$url" 2>/dev/null | tr -d '\\r\\n' | head -c 15);
           else

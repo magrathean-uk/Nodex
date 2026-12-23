@@ -9,7 +9,7 @@ struct NetworkReadinessPolicyTests {
     // MARK: stream
 
     @Test func offlineControlExplainsHowToConnect() {
-        let status = NetworkStreamPolicy.status(isConnected: false, requested: true, lastFrameAt: now, now: now)
+        let status = NetworkStreamPolicy.status(isConnected: false, requested: true, requestedAt: now, lastFrameAt: now, now: now)
         #expect(status.phase == .offline)
         #expect(!status.isToggleEnabled)
         #expect(!status.isOn)
@@ -17,18 +17,39 @@ struct NetworkReadinessPolicyTests {
     }
 
     @Test func requestedStreamIsStartingUntilAValidFrame() {
-        let before = NetworkStreamPolicy.status(isConnected: true, requested: true, lastFrameAt: nil, now: now)
+        let before = NetworkStreamPolicy.status(isConnected: true, requested: true, requestedAt: now, lastFrameAt: nil, now: now)
         #expect(before.phase == .starting)
         #expect(before.detail != "Live network data")
-        let after = NetworkStreamPolicy.status(isConnected: true, requested: true, lastFrameAt: now, now: now.addingTimeInterval(1))
+        let after = NetworkStreamPolicy.status(isConnected: true, requested: true, requestedAt: now, lastFrameAt: now, now: now.addingTimeInterval(1))
         #expect(after.phase == .receiving)
         #expect(after.detail == "Live network data")
     }
 
     @Test func silentStreamIsInterruptedNotLive() {
         let late = now.addingTimeInterval(NetworkStreamPolicy.staleAfter + 1)
-        #expect(NetworkStreamPolicy.phase(isConnected: true, requested: true, lastFrameAt: now, now: late) == .interrupted)
-        #expect(NetworkStreamPolicy.phase(isConnected: true, requested: false, lastFrameAt: now, now: now) == .off)
+        #expect(NetworkStreamPolicy.phase(isConnected: true, requested: true, requestedAt: now, lastFrameAt: now, now: late) == .interrupted)
+        #expect(NetworkStreamPolicy.phase(isConnected: true, requested: false, requestedAt: nil, lastFrameAt: now, now: now) == .off)
+    }
+
+    @Test func streamWithoutAFirstFrameIsReportedAsFailed() {
+        let limit = NetworkStreamPolicy.startTimeout
+        func phase(after seconds: TimeInterval, frame: Date? = nil) -> NetworkStreamPhase {
+            NetworkStreamPolicy.phase(
+                isConnected: true, requested: true, requestedAt: now, lastFrameAt: frame,
+                now: now.addingTimeInterval(seconds))
+        }
+        #expect(phase(after: limit - 1) == .starting)
+        #expect(phase(after: limit) == .failed)
+        // A late first frame still counts.
+        #expect(phase(after: 60, frame: now.addingTimeInterval(59)) == .receiving)
+        let status = NetworkStreamPolicy.status(
+            isConnected: true, requested: true, requestedAt: now, lastFrameAt: nil, now: now.addingTimeInterval(limit))
+        #expect(status.isOn && status.isToggleEnabled)
+        #expect(status.detail.contains("no live data"))
+    }
+
+    @Test func refusedStreamIsAskedLessAndLessOften() {
+        #expect([0, 1, 2, 3, 4, 5, 1_000].map(NetworkStreamPolicy.retryDelay) == [2, 2, 4, 8, 16, 30, 30])
     }
 
     @Test func streamOwnsRatesOnlyWhileFramesArrive() {
@@ -75,18 +96,31 @@ struct NetworkReadinessPolicyTests {
 
     @Test func publicAddressStates() {
         let empty = PublicIPRecord()
-        #expect(PublicIPPolicy.display(enabled: false, isConnected: true, lookupPaused: false, record: empty) == .disabled)
-        if case .waiting = PublicIPPolicy.display(enabled: true, isConnected: false, lookupPaused: false, record: empty) {} else {
+        #expect(PublicIPPolicy.display(enabled: false, isConnected: true, lookupPaused: false, record: empty, now: now) == .disabled)
+        if case .waiting = PublicIPPolicy.display(enabled: true, isConnected: false, lookupPaused: false, record: empty, now: now) {} else {
             Issue.record("offline lookup must be waiting")
         }
-        #expect(PublicIPPolicy.display(enabled: true, isConnected: true, lookupPaused: false, record: empty) == .fetching)
+        #expect(PublicIPPolicy.display(enabled: true, isConnected: true, lookupPaused: false, record: empty, now: now) == .fetching)
         var failed = empty
         failed.record(result: nil, at: now)
-        #expect(PublicIPPolicy.display(enabled: true, isConnected: true, lookupPaused: false, record: failed) == .unavailable)
+        #expect(PublicIPPolicy.display(enabled: true, isConnected: true, lookupPaused: false, record: failed, now: now) == .unavailable)
         var ok = empty
         ok.record(result: "203.0.113.9", at: now)
-        #expect(PublicIPPolicy.display(enabled: true, isConnected: true, lookupPaused: false, record: ok) == .fresh("203.0.113.9"))
-        #expect(PublicIPPolicy.display(enabled: true, isConnected: false, lookupPaused: false, record: ok) == .cached("203.0.113.9", fetchedAt: now))
+        #expect(PublicIPPolicy.display(enabled: true, isConnected: true, lookupPaused: false, record: ok, now: now) == .fresh("203.0.113.9"))
+        #expect(PublicIPPolicy.display(enabled: true, isConnected: false, lookupPaused: false, record: ok, now: now) == .cached("203.0.113.9", fetchedAt: now))
+    }
+
+    @Test func addressThatNoLookupConfirmsAnyMoreShowsItsAge() {
+        var record = PublicIPRecord()
+        record.record(result: "203.0.113.9", at: now)
+        func display(paused: Bool, after seconds: TimeInterval) -> PublicIPDisplay {
+            PublicIPPolicy.display(
+                enabled: true, isConnected: true, lookupPaused: paused, record: record,
+                now: now.addingTimeInterval(seconds))
+        }
+        #expect(display(paused: true, after: 1) == .cached("203.0.113.9", fetchedAt: now))
+        #expect(display(paused: false, after: PublicIPPolicy.currentFor) == .fresh("203.0.113.9"))
+        #expect(display(paused: false, after: PublicIPPolicy.currentFor + 1) == .cached("203.0.113.9", fetchedAt: now))
     }
 
     @Test func failedLookupKeepsCachedValueAndItsAge() {
@@ -97,7 +131,7 @@ struct NetworkReadinessPolicyTests {
         #expect(record.address == "203.0.113.9")
         #expect(record.fetchedAt == now)
         #expect(record.lastAttemptAt == later)
-        #expect(PublicIPPolicy.display(enabled: true, isConnected: true, lookupPaused: false, record: record)
+        #expect(PublicIPPolicy.display(enabled: true, isConnected: true, lookupPaused: false, record: record, now: later)
             == .cached("203.0.113.9", fetchedAt: now))
     }
 }
