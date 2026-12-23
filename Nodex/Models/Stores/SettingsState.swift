@@ -7,7 +7,8 @@ import NodexCore
 final class SettingsState {
     private let viewModel: AppViewModel
 
-    /// Set when a server screen was left with unsaved changes; Settings shows it until the next successful save.
+    /// Set when a server screen went away with unsaved changes; Settings shows it until it is dismissed or a
+    /// server screen is on show again.
     var serverEditNotice: String?
     
     init(viewModel: AppViewModel) {
@@ -111,11 +112,11 @@ final class SettingsState {
         viewModel.updateServerFields(id, changes)
     }
 
-    /// The server detail screen's leave-time save, the one settings path that may change the server's
+    /// The server detail screen's save, the one settings path that may change the server's
     /// credential references. False when the server could not be saved.
     @discardableResult
-    func commitServerCredentials(_ server: HostConfig) -> Bool {
-        viewModel.commitServerCredentials(server)
+    func commitServerCredentials(_ server: HostConfig, secretChanged: Bool, sudoChanged: Bool) -> Bool {
+        viewModel.commitServerCredentials(server, secretChanged: secretChanged, sudoChanged: sudoChanged)
     }
 
     /// False when the server was not deleted; nothing else changed then.
