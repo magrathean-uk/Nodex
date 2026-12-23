@@ -6,8 +6,10 @@ struct CodeShapeTests {
     @Test
     func metricRecordDataKeepsItsCompoundIndex() throws {
         let source = try SourceHarness.text("Nodex/Models/Data/MetricRecordData.swift")
-        let code = SourceScan.stripCommentsAndStrings(source)
-        #expect(code.contains("#Index<MetricRecordData>"), "MetricRecordData lost its #Index")
+        let code = SourceScan.stripCommentsAndStrings(source).filter { !$0.isWhitespace }
+        #expect(
+            code.contains(#"#Index<MetricRecordData>([\.serverId,\.timestamp],[\.timestamp])"#),
+            "MetricRecordData lost its compound index or its timestamp index")
     }
 
     @Test

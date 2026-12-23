@@ -12,12 +12,57 @@ import os
 
 // MARK: - Schema versions
 
-/// The SwiftData schema that shipped in Nodex 6.1.0, before the schema was versioned.
-/// It lists the app's current @Model types, so it must describe exactly what 6.1.0
-/// wrote: existing stores then open with no migration. Any change to these models
-/// needs a new VersionedSchema (with frozen copies of the V1 models) and a stage below.
+/// The stored shape of Nodex 6.1.0 to 2026.12.0. A store matches a version by the shape of its models, so
+/// this must describe exactly what those releases wrote.
 enum NodexSchemaV1: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
+        [
+            ServerConfigRecord.self,
+            NodexSchemaV1.MetricRecordData.self,
+            KnownHostKeyRecord.self,
+            KnownHostTrustEventRecord.self,
+            SSHKeyRecord.self,
+        ]
+    }
+
+    /// Frozen copy: metric rows before the availability columns. Never change it.
+    @Model
+    final class MetricRecordData {
+        #Index<MetricRecordData>([\.serverId, \.timestamp], [\.timestamp])
+
+        var id: UUID
+        var serverId: UUID
+        var timestamp: Date
+        var cpuUsage: Double
+        var memoryUsage: Double
+        var diskUsage: Double
+        var cpuTemperature: Double?
+        var networkRxBytes: Int64
+        var networkTxBytes: Int64
+
+        init(
+            id: UUID, serverId: UUID, timestamp: Date, cpuUsage: Double, memoryUsage: Double, diskUsage: Double,
+            cpuTemperature: Double?, networkRxBytes: Int64, networkTxBytes: Int64
+        ) {
+            self.id = id
+            self.serverId = serverId
+            self.timestamp = timestamp
+            self.cpuUsage = cpuUsage
+            self.memoryUsage = memoryUsage
+            self.diskUsage = diskUsage
+            self.cpuTemperature = cpuTemperature
+            self.networkRxBytes = networkRxBytes
+            self.networkTxBytes = networkTxBytes
+        }
+    }
+}
+
+/// The stored shape since Nodex 2027.1.0, which added the availability columns of MetricRecordData. That
+/// release still called it 1.0.0, but its stores have this shape and open without a migration.
+enum NodexSchemaV2: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 1, 0) }
 
     static var models: [any PersistentModel.Type] {
         [
@@ -30,9 +75,17 @@ enum NodexSchemaV1: VersionedSchema {
     }
 }
 
+/// The version made of the app's live @Model types. To change one of them, first freeze a copy of its present
+/// shape inside this version, as NodexSchemaV1 does, then add the next version and a stage from this one, and
+/// point this alias at it. A store whose shape is in no version cannot be opened at all.
+typealias NodexCurrentSchema = NodexSchemaV2
+
 enum NodexMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [NodexSchemaV1.self] }
-    static var stages: [MigrationStage] { [] }
+    static var schemas: [any VersionedSchema.Type] { [NodexSchemaV1.self, NodexSchemaV2.self] }
+    static var stages: [MigrationStage] {
+        // Only optional columns were added, and nil there already means a row from before them.
+        [.lightweight(fromVersion: NodexSchemaV1.self, toVersion: NodexSchemaV2.self)]
+    }
 }
 
 // MARK: - Container
@@ -46,7 +99,7 @@ enum DataContainer {
     /// falling back to an in-memory store: an empty stand-in would hide saved
     /// servers and turn a changed host key into a first-contact prompt.
     static func openPersistentStore(url: URL? = nil) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: NodexSchemaV1.self)
+        let schema = Schema(versionedSchema: NodexCurrentSchema.self)
         return try ModelContainer(
             for: schema,
             migrationPlan: NodexMigrationPlan.self,
@@ -56,7 +109,7 @@ enum DataContainer {
 
     /// The file `openPersistentStore()` opens when it is given no URL.
     static var defaultStoreURL: URL {
-        configuration(schema: Schema(versionedSchema: NodexSchemaV1.self), url: nil).url
+        configuration(schema: Schema(versionedSchema: NodexCurrentSchema.self), url: nil).url
     }
 
     private static func configuration(schema: Schema, url: URL?) -> ModelConfiguration {
@@ -77,7 +130,7 @@ enum DataContainer {
     /// open next to the old -wal file.
     private static let storeFileSuffixes = ["", "-wal", "-shm"]
 
-    private static let setAsidePrefix = "\(storeName)-unreadable-"
+    private static var setAsidePrefix: String { "\(storeName)-unreadable-" }
 
     /// Whether an unreadable store waits beside `store`, or that could not be checked. Its rows still name
     /// their Keychain items.
@@ -92,10 +145,16 @@ enum DataContainer {
     static func setStoreAside(_ store: URL, now: Date = .now) throws -> URL {
         let directory = store.deletingLastPathComponent()
         let stamp = now.formatted(Date.ISO8601FormatStyle(timeSeparator: .omitted))
-        let folder = directory.appendingPathComponent(setAsidePrefix + stamp, isDirectory: true)
-        // Throws when the folder exists, so an earlier set-aside store is never mixed with this one.
+        var folder = directory.appendingPathComponent(setAsidePrefix + stamp, isDirectory: true)
+        // A folder of its own each time, also twice in one second: an earlier set-aside store is never mixed
+        // with this one.
+        var attempt = 1
+        while FileManager.default.fileExists(atPath: folder.path) {
+            attempt += 1
+            folder = directory.appendingPathComponent("\(setAsidePrefix)\(stamp)-\(attempt)", isDirectory: true)
+        }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        // A folder left behind empty would block the next attempt within the same second.
+        // Nothing was moved: no empty folder stays behind.
         defer { removeIfEmpty(folder) }
         try moveStoreFiles(named: store.lastPathComponent, from: directory, to: folder)
         return folder
@@ -123,6 +182,21 @@ enum DataContainer {
     private static func removeIfEmpty(_ folder: URL) {
         guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true else { return }
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// The newest folder with a store that was set aside while no store is in its place, which means that the
+    /// replacement stopped halfway, also in an earlier launch. Opening then would start an empty store that
+    /// nobody asked for.
+    static func strandedStore(of store: URL) -> URL? {
+        guard !FileManager.default.fileExists(atPath: store.path) else { return nil }
+        let directory = store.deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.filter { $0.hasPrefix(setAsidePrefix) }
+            .sorted(by: >)
+            .map { directory.appendingPathComponent($0, isDirectory: true) }
+            .first {
+                FileManager.default.fileExists(atPath: $0.appendingPathComponent(store.lastPathComponent).path)
+            }
     }
 
     private static func moveStoreFiles(named name: String, from source: URL, to destination: URL) throws {
@@ -163,9 +237,10 @@ final class PersistentStoreController {
     @ObservationIgnored private let open: @MainActor () throws -> ModelContainer
     /// The file `open` opens; nil for the default store.
     @ObservationIgnored private let storeURL: URL?
-    /// The old store while it is set aside and still has to go back. Opening without it would create an empty
-    /// store in its place, and Retry would look like a success.
-    @ObservationIgnored private var storeToRestore: (store: URL, folder: URL)?
+    private var storeFile: URL { storeURL ?? DataContainer.defaultStoreURL }
+    /// The folder with the saved store while it is not in its place. Until it is back, only the user's
+    /// confirmation may open anything there: a plain open would create an empty store.
+    @ObservationIgnored private var displacedStore: URL?
 
     init(
         open: @escaping @MainActor () throws -> ModelContainer = { try DataContainer.openPersistentStore() },
@@ -175,17 +250,30 @@ final class PersistentStoreController {
         self.storeURL = storeURL
     }
 
-    /// Opens the store, or returns the container already open. Nil when it cannot be opened.
+    /// Opens the store, or returns the container already open. Nil when it cannot be opened. A saved store
+    /// that is not in its place goes back first.
     @discardableResult
     func load() -> ModelContainer? {
         if case .ready(let container) = state {
             return container
         }
-        do {
-            if let storeToRestore {
-                try DataContainer.restoreStore(storeToRestore.store, from: storeToRestore.folder)
-                self.storeToRestore = nil
+        displacedStore = displacedStore ?? DataContainer.strandedStore(of: storeFile)
+        if let displacedStore {
+            do {
+                try DataContainer.restoreStore(storeFile, from: displacedStore)
+                self.displacedStore = nil
+            } catch {
+                Logger.data.fault("Saved store could not be put back: \(error, privacy: .public)")
+                failedOpens += 1
+                state = .unavailable(message: error.localizedDescription)
+                return nil
             }
+        }
+        return openStore()
+    }
+
+    private func openStore() -> ModelContainer? {
+        do {
             let container = try open()
             state = .ready(container)
             return container
@@ -205,15 +293,16 @@ final class PersistentStoreController {
         guard offersNewStore else { return nil }
         if let container = load() { return container }
         do {
-            let store = storeURL ?? DataContainer.defaultStoreURL
-            let folder = try DataContainer.setStoreAside(store)
-            if let container = load() {
+            // Set when an earlier attempt could not put the old files back: they are safe in that folder.
+            let folder = try displacedStore ?? DataContainer.setStoreAside(storeFile)
+            displacedStore = folder
+            if let container = openStore() {
+                displacedStore = nil
                 Logger.data.notice("Unreadable store kept in \(folder.lastPathComponent, privacy: .public)")
                 return container
             }
-            storeToRestore = (store, folder)
-            try DataContainer.restoreStore(store, from: folder)
-            storeToRestore = nil
+            try DataContainer.restoreStore(storeFile, from: folder)
+            displacedStore = nil
         } catch {
             Logger.data.fault("Unreadable store could not be replaced: \(error, privacy: .public)")
             state = .unavailable(message: error.localizedDescription)
