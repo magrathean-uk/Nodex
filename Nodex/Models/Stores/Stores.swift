@@ -213,14 +213,16 @@ actor MonitoringService {
         )
     }
 
-    func fetchRecentLogs(host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool, windowEnd: Date? = nil) async throws
-        -> [LogEvent]
-    {
+    func fetchRecentLogs(
+        host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool, windowEnd: Date? = nil,
+        failedUnits: [String] = []
+    ) async throws -> JournalReading {
         let baseCommand = try HardenedCommandBuilder.recentJournalWindow(
             minutesBack: minutesBack,
             lines: lines,
             useRoot: useRoot,
-            windowEnd: windowEnd
+            windowEnd: windowEnd,
+            failedUnits: failedUnits
         )
         let raw = try await sshClient.execute(
             on: host,
@@ -231,11 +233,11 @@ actor MonitoringService {
                 readOnly: !useRoot  // sudo in the command text is never re-sent (D46)
             )
         )
-        return try Parsers.parseJournalEvents(from: raw)
+        return try Parsers.parseJournal(from: raw)
     }
 
     func fetchServiceJournal(host: HostConfig, serviceName: String, lines: Int, minutesBack: Int = 120, windowEnd: Date? = nil, useRoot: Bool)
-        async throws -> [String]
+        async throws -> ServiceJournalPage
     {
         let baseCommand = try HardenedCommandBuilder.serviceJournalWindow(
             unit: serviceName,
@@ -253,11 +255,7 @@ actor MonitoringService {
                 readOnly: !useRoot
             )
         )
-        return
-            raw
-            .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        return ServiceJournalPage(raw: raw, limit: lines)
     }
 
     func fetchServiceDetails(host: HostConfig, serviceName: String, useRoot: Bool) async throws -> SystemdServiceDetails {

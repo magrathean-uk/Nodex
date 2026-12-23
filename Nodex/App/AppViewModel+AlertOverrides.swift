@@ -2,7 +2,21 @@ import Foundation
 import NodexCore
 import SwiftUI
 
+extension AlertLocalState {
+    fileprivate init(_ state: AlertLocalOverrideState) {
+        self.init(acknowledgedAt: state.acknowledgedAt, snoozedUntil: state.snoozedUntil)
+    }
+
+    fileprivate var policyState: AlertLocalOverrideState {
+        AlertLocalOverrideState(acknowledgedAt: acknowledgedAt, snoozedUntil: snoozedUntil)
+    }
+}
+
 extension AppViewModel {
+    /// The alerts to list. `alerts` holds the snoozed ones as well, so that they are counted and can be woken.
+    var listedAlerts: [AlertItem] { alerts.filter { !$0.isSnoozedAway } }
+    var snoozedAlerts: [AlertItem] { alerts.filter(\.isSnoozedAway) }
+
     func loadAlertOverrides() {
         guard
             let data = UserDefaults.standard.data(forKey: userDefaultsAlertOverridesKey),
@@ -11,7 +25,10 @@ extension AppViewModel {
             alertOverridesByServerID = [:]
             return
         }
-        alertOverridesByServerID = decoded
+        alertOverridesByServerID = decoded.mapValues { overrides in
+            AlertLocalOverridePolicy.migratingKeys(overrides.mapValues { $0.policyState })
+                .mapValues { AlertLocalState($0) }
+        }
     }
 
     func saveAlertOverrides() {
@@ -19,39 +36,44 @@ extension AppViewModel {
         UserDefaults.standard.set(data, forKey: userDefaultsAlertOverridesKey)
     }
 
-    func acknowledgeAlert(_ alert: AlertItem, now: Date = .now) {
-        mutateAlertOverride(for: alert, now: now) { current in
-            let next = AlertLocalOverridePolicy.acknowledge(
-                current: current.map { .init(acknowledgedAt: $0.acknowledgedAt, snoozedUntil: $0.snoozedUntil) },
-                now: now
-            )
-            return AlertLocalState(acknowledgedAt: next.acknowledgedAt, snoozedUntil: next.snoozedUntil)
+    // The sheet these actions belong to can still be open when a Shortcut has selected another server. Each one
+    // names the server its alert came from, and nothing is stored for a different one.
+
+    func acknowledgeAlert(_ alert: AlertItem, expectedServerID: UUID, now: Date = .now) {
+        mutateAlertOverride(for: alert, expectedServerID: expectedServerID) { current in
+            AlertLocalState(AlertLocalOverridePolicy.acknowledge(current: current?.policyState, now: now))
         }
     }
 
-    func snoozeAlert(_ alert: AlertItem, duration: TimeInterval, now: Date = .now) {
-        mutateAlertOverride(for: alert, now: now) { current in
-            let next = AlertLocalOverridePolicy.snooze(
-                current: current.map { .init(acknowledgedAt: $0.acknowledgedAt, snoozedUntil: $0.snoozedUntil) },
-                duration: duration,
-                now: now
-            )
-            return AlertLocalState(acknowledgedAt: next.acknowledgedAt, snoozedUntil: next.snoozedUntil)
+    func snoozeAlert(_ alert: AlertItem, duration: TimeInterval, expectedServerID: UUID, now: Date = .now) {
+        mutateAlertOverride(for: alert, expectedServerID: expectedServerID) { current in
+            AlertLocalState(
+                AlertLocalOverridePolicy.snooze(current: current?.policyState, duration: duration, now: now))
         }
     }
 
-    func clearAlertOverride(_ alert: AlertItem) {
-        guard let serverID = selectedServerID else { return }
-        let key = Self.alertKey(for: alert)
-        alertOverridesByServerID[serverID]?[key] = nil
-        if alertOverridesByServerID[serverID]?.isEmpty == true {
-            alertOverridesByServerID[serverID] = nil
-        }
+    func clearAlertOverride(_ alert: AlertItem, expectedServerID: UUID) {
+        mutateAlertOverride(for: alert, expectedServerID: expectedServerID) { _ in nil }
+    }
+
+    /// After a successful check: drops the overrides that ended with it.
+    func settleAlertOverrides(for serverID: UUID, now: Date) {
+        guard let overrides = alertOverridesByServerID[serverID] else { return }
+        let history = alertHistoryByServerID[serverID] ?? [:]
+        let resolvedKeys = Set(history.filter { $0.value.isResolved }.keys)
+        let settled = AlertLocalOverridePolicy.afterCheck(
+            overrides.mapValues { $0.policyState },
+            openKeys: Set(history.keys).subtracting(resolvedKeys),
+            resolvedKeys: resolvedKeys,
+            sawWholeJournal: alertsCheck.gaps.isEmpty,
+            now: now
+        ).mapValues { AlertLocalState($0) }
+        guard settled != overrides else { return }
+        alertOverridesByServerID[serverID] = settled.isEmpty ? nil : settled
         saveAlertOverrides()
-        applyAlertOverridesForSelectedServer(now: .now)
     }
 
-    func applyAlertOverridesForSelectedServer(now: Date = .now) {
+    func applyAlertOverridesForSelectedServer() {
         guard let serverID = selectedServerID else { return }
         let overrides = alertOverridesByServerID[serverID] ?? [:]
 
@@ -62,30 +84,30 @@ extension AppViewModel {
             alertHistoryByServerID[serverID] = history
         }
 
-        alerts = alerts.compactMap { alert in
+        alerts = alerts.map { alert in
             var copy = alert
             copy.localState = overrides[Self.alertKey(for: alert)]
-            return copy.localState?.isSnoozed(now: now) == true ? nil : copy
+            return copy
         }
     }
 
     private func mutateAlertOverride(
         for alert: AlertItem,
-        now: Date,
-        update: (AlertLocalState?) -> AlertLocalState
+        expectedServerID: UUID,
+        update: (AlertLocalState?) -> AlertLocalState?
     ) {
-        guard let serverID = selectedServerID else { return }
+        guard selectedServerID == expectedServerID else { return }
         let key = Self.alertKey(for: alert)
-        var overrides = alertOverridesByServerID[serverID] ?? [:]
+        var overrides = alertOverridesByServerID[expectedServerID] ?? [:]
         overrides[key] = update(overrides[key])
-        alertOverridesByServerID[serverID] = overrides
+        alertOverridesByServerID[expectedServerID] = overrides.isEmpty ? nil : overrides
         saveAlertOverrides()
-        applyAlertOverridesForSelectedServer(now: now)
+        applyAlertOverridesForSelectedServer()
     }
 
     nonisolated static func alertKey(for alert: AlertItem) -> String {
-        let service = alert.serviceName ?? "system"
-        return "\(service)|\(alert.category.rawValue)|\(alert.message)"
+        AlertLocalOverridePolicy.key(
+            service: alert.serviceName, category: alert.category.rawValue, message: alert.message)
     }
 
     nonisolated static func maxSeverity(_ lhs: AlertSeverity, _ rhs: AlertSeverity) -> AlertSeverity {

@@ -23,25 +23,43 @@ extension AppViewModel {
     }
 
     /// A screen wants live alerts (the Overview disclosure or the full list). The poll runs while any
-    /// owner holds it, and the journal is read deeply only while one does.
+    /// owner holds it.
     func requestAlertsPolling(owner: String) {
         if alertsPollOwners.add(owner) {
             startAlertsPolling()
         }
-        alertsExpanded = true
     }
 
     func releaseAlertsPolling(owner: String) {
         if alertsPollOwners.remove(owner) {
             stopAlertsPolling()
         }
-        alertsExpanded = !alertsPollOwners.isEmpty
     }
 
+    /// The time between two reads of the journal while alerts are on screen.
+    private var alertsReadInterval: TimeInterval {
+        FeaturePollScheduler().baseInterval(
+            for: .alerts,
+            configuredPollInterval: configuredPollInterval,
+            serverPollInterval: hostConfig.pollIntervalSeconds
+        )
+    }
+
+    /// Scrolling restarts the poll of a list section. A poll due soon after another read leaves that one standing.
     func refreshAlertsForPolling() async -> FeaturePollCoordinator.PollResult {
+        if let lastSuccess = alertsCheck.lastSuccess, !alertsCheck.isDue(after: alertsReadInterval / 2) {
+            return .success(lastSuccess)
+        }
         return await refreshAlertsNow()
     }
 
+    /// For a section that came on screen, which also happens each time the list scrolls back to it.
+    func refreshAlertsIfDue() async {
+        guard alertsCheck.isDue(after: alertsReadInterval) else { return }
+        await refreshAlertsNow()
+    }
+
+    /// Reads the services and the journal now, or joins the read that is already running for this server.
     @discardableResult
     func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult {
         if isDemoMode {
@@ -50,14 +68,29 @@ extension AppViewModel {
         }
         guard connectionState == .connected else { return .skipped }
         let host = hostConfig
+        let useRoot = journalUseRoot
+        if let running = alertsRead, running.serverID == host.id, running.useRoot == useRoot {
+            return await running.task.value
+        }
+        let read = AlertsRead(
+            id: UUID(), serverID: host.id, useRoot: useRoot,
+            task: Task { await self.readAlerts(host: host, useRoot: useRoot) })
+        alertsRead = read
+        let result = await read.task.value
+        if alertsRead?.id == read.id { alertsRead = nil }
+        return result
+    }
+
+    private func readAlerts(host: HostConfig, useRoot: Bool) async -> FeaturePollCoordinator.PollResult {
         let serverID = host.id
         let lookbackMinutes = host.alertLookbackMinutes
-        let useRoot = journalUseRoot
+        guard mayApplyResult(for: serverID) else { return .skipped }
         alertsChecksInFlight += 1
         alertsCheck.isChecking = true
         defer {
+            // Also after a switch of servers, or the last read of the old one would leave the new one "checking".
             alertsChecksInFlight = max(0, alertsChecksInFlight - 1)
-            if selectedServerID == serverID { alertsCheck.isChecking = alertsChecksInFlight > 0 }
+            alertsCheck.isChecking = alertsChecksInFlight > 0
         }
         // Alerts are judged against the service list, so each check reads it first.
         let listingFailure: String?
@@ -76,15 +109,23 @@ extension AppViewModel {
         let servicesSnapshot = services
         do {
             let now = Date()
-            // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
-            let lineCount = alertsExpanded ? 400 : 50
-            let events = try await monitoringService.fetchRecentLogs(
+            let lineLimit = 400
+            let reading = try await monitoringService.fetchRecentLogs(
                 host: host,
                 minutesBack: lookbackMinutes,
-                lines: lineCount,
-                useRoot: useRoot
+                lines: lineLimit,
+                useRoot: useRoot,
+                failedUnits: servicesSnapshot.filter { $0.state == .failed }.map(\.name)
             )
-            guard mayApplyResult(for: serverID) else { return .skipped }
+            // Journal access was switched meanwhile: the read that started with it answers for this server.
+            guard mayApplyResult(for: serverID), journalUseRoot == useRoot else { return .skipped }
+            let events = reading.events
+            let reachedLimit = events.count + reading.unreadableEntries >= lineLimit
+            let gaps = AlertsCheckGaps(
+                readBackTo: reachedLimit ? events.map(\.timestamp).min() : nil,
+                hiddenFromAccount: reading.hiddenFromAccount,
+                unreadableEntries: reading.unreadableEntries
+            )
             let historySnapshot = alertHistoryByServerID[serverID] ?? [:]
             let retentionSeconds = alertRetentionSeconds
             let alertEngine = alertEngine
@@ -108,7 +149,12 @@ extension AppViewModel {
                     for alert in incomingAlerts {
                         let key = Self.alertKey(for: alert)
                         newKeys.insert(key)
-                        if var existing = history[key] {
+                        if let existing = history[key], existing.isResolved, !alert.isResolved {
+                            // It had recovered: this is a new failure, with a start of its own.
+                            var renewed = alert
+                            renewed.id = existing.id
+                            history[key] = renewed
+                        } else if var existing = history[key] {
                             existing.lastSeen = max(existing.lastSeen, alert.lastSeen)
                             existing.firstSeen = min(existing.firstSeen, alert.firstSeen)
                             existing.occurrenceCount = max(existing.occurrenceCount, alert.occurrenceCount)
@@ -152,8 +198,8 @@ extension AppViewModel {
             guard mayApplyResult(for: serverID) else { return .skipped }
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
-            applyAlertOverridesForSelectedServer(now: now)
             if let listingFailure {
+                applyAlertOverridesForSelectedServer()
                 alertsCheck.failure = listingFailure
                 featurePollCoordinator.recordError(.alerts, message: listingFailure)
                 return .failure(listingFailure)
@@ -161,6 +207,9 @@ extension AppViewModel {
             alertsCheck.lastSuccess = Date()
             alertsCheck.windowMinutes = lookbackMinutes
             alertsCheck.failure = nil
+            alertsCheck.gaps = gaps
+            settleAlertOverrides(for: serverID, now: now)
+            applyAlertOverridesForSelectedServer()
             featurePollCoordinator.recordSuccess(.alerts)
             return .success()
         } catch {
@@ -212,19 +261,34 @@ extension AppViewModel {
         updateServerFields(id, [.journalUseRoot(value)])
     }
 
+    /// One page of a service's journal, read only from the server its sheet was opened for.
     func fetchServiceJournal(
         serviceName: String,
+        expectedServerID: UUID,
         lines: Int = 200,
         minutesBack: Int = 120,
         windowEnd: Date? = nil
-    ) async throws -> [String] {
+    ) async throws -> ServiceJournalPage {
+        let host = hostConfig
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: host.id) else {
+            throw NSError(
+                domain: "Nodex",
+                code: 4,
+                userInfo: [
+                    NSLocalizedDescriptionKey: "The active server changed. Open the journal again from its service."
+                ]
+            )
+        }
         if isDemoMode {
-            return [
-                "Oct 10 10:00:00 demo systemd[1]: Starting \(serviceName)...",
-                "Oct 10 10:00:01 demo systemd[1]: Started \(serviceName).",
-                "Oct 10 10:05:00 demo \(serviceName)[1234]: Processing incoming request...",
-                "Oct 10 10:10:00 demo \(serviceName)[1234]: Request handled successfully."
-            ]
+            return ServiceJournalPage(
+                raw: """
+                2026-05-31T12:00:00+0000 demo systemd[1]: Starting \(serviceName)...
+                2026-05-31T12:00:01+0000 demo systemd[1]: Started \(serviceName).
+                2026-05-31T12:05:00+0000 demo \(serviceName)[1234]: Processing incoming request...
+                2026-05-31T12:10:00+0000 demo \(serviceName)[1234]: Request handled successfully.
+                """,
+                limit: lines
+            )
         }
         guard connectionState == .connected else {
             throw NSError(
@@ -234,7 +298,7 @@ extension AppViewModel {
             )
         }
         return try await monitoringService.fetchServiceJournal(
-            host: hostConfig,
+            host: host,
             serviceName: serviceName,
             lines: lines,
             minutesBack: minutesBack,
