@@ -250,6 +250,15 @@ private struct TmuxWorkspaceView: View {
                 await refreshCapture()
             }
         }
+        .onChange(of: settings.selectedServerID) { _, _ in
+            // The scrollback, the status and an open Kill question belong to the server they were for.
+            output = ""
+            outputAt = nil
+            latestAttemptFailed = false
+            statusMessage = nil
+            isWorking = false
+            showKillConfirmation = false
+        }
         .alert("Kill tmux session?", isPresented: $showKillConfirmation) {
             Button("Kill", role: .destructive) {
                 Task { await runAction { await settings.killTmuxWorkspace() } }
@@ -373,9 +382,13 @@ private struct TmuxWorkspaceView: View {
     }
 
     private func runAction(_ action: () async -> QuickActionResult) async {
+        let serverID = settings.selectedServerID
         isWorking = true
-        defer { isWorking = false }
-        switch await action() {
+        let result = await action()
+        // Another server was selected meanwhile: this result is not about the one on screen.
+        guard serverID == settings.selectedServerID else { return }
+        isWorking = false
+        switch result {
         case .success(let message):
             statusMessage = message.isEmpty ? "Ready." : message
             if message.contains("\n") || message.hasPrefix("$") || message.count > 80 {
@@ -429,16 +442,28 @@ private struct DiagnosticsToolView: View {
                 ToolOutputCard(title: "Report", output: report, completedAt: reportAt)
             }
         }
+        .onChange(of: settings.selectedServerID) { _, _ in
+            // A report describes the server it was generated for.
+            clearReport()
+            isWorking = false
+        }
     }
 
-    private func generate() async {
-        isWorking = true
-        defer { isWorking = false }
-        // The previous report goes first, so it cannot stand in for this run.
+    private func clearReport() {
         report = ""
         reportAt = nil
         reportURL = nil
+    }
+
+    private func generate() async {
+        let serverID = settings.selectedServerID
+        isWorking = true
+        // The previous report goes first, so it cannot stand in for this run.
+        clearReport()
         let output = await settings.localDiagnosticsReport()
+        // Another server was selected meanwhile: this report is not about the one on screen.
+        guard serverID == settings.selectedServerID else { return }
+        isWorking = false
         report = output
         reportAt = Date()
         do {
@@ -928,11 +953,8 @@ private struct HealthRulesToolView: View {
 // Internal (not private): the background health-check cycle in
 // AppViewModel+BackgroundAlerts reads each opted-in server's rules through
 // this same storage, so foreground and background always evaluate one source
-// of truth.
+// of truth. HealthRuleStore (NodexCore) saves them under com.nodex.healthRulesByServer.
 enum HealthRuleStorage {
-    private static let key = "com.nodex.healthRulesByServer"
-    private static let legacyKey = "com.nodex.healthRules"
-
     static func defaultRules() -> [HealthRule] {
         HealthRulePackPolicy.pack(id: .baseline).rules
     }
@@ -947,14 +969,7 @@ enum HealthRuleStorage {
 
     static func load(for serverID: UUID?) -> [HealthRule] {
         guard let serverID else { return defaultRules() }
-        if let scoped = loadAll()[serverID], !scoped.isEmpty {
-            return scoped
-        }
-        guard let data = UserDefaults.standard.data(forKey: legacyKey),
-              let decoded = try? JSONDecoder().decode([HealthRule].self, from: data),
-              !decoded.isEmpty
-        else { return defaultRules() }
-        return decoded
+        return HealthRuleStore.load(for: serverID)
     }
 
     static func save(_ rules: [HealthRule], for serverID: UUID?) {
@@ -963,23 +978,7 @@ enum HealthRuleStorage {
     }
 
     static func save(_ rules: [HealthRule], for serverIDs: [UUID]) {
-        let targetIDs = Array(Set(serverIDs))
-        guard !targetIDs.isEmpty else { return }
-
-        var all = loadAll()
-        for serverID in targetIDs {
-            all[serverID] = rules
-        }
-        if let data = try? JSONEncoder().encode(all) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
-    }
-
-    private static func loadAll() -> [UUID: [HealthRule]] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([UUID: [HealthRule]].self, from: data)
-        else { return [:] }
-        return decoded
+        HealthRuleStore.save(rules, for: serverIDs)
     }
 }
 
@@ -1344,6 +1343,8 @@ private struct MonitorToolView: View {
     let initialAutoRun: Bool
     @State private var output = ""
     @State private var outputAt: Date?
+    @State private var outputServerName: String?
+    @State private var requests = ShareRequestTracker()
     @State private var isWorking = false
     @State private var service = ""
     @State private var search = ""
@@ -1368,13 +1369,21 @@ private struct MonitorToolView: View {
                 savedSearchesSection
             }
             if !output.isEmpty, let outputAt {
-                ToolOutputCard(title: "Result", output: output, completedAt: outputAt)
+                ToolOutputCard(
+                    title: outputServerName.map { "Result for \($0)" } ?? "Result", output: output, completedAt: outputAt)
             }
         }
         .task {
             guard initialAutoRun, !didAutoRun else { return }
             didAutoRun = true
             await run()
+        }
+        .onChange(of: settings.selectedServerID) { _, serverID in
+            // A result, shown or still on its way, belongs to the server it was read from.
+            _ = requests.begin(serverID: serverID)
+            output = ""
+            outputAt = nil
+            isWorking = false
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -1555,16 +1564,16 @@ private struct MonitorToolView: View {
     }
 
     private func run() async {
+        // Only the latest run may show its result: two saved searches tapped in a row would otherwise
+        // overwrite each other, whichever finished last.
+        let token = requests.begin(serverID: settings.selectedServerID)
         isWorking = true
-        defer {
-            isWorking = false
-            outputAt = Date()
-        }
         // An earlier result is cleared while the next one runs, so it cannot pass for a fresh success.
         output = ""
+        let result: String
         switch kind {
         case .logs:
-            output = await settings.fetchLogExplorer(
+            result = await settings.fetchLogExplorer(
                 LogExplorerRequest(
                     minutesBack: Int(logWindowMinutes),
                     lines: 1_000,
@@ -1575,29 +1584,36 @@ private struct MonitorToolView: View {
                 )
             )
         case .processes:
-            output = await settings.fetchProcessInspector(sort: processSort, limit: Int(limit))
+            result = await settings.fetchProcessInspector(sort: processSort, limit: Int(limit))
         case .storage:
-            output = await settings.fetchStorageHealth()
+            result = await settings.fetchStorageHealth()
         case .security:
-            output = await settings.fetchSecurityUpdateReport()
+            result = await settings.fetchSecurityUpdateReport()
         case .discovery:
-            output = await settings.fetchAutoDiscoveryReport()
+            result = await settings.fetchAutoDiscoveryReport()
         case .anomalies:
-            output = settings.anomalyReport()
+            result = settings.anomalyReport()
         case .uptime:
-            output = await settings.runUptimeChecks(defaultUptimeChecks())
+            result = await settings.runUptimeChecks(defaultUptimeChecks())
         case .dockerLogs:
-            output = await settings.fetchDockerLogExplorer(
+            result = await settings.fetchDockerLogExplorer(
                 containerID: containerID,
                 lines: 1_000,
                 sinceMinutes: Int(logWindowMinutes),
                 search: search.isEmpty ? nil : search
             )
         case .integrations:
-            output = await settings.fetchIntegrationMetrics()
+            result = await settings.fetchIntegrationMetrics()
         case .shortcuts:
-            output = settings.shortcutCatalogReport()
+            result = settings.shortcutCatalogReport()
         }
+        guard requests.isCurrent(token), token.serverID == settings.selectedServerID else { return }
+        isWorking = false
+        output = result
+        outputAt = Date()
+        // The shortcut catalogue covers every server; any other result is about this one.
+        outputServerName = kind == .shortcuts
+            ? nil : settings.servers.first { $0.id == token.serverID }?.displayName
     }
 
     private func defaultUptimeChecks() -> [UptimeCheck] {

@@ -127,7 +127,8 @@ extension AppViewModel {
         autoConnect = true
         favoriteServerIDs = []
         savedLogSearchesByServerID = [:]
-        saveServers()
+        // Reload, never save: the store still lists the deleted servers, and a save would write them back.
+        loadServers()
     }
 
     func pollDemoOnce() async {
