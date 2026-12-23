@@ -95,7 +95,8 @@ struct ContentGate: View {
         .onChange(of: appLockEnabled) { _, enabled in
             appLock.setEnabled(enabled)
             if enabled {
-                authenticateAppLock()
+                // The settings screen stores true only after the user authenticated, so do not ask again.
+                appLock.unlock(at: .now)
             } else {
                 appLockError = nil
             }
@@ -188,7 +189,9 @@ struct ContentGate: View {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            appLockError = error?.localizedDescription ?? "Device authentication unavailable."
+            appLockError = AppLockFailure.isPasscodeMissing(error)
+                ? "App Lock needs a device passcode, and this device has none. Set a passcode in the Settings app, then return here and tap Unlock."
+                : error?.localizedDescription ?? "Device authentication unavailable."
             return
         }
 
@@ -218,6 +221,13 @@ struct ContentGate: View {
                 }
             }
         }
+    }
+}
+
+enum AppLockFailure {
+    /// True when the device has no passcode, so no device authentication can succeed until one is set.
+    static func isPasscodeMissing(_ error: NSError?) -> Bool {
+        error?.domain == LAError.errorDomain && error?.code == LAError.Code.passcodeNotSet.rawValue
     }
 }
 
@@ -344,10 +354,14 @@ private final class AppLockWindowAnchor: UIView {
 
 /// Blocking root view shown when the SwiftData store cannot be opened. Nodex does
 /// not fall back to an empty store, because that would hide saved servers and
-/// host-key trust; nothing connects until Retry opens the store.
+/// host-key trust; nothing connects until Retry opens the store. Once Retry has failed
+/// too, the user can confirm moving the unreadable store aside for a new, empty one.
 struct StoreUnavailableView: View {
     let message: String
+    let offersNewStore: Bool
     let onRetry: () -> Void
+    let onStartNewStore: () -> Void
+    @State private var isConfirmingNewStore = false
 
     var body: some View {
         ContentUnavailableView {
@@ -359,6 +373,9 @@ struct StoreUnavailableView: View {
             }
         } description: {
             Text("Nodex could not open its saved servers and trusted host keys. Nothing has been deleted, and monitoring is unavailable because Nodex will not connect to any server until they load. Retry opens them again.")
+            if offersNewStore {
+                Text("If Retry keeps failing, a later version of Nodex may still open this data. To use Nodex before then, start with new, empty data.")
+            }
             Text(message)
                 .font(.footnote)
                 .textSelection(.enabled)
@@ -371,6 +388,24 @@ struct StoreUnavailableView: View {
             .buttonStyle(.glassProminent)
             .controlSize(.large)
             .accessibilityIdentifier("storeUnavailable.retry")
+            if offersNewStore {
+                Button("Start with Empty Data…", role: .destructive) {
+                    isConfirmingNewStore = true
+                }
+                .accessibilityIdentifier("storeUnavailable.startNew")
+            }
+        }
+        .confirmationDialog(
+            "Start with empty data?",
+            isPresented: $isConfirmingNewStore,
+            titleVisibility: .visible
+        ) {
+            Button("Move Old Data and Start Empty", role: .destructive) {
+                onStartNewStore()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You must add every server again, import your library keys again, and check every host key again. Metrics history starts empty. The data Nodex cannot open is moved to a dated folder inside the app and is not deleted, but deleting the app deletes it too.")
         }
         .background(AppBackground())
     }
