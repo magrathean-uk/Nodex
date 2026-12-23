@@ -41,6 +41,13 @@ extension AppViewModel {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
         }
+        let command: String
+        do {
+            command = try action.command(for: serviceName)
+        } catch {
+            triggerHaptic(.error)
+            return .failure("Nothing was sent: \(error.localizedDescription)")
+        }
         if isDemoMode {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
@@ -50,7 +57,7 @@ extension AppViewModel {
                     serverID: expectedServerID,
                     feature: "service.\(action.rawValue)",
                     target: serviceName,
-                    command: action.command(for: serviceName),
+                    command: command,
                     privilege: action.requiresSudo ? "sudo" : "user",
                     summary: "Simulated success",
                     evidence: "demo mode",
@@ -65,7 +72,6 @@ extension AppViewModel {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
         }
-        let command = action.command(for: serviceName)
         let startedAt = Date()
         let shouldUseSudo = action.requiresSudo && (hostConfig.passwordlessSudo || sudoPassword?.isEmpty == false)
         do {
@@ -79,11 +85,14 @@ extension AppViewModel {
                 ),
                 sudoPassword: shouldUseSudo ? (sudoPassword ?? "") : nil
             )
+            let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
+            if action == .status, !SystemdServiceStatePolicy.isActiveStateWord(trimmed) {
+                throw SSHError.commandFailed(trimmed.isEmpty ? "systemctl named no state." : trimmed)
+            }
             if action.refreshesServices {
                 Task { await refreshServices() }
             }
             triggerHaptic(.success)
-            let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
             appendActionTranscript(
                 ActionTranscriptEntry(
                     serverID: expectedServerID,

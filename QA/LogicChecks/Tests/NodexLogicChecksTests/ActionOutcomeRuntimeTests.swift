@@ -417,6 +417,25 @@ struct ActionOutcomeRuntimeTests {
             return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript)"
         }
 
+        /// Status asks a question: every state is an answer, an error message is not. An unusable name sends nothing.
+        func status(_ label: String, name: String = "nginx.service", answer: String) async -> String {
+            let shell = FakeShell { _ in .exit(0, answer) }
+            let vm = await AppViewModel(sshClient: SSHClient(shell: shell))
+            let expected = await vm.hostConfig.id
+            let result = await vm.manageService(name, action: .status, expectedServerID: expected, sudoPassword: nil)
+            let shown: String
+            switch result {
+            case .success(let message): shown = "tick:\(message)"
+            case .failure(let message): shown = "fail:\(message)"
+            }
+            return "\(label) sent=\(await shell.sent("is-active")) shown=\(shown)"
+        }
+
+        async let s1 = status("status-stopped", answer: "inactive")
+        async let s2 = status("status-no-bus", answer: "Failed to connect to bus")
+        async let s3 = status("status-bad-name", name: "nginx; reboot", answer: "active")
+        for line in await [s1, s2, s3] { print(line) }
+
         async let a = guarded("service-confirmed-server", kill: false)
         async let b = guarded("service-other-server", kill: false, expectOther: true)
         async let d = guarded("kill-confirmed-server", kill: true)
@@ -425,7 +444,7 @@ struct ActionOutcomeRuntimeTests {
         """#
 
     /// Issue #26 item 33 (D87): a confirmed service action or process kill runs only on the server the user
-    /// confirmed it for; a server mismatch at entry sends nothing.
+    /// confirmed it for; a server mismatch at entry sends nothing. A status check reports the state it was told.
     @Test(.timeLimit(.minutes(5)))
     func serviceAndKillActionsRunOnlyOnTheConfirmedServer() throws {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
@@ -444,6 +463,9 @@ struct ActionOutcomeRuntimeTests {
             "service-other-server sent=0 shown=\(refusal) transcript=none",
             "kill-confirmed-server sent=1 shown=tick:Killed 4242 transcript=success",
             "kill-other-server sent=0 shown=\(refusal) transcript=none",
+            "status-stopped sent=1 shown=tick:inactive",
+            "status-no-bus sent=1 shown=fail:SSH command failed: Failed to connect to bus",
+            "status-bad-name sent=0 shown=fail:Nothing was sent: systemd unit contains unsupported characters.",
         ])
     }
 

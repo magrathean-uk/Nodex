@@ -13,7 +13,8 @@ struct ServicesView: View {
     @State private var filterIsSettled = false
     @State private var searchText = ""
     @State private var isRefreshing = false
-    @State private var selectedServiceID: String?
+    /// The detail a Shortcut opened.
+    @State private var openedRoute: ServiceDetailRoute?
     @State private var derivationMemo = InputMemo<DerivationInput, ServiceListDerivation<ServiceInfo>>()
 
     enum Filter: String, CaseIterable, Identifiable {
@@ -28,11 +29,14 @@ struct ServicesView: View {
         var search: String
     }
 
+    /// The search text without the space a keyboard suggestion leaves behind.
+    private var search: String { searchText.trimmingCharacters(in: .whitespaces) }
+
     /// Filtered rows and counts, computed once per change of services, filter or search text rather than
     /// once per reader in every body pass (issue #63).
     private var derived: ServiceListDerivation<ServiceInfo> {
         derivationMemo.value(
-            for: DerivationInput(services: viewModel.services, filter: filter, search: searchText)
+            for: DerivationInput(services: viewModel.services, filter: filter, search: search)
         ) { input in
             ServiceListPolicy.derive(
                 input.services,
@@ -52,14 +56,10 @@ struct ServicesView: View {
 
     var filteredServices: [ServiceInfo] { derived.rows }
 
-    private var selectedService: ServiceInfo? {
-        guard let selectedServiceID else { return nil }
-        return viewModel.services.first(where: { $0.id == selectedServiceID })
-    }
-
     var body: some View {
         List {
-            filterControls
+            // A search covers every service, so the filter would only mislead beside its results.
+            if search.isEmpty { filterControls }
             servicesHero
             sudoSuggestionBanner
             connectionBanner
@@ -80,6 +80,9 @@ struct ServicesView: View {
         }
         .onAppear { viewModel.requestServicesPolling(owner: "servicesScreen") }
         .onDisappear { viewModel.releaseServicesPolling(owner: "servicesScreen") }
+        .onChange(of: viewModel.selectedServerID) { _, _ in
+            startOverForNewServer()
+        }
         .onChange(of: viewModel.services) { _, _ in
             consumePendingServiceRoute()
             openFailedFilterIfNeeded()
@@ -88,21 +91,12 @@ struct ServicesView: View {
             consumePendingServiceRoute()
         }
         .navigationDestination(for: ServiceDetailRoute.self) { route in
-            if let service = viewModel.services.first(where: { $0.id == route.serviceID }) {
-                ServiceDetailView(service: service)
-            }
+            ServiceDetailView(service: route.service, serverID: route.serverID)
         }
-        .navigationDestination(
-            isPresented: Binding(
-                get: { selectedService != nil },
-                set: { if !$0 { selectedServiceID = nil } }
-            )
-        ) {
-            if let service = selectedService {
-                // A Shortcut can point an open detail at another unit, which must not inherit this one's reads.
-                ServiceDetailView(service: service)
-                    .id(service.id)
-            }
+        .navigationDestination(item: $openedRoute) { route in
+            // A Shortcut can point an open detail at another unit, which must not inherit this one's reads.
+            ServiceDetailView(service: route.service, serverID: route.serverID)
+                .id(route)
         }
         .hapticRefreshable { await refresh() }
     }
@@ -127,27 +121,15 @@ struct ServicesView: View {
         Card {
             LabeledContent {
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text("\(viewModel.services.count) total, \(runningCount) running")
-                        .monospacedDigit()
-                        .foregroundStyle(DS.textSecondary)
-                    if failedCount > 0 {
-                        // The failure count is the way to the failed units.
-                        Button("\(failedCount) failed") {
-                            filter = .failed
-                            filterIsSettled = true
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(DS.destructive)
-                    } else {
-                        Text("0 failed")
-                            .monospacedDigit()
-                            .foregroundStyle(DS.textSecondary)
-                    }
                     if let listed = viewModel.lastServicesListed {
+                        serviceCounts
                         Text("Listed \(listed, style: .relative) ago")
                             .font(DS.captionWeakFont)
                             .foregroundStyle(DS.textTertiary)
+                    } else {
+                        // Nothing was counted yet, so zeros would read as a result.
+                        Text("Not listed yet")
+                            .foregroundStyle(DS.textSecondary)
                     }
                 }
                 .contentTransition(.numericText())
@@ -164,6 +146,28 @@ struct ServicesView: View {
                     )
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var serviceCounts: some View {
+        Text("\(viewModel.services.count) total, \(runningCount) running")
+            .monospacedDigit()
+            .foregroundStyle(DS.textSecondary)
+        if failedCount > 0 {
+            // The failure count is the way to the failed units.
+            Button("\(failedCount) failed") {
+                searchText = ""
+                filter = .failed
+                filterIsSettled = true
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(DS.destructive)
+        } else {
+            Text("0 failed")
+                .monospacedDigit()
+                .foregroundStyle(DS.textSecondary)
         }
     }
 
@@ -223,7 +227,7 @@ struct ServicesView: View {
         } else {
             Card {
                 ForEach(filteredServices) { service in
-                    NavigationLink(value: ServiceDetailRoute(serviceID: service.id)) {
+                    NavigationLink(value: ServiceDetailRoute(serverID: viewModel.hostConfig.id, service: service)) {
                         ServiceRow(service: service)
                     }
                 }
@@ -292,7 +296,7 @@ struct ServicesView: View {
                 hasFailure: viewModel.servicesError != nil,
                 totalCount: viewModel.services.count,
                 filteredCount: filteredServices.count,
-                searchIsActive: !searchText.isEmpty
+                searchIsActive: !search.isEmpty
             )
             Card {
                 switch content {
@@ -303,7 +307,7 @@ struct ServicesView: View {
                 case .emptyServer:
                     servicesEmptyContent(icon: "gearshape.2", title: "No services", subtitle: "This server reported no systemd services")
                 case .noSearchMatches:
-                    servicesEmptyContent(icon: "magnifyingglass", title: "No matches", subtitle: "No services match \"\(searchText)\"")
+                    servicesEmptyContent(icon: "magnifyingglass", title: "No matches", subtitle: "No services match \"\(search)\"")
                 case .emptyFilter:
                     servicesEmptyContent(icon: "gearshape.2", title: "No services", subtitle: emptySubtitle)
                 }
@@ -326,6 +330,15 @@ struct ServicesView: View {
         if failedCount > 0 { filter = .failed }
     }
 
+    /// The filter and the search were chosen for the previous server; the first listing of this one decides again.
+    private func startOverForNewServer() {
+        filter = .running
+        filterIsSettled = false
+        searchText = ""
+        if openedRoute?.serverID != viewModel.hostConfig.id { openedRoute = nil }
+        openFailedFilterIfNeeded()
+    }
+
     private var runningCount: Int {
         derived.running
     }
@@ -340,7 +353,7 @@ struct ServicesView: View {
             let freshness = viewModel.servicesFreshnessPresentation(now: now)
             switch freshness.state {
             case .unavailable:
-                return "Syncing"
+                return viewModel.servicesError == nil ? "Syncing" : "Unavailable"
             case .live:
                 return failedCount > 0 ? "Needs attention" : freshness.title
             case .delayed, .stale:
@@ -418,16 +431,27 @@ struct ServicesView: View {
         guard let service = viewModel.services.first(where: {
             $0.id == pending.serviceID || $0.name == pending.serviceID
         }) else { return }
-        selectedServiceID = service.id
+        openedRoute = ServiceDetailRoute(serverID: pending.serverID, service: service)
         if pending.actionIdentifier == nil {
             viewModel.pendingServiceRoute = nil
         }
     }
 }
 
-/// A pushed service detail, resolved from the live service list on every update.
+/// A pushed service detail: one unit on one server. It carries the row it was opened from, so the detail can still
+/// show it after the unit has left the list.
 private struct ServiceDetailRoute: Hashable {
-    let serviceID: String
+    let serverID: UUID
+    let service: ServiceInfo
+
+    static func == (lhs: ServiceDetailRoute, rhs: ServiceDetailRoute) -> Bool {
+        lhs.serverID == rhs.serverID && lhs.service.id == rhs.service.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(serverID)
+        hasher.combine(service.id)
+    }
 }
 
 private struct ServiceRow: View {
@@ -444,12 +468,17 @@ private struct ServiceRow: View {
     }
 
     private var statusChip: some View {
-        let (text, style) = statusStyle(service.state)
+        let (text, style) = statusStyle
         return DSChip(text: text, style: style)
     }
 
-    private func statusStyle(_ status: ServiceState) -> (String, DSChipStyle) {
-        switch status {
+    private var statusStyle: (String, DSChipStyle) {
+        // A unit that restarts after a failure is also "activating"; the failure is what matters.
+        if service.state != .failed,
+           let transition = SystemdServiceStatePolicy.transitionLabel(active: service.activeState) {
+            return (transition, .statusWarning)
+        }
+        switch service.state {
         case .running:
             return ("Running", .tagAccent)
         case .failed:
@@ -457,10 +486,6 @@ private struct ServiceRow: View {
         case .stopped:
             return ("Stopped", .statusNeutral)
         case .other(let state):
-            let lower = state.lowercased()
-            if lower.contains("activat") || lower.contains("deactivat") {
-                return (state.capitalized, .statusWarning)
-            }
             return (state.capitalized, .statusNeutral)
         }
     }

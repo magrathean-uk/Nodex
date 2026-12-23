@@ -50,6 +50,15 @@ public struct SystemdServiceDetails: Equatable, Sendable {
         self.execMainStartTimestamp = execMainStartTimestamp
         self.execMainExitTimestamp = execMainExitTimestamp
     }
+
+    /// How the main process last ended, or nil while it has not. A killed process has a signal number, not an
+    /// exit status.
+    public var exitSummary: String? {
+        guard let execMainCode else { return execMainStatus.map(String.init) }
+        guard let execMainStatus else { return execMainCode }
+        return ["killed", "dumped"].contains(execMainCode)
+            ? "\(execMainCode) (signal \(execMainStatus))" : "\(execMainCode) (\(execMainStatus))"
+    }
 }
 
 public enum SystemdServiceDetailsPolicy {
@@ -70,6 +79,9 @@ public enum SystemdServiceDetailsPolicy {
 
         guard let unit, let loadState, let activeState, let subState else { return nil }
 
+        // The main process has not ended: the status 0 beside it is a default, not an exit.
+        let hasNotExited = normalized(values["ExecMainCode"]) == "0"
+
         return SystemdServiceDetails(
             unit: unit,
             description: normalized(values["Description"]) ?? "",
@@ -79,14 +91,24 @@ public enum SystemdServiceDetailsPolicy {
             unitFileState: normalized(values["UnitFileState"]),
             result: normalized(values["Result"]),
             mainPID: normalized(values["MainPID"]).flatMap(Int.init),
-            execMainStatus: normalized(values["ExecMainStatus"]).flatMap(Int.init),
-            execMainCode: normalized(values["ExecMainCode"]),
+            execMainStatus: hasNotExited ? nil : normalized(values["ExecMainStatus"]).flatMap(Int.init),
+            execMainCode: hasNotExited ? nil : normalized(values["ExecMainCode"]).map(exitCodeName),
             fragmentPath: normalized(values["FragmentPath"]),
             user: normalized(values["User"]),
             activeEnterTimestamp: normalized(values["ActiveEnterTimestamp"]),
             execMainStartTimestamp: normalized(values["ExecMainStartTimestamp"]),
             execMainExitTimestamp: normalized(values["ExecMainExitTimestamp"])
         )
+    }
+
+    /// `systemctl show` prints the number of the signal code (`si_code`), not a word.
+    private static func exitCodeName(_ raw: String) -> String {
+        switch raw {
+        case "1": return "exited"
+        case "2": return "killed"
+        case "3": return "dumped"
+        default: return raw
+        }
     }
 
     private static func normalized(_ raw: String?) -> String? {

@@ -889,7 +889,7 @@ struct AlertItem: Identifiable, Equatable, Sendable {
             return true
         case .other(let state):
             let lowered = state.lowercased()
-            return lowered == "active" || lowered == "exited" || lowered == "inactive"
+            return ["active", "exited", "inactive", "masked"].contains(lowered)
         case .failed:
             return false
         }
@@ -1162,13 +1162,13 @@ enum ServiceAction: String, CaseIterable, Equatable, Sendable {
         self != .status
     }
 
-    func command(for serviceName: String) -> String {
-        guard let validated = try? SystemdUnitName(serviceName, requireService: true).rawValue,
-              let quoted = try? ShellArgument.quote(validated)
-        else { return "echo 'invalid service name'" }
+    /// Throws for a name that is not a service unit, so nothing is sent for it.
+    func command(for serviceName: String) throws -> String {
+        let quoted = try ShellArgument.quote(SystemdUnitName(serviceName, requireService: true).rawValue)
         switch self {
         case .status:
-            return "systemctl is-active \(quoted)"
+            // is-active exits with a status for every state but active; the word it prints is the answer.
+            return "systemctl is-active \(quoted) || true"
         default:
             return "systemctl \(rawValue) \(quoted)"
         }

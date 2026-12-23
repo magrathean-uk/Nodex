@@ -39,4 +39,15 @@ struct RefreshWorkPolicyTests {
         #expect(searched.rows.map(\.0) == ["d"])
         #expect(searched.running == 2)
     }
+
+    /// Someone who looks up a stopped service under the Running filter must find it.
+    @Test func searchFindsItemsOutsideTheFilter() {
+        let items = [("web", "run"), ("database", "idle"), ("mail", "fail")]
+        for filter in [ServiceListFilter.running, .failed, .all] {
+            let result = ServiceListPolicy.derive(
+                items, filter: filter, search: "database",
+                isRunning: { $0.1 == "run" }, isFailed: { $0.1 == "fail" }, matches: { $0.0 == $1 })
+            #expect(result.rows.map(\.0) == ["database"])
+        }
+    }
 }

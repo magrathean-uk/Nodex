@@ -50,6 +50,10 @@ struct AlertCoverageRuntimeTests {
         ], [mail])
         show("cron-session", [event("session-34.scope", .critical, "Nightly backup failed", priority: 2, program: "backup")], [mail])
         show("unlisted-critical", [event("backup.scope", .critical, "Disk full", priority: 2)], [mail])
+        let unloaded = ServiceInfo(
+            id: "report.service", name: "report.service", description: "", loadState: InstalledServiceUnit.loadState,
+            activeState: "inactive", subState: "dead", state: .stopped)
+        show("unloaded-critical", [event("report.service", .critical, "Report lost", priority: 2)], [mail, unloaded])
         show("noise", [event("kernel", .info, "Link up"), event("cron", .warning, "Late"), event("mail.service", .warning, "Slow")], [mail])
         """#
 
@@ -64,6 +68,8 @@ struct AlertCoverageRuntimeTests {
         #expect(lines.contains("kernel-critical Filesystem error/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("kernel-error Out of memory/warning/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("unlisted-critical Disk full/critical/-/logs=1/resolved=false"), "\(lines)")
+        // systemd forgot the unit after its run, so the entry is the only trace of the failure.
+        #expect(lines.contains("unloaded-critical Report lost/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("cron-session Nightly backup failed/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "noise" }, "\(lines)")
     }
