@@ -394,6 +394,7 @@ struct StoreUnavailableView: View {
                 }
                 .accessibilityIdentifier("storeUnavailable.startNew")
             }
+            ContactSupportLink()
         }
         .confirmationDialog(
             "Start with empty data?",

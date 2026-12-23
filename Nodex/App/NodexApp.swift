@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftData
 import SwiftUI
 @main
@@ -9,6 +10,9 @@ struct NodexApp: App {
     init() {
         UITestBootstrap.prepareProcess()
         NodexTelemetry.start()
+        // Reports and exports of an earlier run have been shared or given up.
+        ExportFolder.temporary.removeAll()
+        ExportFolder.temporary.removeLooseExports()
 
         let viewModel = AppViewModel()
         _viewModel = State(initialValue: viewModel)

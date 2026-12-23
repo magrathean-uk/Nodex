@@ -173,6 +173,9 @@ struct FeatureExpansionSourceTests {
         #expect(helpers.contains("SupportBundleAttachmentPolicy.attachments"))
         #expect(helpers.contains(".nodexbundle"))
         #expect(helpers.contains("remote-support.tgz"))
+        #expect(helpers.contains("CommandMetricScope.samples("))
+        // The journal is shared only on request.
+        #expect(settings.contains("@State private var includeJournal = false"))
         #expect(core.contains("nodex-local-diagnostics.txt"))
         #expect(core.contains("nodex-action-transcripts.txt"))
         #expect(settings.contains("local evidence") || settings.contains("local diagnostics"))

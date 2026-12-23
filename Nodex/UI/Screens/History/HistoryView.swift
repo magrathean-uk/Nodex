@@ -285,13 +285,13 @@ struct HistoryView: View {
             .replacingOccurrences(of: " ", with: "-")
         let hostNameComponent = sanitizedHostName.isEmpty ? "server" : sanitizedHostName
         let fileName = "nodex-history-\(hostNameComponent)-\(HistoryPeriodPolicy.shortLabel(hours: request.hours)).csv"
-        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
 
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) {
+                let fileURL = try await Task.detached(priority: .userInitiated) {
                     let csv = HistoryCSVFormatter.render(observations)
-                    try csv.write(to: fileURL, atomically: true, encoding: .utf8)
+                    return try ExportFolder.temporary.write(
+                        Data(csv.utf8), named: fileName, serverID: request.serverID)
                 }.value
                 await MainActor.run {
                     guard request == currentRequest else { return }
