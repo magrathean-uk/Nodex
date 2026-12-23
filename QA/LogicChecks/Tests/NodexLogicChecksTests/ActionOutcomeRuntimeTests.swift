@@ -127,6 +127,13 @@ struct ActionOutcomeRuntimeTests {
                 runners[channel] = runner
                 return runner
             }
+            /// As SSHClient.resetRunner, for the caller whose command the runner lost.
+            func resetRunner(_ failed: PTYCommandRunner, for server: HostConfig, channel: CommandChannel) async {
+                guard runners[channel] === failed else { return }
+                runners[channel] = nil
+                await failed.retire()
+            }
+            /// A disconnect: the shell closes under whatever runs on it.
             func resetRunner(for server: HostConfig, channel: CommandChannel) async {
                 guard let runner = runners.removeValue(forKey: channel) else { return }
                 await runner.close()
@@ -275,6 +282,33 @@ struct ActionOutcomeRuntimeTests {
             "poll-then-kill active=ok:direct-ok queued=not-sent queuedSent=0 direct=1",
             "restart-then-kill active=outcome-unknown queued=not-sent queuedSent=0 direct=0",
             "restart-then-poll active=outcome-unknown queued=ok:direct-ok queuedSent=0 direct=1",
+        ])
+    }
+
+    static let neighbourScenarios = #"""
+        let shell = FakeShell { line in
+            if line.contains("restart web") { return .silent }
+            if line.contains("restart mail") { return .exitLater(0, "restarted") }
+            return .exit(0, "")
+        }
+        let client = SSHClient(shell: shell)
+        let host = HostConfig()
+        let first = Task { try await client.execute(on: host, plan: .shell("systemctl restart web", timeout: 0.5)) }
+        await waitUntilSent(shell, "restart web")
+        let second = Task { try await client.execute(on: host, plan: .shell("systemctl restart mail", timeout: 5)) }
+        let firstResult: String
+        do { firstResult = "ok:" + (try await first.value) } catch { firstResult = describe(error) }
+        let secondResult: String
+        do { secondResult = try await second.value.contains("restarted") ? "ok" : "no output" } catch { secondResult = describe(error) }
+        print("first=\(firstResult) second=\(secondResult) secondSent=\(await shell.sent("restart mail"))")
+        """#
+
+    /// A command that times out resets the runner it ran on. Another action that was waiting on the same runner
+    /// still runs to its end and reports its own result.
+    @Test(.timeLimit(.minutes(5)))
+    func resettingALostRunnerLeavesTheNextActionAlone() throws {
+        Self.expect(try Self.run(scenarios: Self.neighbourScenarios), [
+            "first=outcome-unknown second=ok secondSent=1",
         ])
     }
 

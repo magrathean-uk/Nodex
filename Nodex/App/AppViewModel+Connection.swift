@@ -236,14 +236,6 @@ extension AppViewModel {
     func primeConnection(for config: HostConfig) async -> Result<Void, Error> {
         do {
             _ = try await sshClient.executeDirect(on: config, rawCommand: "echo ok", timeout: 12)
-            Task {
-                _ = try? await self.sshClient.execute(
-                    on: config, plan: .shell("echo ok", timeout: 12, channel: .fast, readOnly: true))
-            }
-            Task {
-                _ = try? await self.sshClient.execute(
-                    on: config, plan: .shell("echo ok", timeout: 12, readOnly: true))
-            }
             return .success(())
         } catch {
             return .failure(error)

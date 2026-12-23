@@ -25,6 +25,8 @@ enum SSHCommand {
     case .detectDistro:
       return "cat /etc/os-release"
     case .fastPoll:
+      // df comes last and with a limit: it waits without end on a network drive whose server is gone, and
+      // the readings before it must still arrive.
       return """
         export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
         printf '[UPTIME]\\n';        cat /proc/uptime;
@@ -35,10 +37,11 @@ enum SSHCommand {
         printf '\\n[IP_ADDR]\\n';     ip -color=never -o addr show;
         printf '\\n[IP_ROUTE]\\n';    ip -color=never route show default;
         printf '\\n[DISKSTATS]\\n';   cat /proc/diskstats;
-        printf '\\n[DF]\\n';          df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';     sh -c 'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/temp" 2>/dev/null) && echo "$(cat "$z/type" 2>/dev/null):$t"; done' 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n';   grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
         printf '\\n[NET_STATE]\\n';   grep -H "" /sys/class/net/*/operstate 2>/dev/null || true;
+        printf '\\n[DF]\\n';
+        if command -v timeout >/dev/null 2>&1; then timeout 5 df -B1 -PT 2>/dev/null || true; else df -B1 -PT 2>/dev/null || true; fi
         """
     case .fastPollCore:
       return """
@@ -51,14 +54,27 @@ enum SSHCommand {
         printf '\\n[DISKSTATS]\\n';   cat /proc/diskstats;
         """
     case .staticPoll:
+      // df comes last, as in fastPoll. When it does not answer, the local file systems are read on their own
+      // and [DF_INCOMPLETE] says that the list is not complete.
       return """
         export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
         printf '[IP_ADDR]\\n';     ip -color=never -o addr show;
         printf '\\n[IP_ROUTE]\\n';  ip -color=never route show default;
-        printf '\\n[DF]\\n';        df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';   sh -c 'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/temp" 2>/dev/null) && echo "$(cat "$z/type" 2>/dev/null):$t"; done' 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n'; grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
         printf '\\n[NET_STATE]\\n'; grep -H "" /sys/class/net/*/operstate 2>/dev/null || true;
+        printf '\\n[DF]\\n';
+        if command -v timeout >/dev/null 2>&1; then
+          _nodex_df=$(timeout 5 df -B1 -PT 2>/dev/null);
+          if [ -n "$_nodex_df" ]; then
+            printf '%s\\n' "$_nodex_df";
+          else
+            timeout 5 df -l -B1 -PT 2>/dev/null;
+            printf '\\n[DF_INCOMPLETE]\\n';
+          fi
+        else
+          df -B1 -PT 2>/dev/null || true;
+        fi
         """
     case .slowPoll:
       return """
@@ -69,7 +85,7 @@ enum SSHCommand {
           if command -v curl >/dev/null 2>&1; then
             candidate=$(curl -4 -fsS --connect-timeout 2 --max-time 3 "$url" 2>/dev/null | tr -d '\\r\\n' | head -c 15);
           elif command -v wget >/dev/null 2>&1; then
-            candidate=$(wget -4 -qO- --timeout=3 "$url" 2>/dev/null | tr -d '\\r\\n' | head -c 15);
+            candidate=$(wget -4 -qO- --tries=1 --timeout=3 "$url" 2>/dev/null | tr -d '\\r\\n' | head -c 15);
           else
             candidate='';
           fi
@@ -276,6 +292,6 @@ extension SSHCommand {
     privilege: RemoteCommandPrivilege = .user,
     readOnly: Bool = false
   ) -> RemoteCommandPlan {
-    RemoteCommandPlan.direct(raw, timeout: timeout, privilege: privilege, readOnly: readOnly)
+    RemoteCommandPlan.direct(LoginShellPolicy.portableScript(raw), timeout: timeout, privilege: privilege, readOnly: readOnly)
   }
 }

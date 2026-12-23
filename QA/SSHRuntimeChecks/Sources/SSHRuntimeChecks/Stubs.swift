@@ -72,11 +72,21 @@ final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
     func deleteAll() { items.withLockedValue { $0.removeAll() } }
 }
 
-/// SSHStreamSession.swift extends the transport actor; only its connection lookup is stood in for.
+/// What SSHDirectCommandRunner.swift returns for a command with a status.
+struct PTYCommandResult {
+    let output: String
+    let exitCode: Int
+}
+
+/// SSHStreamSession.swift and SSHDirectCommandRunner.swift extend the transport actor; only its pool is stood in for.
 actor SSHClient {
     func resolveConnection(for server: HostConfig) async throws -> SSHActiveConnection {
         throw SSHError.notImplemented
     }
+    func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval) async throws -> String {
+        throw SSHError.notImplemented
+    }
+    func dropUnanswering(_ connection: SSHActiveConnection, channel: Channel) {}
 }
 
 final class SSHActiveConnection: @unchecked Sendable {

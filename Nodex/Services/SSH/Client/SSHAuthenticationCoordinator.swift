@@ -42,6 +42,27 @@ final class AuthAttemptTracker: @unchecked Sendable {
     }
 }
 
+/// What one connect signs in with, read and decrypted once. NIO can try several addresses, and each attempt gets
+/// its own delegate. Never changed after it is made; NIOSSH does not mark its offers as Sendable.
+struct SSHSignInOffers: @unchecked Sendable {
+    fileprivate enum Kind {
+        case password(NIOSSHUserAuthenticationOffer)
+        case keys([NIOSSHUserAuthenticationOffer])
+    }
+    fileprivate let kind: Kind
+
+    func makeDelegate(
+        tracker: AuthAttemptTracker?, diagnostics: SSHDiagnosticAttempt = .unscoped
+    ) -> NIOSSHClientUserAuthenticationDelegate {
+        switch kind {
+        case .password(let offer):
+            return SSHAuthDelegate(offer: offer, tracker: tracker, diagnostics: diagnostics)
+        case .keys(let offers):
+            return SSHMultiOfferAuthDelegate(offers: offers, tracker: tracker, diagnostics: diagnostics)
+        }
+    }
+}
+
 enum SSHAuthenticationCoordinator {
     static func makeTracker(for server: HostConfig) -> AuthAttemptTracker? {
         let kind: AuthOfferKind
@@ -92,6 +113,15 @@ enum SSHAuthenticationCoordinator {
         tracker: AuthAttemptTracker?,
         diagnostics: SSHDiagnosticAttempt = .unscoped
     ) throws -> NIOSSHClientUserAuthenticationDelegate {
+        try loadOffers(for: host, diagnostics: diagnostics).makeDelegate(tracker: tracker, diagnostics: diagnostics)
+    }
+
+    /// Reads the credential and, for an encrypted key, derives its decryption key. That can take seconds, so call
+    /// it off the event loop, which all connections share.
+    static func loadOffers(
+        for host: HostConfig,
+        diagnostics: SSHDiagnosticAttempt = .unscoped
+    ) throws -> SSHSignInOffers {
         diagnostics.log("createAuthDelegate: username=\(host.username) authMethod=\(host.authMethod.diagnosticDescription)")
         let credentials: any CredentialVault = AppCredentialStore.live
         switch host.authMethod {
@@ -100,24 +130,21 @@ enum SSHAuthenticationCoordinator {
             guard resolution.hasAuthSecret, let pwd = credentials.readString(id: id) else {
                 throw SSHError.connectionFailed("Password not found in Keychain")
             }
-            return SSHAuthDelegate(
-                offer: NIOSSHUserAuthenticationOffer(
+            return SSHSignInOffers(kind: .password(
+                NIOSSHUserAuthenticationOffer(
                     username: host.username,
                     serviceName: "ssh-connection",
                     offer: .password(.init(password: pwd))
-                ),
-                tracker: tracker,
-                diagnostics: diagnostics
-            )
+                )
+            ))
         case .keyFile(let path):
             diagnostics.log("createAuthDelegate: loading key file")
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
             let passphrase = credentials.readString(id: CredentialIdentifiers.authPassphrase(for: host.id))
-            return try delegateForKeyData(
+            return try offersForKeyData(
                 data,
                 username: host.username,
                 passphrase: passphrase,
-                tracker: tracker,
                 diagnostics: diagnostics
             )
         case .keyData(let id):
@@ -128,11 +155,10 @@ enum SSHAuthenticationCoordinator {
             }
             let passphrase = credentials.readString(id: CredentialIdentifiers.passphraseCompanion(for: id))
             diagnostics.log("createAuthDelegate: key data read OK")
-            return try delegateForKeyData(
+            return try offersForKeyData(
                 keyData,
                 username: host.username,
                 passphrase: passphrase,
-                tracker: tracker,
                 diagnostics: diagnostics
             )
         case .none:
@@ -140,14 +166,13 @@ enum SSHAuthenticationCoordinator {
         }
     }
 
-    private static func delegateForKeyData(
+    private static func offersForKeyData(
         _ data: Data,
         username: String,
         passphrase: String?,
-        tracker: AuthAttemptTracker?,
         diagnostics: SSHDiagnosticAttempt
-    ) throws -> NIOSSHClientUserAuthenticationDelegate {
-        diagnostics.log("delegateForKeyData: parsing key material")
+    ) throws -> SSHSignInOffers {
+        diagnostics.log("offersForKeyData: parsing key material")
         let keys: [NIOSSHPrivateKey]
         do {
             keys = try SSHKeyMaterialParser.parseKeyVariants(data, passphrase: passphrase)
@@ -156,12 +181,12 @@ enum SSHAuthenticationCoordinator {
                 "This private key is encrypted. Enter its passphrase and try again."
             )
         } catch {
-            diagnostics.log("delegateForKeyData: parse failed")
+            diagnostics.log("offersForKeyData: parse failed")
             throw SSHError.connectionFailed(
                 "Could not parse SSH key: \(error.localizedDescription)"
             )
         }
-        diagnostics.log("delegateForKeyData: parsed \(keys.count) key variant(s)")
+        diagnostics.log("offersForKeyData: parsed \(keys.count) key variant(s)")
         guard !keys.isEmpty else {
             throw SSHError.connectionFailed("No valid SSH key found in the imported file.")
         }
@@ -172,7 +197,7 @@ enum SSHAuthenticationCoordinator {
                 offer: .privateKey(.init(privateKey: key))
             )
         }
-        return SSHMultiOfferAuthDelegate(offers: offers, tracker: tracker, diagnostics: diagnostics)
+        return SSHSignInOffers(kind: .keys(offers))
     }
 }
 

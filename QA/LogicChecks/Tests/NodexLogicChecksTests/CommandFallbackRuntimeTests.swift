@@ -208,7 +208,7 @@ struct CommandFallbackRuntimeTests {
                 FakeRunner(client: self)
             }
             func authFailureError(for server: HostConfig) -> SSHError? { nil }
-            func resetRunner(for server: HostConfig, channel: CommandChannel) async {}
+            func resetRunner(_ failed: FakeRunner, for server: HostConfig, channel: CommandChannel) async {}
             func resolveConnection(for server: HostConfig) async throws -> Int { 0 }
             func runDirectCommand(_ command: String, using connection: Int, timeout: TimeInterval) async throws -> String {
                 directSends.append(command)
