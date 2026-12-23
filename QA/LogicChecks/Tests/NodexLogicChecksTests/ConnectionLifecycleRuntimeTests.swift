@@ -935,6 +935,7 @@ struct ConnectionLifecycleRuntimeTests {
         func reconcileBackgroundAlertsWhenConnected() {}
         func backgroundSignInWorked(for serverID: UUID) {}
         func forgetBackgroundAlerts(for serverID: UUID) {}
+        func removeSavedLogSearches(of serverID: UUID) {}
         func scheduleBackgroundHealthCheck() {}
         func updateSystemSurfaceCatalog() { surfaceRefreshes += 1 }
         func updateServiceShortcutCatalog(for id: UUID, services: [String]) {}

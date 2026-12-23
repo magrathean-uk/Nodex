@@ -13,7 +13,6 @@ enum NodexTelemetry {
 
     @MainActor
     static func start() {
-        removeRetiredCrashStore()
         Telemetry.start(.init(
             app: "nodex", crashDSN: crashDSN,
             usage: .init(app: "nodex", appName: "Nodex", websiteID: websiteID)))
@@ -73,16 +72,6 @@ enum NodexTelemetry {
     static func recordServiceAction(_ action: ServiceAction) {
         guard ["start", "stop", "restart", "status"].contains(action.rawValue) else { return }
         Telemetry.event("service_action", ["kind": .string(action.rawValue)])
-    }
-
-    /// Before the crash backend, development builds kept MetricKit payloads in Application Support. Nothing reads
-    /// them any more, so they are deleted once.
-    private static func removeRetiredCrashStore() {
-        let flag = "magrathean.telemetry.retiredCrashStoreRemoved"
-        guard !UserDefaults.standard.bool(forKey: flag) else { return }
-        if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            try? FileManager.default.removeItem(at: support.appendingPathComponent("CrashDiagnostics", isDirectory: true))
-        }
     }
 }
 

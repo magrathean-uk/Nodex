@@ -93,6 +93,8 @@ struct MonitorToolView: View {
     let settings: SettingsState
     let initialAutoRun: Bool
     @State private var output = ""
+    /// Why the last run brought no output.
+    @State private var failure: String?
     @State private var outputAt: Date?
     @State private var outputServerName: String?
     @State private var requests = ShareRequestTracker()
@@ -126,7 +128,9 @@ struct MonitorToolView: View {
             if showsSavedSearches {
                 savedSearchesSection
             }
-            if !output.isEmpty, let outputAt {
+            if let failure, let outputAt {
+                ToolFailureCard(title: resultTitle, message: failure, failedAt: outputAt)
+            } else if !output.isEmpty, let outputAt {
                 ToolOutputCard(
                     title: resultTitle, output: output, completedAt: outputAt)
             }
@@ -149,6 +153,7 @@ struct MonitorToolView: View {
             // A result, shown or still on its way, belongs to the server it was read from.
             _ = requests.begin(serverID: serverID)
             output = ""
+            failure = nil
             outputAt = nil
             logScope = nil
             isWorking = false
@@ -318,7 +323,8 @@ struct MonitorToolView: View {
     }
 
     private var resultTitle: String {
-        var title = outputServerName.map { "Result for \($0)" } ?? "Result"
+        let result = failure == nil ? "Result" : "No result"
+        var title = outputServerName.map { "\(result) for \($0)" } ?? result
         if let logScope { title += ", \(logScope.summary)" }
         return title
     }
@@ -330,9 +336,10 @@ struct MonitorToolView: View {
         isWorking = true
         // An earlier result is cleared while the next one runs, so it cannot pass for a fresh success.
         output = ""
+        failure = nil
         let scope = selectedLogScope
         logScope = showsSavedSearches ? scope : nil
-        let result: String
+        let result: QuickActionResult
         switch kind {
         case .logs:
             result = await settings.fetchLogExplorer(
@@ -362,7 +369,12 @@ struct MonitorToolView: View {
         }
         guard requests.isCurrent(token), token.serverID == settings.selectedServerID else { return }
         isWorking = false
-        output = result.contains { !$0.isWhitespace } ? result : emptyResult(for: scope)
+        switch result {
+        case .success(let text):
+            output = text.contains { !$0.isWhitespace } ? text : emptyResult(for: scope)
+        case .failure(let message):
+            failure = message
+        }
         outputAt = Date()
         outputServerName = settings.servers.first { $0.id == token.serverID }?.displayName
     }
