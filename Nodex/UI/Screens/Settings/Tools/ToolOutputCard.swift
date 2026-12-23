@@ -42,6 +42,28 @@ struct ToolOutputCard: View {
     }
 }
 
+/// A run that brought no result: when it was tried and what stopped it, never in the style of output.
+struct ToolFailureCard: View {
+    let title: String
+    let message: String
+    let failedAt: Date
+
+    var body: some View {
+        Card(title: title) {
+            Label(
+                "The attempt at \(failedAt.formatted(date: .omitted, time: .shortened)) did not complete.",
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(.subheadline)
+            .foregroundStyle(DS.warning)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(DS.destructive)
+                .textSelection(.enabled)
+        }
+    }
+}
+
 /// The one place the whole output is shown. Back returns to the controls.
 private struct ToolFullOutputView: View {
     let title: String

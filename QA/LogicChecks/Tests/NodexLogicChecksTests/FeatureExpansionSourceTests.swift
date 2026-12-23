@@ -35,12 +35,12 @@ struct FeatureExpansionSourceTests {
     }
 
     @Test
-    func appLockUsesLocalAuthenticationAndNoExternalTelemetry() throws {
+    func appLockUsesLocalAuthenticationAndTheLockScreenRecordsNothing() throws {
         let text = try SourceHarness.text("Nodex/UI/Navigation/ContentGate.swift")
 
         #expect(text.contains("LocalAuthentication"))
         #expect(text.contains("AppLockState"))
-        #expect(!text.contains("Sentry"))
+        #expect(!text.contains("Sentry") && !text.contains("Telemetry"))
     }
 
     /// `AppLockState` only locks if the gate reports every scene change to it.

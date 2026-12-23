@@ -201,6 +201,14 @@ public enum HealthRuleStore {
         write(all, to: defaults)
     }
 
+    /// Drops the rules of every server that is not in `serverIDs`.
+    public static func keepOnly(_ serverIDs: Set<UUID>, defaults: UserDefaults = .standard) {
+        let all = entries(defaults)
+        let kept = all.filter { serverIDs.contains($0.key) }
+        guard kept.count < all.count else { return }
+        write(kept, to: defaults)
+    }
+
     /// The saved rules of each server, still as JSON: one rule this version cannot decode, such as a kind from a
     /// later version, must not cost the other servers theirs at the next save. The format is what `JSONEncoder`
     /// writes for a dictionary with UUID keys: one array of key, value, key, value.
