@@ -234,6 +234,7 @@ struct DiskDetailView: View {
     @ViewBuilder
     private var volumesSection: some View {
         Card(title: "Volumes") {
+            if snapshot.volumesIncomplete { IncompleteVolumesNote() }
             ForEach(volumesSorted) { volume in
                 VolumeRow(volume: volume)
             }

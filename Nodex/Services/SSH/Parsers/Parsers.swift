@@ -14,6 +14,8 @@ struct SectionedSSHOutput: Sendable {
 
 struct StaticPollResult: Sendable {
     let mounts: [DiskMount]
+    /// df did not answer for every file system, so `mounts` holds the local ones at most.
+    let mountsIncomplete: Bool
     let addrMap: [String: (String?, String?)]
     let speedMap: [String: String]
     let linkStateMap: [String: NetworkLinkState]
@@ -38,6 +40,7 @@ internal enum Parsers {
         let sections = splitSections(raw: raw)
         return StaticPollResult(
             mounts: parseMounts(dfRaw: sections["DF"] ?? ""),
+            mountsIncomplete: sections["DF_INCOMPLETE"] != nil,
             addrMap: parseIpAddrMap(sections["IP_ADDR"] ?? ""),
             speedMap: (sections["NET_SPEED"]).map { parseNetworkSpeeds(from: $0) } ?? [:],
             linkStateMap: NetworkLinkState.parseOperstates(sections["NET_STATE"] ?? ""),

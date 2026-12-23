@@ -11,7 +11,9 @@ extension OverviewView {
     var storageSection: some View {
         Card(title: "Storage") {
             let allVolumes = allStorageVolumes
-            if allVolumes.isEmpty {
+            if viewModel.overview.volumesIncomplete {
+                IncompleteVolumesNote()
+            } else if allVolumes.isEmpty {
                 Text("No volumes reported yet. Storage appears after the first full poll.")
                     .foregroundStyle(DS.textSecondary)
             }
@@ -23,6 +25,18 @@ extension OverviewView {
 
     fileprivate var allStorageVolumes: [DiskVolume] {
         viewModel.overview.volumes
+    }
+}
+
+/// The volumes below are not all of the server's, or not just measured.
+struct IncompleteVolumesNote: View {
+    var body: some View {
+        Label(
+            "The last check could not read every file system. A network drive may not be answering, so a volume can be missing or out of date.",
+            systemImage: "exclamationmark.triangle"
+        )
+        .font(.subheadline)
+        .foregroundStyle(DS.warning)
     }
 }
 
