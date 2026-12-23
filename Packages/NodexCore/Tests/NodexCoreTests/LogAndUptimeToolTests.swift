@@ -77,6 +77,7 @@ struct LogAndUptimeToolTests {
         ("printf 000; exit 7", "down (no response)"),
         ("printf 301; exit 60", "certificate not accepted"),
         ("printf 000; exit 77", "not checked (curl has no list of trusted certificates on the server)"),
+        ("exit 126", "not checked (curl did not start on the server)"),
     ])
     func webCheckKeepsAnswerCertificateAndMissingAnswerApart(curl: String, outcome: String) throws {
         let check = try UptimeCheckPolicy.makeCheck(kind: .http, target: "https://example.com/", number: "")
