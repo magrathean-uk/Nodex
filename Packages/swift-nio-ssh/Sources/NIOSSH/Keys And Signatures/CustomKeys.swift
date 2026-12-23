@@ -50,10 +50,9 @@ public protocol NIOSSHPublicKeyProtocol {
     /// The returned value MUST NOT overlap with other public key implementations or a specifications that the public key does not implement.
     static var publicKeyPrefix: String { get }
 
-    /// The key format name at the start of the encoded key. It differs from ``publicKeyPrefix`` where one key format
-    /// serves several algorithms: an RSA key is always encoded as `ssh-rsa`, also for `rsa-sha2-512` (RFC 8332).
-    /// The default is ``publicKeyPrefix``.
-    static var keyFormatPrefix: String { get }
+    /// The name of the key format, which is the first string inside the public key blob. Defaults to `publicKeyPrefix`.
+    /// It only differs for a signature algorithm that reuses the format of another one, as RSA with SHA-2 does (RFC 8332).
+    static var publicKeyBlobPrefix: String { get }
 
     /// The raw reprentation of this publc key as a blob.
     var rawRepresentation: Data { get }
@@ -70,8 +69,8 @@ public protocol NIOSSHPublicKeyProtocol {
 }
 
 public extension NIOSSHPublicKeyProtocol {
-    static var keyFormatPrefix: String {
-        Self.publicKeyPrefix
+    static var publicKeyBlobPrefix: String {
+        self.publicKeyPrefix
     }
 }
 
@@ -80,8 +79,8 @@ internal extension NIOSSHPublicKeyProtocol {
         Self.publicKeyPrefix
     }
 
-    var keyFormatPrefix: String {
-        Self.keyFormatPrefix
+    var publicKeyBlobPrefix: String {
+        Self.publicKeyBlobPrefix
     }
 }
 

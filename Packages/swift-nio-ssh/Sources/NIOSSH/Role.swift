@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: changed the maximum packet size to UInt32.
 
 /// The role of a given party in an SSH connection.
 public enum SSHConnectionRole {
@@ -60,12 +61,13 @@ public enum SSHConnectionRole {
         }
     }
 
-    internal var maximumPacketSize: Int {
+    /// The maximum channel data payload size this peer advertises and accepts.
+    internal var maximumPacketSize: UInt32 {
         switch self {
         case .client(let client):
-            return client.maximumPacketSize
+            return UInt32(client.maximumPacketSize)
         case .server(let server):
-            return server.maximumPacketSize
+            return UInt32(server.maximumPacketSize)
         }
     }
 }

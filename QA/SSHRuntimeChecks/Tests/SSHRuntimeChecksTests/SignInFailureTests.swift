@@ -124,7 +124,9 @@ struct SignInFailureTests {
             }
         }
 
-        #expect(client.channel.isActive)
+        // The app ended the attempt, not the server, and it leaves no connection open behind the error.
+        #expect(server.isActive)
+        #expect(!client.channel.isActive)
         let error = client.failure.withLockedValue { $0 }
         if error == nil { client.promise.fail(ChannelError.alreadyClosed) }  // release it; the test fails below
         let failure = try #require(error, "the rejection was not reported")

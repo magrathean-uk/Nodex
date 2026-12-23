@@ -14,7 +14,7 @@ changed.
 | `nodex-core-output` | `NodexCore` output parsers and policies (sectioned, Docker, sensors, capability probe, systemd, storage, security updates, auto discovery, uptime, Prometheus, Glances, command status, network stream frames, incremental UTF-8, bounded buffer) | no crash, chunk independence for the stream parser and decoder, buffer cap respected | 8 KiB |
 | `nodex-core-input` | shell quoting, name validators and command builders, tmux and sudo wrappers, redaction, SSH config import policy, tags, fingerprint | `ShellArgument.quote` round trips through a POSIX word lexer, builders produce the expected word shape, redaction deterministic, ports within range | 4 KiB |
 
-Not covered: the hybrid post-quantum key exchange (swift-crypto 3.15.1 has no `MLKEM768`; the Termex campaign covers
+Not covered: the hybrid post-quantum key exchange (it needs Apple's CryptoKit; the Termex campaign covers
 the same package) and anything that needs Apple frameworks (Keychain, UIKit).
 
 ## How the build works

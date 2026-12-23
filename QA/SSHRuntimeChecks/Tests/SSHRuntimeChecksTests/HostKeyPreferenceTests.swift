@@ -25,17 +25,21 @@ struct HostKeyPreferenceTests {
         ([], "ssh-ed25519"),
         // The server has no such key any more: the usual order decides, and the trust check sees the difference.
         (["ecdsa-sha2-nistp521"], "ssh-ed25519"),
+        // A trusted RSA key is saved as ssh-rsa, whichever algorithm it signs with.
+        (["ssh-rsa"], "ssh-rsa"),
     ] as [([String], String)])
     func serverPresentsTheTrustedKeyType(preferred: [String], expected: String) throws {
+        RSAKeySupport.registerAlgorithms()
+        let rsaKey = try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "2048"]))
         let recorder = RecordingHostKey()
         var clientConfiguration = SSHClientConfiguration(
             userAuthDelegate: SimplePasswordDelegate(username: "test", password: "test"), serverAuthDelegate: recorder)
         clientConfiguration.preferredHostKeyAlgorithms = preferred
-        let serverConfiguration = SSHServerConfiguration(
+        let serverConfiguration = try SSHServerConfiguration(
             hostKeys: [
                 NIOSSHPrivateKey(ed25519Key: Curve25519.Signing.PrivateKey()),
                 NIOSSHPrivateKey(p256Key: P256.Signing.PrivateKey()),
-            ],
+            ] + SSHKeyMaterialParser.parseKeyVariants(rsaKey.privateKey, passphrase: nil),
             userAuthDelegate: SignInFailureTests.RejectingServer(acceptsPasswords: true))
         let client = EmbeddedChannel()
         let server = EmbeddedChannel()
@@ -66,9 +70,9 @@ struct HostKeyPreferenceTests {
     func rsaKeyIsOfferedWithSHA2Only() throws {
         let key = try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "2048"]))
         let offers = try SSHKeyMaterialParser.parseKeyVariants(key.privateKey, passphrase: nil)
-            .map { openSSHLine($0).split(separator: " ").map(String.init) }
-        #expect(offers.map { $0[0] } == ["rsa-sha2-512", "rsa-sha2-256"])
-        let encoded = try #require(key.publicKeyLine.split(separator: " ").last.map(String.init))
-        #expect(offers.map { $0[1] } == [encoded, encoded])
+        #expect(offers.map(\.publicKey.algorithmName) == ["rsa-sha2-512", "rsa-sha2-256"])
+        #expect(offers.map(openSSHLine) == [key.publicKeyLine, key.publicKeyLine])
+        // The line the key library copies for authorized_keys, which knows no other type name for an RSA key.
+        #expect(try SSHKeyMaterialParser.details(key.privateKey, passphrase: nil).publicKey == key.publicKeyLine)
     }
 }

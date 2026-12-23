@@ -1,5 +1,5 @@
-import _CryptoExtras
 import Crypto
+import CryptoExtras
 import Foundation
 import NIOCore
 import NIOFoundationCompat
@@ -64,16 +64,18 @@ public enum RSAKeySupport {
     /// 2048 bits, the smallest key that swift-crypto signs with.
     static let minimumModulusBytes = 2048 / 8
 
+    /// The order is the preference for a server's host key. SHA-1 comes last: only a server that knows nothing else
+    /// proves its key with it.
     public static func registerAlgorithms() {
         NIOSSHAlgorithms.register(
-            publicKey: RSAPublicKey<RSASHA1Algorithm>.self,
-            signature: RSASignature<RSASHA1Algorithm>.self)
+            publicKey: RSAPublicKey<RSASHA512Algorithm>.self,
+            signature: RSASignature<RSASHA512Algorithm>.self)
         NIOSSHAlgorithms.register(
             publicKey: RSAPublicKey<RSASHA256Algorithm>.self,
             signature: RSASignature<RSASHA256Algorithm>.self)
         NIOSSHAlgorithms.register(
-            publicKey: RSAPublicKey<RSASHA512Algorithm>.self,
-            signature: RSASignature<RSASHA512Algorithm>.self)
+            publicKey: RSAPublicKey<RSASHA1Algorithm>.self,
+            signature: RSASignature<RSASHA1Algorithm>.self)
     }
 
     /// What sign-in offers for an RSA key. No SHA-1 (`ssh-rsa`) signature: the server alone would decide whether
@@ -197,7 +199,7 @@ private struct RSASignature<Algorithm: RSAAlgorithm>: NIOSSHSignatureProtocol, S
 private struct RSAPublicKey<Algorithm: RSAAlgorithm>: NIOSSHPublicKeyProtocol, Sendable, Hashable {
     static var publicKeyPrefix: String { Algorithm.publicKeyPrefix }
     /// RFC 8332: the key itself is encoded as ssh-rsa whatever signs with it.
-    static var keyFormatPrefix: String { RSASHA1Algorithm.publicKeyPrefix }
+    static var publicKeyBlobPrefix: String { RSASHA1Algorithm.publicKeyPrefix }
     let material: RSAKeyMaterial
 
     var rawRepresentation: Data {

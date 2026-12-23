@@ -11,7 +11,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added the packet size, channel window and authentication attempt constants.
 
 enum Constants {
     static let version = "SSH-2.0-SwiftNIOSSH_1.0"
+
+    /// The default maximum size, in bytes, of a channel data payload we advertise we can receive.
+    static let defaultMaximumChannelPacketSize: Int = 1 << 17
+    /// The smallest channel payload size permitted by RFC 4253 §6.1.
+    static let minimumChannelPacketSize: Int = 32768
+    /// Leave 1024 bytes for SSH framing and padding.
+    static let maximumChannelPacketSize = UInt32.max - 1024
+    /// Match OpenSSH's channel window scaling.
+    static let channelWindowSizePacketMultiple = 64
+
+    /// Maximum SSH_MSG_USERAUTH_REQUEST messages handled on one server connection.
+    static let defaultMaxAuthAttempts = 1024
 }

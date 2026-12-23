@@ -29,6 +29,21 @@ final class PeerInputHandlingTests: XCTestCase {
 
     // MARK: Closing a channel while output still arrives
 
+    /// A window adjust is due once less than half of the window is left.
+    private static let moreThanHalfTheWindow =
+        Constants.defaultMaximumChannelPacketSize * Constants.channelWindowSizePacketMultiple / 2 + 1
+
+    func testWindowAdjustOnAnOpenChannel() throws {
+        let harness = try ChannelHarness()
+        defer { harness.finish() }
+        _ = try harness.openChannel(autoRead: true)
+
+        try harness.receiveData(count: Self.moreThanHalfTheWindow)
+        harness.multiplexer.parentChannelReadComplete()
+
+        XCTAssertEqual(harness.messageNames, ["open", "windowAdjust"])
+    }
+
     func testNoWindowAdjustAfterLocalClose() throws {
         let harness = try ChannelHarness()
         defer { harness.finish() }
@@ -37,11 +52,10 @@ final class PeerInputHandlingTests: XCTestCase {
         child.close(promise: nil)
         XCTAssertEqual(harness.messageNames, ["open", "close"])
 
-        // More than half of the window, which is when an adjust is due.
-        try harness.receiveData(count: 70000)
+        try harness.receiveData(count: Self.moreThanHalfTheWindow)
         child.read()
 
-        XCTAssertEqual(harness.recorder.byteCount, 70000)
+        XCTAssertEqual(harness.recorder.byteCount, Self.moreThanHalfTheWindow)
         XCTAssertEqual(harness.messageNames, ["open", "close"])
     }
 
@@ -50,11 +64,11 @@ final class PeerInputHandlingTests: XCTestCase {
         defer { harness.finish() }
         _ = try harness.openChannel(autoRead: true)
 
-        try harness.receiveData(count: 70000)
+        try harness.receiveData(count: Self.moreThanHalfTheWindow)
         try harness.multiplexer.receiveMessage(.channelEOF(.init(recipientChannel: 0)))
         harness.multiplexer.parentChannelReadComplete()
 
-        XCTAssertEqual(harness.recorder.byteCount, 70000)
+        XCTAssertEqual(harness.recorder.byteCount, Self.moreThanHalfTheWindow)
         XCTAssertEqual(harness.messageNames, ["open", "close"])
     }
 
@@ -88,7 +102,7 @@ final class PeerInputHandlingTests: XCTestCase {
         let tooLong: [UInt32] = [.max, .max - 15, (1 << 17) + 1025]
         for length in tooLong {
             var parser = try self.encryptedParser()
-            self.assertThrows(.invalidEncryptedPacketLength) { try self.parseLength(length, with: &parser) }
+            self.assertThrows(.protocolViolation) { try self.parseLength(length, with: &parser) }
         }
 
         // A payload of the maximum packet size plus its framing is allowed, so the parser waits for the rest.
@@ -138,7 +152,7 @@ final class PeerInputHandlingTests: XCTestCase {
         ]
         for text in tooLong {
             var parser = SSHPacketParser(isServer: false, allocator: ByteBufferAllocator())
-            self.assertThrows(.excessiveVersionLength) { try self.parseVersion(text, with: &parser) }
+            self.assertThrows(.protocolViolation) { try self.parseVersion(text, with: &parser) }
         }
     }
 
@@ -183,13 +197,26 @@ final class PeerInputHandlingTests: XCTestCase {
     private static let etmOnly: [Substring] = ["hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com"]
 
     func testAEADCipherNeedsNoCommonMAC() throws {
-        let reply = try self.negotiate(
-            SSHConnectionStateMachine.bundledTransportProtectionSchemes,
-            peerCiphers: ["aes256-gcm@openssh.com"],
-            peerMACs: Self.etmOnly
-        )
-        guard case .some(.keyExchangeInit) = reply?.first else {
-            return XCTFail("Unexpected reply: \(String(describing: reply))")
+        for peerMACs in [Self.etmOnly, ["hmac-sha2-256", "hmac-sha2-512"], ["umac-128@openssh.com"]] {
+            let reply = try self.negotiate(
+                SSHConnectionStateMachine.bundledTransportProtectionSchemes,
+                peerCiphers: ["aes256-gcm@openssh.com"],
+                peerMACs: peerMACs
+            )
+            guard case .some(.keyExchangeInit) = reply?.first else {
+                return XCTFail("Unexpected reply: \(String(describing: reply))")
+            }
+        }
+    }
+
+    func testServerWithoutGCMGetsCounterModeWithAnEncryptThenMACName() throws {
+        let schemes = SSHConnectionStateMachine.bundledTransportProtectionSchemes
+        for cipher in ["aes256-ctr", "aes128-ctr"] as [Substring] {
+            let ciphers: [Substring] = ["chacha20-poly1305@openssh.com", cipher]
+            XCTAssertNotNil(try self.negotiate(schemes, peerCiphers: ciphers, peerMACs: Self.etmOnly))
+            self.assertThrows(.keyExchangeNegotiationFailure) {
+                try self.negotiate(schemes, peerCiphers: ciphers, peerMACs: ["hmac-sha2-256"])
+            }
         }
     }
 
@@ -239,7 +266,12 @@ private final class ChannelHarness {
 
     init() throws {
         self.delegate = try RecordingDelegate()
-        self.multiplexer = SSHChannelMultiplexer(delegate: self.delegate, allocator: ByteBufferAllocator(), childChannelInitializer: nil)
+        self.multiplexer = SSHChannelMultiplexer(
+            delegate: self.delegate,
+            allocator: ByteBufferAllocator(),
+            childChannelInitializer: nil,
+            maximumPacketSize: UInt32(Constants.defaultMaximumChannelPacketSize)
+        )
     }
 
     func finish() {
@@ -258,7 +290,7 @@ private final class ChannelHarness {
                 channel.setOption(ChannelOptions.autoRead, value: autoRead)
             }
         }
-        try self.confirmChannel(maximumPacketSize: 1 << 17)
+        try self.confirmChannel(maximumPacketSize: UInt32(Constants.defaultMaximumChannelPacketSize))
         return try XCTUnwrap(child)
     }
 

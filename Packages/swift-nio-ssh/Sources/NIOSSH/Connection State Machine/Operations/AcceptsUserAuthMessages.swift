@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: passes a disconnect message of the user authentication through.
 
 import NIOCore
 
@@ -117,6 +118,8 @@ extension AcceptsUserAuthMessages {
             return SSHMultiMessage(.userAuthFailure(message))
         case .publicKeyOK(let message):
             return SSHMultiMessage(.userAuthPKOK(message))
+        case .disconnect(let disconnect):
+            return SSHMultiMessage(.disconnect(disconnect))
         }
     }
 

@@ -249,7 +249,7 @@ final class KnownHostsStore {
 
     func trustedHosts() throws -> [KnownHostTrustedRecordSnapshot] {
         let context = try readContext()
-        var descriptor = FetchDescriptor<KnownHostKeyRecord>(
+        let descriptor = FetchDescriptor<KnownHostKeyRecord>(
             sortBy: [
                 SortDescriptor(\KnownHostKeyRecord.host, order: .forward),
                 SortDescriptor(\KnownHostKeyRecord.port, order: .forward),

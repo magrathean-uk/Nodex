@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: writes the packet header placeholder instead of moving the writer index past the capacity.
 
 import Crypto
 import Foundation
@@ -130,7 +131,10 @@ extension AESGCMTransportProtection: NIOSSHTransportProtection {
         let packetPaddingIndex = outboundBuffer.writerIndex + packetLengthLength
         let packetPaddingLength = MemoryLayout<UInt8>.size
 
-        outboundBuffer.moveWriterIndex(forwardBy: packetLengthLength + packetPaddingLength)
+        // Placeholders for the length and the padding length. Writing them grows a full buffer; moving the writer index
+        // past the capacity traps.
+        outboundBuffer.writeInteger(UInt32(0))
+        outboundBuffer.writeInteger(UInt8(0))
 
         // First, we write the packet.
         let payloadBytes = outboundBuffer.writeEncryptablePayload(packet)
