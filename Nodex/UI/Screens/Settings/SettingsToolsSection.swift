@@ -64,7 +64,7 @@ extension SettingsView {
                     KnownHostsAuditView()
                 } label: {
                     CardRow(
-                        title: "Known Hosts",
+                        title: SettingsPlace.knownHostsTitle,
                         subtitle: "Trusted host keys and recent trust decisions.",
                         leadingIcon: "checkmark.shield",
                         leadingIconColor: DS.textSecondary
@@ -77,7 +77,7 @@ extension SettingsView {
                 } label: {
                     let count = SSHKeyStore.shared.keys.count
                     CardRow(
-                        title: "SSH Keys",
+                        title: SettingsPlace.sshKeysTitle,
                         value: count == 0 ? "None" : "\(count)",
                         leadingIcon: "key.horizontal",
                         leadingIconColor: DS.textSecondary

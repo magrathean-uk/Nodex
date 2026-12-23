@@ -13,6 +13,10 @@ enum AuthOfferKind {
 enum AuthFailureReason {
     case badCredentials
     case unsupportedMethod
+    /// The server accepted the credential and asks for another sign-in step.
+    case furtherStepRequired
+    /// The credential went out and no answer came in time.
+    case noAnswer
 }
 
 final class AuthAttemptTracker: @unchecked Sendable {
@@ -32,6 +36,12 @@ final class AuthAttemptTracker: @unchecked Sendable {
     var credentialOffered: Bool { offeredBox.withLockedValue { $0 } }
     func markOffered() { offeredBox.withLockedValue { $0 = true } }
     func beginSocket() { offeredBox.withLockedValue { $0 = false } }
+
+    /// The sign-in ran out of time. Once a credential went out that is an outcome of its own: another try would
+    /// offer the credential again, which can mean another approval prompt or another counted failure.
+    func signInTimedOut() {
+        if credentialOffered { markFailure(.noAnswer) }
+    }
 
     func markFailure(_ reason: AuthFailureReason) {
         failureBox.withLockedValue { value in
@@ -70,6 +80,12 @@ enum SSHAuthenticationCoordinator {
             return "Wrong username or password."
         case (.key, .badCredentials):
             return "Wrong username or private key."
+        case (.password, .furtherStepRequired):
+            return "The server accepted the password but asks for a further sign-in step, which Nodex does not support."
+        case (.key, .furtherStepRequired):
+            return "The server accepted the key but asks for a further sign-in step, which Nodex does not support."
+        case (.password, .noAnswer), (.key, .noAnswer):
+            return "The server did not answer the sign-in in time. Nodex does not try again by itself."
         case (.none, _):
             return "Authentication failed."
         }
@@ -181,6 +197,7 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
     private let tracker: AuthAttemptTracker?
     private let diagnostics: SSHDiagnosticAttempt
     private var didOffer = false
+    private var needsFurtherStep = false
 
     init(offer: NIOSSHUserAuthenticationOffer, tracker: AuthAttemptTracker?, diagnostics: SSHDiagnosticAttempt = .unscoped) {
         self.offer = offer
@@ -194,6 +211,12 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
     ) {
         self.diagnostics.log("SSHAuthDelegate.nextAuth: didOffer=\(self.didOffer) available=\(availableMethods.rawValue)")
         nextChallengePromise.futureResult.eventLoop.execute {
+            if self.needsFurtherStep {
+                self.diagnostics.log("SSHAuthDelegate.nextAuth: accepted, but a further step is required, ending the attempt")
+                SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .furtherStepRequired)
+                return
+            }
+
             // The first call always lists every method; the server's own list comes with its rejection.
             if !self.supports(availableMethods) {
                 self.diagnostics.log("SSHAuthDelegate.nextAuth: method not supported, ending the attempt")
@@ -214,6 +237,10 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
         }
     }
 
+    func lastOfferWasPartiallySuccessful() {
+        needsFurtherStep = true
+    }
+
     private func supports(_ methods: NIOSSHAvailableUserAuthenticationMethods) -> Bool {
         switch offer.offer {
         case .password:
@@ -230,6 +257,7 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
 
 final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
     private var remainingOffers: [NIOSSHUserAuthenticationOffer]
+    private var needsFurtherStep = false
     private let tracker: AuthAttemptTracker?
     private let diagnostics: SSHDiagnosticAttempt
 
@@ -245,6 +273,11 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
     ) {
         self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: remaining=\(self.remainingOffers.count) available=\(availableMethods.rawValue)")
         nextChallengePromise.futureResult.eventLoop.execute {
+            if self.needsFurtherStep {
+                self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: accepted, but a further step is required, ending the attempt")
+                SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .furtherStepRequired)
+                return
+            }
             guard availableMethods.contains(.publicKey) else {
                 self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: .publicKey NOT available, ending the attempt")
                 SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .unsupportedMethod)
@@ -257,9 +290,19 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
             }
             let offer = self.remainingOffers.removeFirst()
             self.tracker?.markOffered()
-            self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: offering key (remaining after=\(self.remainingOffers.count))")
+            self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: offering key \(Self.algorithm(of: offer)) (remaining after=\(self.remainingOffers.count))")
             nextChallengePromise.succeed(offer)
         }
+    }
+
+    func lastOfferWasPartiallySuccessful() {
+        needsFurtherStep = true
+    }
+
+    /// The signature algorithm an offer uses, for the log.
+    private static func algorithm(of offer: NIOSSHUserAuthenticationOffer) -> String {
+        guard case .privateKey(let key) = offer.offer else { return "unknown" }
+        return String(openSSHPublicKey: key.publicKey).split(separator: " ").first.map(String.init) ?? "unknown"
     }
 }
 
@@ -331,7 +374,7 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
         completed = true
         // A read error (ECONNRESET) ends the attempt as a close does (D40); a host-key failure keeps its own.
         switch error as? SSHError {
-        case .hostKeyMismatch?, .hostKeyNotTrusted?: promise.fail(error)
+        case .hostKeyMismatch?, .hostKeyNotTrusted?, .hostKeyStoreFailed?: promise.fail(error)
         default: promise.fail(rejection() ?? error)
         }
         context.fireErrorCaught(error)

@@ -10,6 +10,8 @@ enum SSHError: Error, LocalizedError, Sendable {
     case timeout
     case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
     case hostKeyNotTrusted(host: String)
+    /// The saved host keys could not be read or written, so nothing was sent. The text is for the user.
+    case hostKeyStoreFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -29,6 +31,8 @@ enum SSHError: Error, LocalizedError, Sendable {
             return "Host key mismatch for \(host)."
         case .hostKeyNotTrusted(let host):
             return "Host key not trusted for \(host)."
+        case .hostKeyStoreFailed(let message):
+            return message
         }
     }
 }

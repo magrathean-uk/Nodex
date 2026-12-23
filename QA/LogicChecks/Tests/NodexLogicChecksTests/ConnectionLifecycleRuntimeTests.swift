@@ -160,10 +160,20 @@ struct ConnectionLifecycleRuntimeTests {
     func reconnectStopsWhenTheCredentialIsRejected() throws {
         try Self.expectLines([
             "authstop-attempts=2",
-            "authstop-state=Authentication failed. Tap to reconnect.",
+            "authstop-state=Wrong username or password.",
             "authstop-reconnect=none",
             "authstop-retry-offered=true",
             "authstop-attempts-later=2",
+        ])
+    }
+
+    /// A host key that could not be saved (storage full) would raise the same trust question at every connect:
+    /// the message says so, and no retry follows until the user asks for one.
+    @Test(.timeLimit(.minutes(5)))
+    func failedTrustStoreStopsTheReconnect() throws {
+        try Self.expectLines([
+            "storefail-state=The host key could not be saved. held=true",
+            "storefail-reconnect=none attempts=1 retry-offered=true",
         ])
     }
 
@@ -175,7 +185,7 @@ struct ConnectionLifecycleRuntimeTests {
     func rejectedCredentialHoldsTheServerForEveryAutomaticCaller() throws {
         try Self.expectLines([
             "credhold-attempts=2 contacts-after=0",
-            "credhold-state=Authentication failed. Tap to reconnect. held=true",
+            "credhold-state=Wrong username or password. held=true",
             "credhold-after-credential-change=held=false",
             "credhold-after-retry=connected",
         ])
@@ -496,6 +506,7 @@ struct ConnectionLifecycleRuntimeTests {
         case timeout
         case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
         case hostKeyNotTrusted(host: String)
+        case hostKeyStoreFailed(String)
         var errorDescription: String? { "\(self)" }
     }
     enum AuthMethod: Equatable, Sendable {
@@ -1480,6 +1491,16 @@ struct ConnectionLifecycleRuntimeTests {
         print("authstop-attempts-later=\(await attempts(model))")
     }
 
+    @MainActor func failedTrustStoreStopsReconnect() async {
+        let model = makeModel("storefail")
+        await model.sshClient.base.script([SSHError.hostKeyStoreFailed("The host key could not be saved.")])
+        await model.connect()
+        await pause(3_000)  // past the first retry's backoff (2 s, plus up to 20% jitter)
+        print("storefail-state=\(state(model)) held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        let reconnect = model.reconnectTask == nil ? "none" : "scheduled"
+        print("storefail-reconnect=\(reconnect) attempts=\(await attempts(model)) retry-offered=\(model.offersConnectionRetry)")
+    }
+
     /// D40 blocker 3: Services open on a connected server, the connection drops, and the backoff's first retry
     /// meets a rotated password. The credential hold stops every automatic caller: the mounted Services poll,
     /// a refresh and Auto-connect make no contact. A saved credential change releases it; Retry connects.
@@ -1596,6 +1617,7 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await servicesResultAfterHold() }
             group.addTask { await connectTappedForAnotherServer() }
             group.addTask { await reconnectStopsOnRejectedCredential() }
+            group.addTask { await failedTrustStoreStopsReconnect() }
             group.addTask { await credentialHoldStopsAutomaticCallers() }
         }
         exit(0)

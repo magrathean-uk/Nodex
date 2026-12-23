@@ -5,6 +5,8 @@
 
 import Foundation
 import NIOCore
+import NIOPosix
+import NodexCore
 @preconcurrency import NIOSSH
 
 // MARK: - SSHDiagnostic
@@ -38,18 +40,12 @@ struct SSHDiagnostic: Sendable {
         if let e = error as? IOError {
             return fromPOSIX(NSError(domain: NSPOSIXErrorDomain, code: Int(e.errnoCode)))
         }
+        if let e = error as? NIOConnectionError {
+            return from(connectCause(e))
+        }
         let nsError = error as NSError
         if nsError.domain == NSPOSIXErrorDomain {
             return fromPOSIX(nsError)
-        }
-        if nsError.domain == "NIO.NIOConnectionError" || nsError.domain == "io.swiftnio" {
-            return .init(
-                title: "Connection Failed",
-                summary: "Could not connect to the server.",
-                detail: nsError.localizedDescription,
-                suggestion: "Check the hostname and port, and ensure the server is reachable.",
-                rawMessage: nsError.localizedDescription
-            )
         }
         return .init(
             title: "Connection Error",
@@ -58,6 +54,14 @@ struct SSHDiagnostic: Sendable {
             suggestion: "Check your server address and credentials, then try again.",
             rawMessage: error.localizedDescription
         )
+    }
+
+    /// NIO wraps the failure of each address it tried in one opaque error; the user needs the socket's own.
+    /// A refusal comes first: only it shows that the host answered.
+    private static func connectCause(_ failed: NIOConnectionError) -> Error {
+        let causes = failed.connectionErrors.map(\.error)
+        return causes.first { ($0 as? IOError)?.errnoCode == ECONNREFUSED } ?? causes.first
+            ?? SSHError.connectionFailed("The server name could not be looked up.")
     }
 
     /// User-facing error string combining summary + suggestion.
@@ -143,16 +147,23 @@ struct SSHDiagnostic: Sendable {
                 title: "⚠️ Host Key Changed",
                 summary: "The server's identity has changed.",
                 detail: "The host key for \(host) no longer matches the trusted key.\nOld: \(old)\nNew: \(new)\nThis may indicate a server rebuild or a man-in-the-middle attack.",
-                suggestion: "If you rebuilt the server, go to Settings → Known Hosts and remove the old entry, then reconnect.",
+                suggestion: "If you rebuilt the server, go to \(SettingsPlace.knownHosts) and remove the old entry, then reconnect.",
                 rawMessage: "hostKeyMismatch host=\(host)"
             )
         case .hostKeyNotTrusted(let host):
             return .init(
                 title: "Host Not Trusted",
                 summary: "Connection refused — host key not accepted.",
-                detail: "You declined to trust the host key for \(host).",
+                detail: "The host key for \(host) was not accepted on this device.",
                 suggestion: "Tap the server again and approve the host key when prompted.",
                 rawMessage: "hostKeyNotTrusted host=\(host)"
+            )
+        case .hostKeyStoreFailed(let msg):
+            return .init(
+                title: "Saved Host Keys Unavailable",
+                summary: msg,
+                suggestion: "",
+                rawMessage: "hostKeyStoreFailed"
             )
         case .parseError(let msg):
             return .init(
@@ -209,7 +220,7 @@ struct SSHDiagnostic: Sendable {
             return .init(
                 title: "Handshake Failed",
                 summary: "Invalid exchange hash signature.",
-                suggestion: "Verify the server's host key is trusted. Remove the old entry in Known Hosts and reconnect.",
+                suggestion: "Verify the server's host key is trusted. Remove the old entry in \(SettingsPlace.knownHosts) and reconnect.",
                 rawMessage: desc
             )
         }

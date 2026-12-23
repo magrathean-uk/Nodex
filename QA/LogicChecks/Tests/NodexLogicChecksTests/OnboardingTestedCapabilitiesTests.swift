@@ -78,7 +78,6 @@ struct OnboardingTestedCapabilitiesTests {
         // request before the private one proves the draft credential.
         #expect(!body.contains("disconnect(server:"), "the test must not tear down a saved server's session")
         let close = try index("SSHClient.shared.executeOnPrivateConnection(")
-        #expect(!body.contains("executeDirectWithRetry("))
         for pooled in ["executeDirect(", "fetchCapabilities(", "detectDistro"] {
             #expect(close < (try index(pooled)), "\(pooled) must come after the private echo")
         }

@@ -66,7 +66,9 @@ struct SourceRedactionChecksTests {
         #expect(prompt.contains("HostKeyConfirmationText.newIdentityTitle"))
         #expect(prompt.contains("HostKeyConfirmationText.verification"))
         #expect(confirmation.contains("before trusting it."))
-        #expect(settingsTools.contains("Known Hosts"))
+        // The row, its screen and the prompt's hint use one constant for the place (its text is tested in NodexCore).
+        #expect(settingsTools.contains("title: SettingsPlace.knownHostsTitle"))
+        #expect(prompt.contains("SettingsPlace.knownHosts"))
         #expect(settingsTools.contains("Trusted host keys"))
         #expect(onboarding.contains(".hostKeyPromptPresentation()"))
         #expect(confirmation.contains("no longer matches what was trusted"))

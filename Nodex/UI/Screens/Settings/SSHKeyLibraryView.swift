@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -208,7 +209,7 @@ struct KeyLibraryPickerSheet: View {
                     ContentUnavailableView(
                         "No saved keys",
                         systemImage: "key.slash",
-                        description: Text("Go to SSH Key Library in Settings to import keys.")
+                        description: Text("Import keys in \(SettingsPlace.sshKeys).")
                     )
                 } else {
                     List(keyStore.keys) { record in

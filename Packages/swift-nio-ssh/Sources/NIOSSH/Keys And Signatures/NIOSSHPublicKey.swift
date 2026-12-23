@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: writes a custom key's format name instead of its algorithm name (RFC 8332).
 
 import Crypto
 import Foundation
@@ -398,7 +399,7 @@ extension ByteBuffer {
             writtenBytes += self.writeSSHString(NIOSSHPublicKey.ecdsaP521PublicKeyPrefix)
             writtenBytes += self.writeECDSAP521PublicKey(baseKey: key)
         case .custom(let key):
-            writtenBytes += writeSSHString(key.publicKeyPrefix.utf8)
+            writtenBytes += writeSSHString(key.keyFormatPrefix.utf8)
             writtenBytes += key.write(to: &self)
         case .certified(let key):
             return self.writeCertifiedKey(key)
