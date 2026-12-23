@@ -800,6 +800,7 @@ struct BackgroundAlertingRuntimeTests {
     private func runProbe(_ body: String) throws -> String {
         let program = """
             import Foundation
+            import NodexCore
             final class Stub: URLProtocol {
                 static let lock = NSLock()
                 nonisolated(unsafe) static var requested: [String] = []
