@@ -227,7 +227,7 @@ extension AppViewModel {
     }
 
     /// Same binding as `manageService`: the password goes only to the server its prompt named.
-    func enableJournalRoot(password: String, expectedServerID: UUID) async -> Bool {
+    func enableJournalRoot(password: String, passwordIsTyped: Bool, expectedServerID: UUID) async -> Bool {
         guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else { return false }
         if isDemoMode {
             journalUseRoot = true
@@ -245,7 +245,7 @@ extension AppViewModel {
             // An accepted password stays in the session cache, from where every journal read passes it on: sudo
             // keeps its ticket per terminal, and the reads run on two of them.
             try await sshClient.primeSudoTicket(
-                on: server, password: password, channel: .ops)
+                on: server, password: password, passwordIsTyped: passwordIsTyped, channel: .ops)
             // The live setting belongs to the server on screen, which may have changed during the awaits.
             if hostConfig.id == server.id { journalUseRoot = true }
             persistJournalUseRoot(true, for: server.id)

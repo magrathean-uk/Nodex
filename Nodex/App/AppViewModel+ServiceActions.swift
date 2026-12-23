@@ -65,6 +65,12 @@ extension AppViewModel {
         !hostConfig.passwordlessSudo && savedSudoPasswordPresence() == .absent
     }
 
+    /// The accepted password, the rejected ones and the open tickets: after the sudo password, the user name or the
+    /// address was changed, and with a deleted server.
+    func forgetSudoPassword(of server: HostConfig) {
+        Task { await self.sshClient.clearCachedSudoPassword(for: server) }
+    }
+
     func savedCredentialsDidChange() {
         sudoPasswordPresence = [:]
         savedCredentialsRevision += 1
@@ -88,9 +94,11 @@ extension AppViewModel {
 
     /// Runs only on the server the confirmation named. The active server is read once, checked against
     /// `expectedServerID` and then used for the send, so a switch at any later moment cannot redirect the command.
-    func manageService(_ serviceName: String, action: ServiceAction, expectedServerID: UUID, sudoPassword: String?) async
-        -> QuickActionResult
-    {
+    /// `passwordIsTyped`: the user has just entered the password. Any other is not sent once sudo has rejected it.
+    func manageService(
+        _ serviceName: String, action: ServiceAction, expectedServerID: UUID, sudoPassword: String?,
+        passwordIsTyped: Bool = false
+    ) async -> QuickActionResult {
         let host = hostConfig
         guard PowerExecutionGuard.allows(expected: expectedServerID, active: host.id) else {
             triggerHaptic(.warning)
@@ -124,6 +132,15 @@ extension AppViewModel {
             return .success("simulated success")
         }
         let startedAt = Date()
+        let running = RunningAction(
+            serverID: host.id, action: action.rawValue, target: serviceName,
+            title: "\(action.displayName) \(serviceName)", startedAt: startedAt)
+        // A status check only reads, so it is neither noted nor refused.
+        if action != .status, let other = runningActions.begin(running) {
+            triggerHaptic(.warning)
+            return .failure(other.refusal)
+        }
+        defer { runningActions.end(running) }
         let shouldUseSudo = action.requiresSudo && SudoPasswordPolicy.canRunPrivileged(
             username: host.username, passwordlessSudo: host.passwordlessSudo, password: sudoPassword)
         do {
@@ -135,7 +152,8 @@ extension AppViewModel {
                     privilege: shouldUseSudo ? .sudo : .user,
                     readOnly: action == .status
                 ),
-                sudoPassword: shouldUseSudo ? (sudoPassword ?? "") : nil
+                sudoPassword: shouldUseSudo ? (sudoPassword ?? "") : nil,
+                passwordIsTyped: passwordIsTyped
             )
             let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
             if action == .status, !SystemdServiceStatePolicy.isActiveStateWord(trimmed) {
@@ -182,9 +200,9 @@ extension AppViewModel {
     }
 
     /// Same binding as `manageService` (D55): the command goes only to the server the confirmation named.
-    func serverPowerAction(_ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String) async
-        -> QuickActionResult
-    {
+    func serverPowerAction(
+        _ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String, passwordIsTyped: Bool = false
+    ) async -> QuickActionResult {
         let host = hostConfig
         guard PowerExecutionGuard.allows(expected: expectedServerID, active: host.id) else {
             triggerHaptic(.warning)
@@ -210,11 +228,20 @@ extension AppViewModel {
             return .success("\(action.displayName) initiated")
         }
         let startedAt = Date()
+        let running = RunningAction(
+            serverID: host.id, action: action.rawValue, target: host.displayName,
+            title: action.displayName, startedAt: startedAt)
+        if let other = runningActions.begin(running) {
+            triggerHaptic(.warning)
+            return .failure(other.refusal)
+        }
+        defer { runningActions.end(running) }
         do {
             _ = try await sshClient.execute(
                 on: host,
                 plan: RemoteCommandPlan.shell(action.command, timeout: 15, privilege: .sudo),
-                sudoPassword: sudoPassword
+                sudoPassword: sudoPassword,
+                passwordIsTyped: passwordIsTyped
             )
             triggerHaptic(.success)
             appendActionTranscript(

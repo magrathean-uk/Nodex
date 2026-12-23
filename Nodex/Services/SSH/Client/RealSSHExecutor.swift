@@ -34,19 +34,26 @@ actor SSHClient {
 
     // MARK: - Sudo Password Caching
 
-    func cacheSudoPassword(for server: HostConfig, password: String) async {
-        await sudoSessions.cachePassword(password, for: SSHServerID(server))
-    }
-
     func getCachedSudoPassword(for server: HostConfig) async -> String? {
         await sudoSessions.cachedPassword(for: SSHServerID(server))
     }
 
+    /// Forgets what is known about the server's sudo password, after it was changed or with the server. The tickets
+    /// it gave the open shells end as well, as soon as no command relies on them: sudo would go on without a password,
+    /// and the next one typed would be neither checked nor kept.
     func clearCachedSudoPassword(for server: HostConfig) async {
-        await sudoSessions.clear(for: SSHServerID(server))
+        let id = SSHServerID(server)
+        let runners = (shellRunners[id] ?? [:]).values
+        await sudoSessions.credentialsChanged(for: id)
+        for runner in runners {
+            Task {
+                await sudoSessions.waitUntilTicketsAreUnused(on: id)
+                await runner.endSudoTicket()
+            }
+        }
     }
 
-    /// Whether sudo rejected this password since the connection opened.
+    /// Whether sudo rejected this password, on this connection or an earlier one.
     func sudoRejected(_ password: String, for server: HostConfig) async -> Bool {
         await sudoSessions.wasRejected(password, for: SSHServerID(server))
     }
@@ -159,17 +166,37 @@ actor SSHClient {
         plan: RemoteCommandPlan,
         sudoPassword: String? = nil
     ) async throws -> String {
+        try await execute(on: server, plan: plan, sudoPassword: sudoPassword, passwordIsTyped: false)
+    }
+
+    /// `passwordIsTyped`: the user has just entered the password, so it is tried even when sudo rejected it before.
+    func execute(
+        on server: HostConfig,
+        plan: RemoteCommandPlan,
+        sudoPassword: String?,
+        passwordIsTyped: Bool
+    ) async throws -> String {
         if plan.privilege == .sudo {
-            let session = sudoSession(for: server)
-            if let sudoPassword {
-                try await sudoSessions.prime(
-                    session, password: sudoPassword, for: SSHServerID(server), channel: plan.sudoChannel)
+            let id = SSHServerID(server)
+            await sudoSessions.beginTicketUse(on: id)
+            let result: Result<String, any Error>
+            do {
+                let session = sudoSession(for: server)
+                if let sudoPassword {
+                    try await sudoSessions.prime(
+                        session, password: sudoPassword, typed: passwordIsTyped, for: id, channel: plan.sudoChannel)
+                }
+                result = .success(
+                    try await session.run(
+                        rawCommand: plan.rawCommand,
+                        timeout: plan.timeout,
+                        transport: plan.transport
+                    ))
+            } catch {
+                result = .failure(error)
             }
-            return try await session.run(
-                rawCommand: plan.rawCommand,
-                timeout: plan.timeout,
-                transport: plan.transport
-            )
+            await sudoSessions.endTicketUse(on: id)
+            return try result.get()
         }
 
         switch plan.transport {
@@ -282,10 +309,12 @@ actor SSHClient {
     func primeSudoTicket(
         on server: HostConfig,
         password: String,
+        passwordIsTyped: Bool,
         channel: CommandChannel = .ops
     ) async throws {
         try await sudoSessions.prime(
-            sudoSession(for: server), password: password, for: SSHServerID(server), channel: channel)
+            sudoSession(for: server), password: password, typed: passwordIsTyped, for: SSHServerID(server),
+            channel: channel)
     }
 
     func disconnect(server: HostConfig) async {
@@ -293,7 +322,7 @@ actor SSHClient {
         let connection = connections.removeValue(forKey: id)
         authTrackers.removeValue(forKey: id)
 
-        await sudoSessions.clear(for: id)
+        await sudoSessions.connectionEnded(for: id)
         await closeRunners(for: id)
         if let connection {
             await connection.close()

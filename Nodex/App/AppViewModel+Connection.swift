@@ -176,6 +176,7 @@ extension AppViewModel {
         backgroundDisconnectTask = nil
         BackgroundSessionKeeper.shared.end()
         cancelAllTasks()
+        runningActions.connectionEnded(on: target.id)
         if !preservePrefetch {
             resetLiveData()
         }

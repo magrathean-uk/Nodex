@@ -808,6 +808,7 @@ struct BackgroundAlertingRuntimeTests {
                 func resetLiveData() {}
                 func resetConnectionState() {}
                 func releaseHostKeyHolds(ofDeleted server: HostConfig) {}
+                func forgetSudoPassword(of server: HostConfig) {}
                 func updateSystemSurfaceCatalog() {}
                 func triggerHaptic(_ event: HapticEvent) {}
             }

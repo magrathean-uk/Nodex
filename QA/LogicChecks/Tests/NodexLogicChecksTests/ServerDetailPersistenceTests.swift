@@ -1402,10 +1402,10 @@ struct ServerDetailPersistenceTests {
     /// Every production line that names a credential-commit entry point.
     static let credentialCommitLines = [
         "ServerPersistenceStore.swift: func commitCredentials(_ server: HostConfig) -> Bool {",
-        "AppViewModel+ServerList.swift: func commitServerCredentials(_ server: HostConfig, secretChanged: Bool = false, sudoChanged: Bool = false) -> Bool {",
+        "AppViewModel+ServerList.swift: func commitServerCredentials(",
         "AppViewModel+ServerList.swift: let saved = serverStore.commitCredentials(server)",
-        "SettingsState.swift: func commitServerCredentials(_ server: HostConfig, secretChanged: Bool, sudoChanged: Bool) -> Bool {",
-        "SettingsState.swift: viewModel.commitServerCredentials(server, secretChanged: secretChanged, sudoChanged: sudoChanged)",
+        "SettingsState.swift: func commitServerCredentials(",
+        "SettingsState.swift: viewModel.commitServerCredentials(",
         "ServerDetailView.swift: let rowSaved = settings.commitServerCredentials(",
     ]
 
@@ -1418,13 +1418,16 @@ struct ServerDetailPersistenceTests {
         let distro = Self.section(polling, from: "func detectAndUpdateDistro()", to: "\n    }\n")
         #expect(distro.contains("updateServerFields(config.id, [.distro(detected)])"))
         let helpers = try SourceHarness.text("Nodex/App/AppViewModel+Helpers.swift")
-        let didSave = Self.section(helpers, from: "private func didSaveServer(from previous: HostConfig", to: "func deleteServer")
+        let didSave = Self.section(helpers, from: "private func didSaveServer(", to: "func deleteServer")
         #expect(didSave.contains("ServerReconnectPolicy.requiresReconnect(from: previous, to: server)"))
         #expect(!didSave.contains("previous.authMethod != server.authMethod"))
         let services = try SourceHarness.text("Nodex/App/AppViewModel+Services.swift")
         #expect(Self.section(services, from: "func persistJournalUseRoot(", to: "\n    }\n").contains("updateServerFields(id, [.journalUseRoot(value)])"))
         let persistBody = Self.section(try Self.viewSource(), from: "private func persist()", to: "private func handlePowerActionTap")
-        #expect(persistBody.contains("attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged)"))
+        #expect(persistBody.contains("attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged,"))
+        #expect(persistBody.contains("signInIncomplete: attempt.problems.contains(where: \\.keepsEarlierSignIn))"))
+        let settings = try SourceHarness.text("Nodex/Models/Stores/SettingsState.swift")
+        #expect(settings.contains("server, secretChanged: secretChanged, sudoChanged: sudoChanged, signInIncomplete: signInIncomplete)"))
         #expect(persistBody.contains("setup.finishSettingsSave(attempt, rowSaved: rowSaved)"))
     }
 

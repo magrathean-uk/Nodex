@@ -42,6 +42,8 @@ final class AppViewModel {
     var services: [ServiceInfo] = []
     var alerts: [AlertItem] = []
     var actionTranscripts: [ActionTranscriptEntry] = []
+    /// The service, container and power actions that wait for their outcome, also after their screen was closed.
+    var runningActions = RunningActions()
     var lastUpdated: Date?
     var publicIP: String?
     /// When a services listing last finished, whether it worked or not (drives initial sync).
@@ -104,6 +106,8 @@ final class AppViewModel {
     var dockerStatsError: String?
     /// The hash of the sudo password that the server refused, so polling does not send it again and lock the account.
     var dockerRefusedSudoPassword: Int?
+    /// Sudo worked for the containers on this connection without a password, so there is none to keep.
+    var dockerSudoNeedsNoPassword = false
 
     var journalUseRoot: Bool = false
     /// Raised when saved credentials change, so that the views ask the Keychain again.

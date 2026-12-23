@@ -27,6 +27,9 @@ public enum ServerCredentialProblem: Equatable, Sendable, CaseIterable {
             return "The new sudo password could not be written to the Keychain."
         }
     }
+
+    /// The server is still saved with its earlier sign-in details, which may belong to another address.
+    public var keepsEarlierSignIn: Bool { self != .sudoWriteFailed }
 }
 
 /// What the server detail screen last did with the draft. A failed save keeps the draft and offers Retry;

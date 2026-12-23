@@ -7,6 +7,17 @@ public enum DockerCommandAction: String, CaseIterable, Sendable {
     case unpause
     /// Without force: the runtime refuses to delete a container that started since the last list was read.
     case remove = "rm"
+
+    /// The name on its button.
+    public var displayName: String {
+        switch self {
+        case .start: return "Start"
+        case .stop: return "Stop"
+        case .restart: return "Restart"
+        case .unpause: return "Resume"
+        case .remove: return "Remove"
+        }
+    }
 }
 
 public enum DockerCommandPolicy {
