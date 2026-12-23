@@ -68,6 +68,13 @@ struct SettingsOutcomePolicyTests {
         #expect(ToolResultFreshness.resolve(completedAt: date, latestAttemptFailed: false).label { _ in "t" } == "Result from t")
     }
 
+    /// A server name can hold any word, so the outcome is stored, not read from the text.
+    @Test func aStatusMessageKeepsItsOutcomeWhateverItsWords() {
+        #expect(!ToolStatusMessage.success("Bundle ready for failover-1.").isFailure)
+        #expect(ToolStatusMessage.failure("Title is required.").isFailure)
+        #expect(ToolStatusMessage.failure("Title is required.").text == "Title is required.")
+    }
+
     @Test func onlyTheRunningSnippetIsBusy() {
         let a = UUID(), b = UUID()
         #expect(SnippetProgressPolicy.isBusy(rowID: a, runningID: a))

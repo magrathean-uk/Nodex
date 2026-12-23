@@ -15,16 +15,6 @@ struct TmuxWorkspacePolicyTests {
         #expect(TmuxWorkspacePolicyLogic.sanitizedSessionName(";;&", fallbackID: id) == "nodex_12345678")
     }
 
-    @Test func sendLiteralQuotesCommandText() {
-        let command = TmuxWorkspacePolicyLogic.sendLiteralCommand(sessionName: "nodex_main", text: "echo 'hello'; reboot")
-        #expect(command == "tmux send-keys -t 'nodex_main' -l -- 'echo '\"'\"'hello'\"'\"'; reboot'")
-    }
-
-    @Test func sendLiteralDashLeadingTextIsNotParsedAsOptions() {
-        #expect(TmuxWorkspacePolicyLogic.sendLiteralCommand(sessionName: "n", text: "-l foo") == "tmux send-keys -t 'n' -l -- '-l foo'")
-        #expect(TmuxWorkspacePolicyLogic.sendLiteralCommand(sessionName: "n", text: "-x").contains(" -- '-x'"))
-    }
-
     @Test func captureClampsLineCount() {
         #expect(TmuxWorkspacePolicyLogic.captureCommand(sessionName: "nodex", lines: 0).contains("-S -1"))
     }
@@ -96,6 +86,7 @@ struct TmuxWorkspacePolicyTests {
         let name = "nodex'malicious"
         for cmd in [
             TmuxWorkspacePolicyLogic.ensureCommand(sessionName: name),
+            TmuxWorkspacePolicyLogic.sendTextCommand(sessionName: name, submit: true, clearingLine: true),
             TmuxWorkspacePolicyLogic.sendEnterCommand(sessionName: name),
             TmuxWorkspacePolicyLogic.interruptCommand(sessionName: name),
             TmuxWorkspacePolicyLogic.killCommand(sessionName: name),

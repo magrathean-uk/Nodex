@@ -7,7 +7,7 @@ struct SupportBundleToolView: View {
     let initialAutoRun: Bool
     @State private var includeDocker: Bool
     @State private var bundleURL: URL?
-    @State private var statusMessage: String?
+    @State private var status: ToolStatusMessage?
     @State private var isWorking = false
     @State private var requests = ShareRequestTracker()
 
@@ -56,10 +56,10 @@ struct SupportBundleToolView: View {
                         )
                     }
                 }
-                if let statusMessage {
-                    Text(statusMessage)
+                if let status {
+                    Text(status.text)
                         .font(DS.rowSubtitleFont)
-                        .foregroundStyle(statusMessage.lowercased().contains("fail") ? DS.destructive : DS.textSecondary)
+                        .foregroundStyle(status.isFailure ? DS.destructive : DS.textSecondary)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -75,17 +75,17 @@ struct SupportBundleToolView: View {
         let token = requests.begin(serverID: settings.selectedServerID)
         let serverName = settings.servers.first { $0.id == token.serverID }?.displayName ?? "the selected server"
         bundleURL = nil
-        statusMessage = nil
+        status = nil
         isWorking = true
         defer { if requests.isCurrent(token) { isWorking = false } }
         do {
             let url = try await settings.createSupportBundle(includeDocker: includeDocker)
             guard requests.isCurrent(token) else { return }
             bundleURL = url
-            statusMessage = "Bundle ready for \(serverName)."
+            status = .success("Bundle ready for \(serverName).")
         } catch {
             guard requests.isCurrent(token) else { return }
-            statusMessage = "Failed: \(error.localizedDescription)"
+            status = .failure("Failed: \(error.localizedDescription)")
         }
     }
 }

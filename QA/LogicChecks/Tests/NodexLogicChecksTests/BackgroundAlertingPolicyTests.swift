@@ -947,7 +947,10 @@ struct ServerBoundStateWiringTests {
             #expect(source[change.upperBound...].prefix(600).contains(cleared), "\(view)")
         }
         let sameServer = "serverID == settings.selectedServerID else { return }"
-        #expect(try isOrdered(sameServer, "output = message", in: code("private func runAction(", in: Self.tools)))
+        #expect(try code("private func resultForShownServer(", in: Self.tools)
+            .contains("serverID == settings.selectedServerID else { return nil }"))
+        #expect(try isOrdered(
+            "await resultForShownServer", "output = text", in: code("private func capture(", in: Self.tools)))
         #expect(try isOrdered(sameServer, "report = output", in: code("private func generate()", in: Self.tools)))
     }
 

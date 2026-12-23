@@ -218,6 +218,17 @@ struct FeatureExpansionPolicyTests {
         #expect(QuickCommandSnippetPolicy.validate(.init(id: UUID(), title: "bad", command: "uptime\0", mode: .insertOnly)) != nil)
     }
 
+    /// "Defaults" once replaced the whole list and lost every saved snippet.
+    @Test
+    func missingDefaultSnippetsAreAddedAndSavedOnesStay() {
+        let own = QuickCommandSnippet(title: "Mine", command: "ls", mode: .sendWithConfirmation)
+        let disk = QuickCommandSnippet(title: "My disk", command: "df -hPT", mode: .insertOnly)
+        let all = QuickCommandSnippetPolicy.addingMissingDefaults(to: [own, disk])
+        #expect(Array(all.prefix(2)) == [own, disk])
+        #expect(all.dropFirst(2).map(\.title) == ["Uptime", "Failed services"])
+        #expect(QuickCommandSnippetPolicy.addingMissingDefaults(to: all) == all)
+    }
+
     @Test
     func networkStreamParserEmitsFramesWithoutUnboundedStringGrowth() {
         var parser = NetworkStreamFrameParser(marker: "__END__", maxBufferedBytes: 24)

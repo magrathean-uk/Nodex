@@ -3,7 +3,7 @@ import Testing
 
 /// Issue #22 (D51): a snippet's mode decides how it reaches the tmux workspace. Compiles the app's real
 /// SettingsState.runSnippet, AppViewModel.sendToTmuxWorkspace and tmuxSessionName (cut by name) and the real
-/// TmuxWorkspacePolicy (cut by name from SSHRuntimePolicy.swift), against a fake SSH client that records every command written to the workspace.
+/// TmuxWorkspacePolicy (cut by name from SSHRuntimePolicy.swift), against a fake SSH client that records every command and text sent to the workspace.
 /// Only the client and the view model's unrelated members are fakes.
 struct SnippetModeRuntimeTests {
     static let helpers = "Nodex/App/AppViewModel+Helpers.swift"
@@ -18,6 +18,7 @@ struct SnippetModeRuntimeTests {
             var tmuxEnabled = true
             var tmuxSessionName: String? = "work"
         }
+        enum ConnectionState: Equatable, Sendable { case disconnected, connected }
         enum QuickActionResult: Sendable {
             case success(String)
             case failure(String)
@@ -34,6 +35,9 @@ struct SnippetModeRuntimeTests {
             /// The next literal write reaches tmux, then its reply is withheld until `releaseHeld()`.
             func holdNextLiteralWrite() { holdNextLiteral = true }
             func releaseHeld() { release?.resume(); release = nil }
+            /// The next text reaches tmux, but its answer is lost.
+            func loseNextAnswer() { losesNextAnswer = true }
+            private var losesNextAnswer = false
             func execute(on server: HostConfig, rawCommand: String, timeout: TimeInterval, channel: CommandChannel) async throws -> String {
                 hosts.append(server.id)
                 if rawCommand.hasSuffix(" Enter") {
@@ -42,13 +46,26 @@ struct SnippetModeRuntimeTests {
                     sent.append("KILL")
                 } else if rawCommand.contains("C-c") {
                     sent.append("INTERRUPT")
-                } else if let literal = rawCommand.range(of: " -l -- ") {
-                    sent.append("TEXT:" + rawCommand[literal.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: "'")))
-                    if holdNextLiteral {
-                        holdNextLiteral = false
-                        literalHeld = true
-                        await withCheckedContinuation { release = $0 }
-                    }
+                } else {
+                    sent.append("OTHER")
+                }
+                return ""
+            }
+            /// A text send: the text is terminal input, and must not be in the command as well.
+            func execute(on server: HostConfig, rawCommand: String, input: String, timeout: TimeInterval) async throws -> String {
+                hosts.append(server.id)
+                if rawCommand.contains(input) { sent.append("EXPOSED") }
+                if rawCommand.contains(" C-u ") { sent.append("CLEAR") }
+                sent.append("TEXT:" + input)
+                if !rawCommand.contains("tr -d") { sent.append("ENTER") }
+                if holdNextLiteral {
+                    holdNextLiteral = false
+                    literalHeld = true
+                    await withCheckedContinuation { release = $0 }
+                }
+                if losesNextAnswer {
+                    losesNextAnswer = false
+                    throw RemoteCommandOutcomeUnknown(lostBecause: "timed out", connectionDropped: false)
                 }
                 return ""
             }
@@ -60,7 +77,9 @@ struct SnippetModeRuntimeTests {
             let sshClient = SSHClient()
             var hostConfig = HostConfig()
             var isDemoMode = false
+            var connectionState: ConnectionState = .connected
             var tmuxSendTail: Task<Void, Never>?
+            var tmuxInsertedServerIDs: Set<UUID> = []
             func triggerHaptic(_ event: HapticEvent) {}
         }
 
@@ -78,11 +97,17 @@ struct SnippetModeRuntimeTests {
         let interrupt = try ConnectionLifecycleRuntimeTests.declaration("func interruptTmuxWorkspace(", in: helpers)
         let kill = try ConnectionLifecycleRuntimeTests.declaration("func killTmuxWorkspace(", in: helpers)
         let session = try ConnectionLifecycleRuntimeTests.declaration("func tmuxSessionName(", in: helpers)
+        let rest = try ["func queuedTmuxSend(", "func tmuxRefusal(", "func pressEnterInTmuxWorkspace(", "func pressEnterInTmuxWorkspaceNow("]
+            .map { try ConnectionLifecycleRuntimeTests.declaration($0, in: helpers) }
+        let unknown = try ConnectionLifecycleRuntimeTests.declaration(
+            "struct RemoteCommandOutcomeUnknown", in: "Nodex/Services/SSH/Client/SSHRuntimePolicy.swift")
         let snippet = try ConnectionLifecycleRuntimeTests.declaration("func runSnippet(", in: settingsState)
         let policy = try ConnectionLifecycleRuntimeTests.declaration(
             "enum TmuxWorkspacePolicy {", in: "Nodex/Services/SSH/Client/SSHRuntimePolicy.swift")
+        let members = ([send, sendNow, interrupt, kill, session] + rest).joined(separator: "\n\n")
+        let types = [prelude, unknown, policy].joined(separator: "\n")
         let program =
-            prelude + policy + "\n\nextension AppViewModel {\n" + [send, sendNow, interrupt, kill, session].joined(separator: "\n\n") + "\n}\n\nextension SettingsState {\n"
+            types + "\n\nextension AppViewModel {\n" + members + "\n}\n\nextension SettingsState {\n"
             + snippet + "\n}\n" + scenarios
         let output = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
         return output.split(whereSeparator: \.isNewline).map(String.init)
@@ -151,7 +176,7 @@ struct SnippetModeRuntimeTests {
         print("order \(await vm.sshClient.sent)")
         """#
 
-    /// High 1: a confirmed send whose literal write is still in flight, then an insert-only tap. The Enter must
+    /// High 1: a confirmed send whose write is still in flight, then an insert-only tap. The Enter must
     /// follow the confirmed text directly; the later send runs after it and still presses no Enter.
     @Test(.timeLimit(.minutes(5)))
     func confirmedSendIsNotInterleavedWithALaterSend() throws {
@@ -215,6 +240,64 @@ struct SnippetModeRuntimeTests {
         let lines = try Self.run(scenarios: Self.tappedScenarios)
         #expect(lines.contains("switched [] 3"), "\(lines)")
         #expect(lines.contains(#"same ["KILL", "INTERRUPT", "TEXT:date", "ENTER"] 0"#), "\(lines)")
+    }
+
+    static let insertedScenarios = #"""
+        let vm = await AppViewModel()
+        let id = await vm.hostConfig.id
+        func shown(_ label: String) async { print("\(label) \(await vm.sshClient.sent)") }
+        _ = await vm.sendToTmuxWorkspace("uptime", submit: false)
+        _ = await vm.sendToTmuxWorkspace("ls")
+        _ = await vm.sendToTmuxWorkspace("date")
+        await shown("replaced")
+        _ = await vm.sendToTmuxWorkspace("uptime", submit: false)
+        _ = await vm.pressEnterInTmuxWorkspace(expectedServerID: id)
+        _ = await vm.sendToTmuxWorkspace("ls")
+        await shown("entered")
+        await vm.sshClient.loseNextAnswer()
+        _ = await vm.sendToTmuxWorkspace("df", submit: false)
+        _ = await vm.sendToTmuxWorkspace("ls")
+        await shown("lost")
+        """#
+
+    /// A text typed without Enter stays on the command line. The next send first clears it, so what runs is what the
+    /// user sent and not both texts in one; Enter runs the inserted text itself. A lost answer counts as typed.
+    @Test(.timeLimit(.minutes(5)))
+    func anInsertedTextIsRunOrReplacedNeverJoined() throws {
+        let lines = try Self.run(scenarios: Self.insertedScenarios)
+        let replaced = [#""TEXT:uptime""#, #""CLEAR""#, #""TEXT:ls""#, #""ENTER""#, #""TEXT:date""#, #""ENTER""#]
+        let entered = replaced + [#""TEXT:uptime""#, #""ENTER""#, #""TEXT:ls""#, #""ENTER""#]
+        let lost = entered + [#""TEXT:df""#, #""CLEAR""#, #""TEXT:ls""#, #""ENTER""#]
+        #expect(lines.contains("replaced [\(replaced.joined(separator: ", "))]"), "\(lines)")
+        #expect(lines.contains("entered [\(entered.joined(separator: ", "))]"), "\(lines)")
+        #expect(lines.contains("lost [\(lost.joined(separator: ", "))]"), "\(lines)")
+    }
+
+    static let offlineScenarios = #"""
+        let vm = await AppViewModel()
+        let id = await vm.hostConfig.id
+        await MainActor.run { vm.connectionState = .disconnected }
+        var failed = 0
+        for result in [
+            await vm.killTmuxWorkspace(expectedServerID: id),
+            await vm.interruptTmuxWorkspace(expectedServerID: id),
+            await vm.pressEnterInTmuxWorkspace(expectedServerID: id),
+            await vm.sendToTmuxWorkspace("date", expectedServerID: id),
+        ] {
+            if case .failure = result { failed += 1 }
+        }
+        print("offline \(await vm.sshClient.hosts.count) \(failed)")
+        """#
+
+    /// After Disconnect the workspace sends nothing: any command would sign in to the server again.
+    @Test(.timeLimit(.minutes(5)))
+    func aDisconnectedServerGetsNoCommand() throws {
+        let lines = try Self.run(scenarios: Self.offlineScenarios)
+        #expect(lines.contains("offline 0 4"), "\(lines)")
+        let capture = try ConnectionLifecycleRuntimeTests.declaration("func captureTmuxWorkspace(", in: Self.helpers)
+        let check = try #require(capture.range(of: "if let refusal = tmuxRefusal(for: server) { return .failure(refusal) }"))
+        let contact = try #require(capture.range(of: "sshClient.execute("))
+        #expect(check.lowerBound < contact.lowerBound)
     }
 
     static let longScenarios = #"""
