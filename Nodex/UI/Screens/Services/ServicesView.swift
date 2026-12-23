@@ -8,6 +8,8 @@ import SwiftUI
 
 struct ServicesView: View {
     @Environment(AppViewModel.self) private var viewModel
+    /// One per view: with two windows, closing one must not stop the poll of the other.
+    @State private var pollOwner = UUID().uuidString
     @State private var filter: Filter = .running
     /// Set once the person picks a filter, or once failures have opened the failed filter, so polls never override it.
     @State private var filterIsSettled = false
@@ -78,8 +80,8 @@ struct ServicesView: View {
             openFailedFilterIfNeeded()
             consumePendingServiceRoute()
         }
-        .onAppear { viewModel.requestServicesPolling(owner: "servicesScreen") }
-        .onDisappear { viewModel.releaseServicesPolling(owner: "servicesScreen") }
+        .onAppear { viewModel.requestServicesPolling(owner: pollOwner) }
+        .onDisappear { viewModel.releaseServicesPolling(owner: pollOwner) }
         .onChange(of: viewModel.services) { _, _ in
             consumePendingServiceRoute()
             openFailedFilterIfNeeded()

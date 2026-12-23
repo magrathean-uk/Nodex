@@ -76,61 +76,79 @@ enum DataContainer {
     /// The store file and the files SQLite keeps beside it. They belong together: a new store must never
     /// open next to the old -wal file.
     private static let storeFileSuffixes = ["", "-wal", "-shm"]
+    private static let setAsidePrefix = "\(storeName)-unreadable-"
 
-    /// Moves the store files into a new dated folder beside them and returns that folder. Deletes nothing.
-    /// When one file cannot be moved, the others go back and this throws.
-    static func setStoreAside(_ store: URL, now: Date = .now) throws -> URL {
-        let directory = store.deletingLastPathComponent()
-        let stamp = now.formatted(Date.ISO8601FormatStyle(timeSeparator: .omitted))
-        let folder = directory.appendingPathComponent("\(storeName)-unreadable-\(stamp)", isDirectory: true)
-        // Throws when the folder exists, so an earlier set-aside store is never mixed with this one.
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        // A folder left behind empty would block the next attempt within the same second.
-        defer { removeIfEmpty(folder) }
-        try moveStoreFiles(named: store.lastPathComponent, from: directory, to: folder)
-        return folder
+    /// Where the old files wait until a new store has opened. While this folder exists the store beside it is
+    /// not the user's, or not complete, so `restoreStoreSetAside` runs before every open. That is what makes a
+    /// crash or a failed move at any point harmless; nothing in memory has to remember it.
+    private static func waitingFolder(for store: URL) -> URL {
+        store.deletingLastPathComponent().appendingPathComponent(setAsidePrefix + "waiting", isDirectory: true)
     }
 
-    /// Puts a store that was set aside back, after no new store could be opened in its place. Only what
-    /// that failed attempt left behind is removed.
-    static func restoreStore(_ store: URL, from folder: URL) throws {
+    /// Moves the store files into the waiting folder. Deletes nothing.
+    static func setStoreAside(_ store: URL) throws {
+        // Without a store file, the old data is not what keeps a store from opening.
+        guard FileManager.default.fileExists(atPath: store.path) else { throw CocoaError(.fileNoSuchFile) }
+        let folder = waitingFolder(for: store)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty else {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        // The store file goes last: once it is in the folder, all files are.
+        for suffix in storeFileSuffixes.reversed() {
+            let file = store.lastPathComponent + suffix
+            let origin = store.deletingLastPathComponent().appendingPathComponent(file)
+            guard FileManager.default.fileExists(atPath: origin.path) else { continue }
+            try FileManager.default.moveItem(at: origin, to: folder.appendingPathComponent(file))
+        }
+    }
+
+    /// Puts files from the waiting folder back. Throws while they cannot go back; then no store may be opened.
+    static func restoreStoreSetAside(_ store: URL) throws {
+        let folder = waitingFolder(for: store)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
         let directory = store.deletingLastPathComponent()
-        let name = store.lastPathComponent
-        // Once the folder has given up the store file, the one beside it is the old store itself (an earlier
-        // restore stopped halfway), not a leftover.
-        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) {
+        let waiting = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        if waiting.contains(store.lastPathComponent) {
+            // All old files are in the folder, so those in their place belong to a new store that was never used.
             for suffix in storeFileSuffixes {
-                let leftover = directory.appendingPathComponent(name + suffix)
+                let leftover = directory.appendingPathComponent(store.lastPathComponent + suffix)
                 if FileManager.default.fileExists(atPath: leftover.path) {
                     try FileManager.default.removeItem(at: leftover)
                 }
             }
         }
-        try moveStoreFiles(named: name, from: folder, to: directory)
-        removeIfEmpty(folder)
-    }
-
-    private static func removeIfEmpty(_ folder: URL) {
-        guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true else { return }
+        // The store file goes first: once it is back, the files beside it are its own and are not removed again.
+        for file in storeFileSuffixes.map({ store.lastPathComponent + $0 }) where waiting.contains(file) {
+            try FileManager.default.moveItem(
+                at: folder.appendingPathComponent(file), to: directory.appendingPathComponent(file))
+        }
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private static func moveStoreFiles(named name: String, from source: URL, to destination: URL) throws {
-        var moved: [String] = []
-        do {
-            for file in storeFileSuffixes.map({ name + $0 }) {
-                let origin = source.appendingPathComponent(file)
-                guard FileManager.default.fileExists(atPath: origin.path) else { continue }
-                try FileManager.default.moveItem(at: origin, to: destination.appendingPathComponent(file))
-                moved.append(file)
+    /// A new store has opened, so the old files stay where they are, in a folder with the date as its name.
+    static func keepStoreSetAside(_ store: URL, now: Date = .now) throws -> URL {
+        let stamp = now.formatted(Date.ISO8601FormatStyle(timeSeparator: .omitted))
+        let folder = store.deletingLastPathComponent()
+            .appendingPathComponent(setAsidePrefix + stamp, isDirectory: true)
+        try FileManager.default.moveItem(at: waitingFolder(for: store), to: folder)
+        return folder
+    }
+
+    /// For Reset App: the old files hold servers, trusted host keys and history too. False when some are left.
+    static func deleteStoresSetAside(beside store: URL? = nil) -> Bool {
+        let directory = (store ?? defaultStoreURL).deletingLastPathComponent()
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return false }
+        var deletedAll = true
+        for name in names where name.hasPrefix(setAsidePrefix) {
+            do {
+                try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            } catch {
+                Logger.data.error("Old store \(name, privacy: .public) not deleted: \(error, privacy: .public)")
+                deletedAll = false
             }
-        } catch {
-            for file in moved {
-                try? FileManager.default.moveItem(
-                    at: destination.appendingPathComponent(file), to: source.appendingPathComponent(file))
-            }
-            throw error
         }
+        return deletedAll
     }
 }
 
@@ -153,9 +171,6 @@ final class PersistentStoreController {
     @ObservationIgnored private let open: @MainActor () throws -> ModelContainer
     /// The file `open` opens; nil for the default store.
     @ObservationIgnored private let storeURL: URL?
-    /// The old store while it is set aside and still has to go back. Opening without it would create an empty
-    /// store in its place, and Retry would look like a success.
-    @ObservationIgnored private var storeToRestore: (store: URL, folder: URL)?
 
     init(
         open: @escaping @MainActor () throws -> ModelContainer = { try DataContainer.openPersistentStore() },
@@ -172,10 +187,7 @@ final class PersistentStoreController {
             return container
         }
         do {
-            if let storeToRestore {
-                try DataContainer.restoreStore(storeToRestore.store, from: storeToRestore.folder)
-                self.storeToRestore = nil
-            }
+            try DataContainer.restoreStoreSetAside(storeURL ?? DataContainer.defaultStoreURL)
             let container = try open()
             state = .ready(container)
             return container
@@ -194,19 +206,23 @@ final class PersistentStoreController {
     func startNewStore() -> ModelContainer? {
         guard offersNewStore else { return nil }
         if let container = load() { return container }
+        let store = storeURL ?? DataContainer.defaultStoreURL
         do {
-            let store = storeURL ?? DataContainer.defaultStoreURL
-            let folder = try DataContainer.setStoreAside(store)
-            if let container = load() {
-                Logger.data.notice("Unreadable store kept in \(folder.lastPathComponent, privacy: .public)")
-                return container
-            }
-            storeToRestore = (store, folder)
-            try DataContainer.restoreStore(store, from: folder)
-            storeToRestore = nil
+            try DataContainer.setStoreAside(store)
+            let container = try open()
+            let folder = try DataContainer.keepStoreSetAside(store)
+            Logger.data.notice("Unreadable store kept in \(folder.lastPathComponent, privacy: .public)")
+            state = .ready(container)
+            return container
         } catch {
             Logger.data.fault("Unreadable store could not be replaced: \(error, privacy: .public)")
             state = .unavailable(message: error.localizedDescription)
+        }
+        // Back now if possible. If not, the next load, in this run or a later one, does it before it opens anything.
+        do {
+            try DataContainer.restoreStoreSetAside(store)
+        } catch {
+            Logger.data.fault("Unreadable store not put back yet: \(error, privacy: .public)")
         }
         return nil
     }

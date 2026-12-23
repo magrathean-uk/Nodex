@@ -532,7 +532,7 @@ public enum HealthRuleStore {
 
     /// Never writes: rules that cannot be read stay as stored.
     public static func load(for serverID: UUID, defaults: UserDefaults = .standard) -> [HealthRule] {
-        if let saved = loadAll(defaults)?[serverID] {
+        if let saved = entries(defaults)[serverID].flatMap(rules) {
             let scoped = HealthRulePackPolicy.withoutRetiredDefaults(saved)
             if !scoped.isEmpty { return scoped }
         }
@@ -546,28 +546,48 @@ public enum HealthRuleStore {
     }
 
     public static func save(_ rules: [HealthRule], for serverIDs: [UUID], defaults: UserDefaults = .standard) {
-        guard !serverIDs.isEmpty else { return }
-        var all = loadAll(defaults) ?? [:]
+        guard !serverIDs.isEmpty, let data = try? JSONEncoder().encode(rules),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [Any]
+        else { return }
+        var all = entries(defaults)
         for serverID in serverIDs {
-            all[serverID] = rules
+            all[serverID] = json
         }
         write(all, to: defaults)
     }
 
     /// A deleted server's rules go with it.
     public static func remove(_ serverID: UUID, defaults: UserDefaults = .standard) {
-        guard var all = loadAll(defaults), all.removeValue(forKey: serverID) != nil else { return }
+        var all = entries(defaults)
+        guard all.removeValue(forKey: serverID) != nil else { return }
         write(all, to: defaults)
     }
 
-    /// Empty when nothing was saved yet; nil when the saved rules cannot be read.
-    private static func loadAll(_ defaults: UserDefaults) -> [UUID: [HealthRule]]? {
-        guard let data = defaults.data(forKey: key) else { return [:] }
-        return try? JSONDecoder().decode([UUID: [HealthRule]].self, from: data)
+    /// The saved rules of each server, still as JSON: one rule this version cannot decode, such as a kind from a
+    /// later version, must not cost the other servers theirs at the next save. The format is what `JSONEncoder`
+    /// writes for a dictionary with UUID keys: one array of key, value, key, value.
+    private static func entries(_ defaults: UserDefaults) -> [UUID: [Any]] {
+        guard let data = defaults.data(forKey: key),
+            let flat = try? JSONSerialization.jsonObject(with: data) as? [Any]
+        else { return [:] }
+        var all: [UUID: [Any]] = [:]
+        for index in stride(from: 0, to: flat.count - 1, by: 2) {
+            guard let text = flat[index] as? String, let id = UUID(uuidString: text),
+                let json = flat[index + 1] as? [Any]
+            else { continue }
+            all[id] = json
+        }
+        return all
     }
 
-    private static func write(_ all: [UUID: [HealthRule]], to defaults: UserDefaults) {
-        guard let data = try? JSONEncoder().encode(all) else { return }
+    private static func rules(_ json: [Any]) -> [HealthRule]? {
+        guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode([HealthRule].self, from: data)
+    }
+
+    private static func write(_ all: [UUID: [Any]], to defaults: UserDefaults) {
+        let flat = all.flatMap { id, json in [id.uuidString as Any, json as Any] }
+        guard let data = try? JSONSerialization.data(withJSONObject: flat) else { return }
         defaults.set(data, forKey: key)
     }
 }

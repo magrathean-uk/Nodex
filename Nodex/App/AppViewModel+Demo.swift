@@ -87,6 +87,7 @@ extension AppViewModel {
 
         KeychainHelper.deleteAll()
         let historyDeleted = MetricsStore.shared.resetAll()
+        let oldStoresDeleted = DataContainer.deleteStoresSetAside()
 
         let rowsDeleted = serverStore.reset()
         // Rows that could not be deleted stay listed, so the reset can be run again.
@@ -114,7 +115,7 @@ extension AppViewModel {
         favoriteServerIDs = []
         savedLogSearchesByServerID = [:]
         updateSystemSurfaceCatalog()
-        isResetIncomplete = !(rowsDeleted && historyDeleted)
+        isResetIncomplete = !(rowsDeleted && historyDeleted && oldStoresDeleted)
         return !isResetIncomplete
     }
 

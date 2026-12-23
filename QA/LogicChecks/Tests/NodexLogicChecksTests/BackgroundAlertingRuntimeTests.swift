@@ -522,6 +522,7 @@ struct BackgroundAlertingRuntimeTests {
                 static let shared = MetricsStore()
                 func resetAll() -> Bool { true }
             }
+            @MainActor enum DataContainer { static func deleteStoresSetAside() -> Bool { true } }
             @MainActor final class SSHKeyStore {
                 static let shared = SSHKeyStore()
                 func reload() {}

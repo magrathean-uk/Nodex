@@ -1,5 +1,4 @@
 import Foundation
-import LocalAuthentication
 import NodexCore
 import SwiftUI
 import UIKit
@@ -1065,30 +1064,15 @@ private struct AppLockSettingsToolView: View {
         }
         guard !isAuthenticating else { return }
         isAuthenticating = true
-        // In a task, so a refusal is a later update that moves the switch back to off.
-        Task {
-            let context = LAContext()
-            var error: NSError?
-            guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-                isAuthenticating = false
-                turnOnError = AppLockFailure.isPasscodeMissing(error)
-                    ? "App Lock stays off because this device has no passcode. Set a passcode in the Settings app, then turn App Lock on."
-                    : "App Lock stays off. \(error?.localizedDescription ?? "Device authentication unavailable.")"
+        DeviceOwnerCheck.request(reason: "Turn on App Lock") { failure in
+            isAuthenticating = false
+            guard let failure else {
+                enabled = true
                 return
             }
-            context.evaluatePolicy(
-                .deviceOwnerAuthentication,
-                localizedReason: "Turn on App Lock"
-            ) { success, authError in
-                Task { @MainActor in
-                    isAuthenticating = false
-                    if success {
-                        enabled = true
-                    } else {
-                        turnOnError = "App Lock stays off. \(authError?.localizedDescription ?? "Authentication failed.")"
-                    }
-                }
-            }
+            turnOnError = failure.isPasscodeMissing
+                ? "App Lock stays off because this device has no passcode. Set a passcode in the Settings app, then turn App Lock on."
+                : "App Lock stays off. \(failure.message)"
         }
     }
 }
