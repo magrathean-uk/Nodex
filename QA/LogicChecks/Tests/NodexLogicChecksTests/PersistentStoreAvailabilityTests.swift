@@ -93,6 +93,70 @@ struct PersistentStoreAvailabilityTests {
         #expect(result == "RESULT:true,true,unavailable,false,true,ready,true", "\(output)")
     }
 
+    /// A damaged file: only a failed Retry offers new data, the old files are kept unchanged in a folder, and
+    /// they go back when a new store does not open either.
+    @Test(.timeLimit(.minutes(5)))
+    func anUnreadableStoreIsSetAsideOnlyOnRequestAndNeverLost() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: [
+                "Nodex/Models/Data/DataContainer.swift",
+                "Nodex/Models/Data/PersistentModels.swift",
+                "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Models/Stores/HostKeyTrustStore.swift",
+            ] + Self.modelSources,
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            struct NoStore: Error {}
+            let files = FileManager.default
+            let damaged = Data(repeating: 0x5A, count: 8192)
+
+            Task { @MainActor in
+                let directory = files.temporaryDirectory
+                    .appendingPathComponent("nodex-aside-\\(UUID().uuidString)", isDirectory: true)
+                try! files.createDirectory(at: directory, withIntermediateDirectories: true)
+                let store = directory.appendingPathComponent("Nodex.store")
+                try! damaged.write(to: store)
+                func folders() -> [URL] {
+                    (try! files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))
+                        .filter { $0.lastPathComponent.contains("unreadable") }
+                }
+
+                var opens = false
+                let controller = PersistentStoreController(open: {
+                    guard opens else { throw NoStore() }
+                    return try DataContainer.openPersistentStore(url: store)
+                }, storeURL: store)
+                _ = controller.load()
+                let offeredAtOnce = controller.offersNewStore
+                let early = controller.startNewStore() != nil
+                _ = controller.load()
+                print("OFFER:\\(offeredAtOnce),\\(early),\\(controller.offersNewStore)")
+
+                // Nothing opens: twice in the same second, the old file is back in place and no folder is left.
+                for _ in 0..<2 { _ = controller.startNewStore() }
+                print("BACK:\\((try? Data(contentsOf: store)) == damaged),\\(folders().count)")
+
+                opens = true
+                let container = controller.startNewStore()
+                let kept = folders().first.flatMap { try? Data(contentsOf: $0.appendingPathComponent("Nodex.store")) }
+                let servers = container.flatMap { try? $0.mainContext.fetchCount(FetchDescriptor<ServerConfigRecord>()) }
+                print("NEW:\\(container != nil),\\(kept == damaged),\\(folders().count),\\(servers ?? -1)")
+                exit(0)
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+
+        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
+        #expect(lines.contains("OFFER:false,false,true"), "\(output)")
+        #expect(lines.contains("BACK:true,0"), "\(output)")
+        #expect(lines.contains("NEW:true,true,1,0"), "\(output)")
+    }
+
     /// Creates a store the way 6.1.0 did (unversioned Schema, 6.1.0 model sources)
     /// in one process, then opens it through the versioned container in another.
     @Test(.timeLimit(.minutes(5)))

@@ -78,6 +78,8 @@ final class AppViewModel {
     var alertsCheck = AlertsCheckStatus()
     var alertsChecksInFlight = 0
     var alertsPollOwners = PollOwnerSet()
+    /// Screens that hold the services poll.
+    var servicesPollOwners = PollOwnerSet()
 
     var dockerContainers: [DockerContainer] = []
     var dockerStats: [String: DockerContainerStats] = [:]

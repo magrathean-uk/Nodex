@@ -547,6 +547,8 @@ private struct ServiceDetailView: View {
         // Reads again when the app returns or the server reconnects, then on the services cadence.
         .task(id: detailRefreshKey) {
             guard scenePhase == .active else { return }
+            // Offline there is nothing to read: what was read before stays, with its age.
+            guard details == nil || viewModel.connectionState == .connected else { return }
             await loadDetails()
             armPendingShortcutActionIfNeeded()
             await reloadDetailsOnCadence()
