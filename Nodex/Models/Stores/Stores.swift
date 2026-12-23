@@ -316,10 +316,7 @@ actor MonitoringService {
     }
 
     func fetchSupportBundleBase64(host: HostConfig, includeDocker: Bool) async throws -> String {
-        let command = try SupportBundleCommandBuilder.archiveCommand(
-            logLines: 800,
-            includeDocker: includeDocker
-        )
+        let command = SupportBundleCommandBuilder.archiveCommand(includeDocker: includeDocker)
         // Not read-only: it writes a remote directory and archive, so a lost run is not sent again (D46).
         return try await sshClient.execute(
             on: host,
@@ -329,6 +326,15 @@ actor MonitoringService {
                 channel: .logs,
                 privilege: .user
             )
+        )
+    }
+
+    /// The bundle's journal extract, as the server prints it; SupportBundleAttachmentPolicy redacts it.
+    func fetchSupportBundleJournal(host: HostConfig) async throws -> String {
+        let command = try SupportBundleCommandBuilder.journalCommand(logLines: 800)
+        return try await sshClient.execute(
+            on: host,
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: .user, readOnly: true)
         )
     }
 

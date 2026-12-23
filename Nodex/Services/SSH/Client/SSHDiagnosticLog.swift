@@ -60,7 +60,8 @@ final class SSHDiagnosticLog: @unchecked Sendable {
             }
             lock.unlock()
         }
-        sshLog.info("\(redacted, privacy: .public)")
+        // The lines name the server, and a paired Mac or a log archive can read the system log.
+        sshLog.info("\(redacted, privacy: .private)")
     }
 
     func dump(for server: HostConfig) -> String {

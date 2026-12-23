@@ -214,7 +214,7 @@ struct CommandFallbackRuntimeTests {
                 directSends.append(command)
                 return "direct-ok"
             }
-            func recordCommandMetric(label: String, started: Date, output: String?, error: Error?, fallbackUsed: Bool) {}
+            func recordCommandMetric(for server: HostConfig, label: String, started: Date, output: String?, error: Error?, fallbackUsed: Bool) {}
             func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws -> String {
                 directSends.append(rawCommand)
                 return "direct-ok"

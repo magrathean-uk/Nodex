@@ -227,7 +227,7 @@ struct MonitorToolsPolicyTests {
 
     @Test
     func supportBundleLeavesTheShellUsableForTheNextCommand() throws {
-        let bundle = try SupportBundleCommandBuilder.archiveCommand(logLines: 10, includeDocker: false)
+        let bundle = SupportBundleCommandBuilder.archiveCommand(includeDocker: false)
         let output = try run(bundle + "\nfalse\nprintf 'still here\\n'", stubs: [:])
         #expect(output.hasSuffix("still here\n"))
     }

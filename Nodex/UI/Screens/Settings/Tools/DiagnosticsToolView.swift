@@ -17,7 +17,7 @@ struct DiagnosticsToolView: View {
             Card {
                 CardRow(
                     title: "Generate Report",
-                    subtitle: "Includes SSH diagnostics, command latency, current state, and redacted logs.",
+                    subtitle: "Includes app and iOS version, SSH diagnostics, command latency, current state, and redacted logs.",
                     leadingIcon: "doc.text.magnifyingglass",
                     leadingIconColor: DS.textSecondary,
                     action: { Task { await generate() } },
@@ -66,10 +66,10 @@ struct DiagnosticsToolView: View {
         report = output
         reportAt = Date()
         do {
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nodex-diagnostics.txt")
-            try output.write(to: url, atomically: true, encoding: .utf8)
-            reportURL = url
+            reportURL = try serverID.map { id in
+                try ExportFolder.temporary.write(
+                    Data(output.utf8), named: "nodex-diagnostics.txt", serverID: id)
+            }
         } catch {
             reportURL = nil
         }

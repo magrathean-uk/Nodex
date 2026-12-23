@@ -114,6 +114,9 @@ struct ConnectionAuthStep: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("onboarding.authStatus")
                         .accessibilityLabel(cleanStatusText(status))
+                        if !authTestRunning, !authTestSucceeded {
+                            ContactSupportLink()
+                        }
                     }
                 }
 
