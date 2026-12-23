@@ -83,14 +83,48 @@ struct AppLockStateTests {
 
     @Test func switchedOffItNeverCoversOrLocks() {
         var lock = AppLockState(enabled: true)
-        lock.setEnabled(false)
+        lock.setEnabled(false, at: at(0))
         #expect(!lock.isCovered)
         lock.sceneDidLeaveActive(toBackground: true, at: at(0))
         #expect(!lock.isCovered)
         let asks = lock.sceneDidBecomeActive(at: at(600))
         #expect(!asks)
         #expect(!lock.isLocked)
-        lock.setEnabled(true)
+    }
+
+    /// Authentication comes first and can take longer than the grace period.
+    @Test func turningItOnKeepsTheWindowInUseOpen() {
+        var lock = AppLockState(enabled: false)
+        lock.sceneDidLeaveActive(toBackground: false, at: at(0))
+        #expect(!lock.isCovered)
+        lock.setEnabled(true, at: at(45))
+        #expect(lock.isCovered)
+        #expect(!lock.isLocked)
+        let asks = lock.sceneDidBecomeActive(at: at(46))
+        #expect(!asks)
+        #expect(!lock.isCovered)
+    }
+
+    /// With several windows the setting changes for all, but only one was authenticated.
+    @Test func turningItOnLocksAWindowInTheBackground() {
+        var lock = AppLockState(enabled: false)
+        lock.sceneDidLeaveActive(toBackground: true, at: at(0))
+        lock.setEnabled(true, at: at(10))
         #expect(lock.isLocked)
+        #expect(lock.isCovered)
+        let asks = lock.sceneDidBecomeActive(at: at(12))
+        #expect(asks)
+        #expect(lock.isLocked)
+    }
+
+    @Test func settingTheSameValueAgainChangesNothing() {
+        var lock = AppLockState(enabled: true)
+        lock.setEnabled(true, at: at(0))
+        #expect(lock.isLocked)
+        lock.unlock(at: at(1))
+        lock.sceneDidLeaveActive(toBackground: true, at: at(2))
+        lock.setEnabled(true, at: at(40))
+        let asks = lock.sceneDidBecomeActive(at: at(41))
+        #expect(asks)
     }
 }

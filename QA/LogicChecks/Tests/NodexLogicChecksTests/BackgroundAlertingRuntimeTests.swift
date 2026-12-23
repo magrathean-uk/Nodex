@@ -581,7 +581,8 @@ struct BackgroundAlertingRuntimeTests {
         let forget = try body(of: "forgetBackgroundAlerts(", in: alerts)
         let optOut = try position(of: "BackgroundAlertStore.removeServers([serverID])", in: forget)
         let row = try position(of: "HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID]", in: forget)
-        #expect(optOut < row && row < (try position(of: "syncWidgetExpectedCount()", in: forget)))
+        let count = try position(of: "syncWidgetExpectedCount()", in: forget)
+        #expect(optOut < row && row < count)
         let saved = try body(of: "didSaveServer(", in: helpers)
         let remove = try position(of: "HealthWidgetCacheWriter.shared.removeRows(", in: saved)
         let change = try position(of: ".hostname != ", in: saved)
@@ -658,6 +659,7 @@ struct BackgroundAlertingRuntimeTests {
                 static let shared = MetricsStore()
                 func resetAll() -> Bool { true }
             }
+            @MainActor enum DataContainer { static func deleteStoresSetAside() -> Bool { true } }
             @MainActor final class SSHKeyStore {
                 static let shared = SSHKeyStore()
                 func reload() {}

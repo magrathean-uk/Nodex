@@ -911,6 +911,44 @@ struct HealthRuleStoreTests {
         }
     }
 
+    /// A rule from a later version, or a damaged one, belongs to its server: a change to another must not drop it.
+    @Test func rulesThisVersionCannotDecodeSurviveAChangeToAnotherServer() throws {
+        try withDefaults { defaults in
+            let newer = UUID(), edited = UUID(), other = UUID()
+            let custom: [HealthRule] = [.portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)]
+            HealthRuleStore.save(custom, for: [edited, other], defaults: defaults)
+            let data = try #require(defaults.data(forKey: HealthRuleStore.key))
+            var saved = try #require(try JSONSerialization.jsonObject(with: data) as? [Any])
+            saved += [newer.uuidString, [["ruleOfALaterVersion": ["limit": 5]]]] as [Any]
+            defaults.set(try JSONSerialization.data(withJSONObject: saved), forKey: HealthRuleStore.key)
+
+            #expect(HealthRuleStore.load(for: other, defaults: defaults) == custom)
+            HealthRuleStore.save(HealthRuleStore.load(for: newer, defaults: defaults), for: [edited], defaults: defaults)
+            HealthRuleStore.remove(edited, defaults: defaults)
+
+            #expect(HealthRuleStore.load(for: other, defaults: defaults) == custom)
+            let kept = String(decoding: try #require(defaults.data(forKey: HealthRuleStore.key)), as: UTF8.self)
+            #expect(kept.contains("ruleOfALaterVersion") && kept.contains(newer.uuidString))
+            #expect(!kept.contains(edited.uuidString))
+        }
+    }
+
+    /// Earlier versions wrote the same key with `JSONEncoder`, and may read it again after a downgrade.
+    @Test func theFormatIsTheOneEarlierVersionsUse() throws {
+        try withDefaults { defaults in
+            let a = UUID(), b = UUID()
+            let rules: [HealthRule] = [
+                .threshold(id: UUID(), metric: .cpu, warning: 80.5, critical: 95, enabled: true),
+                .portClosed(id: UUID(), port: 443, severity: .warning, enabled: false),
+            ]
+            defaults.set(try JSONEncoder().encode([a: rules]), forKey: HealthRuleStore.key)
+            #expect(HealthRuleStore.load(for: a, defaults: defaults) == rules)
+            HealthRuleStore.save(rules, for: [b], defaults: defaults)
+            let data = try #require(defaults.data(forKey: HealthRuleStore.key))
+            #expect(try JSONDecoder().decode([UUID: [HealthRule]].self, from: data) == [a: rules, b: rules])
+        }
+    }
+
     /// A load never writes over rules it could not read.
     @Test func loadingNeverOverwritesRulesItCannotRead() throws {
         try withDefaults { defaults in
@@ -1015,6 +1053,9 @@ struct ServerBoundStateWiringTests {
         let reset = try code("func resetAppData()", in: "Nodex/App/AppViewModel+Demo.swift")
         #expect(try isOrdered("serverStore.reset()", "servers = serverStore.servers", in: reset))
         #expect(!reset.contains("saveServers()"))
+        // A database that was set aside holds servers and history too.
+        #expect(reset.contains("DataContainer.deleteStoresSetAside()"))
+        #expect(reset.contains("isResetIncomplete = !(rowsDeleted && historyDeleted && oldStoresDeleted)"))
     }
 
     /// A switch disconnects first, and that clears the previous server's Services error and lets the next

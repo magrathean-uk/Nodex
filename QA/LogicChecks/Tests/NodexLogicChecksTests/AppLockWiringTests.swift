@@ -85,21 +85,45 @@ struct AppLockWiringTests {
     /// The switch stores true only after the device authenticated the user, so a device without a passcode can never
     /// lock its owner out, and the gate does not ask a second time.
     @Test func appLockTurnsOnOnlyAfterOneAuthentication() throws {
-        let tools = try source("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
-        let start = try #require(tools.range(of: "func setAppLock("))
-        let body = String(tools[start.lowerBound...].prefix(1_400))
-        let check = try #require(body.range(of: "canEvaluatePolicy(.deviceOwnerAuthentication"))
-        let ask = try #require(body.range(of: "evaluatePolicy(", range: check.upperBound..<body.endIndex))
-        let success = try #require(body.range(of: "if success {", range: ask.upperBound..<body.endIndex))
-        let on = try #require(body.range(of: "enabled = true"))
-        #expect(success.lowerBound < on.lowerBound)
-        #expect(!tools.contains("isOn: $enabled)\n                            .labelsHidden()\n                            .accessibilityLabel(AppLockCopy"))
-
         let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
-        let change = try #require(gate.range(of: "appLock.setEnabled(enabled)"))
-        let handler = String(gate[change.upperBound...].prefix(300))
-        #expect(handler.contains("appLock.unlock(at: .now)"))
-        #expect(!handler.contains("authenticateAppLock()\n            } else"))
+        let request = try body(of: "request", in: gate)
+        let check = try #require(request.range(of: "canEvaluatePolicy(.deviceOwnerAuthentication"))
+        let ask = try #require(request.range(of: ".evaluatePolicy(.deviceOwnerAuthentication"))
+        #expect(check.lowerBound < ask.lowerBound)
+        #expect(request.contains("let failure = success ? nil : Failure("))
+
+        let tools = try source("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
+        let turnOn = try body(of: "setAppLock", in: tools)
+        let asked = try #require(turnOn.range(of: "DeviceOwnerCheck.request("))
+        let confirmed = try #require(turnOn.range(of: "guard let failure else {", range: asked.upperBound..<turnOn.endIndex))
+        let on = try #require(turnOn.range(of: "enabled = true"))
+        #expect(confirmed.lowerBound < on.lowerBound)
+        #expect(tools.contains("set: { setAppLock($0) }"))
+
+        let change = try #require(gate.range(of: ".onChange(of: appLockEnabled)"))
+        let end = try #require(gate.range(of: ".onAppear {", range: change.upperBound..<gate.endIndex))
+        let handler = gate[change.upperBound..<end.lowerBound]
+        #expect(handler.contains("appLock.setEnabled(enabled, at: .now)"))
+        #expect(!handler.contains("authenticateAppLock()") && !handler.contains("unlock("))
+    }
+
+    /// Another window's change can reach a window only when it returns; the lock must know before it decides.
+    @Test func aReturningWindowReadsTheSettingFirst() throws {
+        let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
+        let read = try #require(gate.range(of: "appLock.setEnabled(appLockEnabled, at: .now)"))
+        let decide = try #require(gate.range(of: "appLock.sceneDidBecomeActive(at: .now)"))
+        #expect(read.lowerBound < decide.lowerBound)
+    }
+
+    /// The store screen lies outside the cover, so it asks for the device's owner itself.
+    @Test func replacingTheStoreAsksForTheOwnerWhenAppLockIsOn() throws {
+        let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
+        let start = try body(of: "startNewStore", in: gate)
+        let off = try #require(start.range(of: "guard appLockEnabled else {"))
+        let ask = try #require(start.range(of: "DeviceOwnerCheck.request("))
+        #expect(off.lowerBound < ask.lowerBound)
+        #expect(start.components(separatedBy: "onStartNewStore()").count == 3)
+        #expect(gate.components(separatedBy: "onStartNewStore()").count == 3)
     }
 
     @Test func theCoverHasItsOwnWindowAndHidesTheContentBeneath() throws {

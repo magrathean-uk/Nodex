@@ -133,11 +133,33 @@ struct PersistentStoreAvailabilityTests {
                 for _ in 0..<2 { _ = controller.startNewStore() }
                 print("BACK:\\((try? Data(contentsOf: store)) == damaged),\\(folders().count)")
 
+                // The app ends while the old files are set aside: before a new store exists, after it was created,
+                // and with only a part moved. The next launch puts everything back before it opens anything.
+                func launch() -> String {
+                    let next = PersistentStoreController(open: { throw NoStore() }, storeURL: store)
+                    _ = next.load()
+                    let wal = try? Data(contentsOf: URL(fileURLWithPath: store.path + "-wal"))
+                    return "\\((try? Data(contentsOf: store)) == damaged)/\\(wal == Data("old".utf8))/\\(folders().count)"
+                }
+                let walFile = URL(fileURLWithPath: store.path + "-wal")
+                try! Data("old".utf8).write(to: walFile)
+                try! DataContainer.setStoreAside(store)
+                let beforeNew = launch()
+                try! DataContainer.setStoreAside(store)
+                try! Data("new".utf8).write(to: store)
+                try! Data("new".utf8).write(to: walFile)
+                let afterNew = launch()
+                let waiting = directory.appendingPathComponent("Nodex-unreadable-waiting", isDirectory: true)
+                try! files.createDirectory(at: waiting, withIntermediateDirectories: false)
+                try! files.moveItem(at: walFile, to: waiting.appendingPathComponent("Nodex.store-wal"))
+                print("CRASH:\\(beforeNew),\\(afterNew),\\(launch())")
+
                 opens = true
                 let container = controller.startNewStore()
                 let kept = folders().first.flatMap { try? Data(contentsOf: $0.appendingPathComponent("Nodex.store")) }
                 let servers = container.flatMap { try? $0.mainContext.fetchCount(FetchDescriptor<ServerConfigRecord>()) }
                 print("NEW:\\(container != nil),\\(kept == damaged),\\(folders().count),\\(servers ?? -1)")
+                print("RESET:\\(DataContainer.deleteStoresSetAside(beside: store)),\\(folders().count),\\(files.fileExists(atPath: store.path))")
                 exit(0)
             }
             dispatchMain()
@@ -148,7 +170,9 @@ struct PersistentStoreAvailabilityTests {
         let lines = output.split(whereSeparator: \.isNewline).map(String.init)
         #expect(lines.contains("OFFER:false,false,true"), "\(output)")
         #expect(lines.contains("BACK:true,0"), "\(output)")
+        #expect(lines.contains("CRASH:true/true/0,true/true/0,true/true/0"), "\(output)")
         #expect(lines.contains("NEW:true,true,1,0"), "\(output)")
+        #expect(lines.contains("RESET:true,0,true"), "\(output)")
     }
 
     /// 6.1.0 created its store with an unversioned schema and without the availability columns.

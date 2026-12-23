@@ -81,6 +81,8 @@ struct ContentGate: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                // A window that was not drawn in the background learns of a changed setting only here.
+                appLock.setEnabled(appLockEnabled, at: .now)
                 if appLock.sceneDidBecomeActive(at: .now) {
                     authenticateAppLock()
                 }
@@ -93,13 +95,9 @@ struct ContentGate: View {
             }
         }
         .onChange(of: appLockEnabled) { _, enabled in
-            appLock.setEnabled(enabled)
-            if enabled {
-                // The settings screen stores true only after the user authenticated, so do not lock and ask again.
-                appLock.unlock(at: .now)
-            } else {
-                appLockError = nil
-            }
+            // The settings screen stores true only after the user authenticated, so this never asks again.
+            appLock.setEnabled(enabled, at: .now)
+            if !enabled { appLockError = nil }
         }
         .onAppear {
             if appLock.isLocked {
@@ -182,7 +180,7 @@ struct ContentGate: View {
 
     private func authenticateAppLock() {
         guard appLockEnabled else {
-            appLock.setEnabled(false)
+            appLock.setEnabled(false, at: .now)
             return
         }
         guard !isAuthenticating else { return }
@@ -229,6 +227,36 @@ enum AppLockFailure {
     /// True when the device has no passcode, so no device authentication can succeed until one is set.
     static func isPasscodeMissing(_ error: NSError?) -> Bool {
         error?.domain == LAError.errorDomain && error?.code == LAError.Code.passcodeNotSet.rawValue
+    }
+}
+
+/// One request to confirm the device's owner, for what App Lock protects outside its own cover.
+enum DeviceOwnerCheck {
+    struct Failure: Sendable {
+        let isPasscodeMissing: Bool
+        let message: String
+
+        init(_ error: NSError?, fallback: String) {
+            isPasscodeMissing = AppLockFailure.isPasscodeMissing(error)
+            message = error?.localizedDescription ?? fallback
+        }
+    }
+
+    /// `completion` gets nil after a success. It always runs later, never before this returns, so a switch that
+    /// was refused moves back in an update of its own.
+    @MainActor
+    static func request(reason: String, completion: @escaping @MainActor (Failure?) -> Void) {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            let failure = Failure(error, fallback: "Device authentication unavailable.")
+            Task { completion(failure) }
+            return
+        }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, authError in
+            let failure = success ? nil : Failure(authError as NSError?, fallback: "Authentication failed.")
+            Task { @MainActor in completion(failure) }
+        }
     }
 }
 
@@ -362,7 +390,9 @@ struct StoreUnavailableView: View {
     var offersNewStore = false
     let onRetry: () -> Void
     var onStartNewStore: () -> Void = {}
+    @AppStorage("com.nodex.appLock.enabled") private var appLockEnabled = false
     @State private var isConfirmingNewStore = false
+    @State private var newStoreRefusal: String?
 
     var body: some View {
         ContentUnavailableView {
@@ -380,6 +410,10 @@ struct StoreUnavailableView: View {
             Text(message)
                 .font(.footnote)
                 .textSelection(.enabled)
+            if let newStoreRefusal {
+                Text("Nothing was moved. \(newStoreRefusal)")
+                    .foregroundStyle(DS.destructive)
+            }
         } actions: {
             Button {
                 onRetry()
@@ -403,12 +437,29 @@ struct StoreUnavailableView: View {
             titleVisibility: .visible
         ) {
             Button("Move Old Data and Start Empty", role: .destructive) {
-                onStartNewStore()
+                startNewStore()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You must add every server again, import your library keys again, and check every host key again. Metrics history starts empty. The data Nodex cannot open is moved to a dated folder inside the app and is not deleted, but deleting the app deletes it too.")
+            Text("You must add every server again, import your library keys again, and check every host key again. Metrics history starts empty. The data Nodex cannot open is moved to a dated folder inside the app and is not deleted, but Reset App and deleting the app delete it too.")
         }
         .background(AppBackground())
+    }
+
+    /// This screen lies outside App Lock's cover, so with App Lock on, only the device's owner may put the saved
+    /// data out of reach.
+    private func startNewStore() {
+        newStoreRefusal = nil
+        guard appLockEnabled else {
+            onStartNewStore()
+            return
+        }
+        DeviceOwnerCheck.request(reason: "Start with empty data") { failure in
+            if let failure {
+                newStoreRefusal = failure.message
+            } else {
+                onStartNewStore()
+            }
+        }
     }
 }
