@@ -46,6 +46,8 @@ public enum NetworkStreamPhase: Equatable, Sendable {
     case offline
     case off
     case starting
+    /// Requested, but no reading arrived in the time a start takes.
+    case failed
     case receiving
     case interrupted
 }
@@ -60,16 +62,27 @@ public struct NetworkStreamStatus: Equatable, Sendable {
 public enum NetworkStreamPolicy {
     /// Frames arrive about every 0.5 s; this much silence is an interruption.
     public static let staleAfter: TimeInterval = 5
+    /// A stream without a first frame for this long is not merely starting.
+    public static let startTimeout: TimeInterval = 10
 
-    public static func phase(isConnected: Bool, requested: Bool, lastFrameAt: Date?, now: Date) -> NetworkStreamPhase {
+    public static func phase(
+        isConnected: Bool, requested: Bool, requestedAt: Date?, lastFrameAt: Date?, now: Date
+    ) -> NetworkStreamPhase {
         guard isConnected else { return .offline }
         guard requested else { return .off }
-        guard let lastFrameAt else { return .starting }
+        guard let lastFrameAt else {
+            guard let requestedAt else { return .starting }
+            return now.timeIntervalSince(requestedAt) < startTimeout ? .starting : .failed
+        }
         return now.timeIntervalSince(lastFrameAt) <= staleAfter ? .receiving : .interrupted
     }
 
-    public static func status(isConnected: Bool, requested: Bool, lastFrameAt: Date?, now: Date) -> NetworkStreamStatus {
-        let phase = phase(isConnected: isConnected, requested: requested, lastFrameAt: lastFrameAt, now: now)
+    public static func status(
+        isConnected: Bool, requested: Bool, requestedAt: Date?, lastFrameAt: Date?, now: Date
+    ) -> NetworkStreamStatus {
+        let phase = phase(
+            isConnected: isConnected, requested: requested, requestedAt: requestedAt, lastFrameAt: lastFrameAt,
+            now: now)
         switch phase {
         case .offline:
             return .init(phase: phase, isToggleEnabled: false, isOn: false,
@@ -78,6 +91,9 @@ public enum NetworkStreamPolicy {
             return .init(phase: phase, isToggleEnabled: true, isOn: false, detail: "Showing the last snapshot")
         case .starting:
             return .init(phase: phase, isToggleEnabled: true, isOn: true, detail: "Starting, waiting for the first reading")
+        case .failed:
+            return .init(phase: phase, isToggleEnabled: true, isOn: true,
+                         detail: "The server sends no live data. Showing the rates of the regular checks.")
         case .receiving:
             return .init(phase: phase, isToggleEnabled: true, isOn: true, detail: "Live network data")
         case .interrupted:
@@ -88,7 +104,15 @@ public enum NetworkStreamPolicy {
 
     /// While frames arrive the stream owns the active rates; the slower poll then only enriches metadata.
     public static func streamOwnsRates(requested: Bool, lastFrameAt: Date?, now: Date) -> Bool {
-        requested && phase(isConnected: true, requested: true, lastFrameAt: lastFrameAt, now: now) == .receiving
+        requested
+            && phase(isConnected: true, requested: true, requestedAt: nil, lastFrameAt: lastFrameAt, now: now)
+                == .receiving
+    }
+
+    /// The pause before the next attempt after `failures` attempts in a row without a reading: 2 s, then
+    /// doubling up to 30 s, so a server that refuses the stream is not asked every two seconds.
+    public static func retryDelay(afterFailures failures: Int) -> TimeInterval {
+        min(30, 2 * pow(2, Double(min(max(failures, 1), 10) - 1)))
     }
 }
 
@@ -146,14 +170,25 @@ public enum PublicIPDisplay: Equatable, Sendable {
 }
 
 public enum PublicIPPolicy {
+    /// Lookups repeat every 5 minutes; an address that missed two of them is shown with its age.
+    public static let currentFor: TimeInterval = 10 * 60
+
+    /// What the switch sets off, for Settings. The names are those of the lookup command.
+    public static let lookupExplanation =
+        "Off for new servers. When on, this server asks api.ipify.org for its public address after connecting and "
+        + "about every 5 minutes while the app is open. If that fails, it asks ipv4.icanhazip.com, ifconfig.me, "
+        + "checkip.amazonaws.com and resolver1.opendns.com."
+
     public static func display(
-        enabled: Bool, isConnected: Bool, lookupPaused: Bool, record: PublicIPRecord
+        enabled: Bool, isConnected: Bool, lookupPaused: Bool, record: PublicIPRecord, now: Date
     ) -> PublicIPDisplay {
         guard enabled else { return .disabled }
         if let address = record.address, !address.isEmpty {
-            let current = isConnected && !record.lastAttemptFailed
-            if current { return .fresh(address) }
-            return .cached(address, fetchedAt: record.fetchedAt ?? record.lastAttemptAt ?? .distantPast)
+            let fetchedAt = record.fetchedAt ?? record.lastAttemptAt ?? .distantPast
+            // While lookups are paused nothing would notice a change, so the address never counts as current.
+            let current = isConnected && !record.lastAttemptFailed && !lookupPaused
+                && now.timeIntervalSince(fetchedAt) <= currentFor
+            return current ? .fresh(address) : .cached(address, fetchedAt: fetchedAt)
         }
         guard isConnected else { return .waiting("Connect to look up the public address") }
         if record.lastAttemptFailed { return .unavailable }

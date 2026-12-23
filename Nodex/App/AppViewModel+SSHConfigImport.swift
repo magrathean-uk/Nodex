@@ -23,7 +23,6 @@ extension AppViewModel {
                     sudoKeychainID: nil,
                     pollIntervalSeconds: max(2, hostConfig.pollIntervalSeconds),
                     alertLookbackMinutes: hostConfig.alertLookbackMinutes,
-                    publicIPEnabled: true,
                     distro: hostConfig.distro
                 )
             )

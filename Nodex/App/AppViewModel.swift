@@ -95,6 +95,10 @@ final class AppViewModel {
     var isNetworkStreaming: Bool = false
     /// When the live stream last delivered a valid frame; nil until the first one.
     var lastNetworkFrameAt: Date?
+    /// When the live stream was switched on, so a start that brings nothing is told from a slow one.
+    var networkStreamRequestedAt: Date?
+    /// The screens that show the live stream: the Network list and an interface's detail.
+    @ObservationIgnored var networkStreamScreens = PollOwnerSet()
     /// The last public address lookups: the cached address, its age, and whether the newest attempt failed.
     var publicIPRecord = PublicIPRecord()
     var hapticTrigger: Int = 0

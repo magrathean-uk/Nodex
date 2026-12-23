@@ -58,6 +58,28 @@ struct StreamCancelTests {
         #expect(source.contains("SSHSessionStreamHandler(command: command, continuation: continuation, streamChild: streamChild)"))
     }
 
+    /// A server that answers the command with a refusal and leaves the channel open: the stream ends with an
+    /// error and the child closes, so the caller can report it and try again later.
+    @Test
+    func refusedCommandEndsTheStream() async throws {
+        let refused = try Self.refusedStream()
+        #expect(!refused.isOpen)
+        await #expect(throws: SSHError.self) {
+            for try await _ in refused.stream {}
+        }
+    }
+
+    private static func refusedStream() throws -> (stream: AsyncThrowingStream<String, Error>, isOpen: Bool) {
+        let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+        let child = EmbeddedChannel()
+        try child.pipeline.syncOperations.addHandler(
+            SSHSessionStreamHandler(
+                command: "journalctl -f", continuation: continuation, streamChild: StreamChildCloser()))
+        try child.connect(to: SocketAddress(ipAddress: "192.0.2.1", port: 22)).wait()
+        child.pipeline.fireUserInboundEventTriggered(ChannelFailureEvent())
+        return (stream, isOpen(child))
+    }
+
     /// Records the exec requests the stream handler sends toward the server.
     final class ExecRecorder: ChannelOutboundHandler {
         typealias OutboundIn = Any

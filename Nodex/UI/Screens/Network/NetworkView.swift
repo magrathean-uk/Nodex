@@ -21,9 +21,9 @@ struct NetworkView: View {
         .listStyle(.insetGrouped)
         .monitoringTitle("Network")
         .animation(DS.springSnappy, value: viewModel.connectionState)
+        .onAppear { viewModel.networkStreamScreenAppeared("list") }
         .onDisappear {
-            // Leaving the view ends the stream; it never keeps running unseen.
-            Task { await viewModel.stopNetworkStreaming() }
+            Task { await viewModel.networkStreamScreenDisappeared("list") }
         }
         .hapticRefreshable {
             if viewModel.connectionState == .connected {
@@ -32,6 +32,23 @@ struct NetworkView: View {
                 await viewModel.connect()
             }
         }
+    }
+}
+
+private extension AppViewModel {
+    func networkStreamStatus(at now: Date) -> NetworkStreamStatus {
+        NetworkStreamPolicy.status(
+            isConnected: connectionState == .connected,
+            requested: isNetworkStreaming,
+            requestedAt: networkStreamRequestedAt,
+            lastFrameAt: lastNetworkFrameAt,
+            now: now)
+    }
+
+    /// Loopback always has an address, so a list without any means that the server gave none, not that its
+    /// interfaces have none. The default route comes from the same tool.
+    var hasInterfaceAddresses: Bool {
+        network.contains { $0.ipv4Address != nil || $0.ipv6Address != nil }
     }
 }
 
@@ -113,11 +130,7 @@ private extension NetworkView {
 
     var streamingCard: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let status = NetworkStreamPolicy.status(
-                isConnected: viewModel.connectionState == .connected,
-                requested: viewModel.isNetworkStreaming,
-                lastFrameAt: viewModel.lastNetworkFrameAt,
-                now: context.date)
+            let status = viewModel.networkStreamStatus(at: context.date)
             Card {
                 Toggle(isOn: Binding(
                     get: { status.isOn },
@@ -150,7 +163,7 @@ private extension NetworkView {
     func streamIcon(_ phase: NetworkStreamPhase) -> String {
         switch phase {
         case .receiving: return "waveform.path.ecg"
-        case .interrupted: return "exclamationmark.triangle"
+        case .interrupted, .failed: return "exclamationmark.triangle"
         case .starting: return "hourglass"
         case .offline, .off: return "play.circle"
         }
@@ -163,7 +176,8 @@ private extension NetworkView {
             enabled: viewModel.hostConfig.publicIPEnabled,
             isConnected: viewModel.connectionState == .connected,
             lookupPaused: Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled,
-            record: viewModel.publicIPRecord)
+            record: viewModel.publicIPRecord,
+            now: Date())
         return Card {
             CardRow(
                 title: "Public IP",
@@ -188,12 +202,13 @@ private extension NetworkView {
 
     func publicIPSubtitle(_ display: PublicIPDisplay) -> String? {
         switch display {
+        case .disabled: return "The lookup asks outside services. Turn it on in Settings."
         case .waiting(let reason): return reason
         case .cached(_, let fetchedAt):
             let age = RelativeDateTimeFormatter().localizedString(for: fetchedAt, relativeTo: Date())
             return "Cached, last looked up \(age)"
         case .unavailable: return "The last lookup failed"
-        default: return nil
+        case .fetching, .fresh: return nil
         }
     }
 
@@ -219,7 +234,8 @@ private extension NetworkView {
                     NavigationLink {
                         InterfaceDetail(serverID: viewModel.hostConfig.id, interfaceName: iface.name)
                     } label: {
-                        NetworkInterfaceRow(interface: iface)
+                        NetworkInterfaceRow(
+                            interface: iface, addressesReported: viewModel.hasInterfaceAddresses)
                     }
                 }
             }
@@ -273,6 +289,10 @@ private struct InterfaceDetail: View {
         }
         .navigationTitle(interfaceName)
         .navigationTitleDisplayMode(.inline)
+        .onAppear { viewModel.networkStreamScreenAppeared("interface") }
+        .onDisappear {
+            Task { await viewModel.networkStreamScreenDisappeared("interface") }
+        }
     }
 
     private func linkStatusSection(_ interface: NetworkInterface) -> some View {
@@ -287,22 +307,30 @@ private struct InterfaceDetail: View {
                     )
                 }
             )
-            CardRow(title: "Default Route", value: interface.isDefaultRoute ? "Yes" : "No")
+            CardRow(title: "Default Route", value: interface.isDefaultRoute ? "Yes" : missingText("No"))
             CardRow(title: "Max Speed", value: interface.displaySpeed)
         }
     }
 
     private func addressSection(_ interface: NetworkInterface) -> some View {
         Card(title: "Addresses") {
-            CardRow(title: "IPv4", value: interface.ipv4Address ?? "—", isMonospaced: true)
-            CardRow(title: "IPv6", value: interface.ipv6Address ?? "—", isMonospaced: true)
+            CardRow(title: "IPv4", value: interface.ipv4Address ?? missingText("None"), isMonospaced: true)
+            CardRow(title: "IPv6", value: interface.ipv6Address ?? missingText("None"), isMonospaced: true)
         }
+    }
+
+    /// `text` is a fact only when the server reported its addresses.
+    private func missingText(_ text: String) -> String {
+        viewModel.hasInterfaceAddresses ? text : "Not reported"
     }
 
     private func currentTrafficSection(_ interface: NetworkInterface) -> some View {
         Card(title: "Current Traffic") {
             CardRow(title: "RX Rate", value: ByteFormatter.bytesPerSecond(interface.rxRate), isMonospaced: true)
             CardRow(title: "TX Rate", value: ByteFormatter.bytesPerSecond(interface.txRate), isMonospaced: true)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                CardRow(title: "Live streaming", subtitle: viewModel.networkStreamStatus(at: context.date).detail)
+            }
         }
     }
 
@@ -326,6 +354,7 @@ private struct InterfaceDetail: View {
 
 private struct NetworkInterfaceRow: View {
     let interface: NetworkInterface
+    let addressesReported: Bool
 
     private var roleChip: some View {
         Group {
@@ -355,7 +384,7 @@ private struct NetworkInterfaceRow: View {
                     roleChip
                 }
 
-                Text(interface.ipv4Address ?? "No IPv4")
+                Text(interface.ipv4Address ?? (addressesReported ? "No IPv4" : "IPv4 not reported"))
                     .font(DS.rowSubtitleFont.monospacedDigit())
                     .foregroundStyle(DS.textSecondary)
 
