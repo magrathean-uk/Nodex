@@ -38,3 +38,7 @@ the Apple Public Source License portions is available at https://github.com/gets
 magrathean-telemetry (Packages/magrathean-telemetry), Magrathean's crash-report and anonymous usage-
 statistics package, is vendored in this repository under the MIT License, Copyright (c) 2026
 MAGRATHEAN UK LTD; its licence text is Packages/magrathean-telemetry/LICENSE.
+
+magrathean-stats (Packages/magrathean-stats), Magrathean's anonymous usage-statistics package, is
+vendored in this repository under the MIT License, Copyright (c) 2026 MAGRATHEAN UK LTD; its licence
+text is Packages/magrathean-stats/LICENSE.
