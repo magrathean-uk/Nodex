@@ -117,6 +117,10 @@ failure as a blocker.
     reads the rows of one server between 24 hours and 7 days old, at most
     once per 5 minutes.
 
+## Legal texts
+
+- With the network off, open Settings > Third-Party Notices. The summary, the list of components and the Apache License are all there, without a warning at the top.
+
 ## Background alerts
 
 - Check notification permission denial and per-server opt-in.

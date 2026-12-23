@@ -1,3 +1,5 @@
+Never post vulnerability details here; follow the [security policy](https://github.com/magrathean-uk/Nodex/security/policy).
+
 ## Problem and change
 
 Describe the problem and resulting behavior.

@@ -58,6 +58,17 @@ struct DemoModeDisableTests {
         #expect(!disable.contains("servers.removeAll"))
     }
 
+    /// Every demo action is simulated with success, so no demo screen may say that sudo limits it.
+    @Test
+    func demoServerIsNotShownAsLimitedBySudo() throws {
+        let viewModel = try Self.source("Nodex/App/AppViewModel.swift")
+        let access = Self.functionBody(viewModel, from: "var hasSudoAccess: Bool {", to: "var capabilityGuidance")
+        #expect(access.contains("isDemoMode || hostConfig.passwordlessSudo"))
+        let actions = try Self.source("Nodex/App/AppViewModel+Services.swift")
+        let password = Self.functionBody(actions, from: "func getSudoPassword(", to: "sshClient.")
+        #expect(password.contains("if isDemoMode { return"))
+    }
+
     /// Findings 3 and 4: load keeps demo mode only on the exact fixture, then removes an untouched stray.
     @Test
     func loadPathKeepsDemoOnlyOnTheFixtureAndPurgesThroughTheStore() throws {

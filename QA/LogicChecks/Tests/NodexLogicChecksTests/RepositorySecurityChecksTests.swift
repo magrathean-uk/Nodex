@@ -32,9 +32,6 @@ struct RepositorySecurityChecksTests {
         }
     }
 
-    /// Files that keep local paths for now: the decisions log is append-only.
-    private static let localPathExceptions: Set<String> = ["docs/DECISIONS.md"]
-
     @Test
     func trackedTextFilesHoldNoLocalPaths() throws {
         let matches = try gitGrep(#"(/Users|/home|/Volumes|~)/[A-Za-z0-9._-]+"#)
@@ -47,7 +44,6 @@ struct RepositorySecurityChecksTests {
                 Issue.record("unexpected git grep output")
                 continue
             }
-            if Self.localPathExceptions.contains(parts[0]) { continue }
             #expect(!Self.isLocalPath(parts[2]), "\(parts[0]):\(parts[1]) names a home folder or an external volume")
         }
     }

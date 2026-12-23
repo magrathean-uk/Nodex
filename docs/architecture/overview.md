@@ -9,7 +9,7 @@
 3. Polling updates observable state and local metric history.
 4. SwiftUI renders status, stale data, alerts, history, and available actions.
 
-Background alerting also performs credential-free TCP and public HTTP probes from the phone. It is not an always-running server-side monitoring service.
+Background alerting also probes from the phone, without credentials: a TCP connection to the SSH port, and an HTTP request to each public address that a health rule names. It is not an always-running server-side monitoring service.
 
 ## Ownership
 

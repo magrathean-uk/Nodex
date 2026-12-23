@@ -27,8 +27,9 @@ The primary security-relevant areas are:
   key blocks, URL user-info credentials, cookie values, and AWS access-key IDs
   are covered by repository regression checks.
 - The device connects to a server directly over SSH, with no cloud relay.
-  User-configured health checks can also make network requests from the device
-  to their configured endpoints.
+  Background health checks also open a TCP connection from the device to the SSH
+  port, and request each web address that a health rule names, if the address is
+  public. The server itself requests private addresses and runs the uptime checks.
 - The public IP lookup is a setting of each server and off for new ones. When it
   is on, the server itself asks `api.ipify.org` for its address and, if that
   fails, `ipv4.icanhazip.com`, `ifconfig.me`, `checkip.amazonaws.com` and
@@ -65,14 +66,16 @@ through a redactor before the report is stored for upload.
 
 ## Reporting a Vulnerability
 
+Do not open a public issue, discussion or pull request for a suspected
+vulnerability.
+
 Report vulnerabilities by email to `contact@magrathean.uk` with the subject
 `SECURITY: Nodex`. This reporting route is also stated in the published Nodex
 [Terms of Service](https://magrathean.uk/solutions/nodex/terms/).
 
-Do not include credentials, private keys, signing material, database dumps, or
-unredacted diagnostic logs in a public issue. Include the affected
-version/commit, platform, topology, reproduction steps, impact, and
-redacted evidence.
+Include the affected version/commit, platform, topology, reproduction steps,
+impact, and redacted evidence. Leave out credentials, private keys, signing
+material, database dumps, and unredacted diagnostic logs.
 
 ## Scope & Safe Harbour
 
