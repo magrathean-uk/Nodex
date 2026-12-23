@@ -1048,6 +1048,8 @@ class EndToEndTests: XCTestCase {
             XCTAssertEqual((error as? NIOSSHError)?.type, .invalidExchangeHashSignature)
         }
         XCTAssertFalse(self.channel.client.isActive)
+        // The disconnect message that the client left behind still reaches the server.
+        XCTAssertNoThrow(try self.channel.interactInMemory())
     }
 
     func testCustomTransportProtectionAlgorithms() throws {
