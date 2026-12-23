@@ -59,10 +59,11 @@ enum ExternalProbe {
                             outcome = true
                         case .failed, .cancelled:
                             outcome = false
-                        case .waiting:
-                            // No viable route or connection refused; NW would
-                            // keep retrying past our window — treat as down.
-                            outcome = false
+                        case .waiting(let error):
+                            // A refusal is the host's answer. Anything else (no route
+                            // yet, DNS not ready) may clear while the network settles:
+                            // NW retries, and the timeout below ends the attempt.
+                            outcome = error == .posix(.ECONNREFUSED) ? false : nil
                         case .setup, .preparing:
                             outcome = nil
                         @unknown default:

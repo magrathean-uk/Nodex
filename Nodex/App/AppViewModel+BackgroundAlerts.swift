@@ -15,6 +15,7 @@ import BackgroundTasks
 import Foundation
 import NodexCore
 import SwiftUI
+import UIKit
 import os
 
 private let logger = Logger.lifecycle
@@ -25,11 +26,15 @@ extension AppViewModel {
     private static let backgroundRunTimeBudget: TimeInterval = 22
     private static let reachabilityTimeout: TimeInterval = 8
     private static let httpProbeTimeout: TimeInterval = 8
+    private static let onHostFactsTimeout: TimeInterval = 10
+    private static let leadAttemptsKey = "com.nodex.backgroundAlerts.leadAttempts"
 
     // MARK: - Configuration
 
     enum BackgroundAlertsToggleResult: Equatable {
         case applied
+        /// Saved, but iOS did not accept the background request, so no check is scheduled yet.
+        case notScheduled
         case authorizationDenied
         case unsupportedServer
     }
@@ -52,8 +57,18 @@ extension AppViewModel {
         BackgroundAlertStore.setEnabled(enabled, serverID: serverID)
         if !enabled { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date()) }
         await syncWidgetExpectedCount()
-        scheduleBackgroundHealthCheck()
-        return .applied
+        let scheduled = scheduleBackgroundHealthCheck()
+        return enabled && !scheduled ? .notScheduled : .applied
+    }
+
+    /// Why iOS will run no background check at all, or nil when it may run them.
+    static var backgroundRefreshProblem: String? {
+        switch UIApplication.shared.backgroundRefreshStatus {
+        case .denied: return "Background App Refresh is off. Turn it on in iOS Settings."
+        case .restricted: return "Background App Refresh is restricted on this device, so no check can run."
+        case .available: return nil
+        @unknown default: return nil
+        }
     }
 
     /// Tells the widget how many existing servers are opted in, so it can count unchecked ones.
@@ -77,19 +92,63 @@ extension AppViewModel {
 
     // MARK: - Scheduling
 
-    func scheduleBackgroundHealthCheck() {
+    /// False when a check is wanted but iOS did not accept the request.
+    @discardableResult
+    func scheduleBackgroundHealthCheck() -> Bool {
         guard !BackgroundAlertStore.loadConfig().serverIDs.isEmpty else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundHealthCheckTaskID)
-            return
+            return true
         }
         let request = BGAppRefreshTaskRequest(identifier: Self.backgroundHealthCheckTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         do {
             try BGTaskScheduler.shared.submit(request)
+            return true
         } catch {
             // Expected on simulator and in UI tests; harmless to log and move on.
             logger.info("Background health check scheduling unavailable: \(error.localizedDescription)")
+            return false
         }
+    }
+
+    // MARK: - Fair order
+
+    /// When each server last led a run. The leader can use up the whole run without completing a check, so this
+    /// moves it back next time. Only the leader is recorded: a later server that is cut short keeps its place
+    /// and leads the next run.
+    private static func loadLeadAttempts() -> [UUID: Date] {
+        BackgroundAlertStore.defaults.data(forKey: leadAttemptsKey)
+            .flatMap { try? JSONDecoder().decode([UUID: Date].self, from: $0) } ?? [:]
+    }
+
+    private static func recordLeadAttempt(_ serverID: UUID, configured: [UUID]) {
+        var attempts = loadLeadAttempts().filter { configured.contains($0.key) }
+        attempts[serverID] = Date()
+        guard let data = try? JSONEncoder().encode(attempts) else { return }
+        BackgroundAlertStore.defaults.set(data, forKey: leadAttemptsKey)
+    }
+
+    /// The operation's value, or nil when it fails, passes `seconds` or the caller is cancelled. It returns at
+    /// that moment and leaves the cancelled operation behind: a stalled SSH connect can outlive its cancellation.
+    private nonisolated static func result<T: Sendable>(
+        within seconds: TimeInterval, of operation: @escaping @Sendable () async throws -> T
+    ) async -> T? {
+        let (results, continuation) = AsyncStream.makeStream(of: T?.self)
+        let work = Task {
+            let value = try? await operation()
+            continuation.yield(value)
+            continuation.finish()
+        }
+        let deadline = Task {
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            continuation.finish()
+        }
+        defer {
+            work.cancel()
+            deadline.cancel()
+        }
+        for await value in results { return value }
+        return nil
     }
 
     // MARK: - One wake cycle
@@ -124,9 +183,12 @@ extension AppViewModel {
         defer { Task { await HealthWidgetCacheWriter.shared.endBatch() } }
 
         // A short run reaches the servers checked least recently first, so the budget does
-        // not always skip the same ones.
+        // not always skip the same ones. Leading a run counts too, completed or not.
         let ordered = BackgroundCheckOrder.order(
-            config.serverIDs, lastCheckedAt: BackgroundAlertStore.loadState().lastCheckedAt)
+            config.serverIDs,
+            lastCheckedAt: BackgroundAlertStore.loadState().lastCheckedAt
+                .merging(Self.loadLeadAttempts()) { max($0, $1) })
+        var leadRecorded = false
         for serverID in ordered {
             guard !Task.isCancelled, Date().timeIntervalSince(started) < Self.backgroundRunTimeBudget else { break }
             guard let host = servers.first(where: { $0.id == serverID }) else {
@@ -141,6 +203,11 @@ extension AppViewModel {
                 continue
             }
             guard BackgroundAlertStore.isEnabled(serverID: serverID) else { continue }
+            if !leadRecorded {
+                // Saved before the probes, so a run that ends inside them has already moved this server back.
+                Self.recordLeadAttempt(serverID, configured: config.serverIDs)
+                leadRecorded = true
+            }
 
             let now = Date()
             let rules = HealthRuleStorage.load(for: serverID).filter(\.enabled)
@@ -168,9 +235,13 @@ extension AppViewModel {
             if reachable, !plan.onHostRules.isEmpty {
                 // On a locked device the Keychain read inside SSH auth fails
                 // and this falls through to phone-side facts only. Never
-                // prompt, never weaken the credential tier.
-                if let gathered = try? await monitoringService.fetchBackgroundHostFacts(
-                    host: host, rules: plan.onHostRules) {
+                // prompt, never weaken the credential tier. A host that accepts
+                // TCP but stalls in SSH ends here at the deadline the same way.
+                let service = monitoringService
+                let onHostRules = plan.onHostRules
+                if let gathered = await Self.result(within: Self.onHostFactsTimeout, of: {
+                    try await service.fetchBackgroundHostFacts(host: host, rules: onHostRules)
+                }) {
                     guard !Task.isCancelled else { return }
                     onHostFacts = gathered.facts
                     onHostCoverage = gathered.coverage

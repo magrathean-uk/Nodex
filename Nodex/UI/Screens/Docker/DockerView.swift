@@ -10,6 +10,19 @@ struct DockerView: View {
     @State private var selectedContainer: DockerContainer? = nil
     @State private var searchText = ""
     @State private var filter: DockerContainerFilter = .all
+    @State private var dismissedActionFailures: Set<UUID> = []
+
+    /// The newest failed container action on this server, until it is dismissed or a later action on the same
+    /// container replaces it. Read from the view model's record, so closing the detail early does not lose it.
+    private var listedActionFailure: ActionTranscriptEntry? {
+        var seenTargets: Set<String> = []
+        for entry in viewModel.actionTranscripts.reversed()
+        where entry.serverID == viewModel.hostConfig.id && entry.feature.hasPrefix("docker.") {
+            guard seenTargets.insert(entry.target).inserted else { continue }
+            if entry.outcome == .failure, !dismissedActionFailures.contains(entry.id) { return entry }
+        }
+        return nil
+    }
 
     private var runtimeName: String {
         ContainerScreenStatePolicy.runtimeName(
@@ -167,6 +180,9 @@ struct DockerView: View {
         List {
             if !viewModel.dockerContainers.isEmpty {
                 filterSection
+            }
+            if let failure = listedActionFailure {
+                actionFailureBanner(failure)
             }
             if let error = viewModel.dockerError {
                 errorBanner(error)
@@ -383,6 +399,23 @@ struct DockerView: View {
                 subtitle: subtitle,
                 leadingIcon: "shippingbox",
                 leadingIconColor: DS.textSecondary
+            )
+        }
+    }
+
+    private func actionFailureBanner(_ failure: ActionTranscriptEntry) -> some View {
+        let name = viewModel.dockerContainers.first { $0.id == failure.target }?.name
+            ?? String(failure.target.prefix(12))
+        return Card {
+            CardRow(
+                title: "Container action failed",
+                subtitle: "\(name): \(failure.summary)",
+                leadingIcon: "exclamationmark.triangle",
+                leadingIconColor: DS.destructive,
+                accessory: {
+                    Button("Dismiss") { dismissedActionFailures.insert(failure.id) }
+                        .buttonStyle(.borderless)
+                }
             )
         }
     }
@@ -852,6 +885,14 @@ struct DockerContainerDetailView: View {
         actionFailure = nil
         lastSucceededAction = nil
         let result = await viewModel.performDockerAction(action, containerID: containerID, expectedServerID: serverID)
+        // The result shows now; the activity read below can take up to a minute on a slow host.
+        actionInProgress = nil
+        switch result {
+        case .success:
+            if action == .removeForce { dismiss() }
+        case .failure(let message):
+            actionFailure = message
+        }
         if case .success = result, action != .removeForce {
             // Show the refreshed state; if the list still lags, say so and look once more.
             lastSucceededAction = action
@@ -861,13 +902,6 @@ struct DockerContainerDetailView: View {
             }
         }
         await loadActivity()
-        actionInProgress = nil
-        switch result {
-        case .success:
-            if action == .removeForce { dismiss() }
-        case .failure(let message):
-            actionFailure = message
-        }
     }
 
     private var shortcutActionConfirmationTitle: String {
