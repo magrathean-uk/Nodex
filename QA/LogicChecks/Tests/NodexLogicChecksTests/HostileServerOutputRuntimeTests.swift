@@ -162,7 +162,7 @@ struct HostileServerOutputRuntimeTests {
     func journal(_ label: String, _ raw: String) {
         do {
             let events = try Parsers.parseJournalEvents(from: raw)
-            let shown = events.map { "\($0.message.replacingOccurrences(of: "\n", with: "|"))/\($0.severity)/\($0.sourceService ?? "-")" }
+            let shown = events.map { "\($0.message.replacingOccurrences(of: "\n", with: "|"))/\($0.severity)/\($0.sourceService ?? "-")/\($0.program ?? "-")" }
             print("journal \(label)=\(shown.joined(separator: ","))")
         } catch {
             print("journal \(label) threw \(error.localizedDescription)")
@@ -172,6 +172,7 @@ struct HostileServerOutputRuntimeTests {
         let coloured = #"{"MESSAGE":[27,91,51,49,109,102,97,105,108,101,100,27,91,48,109],"PRIORITY":"3","_SYSTEMD_UNIT":"web.service"}"#
         journal("plain", #"{"MESSAGE":"started","PRIORITY":"6","_SYSTEMD_UNIT":"web.service"}"#)
         journal("coloured", coloured)
+        journal("session", #"{"MESSAGE":"refused","PRIORITY":"1","_SYSTEMD_UNIT":"session-12.scope","SYSLOG_IDENTIFIER":"sudo"}"#)
         journal("not-utf8", #"{"MESSAGE":[255,111,107]}"#)
         journal("repeated", #"{"MESSAGE":["one",[116,119,111]],"SYSLOG_IDENTIFIER":["app","other"]}"#)
         journal("null", #"{"MESSAGE":null}"#)
@@ -231,12 +232,13 @@ struct HostileServerOutputRuntimeTests {
     @Test(.timeLimit(.minutes(5)))
     func everyJournalFieldFormIsReadAndAnUnreadableJournalIsAnError() throws {
         try expectLines([
-            "journal plain=started/info/web.service",
-            "journal coloured=failed/warning/web.service",
-            "journal not-utf8=\u{FFFD}ok/info/-",
-            "journal repeated=one|two/info/app",
-            "journal null=(no message)/info/-",
-            "journal one-unreadable=failed/warning/web.service",
+            "journal plain=started/info/web.service/-",
+            "journal coloured=failed/warning/web.service/-",
+            "journal session=refused/critical/session-12.scope/sudo",
+            "journal not-utf8=\u{FFFD}ok/info/-/-",
+            "journal repeated=one|two/info/app/app",
+            "journal null=(no message)/info/-/-",
+            "journal one-unreadable=failed/warning/web.service/-",
             "journal all-unreadable threw The server's journal could not be read.",
             "journal not-a-journal threw The server's journal could not be read.",
             "journal empty=", "journal no-entries=",

@@ -24,7 +24,12 @@ struct TmuxWorkspaceServerSwitchTests {
                       "showKillConfirmation = false", "serverGeneration += 1"] {
             #expect(change.contains(reset), "\(reset)")
         }
-        #expect(source.contains("guard killServerID == settings.selectedServerID else { return }"))
+        #expect(source.contains("guard let serverID = killServerID, serverID == settings.selectedServerID else { return }"))
+        // The task can start after a switch: each action carries the server that was on screen at the tap.
+        for call in ["killTmuxWorkspace(expectedServerID: serverID)", "interruptTmuxWorkspace(expectedServerID: serverID)",
+                     "sendCommand(to: serverID)", "sendToTmuxWorkspace(command, expectedServerID: serverID)"] {
+            #expect(source.contains(call), "\(call)")
+        }
     }
 
     @Test

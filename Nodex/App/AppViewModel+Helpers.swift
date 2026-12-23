@@ -1314,8 +1314,11 @@ extension AppViewModel {
     /// Sends run strictly one at a time (D61): each waits for the previous send to finish before it writes, so one
     /// send's literal text and its Enter are never split by another send's text. The active server is captured on
     /// entry (D62): a send that waited in the queue writes nothing if another server is active when its turn comes.
-    func sendToTmuxWorkspace(_ text: String, submit: Bool = true) async -> QuickActionResult {
-        let queuedFor = hostConfig.id
+    /// `expectedServerID` is the server on screen when the user tapped; the call itself can start after a switch.
+    func sendToTmuxWorkspace(
+        _ text: String, submit: Bool = true, expectedServerID: UUID? = nil
+    ) async -> QuickActionResult {
+        let queuedFor = expectedServerID ?? hostConfig.id
         let previous = tmuxSendTail
         let send = Task { @MainActor in
             await previous?.value
@@ -1360,7 +1363,10 @@ extension AppViewModel {
         }
     }
 
-    func interruptTmuxWorkspace() async -> QuickActionResult {
+    func interruptTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            return .failure(PowerExecutionGuard.refusal)
+        }
         let server = hostConfig
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         if isDemoMode { return .success("Interrupted demo workspace.") }
@@ -1377,7 +1383,10 @@ extension AppViewModel {
         }
     }
 
-    func killTmuxWorkspace() async -> QuickActionResult {
+    func killTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            return .failure(PowerExecutionGuard.refusal)
+        }
         let server = hostConfig
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         if isDemoMode { return .success("Killed demo workspace.") }

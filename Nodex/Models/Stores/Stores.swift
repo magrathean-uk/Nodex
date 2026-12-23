@@ -18,7 +18,7 @@ struct AlertEngine: Sendable {
                 if failedServices.contains(source) { failedServiceEvents[source, default: []].append(event) }
                 continue
             }
-            if let source = event.sourceService, isLoginSession(source) { continue }
+            if isPasswordCheck(event) { continue }
             let key = "\(event.sourceService ?? "system")|\(event.message)"
             grouped[key, default: []].append(event)
         }
@@ -86,12 +86,11 @@ struct AlertEngine: Sendable {
         return filtered.sorted { $0.lastSeen > $1.lastSeen }
     }
 
-    /// Entries of a login session say what someone typed, not how the server is. sudo logs a refusal at alert
-    /// level there, Nodex's own check for passwordless sudo included.
-    private func isLoginSession(_ source: String) -> Bool {
-        source == "sudo" || source == "su"
-            || (source.hasPrefix("session-") && source.hasSuffix(".scope"))
-            || (source.hasPrefix("user@") && source.hasSuffix(".service"))
+    /// sudo logs every refusal at alert level, Nodex's own check for passwordless sudo included. That says what
+    /// someone typed, not how the server is. Judged by the program, not by the login session it ran in: cron jobs
+    /// can run in such a session too, and their critical entries count.
+    private func isPasswordCheck(_ event: LogEvent) -> Bool {
+        ["sudo", "su"].contains(event.program ?? event.sourceService)
     }
 
     private func highestSeverity(in events: [LogEvent]) -> AlertSeverity {

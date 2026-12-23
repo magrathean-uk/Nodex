@@ -474,7 +474,8 @@ internal enum Parsers {
                     severity: severity,
                     message: message,
                     sourceService: source,
-                    priority: entry.PRIORITY?.values.first.flatMap { Int($0) }
+                    priority: entry.PRIORITY?.values.first.flatMap { Int($0) },
+                    program: entry.SYSLOG_IDENTIFIER?.values.first
                 ))
         }
         // An unreadable journal must not pass for an empty one, which journalctl announces in words.

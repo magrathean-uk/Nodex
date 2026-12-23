@@ -48,9 +48,11 @@ struct ContentGate: View {
             "Reset Incomplete",
             isPresented: Binding(get: { viewModel.isResetIncomplete }, set: { viewModel.isResetIncomplete = $0 })
         ) {
-            Button("OK", role: .cancel) {}
+            // In a task: the alert clears the flag as it closes, and a second failure sets it again.
+            Button("Try Again") { Task { retryReset() } }
+            Button("Not Now", role: .cancel) {}
         } message: {
-            Text("Some saved data could not be deleted. Credentials and preferences are gone. Run Reset App in Settings again.")
+            Text("Some saved data could not be deleted. Credentials and preferences are gone.")
         }
         .environment(\.appLock, appLock)
         .disabled(appLock.isLocked)
@@ -103,6 +105,12 @@ struct ContentGate: View {
                 authenticateAppLock()
             }
         }
+    }
+
+    /// Settings, where Reset App is, may be out of reach: without servers the app shows onboarding.
+    private func retryReset() {
+        viewModel.resetAppData()
+        hasCompletedOnboarding = !viewModel.servers.isEmpty
     }
 
     private var onboardingFlow: some View {

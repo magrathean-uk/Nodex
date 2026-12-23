@@ -460,6 +460,22 @@ struct BackgroundAlertingRuntimeTests {
                 "removal covers every server, not only the selected one")
     }
 
+    /// A server whose name does not resolve costs a whole dial. Unless it moves back in the order, a few of them
+    /// use up every run before a server that can be checked.
+    @Test func aServerThatCouldNotBeCheckedGoesToTheBackOfTheOrder() throws {
+        let run = try body(of: "runBackgroundHealthCheck()", in: try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift"))
+        let skip = try #require(run.range(of: "guard probe.judgesServer else {"))
+        let branch = String(run[skip.upperBound...])
+        #expect(try position(of: "Self.recordLeadAttempt(serverID", in: branch) < position(of: "continue", in: branch))
+    }
+
+    /// Without servers the app shows onboarding, which has no Reset App: the alert itself has to offer the retry.
+    @Test func anIncompleteResetCanBeRunAgainFromItsAlert() throws {
+        let gate = try stripped("Nodex/UI/Navigation/ContentGate.swift")
+        #expect(gate.contains("Task { retryReset() }"))
+        #expect(try body(of: "retryReset()", in: gate).contains("viewModel.resetAppData()"))
+    }
+
     /// Reset App clears every widget row, after the server records are gone (F3 review finding 2).
     @Test func resetAppClearsTheWidgetRowsAfterTheServerRecords() throws {
         let demo = try stripped("Nodex/App/AppViewModel+Demo.swift")

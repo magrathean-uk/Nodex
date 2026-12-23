@@ -237,6 +237,8 @@ extension AppViewModel {
             // were. No retry above: the dial already waited its whole window for the network.
             guard probe.judgesServer else {
                 logger.info("Background health check: server not checked, name or route unavailable from this device")
+                // It used up most of a run, so it goes to the back as if it had led one.
+                Self.recordLeadAttempt(serverID, configured: config.serverIDs)
                 continue
             }
             let reachable = probe == .connected

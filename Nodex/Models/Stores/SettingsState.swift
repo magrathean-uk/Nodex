@@ -172,16 +172,16 @@ final class SettingsState {
         await viewModel.captureTmuxWorkspace(lines: lines)
     }
 
-    func sendToTmuxWorkspace(_ text: String) async -> QuickActionResult {
-        await viewModel.sendToTmuxWorkspace(text)
+    func sendToTmuxWorkspace(_ text: String, expectedServerID: UUID) async -> QuickActionResult {
+        await viewModel.sendToTmuxWorkspace(text, expectedServerID: expectedServerID)
     }
 
-    func interruptTmuxWorkspace() async -> QuickActionResult {
-        await viewModel.interruptTmuxWorkspace()
+    func interruptTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
+        await viewModel.interruptTmuxWorkspace(expectedServerID: expectedServerID)
     }
 
-    func killTmuxWorkspace() async -> QuickActionResult {
-        await viewModel.killTmuxWorkspace()
+    func killTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
+        await viewModel.killTmuxWorkspace(expectedServerID: expectedServerID)
     }
 
     /// Insert-only snippets are typed without Enter. A send-with-confirmation snippet is never sent from the tap:

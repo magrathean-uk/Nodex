@@ -854,6 +854,8 @@ struct LogEvent: Identifiable, Equatable, Sendable {
     var sourceService: String?
     /// The journal's own priority, 0 (emergency) to 7 (debug); nil when the entry carried none.
     var priority: Int? = nil
+    /// The program that logged it. `sourceService` holds the unit it ran in, which many programs can share.
+    var program: String? = nil
     var raw: String? = nil
 }
 

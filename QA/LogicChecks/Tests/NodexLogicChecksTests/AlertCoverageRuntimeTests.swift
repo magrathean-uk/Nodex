@@ -21,10 +21,12 @@ struct AlertCoverageRuntimeTests {
         func service(_ name: String, _ state: ServiceState) -> ServiceInfo {
             ServiceInfo(id: name, name: name, description: "", loadState: "loaded", activeState: "", subState: "", state: state)
         }
-        func event(_ source: String?, _ severity: AlertSeverity, _ message: String, priority: Int? = nil) -> LogEvent {
+        func event(
+            _ source: String?, _ severity: AlertSeverity, _ message: String, priority: Int? = nil, program: String? = nil
+        ) -> LogEvent {
             LogEvent(
                 id: UUID(), timestamp: Date(), category: .service, severity: severity, message: message,
-                sourceService: source, priority: priority)
+                sourceService: source, priority: priority, program: program)
         }
         func show(_ label: String, _ events: [LogEvent], _ services: [ServiceInfo]) {
             let alerts = AlertEngine().aggregateAlerts(events: events, services: services, lookbackMinutes: 60)
@@ -41,10 +43,12 @@ struct AlertCoverageRuntimeTests {
         show("kernel-error", [event("kernel", .warning, "Out of memory", priority: 3)], [mail])
         show("firewall", [event("kernel", .warning, "[UFW BLOCK] IN=eth0", priority: 4)], [mail])
         show("sudo-refused", [
-            event("session-12.scope", .critical, "example : a password is required", priority: 1),
-            event("user@1000.service", .critical, "example : a password is required", priority: 1),
+            event("session-12.scope", .critical, "example : a password is required", priority: 1, program: "sudo"),
+            event("user@1000.service", .critical, "example : a password is required", priority: 1, program: "sudo"),
+            event("session-12.scope", .critical, "FAILED SU (to root) example", priority: 1, program: "su"),
             event("sudo", .critical, "example : a password is required", priority: 1),
         ], [mail])
+        show("cron-session", [event("session-34.scope", .critical, "Nightly backup failed", priority: 2, program: "backup")], [mail])
         show("unlisted-critical", [event("backup.scope", .critical, "Disk full", priority: 2)], [mail])
         show("noise", [event("kernel", .info, "Link up"), event("cron", .warning, "Late"), event("mail.service", .warning, "Slow")], [mail])
         """#
@@ -60,12 +64,13 @@ struct AlertCoverageRuntimeTests {
         #expect(lines.contains("kernel-critical Filesystem error/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("kernel-error Out of memory/warning/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("unlisted-critical Disk full/critical/-/logs=1/resolved=false"), "\(lines)")
+        #expect(lines.contains("cron-session Nightly backup failed/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "noise" }, "\(lines)")
     }
 
     /// sudo logs its refusal of Nodex's own check at alert level, and a firewall logs every dropped packet as a
     /// kernel warning: neither says that the server is ill.
-    @Test func loginSessionsAndFirewallLinesRaiseNoAlert() throws {
+    @Test func sudoRefusalsAndFirewallLinesRaiseNoAlert() throws {
         let lines = try Self.engineOutput.get()
         for label in ["sudo-refused", "firewall"] {
             #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == label }, "\(label): \(lines)")

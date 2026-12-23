@@ -15,5 +15,5 @@ paths = [
   '''fuzz/seedgen\.py''',
   '''fuzz/Sources/openssh-key/Harness\.swift''',
   '''fuzz/Sources/seedgen/main\.swift''',
-  '''QA/LogicChecks/Tests/NodexLogicChecksTests/BcryptKeyDerivationTests\.swift''',
+  '''^QA/LogicChecks/Tests/NodexLogicChecksTests/BcryptKeyDerivationTests\.swift$''',
 ]

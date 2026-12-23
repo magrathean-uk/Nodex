@@ -38,6 +38,10 @@ struct SnippetModeRuntimeTests {
                 hosts.append(server.id)
                 if rawCommand.hasSuffix(" Enter") {
                     sent.append("ENTER")
+                } else if rawCommand.contains("kill-session") {
+                    sent.append("KILL")
+                } else if rawCommand.contains("C-c") {
+                    sent.append("INTERRUPT")
                 } else if let literal = rawCommand.range(of: " -l -- ") {
                     sent.append("TEXT:" + rawCommand[literal.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: "'")))
                     if holdNextLiteral {
@@ -71,12 +75,14 @@ struct SnippetModeRuntimeTests {
     static func run(scenarios: String) throws -> [String] {
         let send = try ConnectionLifecycleRuntimeTests.declaration("func sendToTmuxWorkspace(", in: helpers)
         let sendNow = try ConnectionLifecycleRuntimeTests.declaration("func sendToTmuxWorkspaceNow(", in: helpers)
+        let interrupt = try ConnectionLifecycleRuntimeTests.declaration("func interruptTmuxWorkspace(", in: helpers)
+        let kill = try ConnectionLifecycleRuntimeTests.declaration("func killTmuxWorkspace(", in: helpers)
         let session = try ConnectionLifecycleRuntimeTests.declaration("func tmuxSessionName(", in: helpers)
         let snippet = try ConnectionLifecycleRuntimeTests.declaration("func runSnippet(", in: settingsState)
         let policy = try ConnectionLifecycleRuntimeTests.declaration(
             "enum TmuxWorkspacePolicy {", in: "Nodex/Services/SSH/Client/SSHRuntimePolicy.swift")
         let program =
-            prelude + policy + "\n\nextension AppViewModel {\n" + send + "\n\n" + sendNow + "\n\n" + session + "\n}\n\nextension SettingsState {\n"
+            prelude + policy + "\n\nextension AppViewModel {\n" + [send, sendNow, interrupt, kill, session].joined(separator: "\n\n") + "\n}\n\nextension SettingsState {\n"
             + snippet + "\n}\n" + scenarios
         let output = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
         return output.split(whereSeparator: \.isNewline).map(String.init)
@@ -181,6 +187,34 @@ struct SnippetModeRuntimeTests {
     func queuedSendDoesNotRunOnAServerSwitchedToWhileWaiting() throws {
         let lines = try Self.run(scenarios: Self.switchScenarios)
         #expect(lines.contains(#"switch ["TEXT:date;", "ENTER"] true true"#), "\(lines)")
+    }
+
+    static let tappedScenarios = #"""
+        let vm = await AppViewModel()
+        let tappedOn = await vm.hostConfig.id
+        func act(_ label: String) async {
+            var failed = 0
+            for result in [
+                await vm.killTmuxWorkspace(expectedServerID: tappedOn),
+                await vm.interruptTmuxWorkspace(expectedServerID: tappedOn),
+                await vm.sendToTmuxWorkspace("date", expectedServerID: tappedOn),
+            ] {
+                if case .failure = result { failed += 1 }
+            }
+            print("\(label) \(await vm.sshClient.sent) \(failed)")
+        }
+        await MainActor.run { vm.hostConfig = HostConfig() }
+        await act("switched")
+        await MainActor.run { vm.hostConfig.id = tappedOn }
+        await act("same")
+        """#
+
+    /// A Kill, Interrupt or Send tapped on one server, whose task starts after a switch, sends nothing to the other.
+    @Test(.timeLimit(.minutes(5)))
+    func workspaceActionsRunOnlyOnTheServerTheyWereTappedOn() throws {
+        let lines = try Self.run(scenarios: Self.tappedScenarios)
+        #expect(lines.contains("switched [] 3"), "\(lines)")
+        #expect(lines.contains(#"same ["KILL", "INTERRUPT", "TEXT:date", "ENTER"] 0"#), "\(lines)")
     }
 
     static let longScenarios = #"""

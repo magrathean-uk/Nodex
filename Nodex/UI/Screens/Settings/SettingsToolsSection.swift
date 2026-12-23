@@ -269,8 +269,8 @@ private struct TmuxWorkspaceView: View {
         }
         .alert("Kill tmux session?", isPresented: $showKillConfirmation) {
             Button("Kill", role: .destructive) {
-                guard killServerID == settings.selectedServerID else { return }
-                Task { await runAction { await settings.killTmuxWorkspace() } }
+                guard let serverID = killServerID, serverID == settings.selectedServerID else { return }
+                Task { await runAction { await settings.killTmuxWorkspace(expectedServerID: serverID) } }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -316,13 +316,15 @@ private struct TmuxWorkspaceView: View {
 
             HStack {
                 Button("Send") {
-                    Task { await sendCommand() }
+                    guard let serverID = settings.selectedServerID else { return }
+                    Task { await sendCommand(to: serverID) }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isWorking || selectedServer?.tmuxEnabled != true || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 Button("Interrupt") {
-                    Task { await runAction { await settings.interruptTmuxWorkspace() } }
+                    guard let serverID = settings.selectedServerID else { return }
+                    Task { await runAction { await settings.interruptTmuxWorkspace(expectedServerID: serverID) } }
                 }
                 .buttonStyle(.bordered)
                 .disabled(isWorking || selectedServer?.tmuxEnabled != true)
@@ -388,10 +390,9 @@ private struct TmuxWorkspaceView: View {
         }
     }
 
-    private func sendCommand() async {
+    private func sendCommand(to serverID: UUID) async {
         let command = commandText
-        let serverID = settings.selectedServerID
-        await runAction { await settings.sendToTmuxWorkspace(command) }
+        await runAction { await settings.sendToTmuxWorkspace(command, expectedServerID: serverID) }
         // Text typed while this was being sent, possibly for another server, is not the sent command.
         if commandText == command { commandText = "" }
         try? await Task.sleep(nanoseconds: 300_000_000)
