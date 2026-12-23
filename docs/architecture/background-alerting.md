@@ -12,7 +12,7 @@ SSH credentials use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` in `Nodex/Mod
 |---|---|---|
 | SSH endpoint reachability | TCP connection from the phone | None |
 | Public-URL HTTP check | HTTP request from the phone | None |
-| Threshold, service, port and GPU rules | Composite command on the host over SSH | SSH authentication |
+| Threshold, service, container, port and GPU rules | Composite command on the host over SSH | SSH authentication |
 | Private or loopback HTTP check | Command on the host over SSH | SSH authentication |
 
 The planner treats private address ranges, loopback, link-local addresses, local-style suffixes, and bare hostnames conservatively as on-host checks. Public HTTP checks use the phone's network vantage in the background and the host's vantage in the foreground, so results can differ.
@@ -23,6 +23,8 @@ The planner treats private address ranges, loopback, link-local addresses, local
 
 For each server, it probes SSH reachability with an 8-second timeout and one retry after 2 seconds. A refused connection ends the wait early; any other failure may clear while the network settles, so it waits for the timeout. A failed name lookup or a phone without a route says nothing about the server: it counts as not checked, raises no alert and keeps its old state, widget row and check time, and it goes to the back of the order. When reachable, it runs planned public HTTP probes concurrently and attempts on-host facts through the existing SSH transport, for at most 10 seconds. An unsuccessful or late facts fetch supplies no on-host facts for that cycle. It does not prompt for credentials or use sudo.
 
+Container rules read the plain user's container list. On a server that needs sudo for it the rule counts as not checked, because background checks never use sudo.
+
 The evaluator suppresses findings for unavailable facts. An unreachable SSH endpoint produces the reachability finding instead of a cascade of port and HTTP failures. Delivery decisions and per-server check times are persisted through `BackgroundAlertStore`.
 
 ## Widget data
@@ -31,9 +33,13 @@ Each completed check also writes one row for its server to the health file that 
 
 `HealthWidgetCacheWriter` in the app is the only writer. The file is in the App Group `group.com.magrathean.nodexApp.health`, which both the app and the widget extension need in their entitlements; without it the widget has no data. `BackgroundAlertStore` does not use the App Group: it keeps its state in the app's standard defaults.
 
+A tap on the widget opens Settings > Monitoring > Background Checks through the intent route store, so it waits for the App Lock. That list names each server with its last findings and check time; the widget file still holds no names.
+
 ## Notifications
 
 `AlertDeliveryPolicy` notifies for new findings and severity escalation. Ongoing findings stay quiet and informational findings do not notify. A one-hour snooze allows a still-firing alert to notify after expiry. Acknowledgement suppresses notification until recovery. Recoveries clear delivered notifications and can post a passive recovery note when enabled.
+
+The baseline rules report any systemd service in the failed state, with one finding for each unit. An acknowledgement of that rule covers the units that were failing at the time, so another unit that fails later still notifies; a snooze covers the whole rule. When a rule is removed, switched off or changed, its stored alerts and delivered notifications clear without a recovery note, because nobody measured that the fault is gone.
 
 The pure policy maps critical severity to a time-sensitive category, but `NotificationService` currently delivers that category as active. The app entitlements file contains no time-sensitive notification entitlement. Do not describe the current app as delivering critical or time-sensitive alerts.
 

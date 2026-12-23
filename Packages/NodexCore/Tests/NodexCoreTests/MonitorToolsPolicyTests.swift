@@ -12,7 +12,7 @@ struct MonitorToolsPolicyTests {
         let second = HealthRulePackPolicy.pack(id: .baseline).rules.map(\.id)
 
         #expect(first == second)
-        #expect(Set(first).count == 3)
+        #expect(Set(first).count == 4)
         #expect(!first.contains(BackgroundReachabilityRule.ruleID))
     }
 

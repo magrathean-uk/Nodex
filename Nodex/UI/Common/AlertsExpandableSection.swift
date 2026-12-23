@@ -66,6 +66,17 @@ struct AlertsExpandableSection: View {
                 Task { await viewModel.refreshAlertsIfDue() }
             }
         }
+        // The alerts above need the app open; this is where a new user finds the ones that do not.
+        if !viewModel.isDemoMode {
+            Section {
+                BackgroundAlertsToggle(serverID: viewModel.selectedServerID)
+                NavigationLink {
+                    BackgroundChecksView()
+                } label: {
+                    Label("Background checks of all servers", systemImage: "checklist")
+                }
+            }
+        }
     }
 
     private var headerValue: String {

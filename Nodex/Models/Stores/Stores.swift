@@ -92,31 +92,6 @@ actor MonitoringService {
         return (snapshot, cpuSummary, thermalTemp, raw, netDevRaw)
     }
 
-    func fetchNetworkStats(host: HostConfig) async throws -> ([NetworkInterfaceSample], String) {
-        let command = """
-            printf '[NET_DEV]\\n';   cat /proc/net/dev;
-            printf '\\n[IP_ADDR]\\n'; ip -o addr show | cat;
-            printf '\\n[IP_ROUTE]\\n'; ip route show default | cat;
-            """
-
-        let raw = try await sshClient.execute(
-            on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .fast, readOnly: true)
-        )
-        let sections = Parsers.splitSections(raw: raw)
-
-        let defaultRoute = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
-        let interfaces = Parsers.parseInterfaces(
-            netDevRaw: sections["NET_DEV"] ?? "",
-            ipAddrRaw: sections["IP_ADDR"] ?? "",
-            previousNetDevRaw: nil,
-            intervalSeconds: 1,
-            defaultRouteIface: defaultRoute
-        )
-
-        return (interfaces, sections["NET_DEV"] ?? "")
-    }
-
     /// Always on its own channel: behind a firewall that drops outgoing traffic the lookup takes many seconds, and
     /// an action on the .ops shell would have to wait for it.
     func fetchPublicIPDirect(host: HostConfig) async throws -> String? {
@@ -451,7 +426,7 @@ actor MonitoringService {
 
     /// The probe of the background cycle and of Evaluate Now: one atomic composite
     /// command gathers exactly the facts the on-host rules need (CPU, memory,
-    /// disk, failed services, ports, on-host HTTP, GPU). Command shape and
+    /// disk, failed services, ports, on-host HTTP, GPU, containers). Command shape and
     /// parsing live in `BackgroundHostFactsPolicy` (NodexCore) under
     /// LogicChecks coverage. Throws when the device is locked (Keychain
     /// credential read fails inside SSH auth) — callers treat that as
@@ -460,10 +435,11 @@ actor MonitoringService {
         host: HostConfig,
         rules: [HealthRule]
     ) async throws -> (facts: HealthFacts, coverage: BackgroundFactCoverage) {
-        guard let command = try BackgroundHostFactsPolicy.command(for: rules) else {
-            // Only reachable when no rule needs on-host data; callers guard on
-            // a non-empty on-host rule list, and every rule kind maps to a
-            // command section.
+        // A list that needs sudo is not read: background checks run as the plain user.
+        let containerRuntime = host.capabilities?.dockerNeedsSudo == true ? nil : runtimeBinary(for: host)
+        guard let command = try BackgroundHostFactsPolicy.command(for: rules, containerRuntime: containerRuntime) else {
+            // No rule needs on-host data, or the only ones that do are
+            // container rules on a host whose container list needs sudo.
             return (HealthFacts(), .none)
         }
         let raw = try await sshClient.execute(

@@ -13,6 +13,8 @@ public enum HealthRuleUnavailableReason: String, Equatable, Sendable {
     case portsNotEnumerated
     /// `systemctl --failed` did not run successfully.
     case servicesNotListed
+    /// The container runtime is missing, or its list needs sudo.
+    case containersNotListed
 }
 
 public struct UnevaluatedHealthRule: Equatable, Sendable {
@@ -77,7 +79,8 @@ public enum ForegroundHealthEvaluator {
     ) -> HealthRuleUnavailableReason? {
         switch rule {
         case .portClosed: return coverage.portsEnumerated ? nil : .portsNotEnumerated
-        case .serviceFailed: return coverage.failedServicesEnumerated ? nil : .servicesNotListed
+        case .serviceFailed, .anyServiceFailed: return coverage.failedServicesEnumerated ? nil : .servicesNotListed
+        case .containerDown where !coverage.containersEnumerated: return .containersNotListed
         default:
             return BackgroundCheckEvaluator.hasReading(for: rule, in: facts, coverage: coverage) ? nil : .noReading
         }

@@ -705,6 +705,7 @@ struct UnevaluatedRuleStateTests {
             ],
             overrides: [cpuRule.id: AlertLocalOverridePolicy.acknowledge(current: nil, now: now)],
             skippedRuleIDs: evaluation.skippedRuleIDs,
+            configuredRuleIDs: Set(rules.map(\.id)).union([BackgroundReachabilityRule.ruleID]),
             now: now
         )
     }
@@ -728,6 +729,7 @@ struct UnevaluatedRuleStateTests {
     @Test func evaluatedRuleThatClearedIsStillRecovered() {
         let decision = cycle(sshReachable: true, onHostFacts: HealthFacts(cpuUsage: 10))
         #expect(decision.recovered.keys.contains(priorFinding.id))
+        #expect(decision.silentRecoveryIDs.isEmpty)
         #expect(decision.newFiring[priorFinding.id] == nil)
         #expect(decision.newOverrides[cpuRule.id] == nil)
     }
@@ -833,9 +835,11 @@ struct UnevaluatedRuleStateTests {
     }
 
     @Test func removedRuleIsRecoveredEvenWithoutFacts() {
-        // A deleted or disabled rule is not "skipped": its stale state clears.
+        // A deleted or disabled rule is not "skipped": its stale state clears, but without a note,
+        // because nobody measured that the fault is gone.
         let decision = cycle(sshReachable: true, onHostFacts: nil, ruleStillConfigured: false)
         #expect(decision.recovered.keys.contains(priorFinding.id))
+        #expect(decision.silentRecoveryIDs == [priorFinding.id])
         #expect(decision.newOverrides[cpuRule.id] == nil)
     }
 }
@@ -887,7 +891,10 @@ struct HealthRuleStoreTests {
         try withDefaults { defaults in
             let legacy: [HealthRule] = [.gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)]
             defaults.set(try JSONEncoder().encode(legacy), forKey: "com.nodex.healthRules")
-            #expect(HealthRuleStore.load(for: UUID(), defaults: defaults) == legacy)
+            // With the rule for failed services, which those versions did not have.
+            let loaded = HealthRuleStore.load(for: UUID(), defaults: defaults)
+            #expect(loaded.first == legacy.first)
+            #expect(loaded.dropFirst().map(\.subject) == ["anyService"])
         }
     }
 

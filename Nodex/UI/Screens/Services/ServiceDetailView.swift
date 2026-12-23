@@ -112,6 +112,9 @@ struct ServiceDetailView: View {
                 statusSection
                 // Actions come before the facts and the timeline, whose length grows with a failing service.
                 quickActionsSection
+                Card(title: "Alerts") {
+                    AlertRuleToggle(subject: .service(service.name), serverID: serverID)
+                }
                 commandOutputSection
                 detailFactsSection
                 activityTimelineSection

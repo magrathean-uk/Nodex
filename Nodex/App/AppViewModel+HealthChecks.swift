@@ -18,13 +18,10 @@ extension AppViewModel {
         var coverage = BackgroundFactCoverage.none
         var unavailable: HealthRuleUnavailableReason?
         do {
-            if try BackgroundHostFactsPolicy.command(for: enabled) != nil {
-                let result = try await monitoringService.fetchBackgroundHostFacts(host: host, rules: enabled)
-                facts = result.facts
-                coverage = result.coverage
-            } else {
-                facts = HealthFacts()
-            }
+            // Sends nothing when no rule needs a reading from the host.
+            let result = try await monitoringService.fetchBackgroundHostFacts(host: host, rules: enabled)
+            facts = result.facts
+            coverage = result.coverage
         } catch {
             unavailable = .probeFailed
         }

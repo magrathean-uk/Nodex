@@ -220,17 +220,6 @@ final class SettingsState {
         viewModel.isBackgroundAlertsEnabled(for: serverID)
     }
 
-    func setBackgroundAlerts(
-        enabled: Bool,
-        for serverID: UUID?
-    ) async -> AppViewModel.BackgroundAlertsToggleResult {
-        await viewModel.setBackgroundAlerts(enabled: enabled, for: serverID)
-    }
-
-    func backgroundAlertsLastCheck(for serverID: UUID?) -> Date? {
-        viewModel.backgroundAlertsLastCheck(for: serverID)
-    }
-
     func createSupportBundle(includeDocker: Bool, includeJournal: Bool) async throws -> URL {
         try await viewModel.createSupportBundle(includeDocker: includeDocker, includeJournal: includeJournal)
     }

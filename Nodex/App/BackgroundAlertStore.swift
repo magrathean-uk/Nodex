@@ -234,9 +234,10 @@ enum BackgroundAlertStore {
         stateLock.lock()
         defer { stateLock.unlock() }
         guard loadConfig().serverIDs.contains(serverID) else { return false }
-        let override = loadState().overrides[serverID]?[finding.ruleID]
+        let state = loadState()
+        let override = state.overrides[serverID]?[finding.ruleID]
         return !AlertLocalOverridePolicy.isSnoozed(override, now: now)
-            && !AlertLocalOverridePolicy.isAcknowledged(override)
+            && !AlertDeliveryPolicy.isCovered(finding, byAcknowledgementIn: override, firing: state.firing[serverID] ?? [:])
     }
 
     /// After `finding` was submitted: records it as firing and consumes the
@@ -304,6 +305,28 @@ enum BackgroundAlertStore {
             markRecovered(serverID: serverID, findingID: findingID, stamp: stamp)
             if isCancelled() { return }
         }
+    }
+
+    // MARK: - Rule changes
+
+    /// Drops the alerts the new rules no longer raise and returns their finding IDs, whose delivered
+    /// notifications the caller clears. Without this the next check would announce them as resolved.
+    static func rulesChanged(serverID: UUID, from old: [HealthRule], to new: [HealthRule]) -> [String] {
+        var outdated: Set<String> = []
+        update { state in
+            outdated = HealthRuleChange.outdatedFindingIDs(firing: state.firing[serverID] ?? [:], from: old, to: new)
+            // A check that is still running for the old rules must not write these entries back.
+            let stamp = bumpStamp()
+            for id in outdated {
+                state.firing[serverID]?[id] = nil
+                state.recentlyRecovered[serverID]?[id] = nil
+                evaluationStamps[serverID, default: [:]][id] = stamp
+            }
+            for ruleID in HealthRuleChange.rulesToReset(from: old, to: new) {
+                state.overrides[serverID]?[ruleID] = nil
+            }
+        }
+        return Array(outdated)
     }
 
     // MARK: - Overrides (driven by notification actions)

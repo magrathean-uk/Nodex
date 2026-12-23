@@ -124,8 +124,19 @@ extension SettingsView {
                 } label: {
                     CardRow(
                         title: "Health Rules",
-                        subtitle: "Thresholds for CPU, disk, services, ports, and GPU.",
+                        subtitle: "What raises an alert: thresholds, services, containers, ports and web addresses.",
                         leadingIcon: "heart.text.square",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+            case .backgroundChecks:
+                NavigationLink {
+                    BackgroundChecksView()
+                } label: {
+                    CardRow(
+                        title: "Background Checks",
+                        subtitle: "Notifications, and the last result of each server.",
+                        leadingIcon: "bell.badge",
                         leadingIconColor: DS.textSecondary
                     )
                 }
@@ -175,6 +186,7 @@ extension SettingsView {
 enum SettingsToolRouteKind: String, Hashable, Identifiable {
     case logs
     case healthRules
+    case backgroundChecks
     case uptime
     case supportBundle
 
@@ -196,6 +208,8 @@ struct SettingsToolRouteDestination: View {
                 MonitorToolView(kind: .logs, settings: settings, initialAutoRun: route.autoRun)
             case .healthRules:
                 HealthRulesToolView(settings: settings, initialAutoRun: route.autoRun)
+            case .backgroundChecks:
+                BackgroundChecksView()
             case .uptime:
                 MonitorToolView(kind: .uptime, settings: settings, initialAutoRun: route.autoRun)
             case .supportBundle:
