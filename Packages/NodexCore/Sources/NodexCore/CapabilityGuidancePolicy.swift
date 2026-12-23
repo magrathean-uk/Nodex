@@ -5,24 +5,19 @@ public struct CapabilityToolFacts: Equatable, Sendable {
     public var hasSystemctl: Bool
     public var hasJournalctl: Bool
     public var hasSudo: Bool
-    public var hasSysstat: Bool
     public var hasSensors: Bool
     public var hasNvme: Bool
-    public var hasEthtool: Bool
     public var tmuxWorks: Bool
 
     public init(
         hasSystemctl: Bool = false, hasJournalctl: Bool = false, hasSudo: Bool = false,
-        hasSysstat: Bool = false, hasSensors: Bool = false, hasNvme: Bool = false,
-        hasEthtool: Bool = false, tmuxWorks: Bool = false
+        hasSensors: Bool = false, hasNvme: Bool = false, tmuxWorks: Bool = false
     ) {
         self.hasSystemctl = hasSystemctl
         self.hasJournalctl = hasJournalctl
         self.hasSudo = hasSudo
-        self.hasSysstat = hasSysstat
         self.hasSensors = hasSensors
         self.hasNvme = hasNvme
-        self.hasEthtool = hasEthtool
         self.tmuxWorks = tmuxWorks
     }
 }
@@ -101,15 +96,14 @@ public enum CapabilityGuidancePolicy {
         let isPresent: (CapabilityToolFacts) -> Bool
     }
 
+    /// An installable row names a tool that a Nodex command really runs: nobody installs a package for nothing.
     private static func rowDefinitions(tmuxEnabled: Bool) -> [Definition] {
         var rows = [
             Definition(name: "systemctl", measurement: "Service list", installable: false) { $0.hasSystemctl },
             Definition(name: "journalctl", measurement: "Journal logs", installable: false) { $0.hasJournalctl },
             Definition(name: "sudo", measurement: "Privileged readings", installable: false) { $0.hasSudo },
-            Definition(name: "sysstat", measurement: "Advanced disk metrics", installable: true) { $0.hasSysstat },
             Definition(name: "lm-sensors", measurement: "Temperatures", installable: true) { $0.hasSensors },
             Definition(name: "nvme-cli", measurement: "NVMe health", installable: true) { $0.hasNvme },
-            Definition(name: "ethtool", measurement: "Link speed", installable: true) { $0.hasEthtool },
         ]
         if tmuxEnabled {
             rows.append(Definition(name: "tmux", measurement: "tmux sessions", installable: true) { $0.tmuxWorks })

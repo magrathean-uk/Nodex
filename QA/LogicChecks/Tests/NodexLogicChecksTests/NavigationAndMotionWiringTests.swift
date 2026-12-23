@@ -40,7 +40,29 @@ struct NavigationAndMotionWiringTests {
     @Test func overviewOrderComesFromThePolicyAndShowsReadingsFirst() throws {
         let view = try source("Nodex/UI/Screens/Dashboard/OverviewView.swift")
         #expect(view.contains("OverviewLayoutPolicy.order("))
-        #expect(!view.contains("fleetSnapshotSection\n            metricsGrid"))
+        // The list is built from that order alone, and the tools and fleet sections are drawn by it.
+        #expect(view.contains("ForEach(sections, id:"))
+        #expect(view.contains("case .fleet: FleetBoardSection("))
+    }
+
+    /// The board is the one list that names a server in trouble, so its rows lead to that server.
+    @Test func fleetBoardRowsOpenTheirServer() throws {
+        let board = try source("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift")
+        #expect(board.components(separatedBy: "action: { openServer(exception.serverID) }").count == 3)
+        #expect(board.contains("action: { openServer(server.id) }"))
+        let view = try source("Nodex/UI/Screens/Dashboard/OverviewView.swift")
+        #expect(view.contains("switchServerAndReconnect(id)"))
+    }
+
+    /// The short readings of the other servers go through the gate, ask the user nothing and never use sudo.
+    @Test func fleetCheckUsesTheGateWithoutPromptsOrSudo() throws {
+        let check = try source("Nodex/App/AppViewModel+FleetCheck.swift")
+        #expect(check.contains("HostKeyTrustMode.$mayPrompt.withValue(false)"))
+        #expect(check.contains("try await gated(host)"))
+        #expect(check.contains("plan.privilege == .user") && !check.lowercased().contains("sudo"))
+        #expect(check.contains("!sshClient.isHeld(server.id)") && check.contains("sshClient.hold(host.id, after: error)"))
+        let view = try source("Nodex/UI/Screens/Dashboard/OverviewView.swift")
+        #expect(view.contains("scenePhase == .active && !appLock.isCovered"))
     }
 
     @Test func idleRowsAndRevealsCarryNoPerpetualOrStaleMotion() throws {

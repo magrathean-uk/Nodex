@@ -28,6 +28,7 @@ extension OverviewView {
                 metricRow("CPU", systemImage: "cpu", reading: viewModel.agedCoreReading(cpuReading, now: now))
             }
             .accessibilityIdentifier("overview.reading.cpu")
+            .id(Self.topRowID)
             NavigationLink {
                 MemoryDetailView(snapshot: viewModel.overview)
                     .onAppear { NodexTelemetry.recordMetricView("memory") }
@@ -45,6 +46,28 @@ extension OverviewView {
             .accessibilityIdentifier("overview.reading.disk")
             metricRow(
                 "Swap", systemImage: "arrow.left.arrow.right", reading: viewModel.agedCoreReading(swapReading, now: now))
+            uptimeRow(now: now, isMeasured: memoryMeasured)
+        }
+    }
+
+    /// `isMeasured` tells a server that reports no uptime from one that has not been read.
+    private func uptimeRow(now: Date, isMeasured: Bool) -> some View {
+        let uptime = MetricFormatPolicy.uptime(seconds: viewModel.overview.uptimeSeconds)
+        return LabeledContent {
+            VStack(alignment: .trailing) {
+                Text(uptime ?? (isMeasured ? "Unavailable" : viewModel.pendingReadingText))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                if uptime != nil, let measured = viewModel.lastUpdated,
+                    viewModel.overviewFreshnessState(now: now) == .stale
+                {
+                    Text(ReadingAge.measured(at: measured))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } label: {
+            Label("Uptime", systemImage: "timer")
         }
     }
 
@@ -88,7 +111,7 @@ extension OverviewView {
     private func readingText(_ reading: ReadingDisplay) -> String {
         switch reading {
         case .value(let value), .stale(let value, _): String(format: "%.0f%%", value)
-        case .waiting: "Waiting"
+        case .waiting: viewModel.pendingReadingText
         case .unavailable: "Unavailable"
         case .absent: "None"
         }
@@ -126,7 +149,9 @@ extension OverviewView {
                 }
                 .frame(height: 96)
             } else {
-                Text("Collecting readings")
+                Text(
+                    MonitoringContextPolicy.awaitsReadings(viewModel.monitoringConnectionKind)
+                        ? "Collecting readings" : "Connect to see readings")
                     .foregroundStyle(DS.textSecondary)
             }
             NavigationLink {
@@ -149,17 +174,9 @@ extension OverviewView {
     @ViewBuilder
     var metricsInstructionsSection: some View {
         let guidance = viewModel.capabilityGuidance
-        if viewModel.connectionState != .connected {
-            Card {
-                CardRow(
-                    title: "Enhanced tools",
-                    subtitle: enhancedToolsSubtitle,
-                    leadingIcon: "bolt.horizontal",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-        } else if !guidance.showsGuidance {
-            // Confirmed complete coverage: nothing to suggest.
+        if viewModel.connectionState != .connected || !guidance.showsGuidance {
+            // The tools are checked over a connection, and its state has a card of its own. Confirmed complete
+            // coverage has nothing to suggest either.
             EmptyView()
         } else {
             switch guidance.status {
@@ -274,17 +291,6 @@ extension OverviewView {
         if !missing.isEmpty { parts.append("Install utilities for " + missing.joined(separator: ", ").lowercased()) }
         if !guidance.restrictedMeasurements.isEmpty { parts.append("sudo access is not set up") }
         return parts.joined(separator: "; ")
-    }
-
-    private var enhancedToolsSubtitle: String {
-        switch viewModel.connectionState {
-        case .connecting:
-            return "Checking once connected"
-        case .error(let message):
-            return message
-        default:
-            return "Connect to detect installed utilities"
-        }
     }
 
     /// Nil when the probe found none of the package managers Nodex knows, as on Alpine: a command for another

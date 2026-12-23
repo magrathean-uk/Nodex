@@ -167,6 +167,7 @@ extension AppViewModel {
         ExportFolder.temporary.remove(serverID: id)
         UptimeCheckStore.remove(id)
         removeSavedLogSearches(of: id)
+        SudoSuggestionPolicy.remove(id)
 
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs

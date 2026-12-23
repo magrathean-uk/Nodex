@@ -146,8 +146,8 @@ struct NetworkReadinessPolicyTests {
 
 struct CapabilityGuidancePolicyTests {
     let full = CapabilityToolFacts(
-        hasSystemctl: true, hasJournalctl: true, hasSudo: true, hasSysstat: true, hasSensors: true,
-        hasNvme: true, hasEthtool: true, tmuxWorks: true)
+        hasSystemctl: true, hasJournalctl: true, hasSudo: true, hasSensors: true, hasNvme: true,
+        tmuxWorks: true)
 
     func guide(_ facts: CapabilityToolFacts?, checking: Bool = false, failure: String? = nil, access: Bool = true, tmux: Bool = true)
         -> CapabilityGuidance
@@ -194,12 +194,12 @@ struct CapabilityGuidancePolicyTests {
 
     @Test func resolvedToolsLeaveOnlyRemainingGuidance() {
         var facts = full
-        facts.hasEthtool = false
-        facts.hasSysstat = false
-        #expect(guide(facts).missingPackages == ["sysstat", "ethtool"])
-        facts.hasSysstat = true
-        #expect(guide(facts).missingPackages == ["ethtool"])
-        facts.hasEthtool = true
+        facts.hasSensors = false
+        facts.hasNvme = false
+        #expect(guide(facts).missingPackages == ["lm-sensors", "nvme-cli"])
+        facts.hasSensors = true
+        #expect(guide(facts).missingPackages == ["nvme-cli"])
+        facts.hasNvme = true
         #expect(guide(facts).status == .complete)
         #expect(!guide(facts).showsGuidance)
     }

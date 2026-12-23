@@ -29,7 +29,7 @@ struct OnboardingContainer<Content: View, BottomBar: View>: View {
         let shell = List {
             content
         }
-        .listStyle(.insetGrouped)
+        .screenList()
         .scrollDismissesKeyboard(.interactively)
         .safeAreaBar(edge: .bottom, spacing: 0) {
             OnboardingPinnedCTA {

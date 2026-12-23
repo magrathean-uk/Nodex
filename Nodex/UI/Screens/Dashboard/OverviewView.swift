@@ -13,18 +13,40 @@ struct OverviewView: View {
     @State var metricsStore = MetricsStore.shared
     /// Decides which readings are old; `readingClock` moves it.
     @State var readingNow = Date()
+    /// Counts the servers opened from the Fleet Board; each one brings the list back to its top.
+    @State private var openedFromBoard = 0
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appLock) private var appLock
+    @AppStorage(SudoSuggestionPolicy.declinedKey) private var sudoDeclined = ""
+
+    /// Nothing is contacted from the background or behind the App Lock cover.
+    private var mayReadFleet: Bool { scenePhase == .active && !appLock.isCovered }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            overviewList
+                .onChange(of: openedFromBoard) { _, _ in
+                    withAnimation(DS.springSnappy) { proxy.scrollTo(Self.topRowID, anchor: .center) }
+                }
+        }
+        .task(id: mayReadFleet) {
+            guard mayReadFleet else { return }
+            await viewModel.refreshFleetReadings()
+        }
+    }
+
+    private var overviewList: some View {
         List {
             // Readings come first; setup and fleet detail follow storage and alerts (issue #42).
-            ForEach(OverviewLayoutPolicy.order(hasException: showsSudoBanner), id: \.self) { section in
+            ForEach(sections, id: \.self) { section in
                 sectionView(section)
             }
         }
-        .listStyle(.insetGrouped)
+        .screenList()
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .animation(DS.springSnappy, value: viewModel.hasSudoAccess)
         .outcomeRefreshable {
+            Task { await viewModel.refreshFleetReadings(userAsked: true) }
             let feedback = await viewModel.refreshOrConnect(scope: .overview)
             await refreshCapabilitiesIfNeeded()
             return feedback
@@ -62,6 +84,22 @@ struct OverviewView: View {
 // MARK: - Section order
 
 extension OverviewView {
+    /// The first row that is always there.
+    static let topRowID = "overview.cpu"
+
+    private var sections: [OverviewSection] {
+        OverviewLayoutPolicy.order(
+            showsConnection: OverviewLayoutPolicy.showsConnection(
+                kind: viewModel.monitoringConnectionKind, isReconnecting: viewModel.isReconnecting,
+                freshness: viewModel.overviewFreshnessState(now: readingNow)),
+            hasException: showsSudoBanner)
+    }
+
+    private func openServer(_ id: UUID) {
+        openedFromBoard += 1
+        Task { await viewModel.switchServerAndReconnect(id) }
+    }
+
     @ViewBuilder
     fileprivate func sectionView(_ section: OverviewSection) -> some View {
         switch section {
@@ -76,11 +114,8 @@ extension OverviewView {
         case .storage: storageSection
         case .alerts: AlertsExpandableSection()
         case .tools: metricsInstructionsSection
-        case .fleet: fleetSnapshotSection
-        case .footer:
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                lastUpdatedFooter(now: context.date)
-            }
+        case .fleet: FleetBoardSection(openServer: { openServer($0) })
+        case .footer: latencyFooter
         }
     }
 }
@@ -89,12 +124,6 @@ extension OverviewView {
 
 extension OverviewView {
     fileprivate func connectionHealthStrip(now: Date) -> some View {
-        // Latency is only meaningful on a live connection to the selected server.
-        let latencyText = viewModel.connectionState == .connected
-            ? viewModel.lastPingLatency.map { String(format: "%.0f ms", $0 * 1_000) } : nil
-        let updatedText = viewModel.lastUpdated.map {
-            $0.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-        }
         let summary = connectionSummaryText(now: now)
         let icon = connectionSummaryIcon
         let tint = connectionSummaryTint
@@ -118,23 +147,8 @@ extension OverviewView {
 
                 Spacer(minLength: AppSpacing.s)
 
-                VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
-                    if let latencyText {
-                        Text(latencyText)
-                            .monospacedDigit()
-                            .foregroundStyle(DS.textSecondary)
-                            .contentTransition(.numericText())
-                            .animation(DS.valueChange, value: latencyText)
-                    }
-                    if let updatedText {
-                        Text(updatedText)
-                            .font(.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(DS.textSecondary)
-                    }
-                    connectionControl
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                connectionControl
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -176,15 +190,18 @@ extension OverviewView {
     }
 
     fileprivate var showsSudoBanner: Bool {
-        viewModel.connectionState == .connected
-            && !viewModel.hasSudoAccess
-            && viewModel.hostConfig.username.lowercased() != "root"
+        SudoSuggestionPolicy.shouldShow(
+            isConnected: viewModel.connectionState == .connected, hasSudoAccess: viewModel.hasSudoAccess,
+            username: viewModel.hostConfig.username, serverID: viewModel.hostConfig.id, declined: sudoDeclined)
     }
 
     @ViewBuilder
     fileprivate var sudoSuggestionBanner: some View {
         if showsSudoBanner {
-            SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
+            SudoSuggestionBanner(
+                serverID: viewModel.hostConfig.id,
+                limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements
+            ) {
                 viewModel.openSelectedServerSettings()
             }
         }
@@ -221,22 +238,15 @@ extension OverviewView {
 // MARK: - Footer
 
 extension OverviewView {
-    fileprivate func lastUpdatedFooter(now: Date) -> some View {
-        let freshness = viewModel.overviewFreshnessPresentation(now: now)
-        let connected = viewModel.connectionState == .connected
-        return Section {
-        } footer: {
-            if connected {
-                Label("\(freshness.title) · \(freshness.detail)", systemImage: freshnessIcon(for: freshness.state))
-                    .foregroundStyle(freshnessColor(for: freshness.state))
-            } else if let last = viewModel.lastUpdated {
-                // Not connected: the reading is a dated, saved one, never "Live".
-                let age = PollingFreshnessPresentationPolicy.ageDescription(lastUpdatedAge: max(0, now.timeIntervalSince(last)))
-                Label("Last successful reading \(age)", systemImage: "clock.arrow.circlepath")
-                    .foregroundStyle(DS.textSecondary)
-            } else {
-                Label("No successful reading yet.", systemImage: "clock.badge.questionmark")
-                    .foregroundStyle(DS.textSecondary)
+    /// The title says how old the readings are; what is left to say is how far away the server is. Latency means
+    /// something only on a connection to it.
+    @ViewBuilder
+    fileprivate var latencyFooter: some View {
+        if viewModel.connectionState == .connected, let latency = viewModel.lastPingLatency {
+            Section {
+            } footer: {
+                Label("Latency \(String(format: "%.0f ms", latency * 1_000))", systemImage: "stopwatch")
+                    .monospacedDigit()
             }
         }
     }

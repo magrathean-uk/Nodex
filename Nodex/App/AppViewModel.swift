@@ -64,6 +64,8 @@ final class AppViewModel {
     var capabilitiesCheckInFlight: Bool { capabilitiesCheck != nil }
     var lastPingLatency: TimeInterval?
     var isReconnecting: Bool = false
+    /// The short readings of the servers the app is not connected to (the Fleet Board).
+    var fleetCheck = FleetCheckTracker()
     /// When the next reconnect attempt starts; the retry countdown is derived from it.
     var reconnectDeadline: Date?
     var reconnectAttempt: Int = 0
@@ -307,13 +309,12 @@ final class AppViewModel {
         let facts: CapabilityToolFacts?
         if isDemoMode {
             facts = CapabilityToolFacts(
-                hasSystemctl: true, hasJournalctl: true, hasSudo: true, hasSysstat: true, hasSensors: true,
-                hasNvme: true, hasEthtool: true, tmuxWorks: true)
+                hasSystemctl: true, hasJournalctl: true, hasSudo: true, hasSensors: true,
+                hasNvme: true, tmuxWorks: true)
         } else if capabilitiesReady, let caps = capabilities {
             facts = CapabilityToolFacts(
                 hasSystemctl: caps.hasSystemctl, hasJournalctl: caps.hasJournalctl, hasSudo: caps.hasSudo,
-                hasSysstat: caps.hasSysstat, hasSensors: caps.hasSensors, hasNvme: caps.hasNvme,
-                hasEthtool: caps.hasEthtool, tmuxWorks: caps.tmuxWorks)
+                hasSensors: caps.hasSensors, hasNvme: caps.hasNvme, tmuxWorks: caps.tmuxWorks)
         } else {
             facts = nil
         }
@@ -357,14 +358,6 @@ final class AppViewModel {
         )
     }
 
-    func overviewFreshnessPresentation(now: Date = .now) -> PollingFreshnessPresentation {
-        let age = lastUpdated.map { max(0, now.timeIntervalSince($0)) }
-        return PollingFreshnessPresentationPolicy.presentation(
-            lastUpdatedAge: age,
-            expectedInterval: configuredPollInterval
-        )
-    }
-
     /// The connection as monitoring screens word it, apart from how old the readings are (#38).
     var monitoringConnectionKind: MonitoringConnectionKind {
         switch connectionState {
@@ -375,10 +368,10 @@ final class AppViewModel {
         }
     }
 
-    /// The selected server with its connection and reading age, for navigation subtitles.
-    func monitoringSubtitle(now: Date = .now) -> String {
+    /// The connection and reading age, with the selected server's name unless the title shows it.
+    func monitoringSubtitle(now: Date = .now, namesServer: Bool = true) -> String {
         MonitoringContextPolicy.subtitle(
-            serverName: hostConfig.displayName,
+            serverName: namesServer ? hostConfig.displayName : nil,
             kind: monitoringConnectionKind,
             lastUpdatedAge: lastUpdated.map { max(0, now.timeIntervalSince($0)) },
             expectedInterval: configuredPollInterval
