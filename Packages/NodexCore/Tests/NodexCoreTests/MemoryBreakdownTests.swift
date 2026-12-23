@@ -49,6 +49,15 @@ struct MemoryBreakdownTests {
         #expect(PublicationOrder.mayPublish(observedAt: now, newestPublished: nil))
         #expect(PublicationOrder.mayPublish(observedAt: now, newestPublished: now - 5))
         #expect(!PublicationOrder.mayPublish(observedAt: now - 5, newestPublished: now))
-        #expect(!PublicationOrder.mayPublish(observedAt: now, newestPublished: now))
+        #expect(!PublicationOrder.mayPublish(observedAt: now, newestPublished: now, now: now))
+        #expect(!PublicationOrder.mayPublish(observedAt: now - 5, newestPublished: now, now: now + 1))
+    }
+
+    /// The clock went back ten minutes: the reading made now is the newest, whatever the last one was dated.
+    @Test
+    func aPublishedTimeStillToComeHoldsNothingBack() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(PublicationOrder.mayPublish(observedAt: now, newestPublished: now + 600, now: now + 1))
+        #expect(PublicationOrder.mayPublish(observedAt: now + 10, newestPublished: now, now: now + 11))
     }
 }

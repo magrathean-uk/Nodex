@@ -109,18 +109,5 @@ let package = Package(
         harness("nodex-parsers", ["NodexParsersLib", "NodexCore"]),
         harness("nodex-core-output", ["NodexCore"]),
         harness("nodex-core-input", ["NodexCore"]),
-<<<<<<< HEAD
-
-        // Not a fuzz target: writes the ssh-agent seeds that need real signatures (session-bind).
-        .executableTarget(
-            name: "seedgen",
-            dependencies: [
-                .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "CryptoExtras", package: "swift-crypto"),
-            ],
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
-=======
->>>>>>> w2/deadcode
     ]
 )

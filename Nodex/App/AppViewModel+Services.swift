@@ -18,12 +18,10 @@ extension AppViewModel {
         let serverID = hostConfig.id
         featurePollCoordinator.start(
             feature: .services,
-            configuredPollInterval: { self.configuredPollInterval },
-            serverPollInterval: { self.hostConfig.pollIntervalSeconds },
+            interval: { PollingCadencePolicy.servicesInterval(self.pollingPolicyInput) },
             canContinue: { self.featurePollMayContinue(.services, on: serverID) },
-            poll: { await self.refreshServicesForPolling() }
+            poll: { _ = await self.refreshServicesForPolling() }
         )
-        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     /// Whether a feature poll started on `serverID` may fetch again: its screen still asks for it, the
@@ -36,7 +34,6 @@ extension AppViewModel {
     func stopServicesPolling() {
         monitorSession.withdrawFeature(.services)
         featurePollCoordinator.stop(feature: .services)
-        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     /// A screen wants live services (the Services list, an open service detail or the full Alerts list).
@@ -163,7 +160,6 @@ extension AppViewModel {
             servicesError = nil
             lastServicesUpdated = Date()
             lastServicesListed = lastServicesUpdated
-            featurePollCoordinator.recordSuccess(.services, at: lastServicesUpdated ?? .now)
             if case .error = connectionState {
                 connectionState = .connected
             }
@@ -176,7 +172,6 @@ extension AppViewModel {
             servicesError = error.localizedDescription
             hasServiceListing = false
             lastServicesUpdated = Date()
-            featurePollCoordinator.recordError(.services, message: error.localizedDescription, at: lastServicesUpdated ?? .now)
             return .failure(error.localizedDescription, lastServicesUpdated ?? .now)
         }
     }

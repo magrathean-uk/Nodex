@@ -102,23 +102,22 @@ enum SSHCommand {
       // ignores SYSTEMD_COLORS, so the listings also go through `cat` (stdout not a tty).
       // The pipe hides systemctl's status, so [SERVICES_END] is printed only when the full
       // listing exits 0. That listing includes failed units, so it alone decides success.
+      // The JSON listing is read once and printed as it is. An older systemd accepts the option and prints its table
+      // all the same, so only an answer that starts as JSON counts; without one the plain listings follow.
       // The unit files and their links add the installed services that are not in memory. Without
       // them the list holds what list-units printed.
       return """
         export SYSTEMD_COLORS=0
         printf '[SERVICES]\\n';
-        if systemctl list-units --type=service --all --output=json --no-pager >/dev/null 2>&1; then
-          { systemctl list-units --type=service --all --output=json --no-pager && printf '\\n[SERVICES_END]\\n'; } | cat || true;
-        else
-          { systemctl list-units --type=service --all --plain --no-legend --no-pager && printf '\\n[SERVICES_END]\\n'; } | cat || true;
-        fi;
-
-        printf '\\n[SERVICES_FAILED]\\n';
-        if systemctl --failed --type=service --output=json --no-pager >/dev/null 2>&1; then
-          systemctl --failed --type=service --output=json --no-pager | cat || true;
-        else
-          systemctl --failed --type=service --plain --no-legend --no-pager | cat || true;
-        fi;
+        _nodex_units=$(systemctl list-units --type=service --all --output=json --no-pager 2>/dev/null) || _nodex_units='';
+        case "$_nodex_units" in
+          '['*)
+            printf '%s\\n\\n[SERVICES_END]\\n' "$_nodex_units";;
+          *)
+            { systemctl list-units --type=service --all --plain --no-legend --no-pager && printf '\\n[SERVICES_END]\\n'; } | cat || true;
+            printf '\\n[SERVICES_FAILED]\\n';
+            systemctl --failed --type=service --plain --no-legend --no-pager | cat || true;;
+        esac;
 
         printf '\\n[SERVICES_INSTALLED]\\n';
         systemctl list-unit-files --type=service --full --no-legend --no-pager 2>/dev/null | cat || true;

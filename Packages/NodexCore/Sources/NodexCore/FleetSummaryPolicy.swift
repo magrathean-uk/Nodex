@@ -232,7 +232,8 @@ public enum FleetSummaryPolicy {
         // Dated ahead of the clock: nobody knows how old it is.
         guard !ClockPolicy.isAhead(sampleAt, of: now) else { return .stale }
         let age = max(0, now.timeIntervalSince(sampleAt))
-        switch PollingLifecyclePolicy.freshnessState(lastUpdatedAge: age, expectedInterval: pollInterval) {
+        let state = PollingLifecyclePolicy.freshnessState(lastUpdatedAge: age, expectedInterval: pollInterval)
+        switch state {
         case .stale, .unavailable:
             return .stale
         case .live, .delayed:
@@ -240,7 +241,7 @@ public enum FleetSummaryPolicy {
             let hasCurrent = [readings.cpu, readings.memory, readings.disk]
                 .contains { $0.map { isCurrent($0.observedAt, now: now, window: window) } ?? false }
             guard hasCurrent else { return .unavailable }
-            return age <= max(1, pollInterval) * 1.5 ? .fresh : .delayed
+            return state == .live ? .fresh : .delayed
         }
     }
 

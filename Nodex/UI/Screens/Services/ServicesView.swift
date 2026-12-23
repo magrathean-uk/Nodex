@@ -103,7 +103,7 @@ struct ServicesView: View {
             ServiceDetailView(service: route.service, serverID: route.serverID)
                 .id(route)
         }
-        .hapticRefreshable { await refresh() }
+        .outcomeRefreshable { await refresh() }
     }
 
     // MARK: - Sudo Suggestion Banner
@@ -425,10 +425,11 @@ struct ServicesView: View {
     // MARK: - Helpers
 
     @MainActor
-    private func refresh() async {
+    @discardableResult
+    private func refresh() async -> RefreshFeedback {
         isRefreshing = true
-        await viewModel.refreshServices()
-        isRefreshing = false
+        defer { isRefreshing = false }
+        return await viewModel.refreshServices().refreshFeedback
     }
 
     private func consumePendingServiceRoute() {

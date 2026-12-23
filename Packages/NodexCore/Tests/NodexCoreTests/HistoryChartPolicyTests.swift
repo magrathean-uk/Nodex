@@ -38,6 +38,10 @@ struct HistoryChartPolicyTests {
         let now = t0.addingTimeInterval(1800)
         let kept = ChartSeriesPolicy.retained(samples, now: now, window: 1000, maxCount: 100)
         #expect(kept.count == 2)
+        // Samples dated after `now` were taken before the clock was set back.
+        let earlier = ChartSeriesPolicy.retained(
+            samples, now: t0.addingTimeInterval(700), window: 1000, maxCount: 100)
+        #expect(earlier.map(\.value) == [1, 2])
     }
 
     @Test func summaryAndLabels() throws {

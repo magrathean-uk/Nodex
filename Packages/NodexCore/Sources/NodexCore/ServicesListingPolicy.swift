@@ -2,21 +2,14 @@ import Foundation
 
 /// What the Services list should show, decided once from loading, search, error and cached state (#49).
 public enum ServicesListingPolicy {
-    /// Services poll no faster than this, whatever the core readings cadence is.
-    public static let minimumListingInterval: TimeInterval = 30
-
-    public static func expectedInterval(serverPollInterval: Int) -> TimeInterval {
-        TimeInterval(max(Int(minimumListingInterval), serverPollInterval))
-    }
-
     /// Freshness of the last successful listing, judged against the services cadence.
     public static func freshness(
         lastSuccessAge: TimeInterval?,
-        serverPollInterval: Int
+        input: PollingPolicyInput
     ) -> PollingFreshnessPresentation {
         PollingFreshnessPresentationPolicy.presentation(
             lastUpdatedAge: lastSuccessAge,
-            expectedInterval: expectedInterval(serverPollInterval: serverPollInterval)
+            expectedInterval: PollingCadencePolicy.servicesInterval(input)
         )
     }
 

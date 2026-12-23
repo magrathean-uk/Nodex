@@ -26,7 +26,9 @@ final class PollingService {
     
     func shouldRunSlowPoll(now: Date = .now) -> Bool {
         guard let last = lastSlowPollDate else { return true }
-        return now.timeIntervalSince(last) >= 60
+        let age = now.timeIntervalSince(last)
+        // Below zero the clock was set back since then.
+        return age < 0 || age >= 60
     }
     
     func reset() {

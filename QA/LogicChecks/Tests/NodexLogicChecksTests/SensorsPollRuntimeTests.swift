@@ -35,7 +35,6 @@ struct SensorsPollRuntimeTests {
         struct HostConfig: Equatable, Sendable { var id = UUID() }
         struct OverviewMetrics { var cpuTemperature: TemperatureReading? }
         struct CPUSummary {}
-        enum ConnectionQuality { case unknown }
         struct StubClient { func isHeld(_ id: UUID) -> Bool { false } }
 
         @MainActor final class PollingState {
@@ -71,8 +70,6 @@ struct SensorsPollRuntimeTests {
             var reconnectAttempt = 0
             var isReconnecting = false
             var reconnectDeadline: Date?
-            var latencyHistory: [TimeInterval] = []
-            var connectionQuality: ConnectionQuality = .unknown
             var hasConnectedOnce = false
             var previousCPUSummary: CPUSummary?
             var lastFastPollDate: Date?

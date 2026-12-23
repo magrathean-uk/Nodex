@@ -83,11 +83,9 @@ final class MonitoringContextPolicyTests: XCTestCase {
     }
 
     func testRefreshFeedbackSeparatesSuccessFromSkippedAndFailed() {
-        let t0 = Date(timeIntervalSince1970: 1_000)
-        let t1 = t0.addingTimeInterval(5)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: true, updatedBefore: t0, updatedAfter: t1), .succeeded)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: true, updatedBefore: t0, updatedAfter: t0), .skipped)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: false, updatedBefore: t0, updatedAfter: t0), .failed)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: false, isConnected: false, updatedBefore: nil, updatedAfter: nil), .failed)
+        XCTAssertEqual(RefreshFeedback.combined([.succeeded, .skipped]), .succeeded)
+        XCTAssertEqual(RefreshFeedback.combined([.succeeded, .failed]), .failed)
+        XCTAssertEqual(RefreshFeedback.combined([.skipped]), .skipped)
+        XCTAssertEqual(RefreshFeedback.combined([]), .skipped)
     }
 }
