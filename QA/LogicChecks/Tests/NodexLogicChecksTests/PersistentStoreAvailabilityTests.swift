@@ -135,7 +135,7 @@ struct PersistentStoreAvailabilityTests {
 
                 // The app ends while the old files are set aside: before a new store exists, after it was created,
                 // and with only a part moved. The next launch puts everything back before it opens anything.
-                func launch() -> String {
+                @MainActor func launch() -> String {
                     let next = PersistentStoreController(open: { throw NoStore() }, storeURL: store)
                     _ = next.load()
                     let wal = try? Data(contentsOf: URL(fileURLWithPath: store.path + "-wal"))
