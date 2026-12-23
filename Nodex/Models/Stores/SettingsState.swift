@@ -221,8 +221,20 @@ final class SettingsState {
         await viewModel.setBackgroundAlerts(enabled: enabled, for: serverID)
     }
 
-    func backgroundAlertsLastCheck(for serverID: UUID?) -> Date? {
-        viewModel.backgroundAlertsLastCheck(for: serverID)
+    func backgroundCheckNote(for serverID: UUID?, rules: [HealthRule]) -> String? {
+        viewModel.backgroundCheckNote(for: serverID, rules: rules)
+    }
+
+    func backgroundChecksDependOnNetwork(for serverID: UUID?) -> Bool {
+        viewModel.backgroundChecksDependOnNetwork(for: serverID)
+    }
+
+    func alertsWhenPrivateHostIsSilent(for serverID: UUID?) -> Bool {
+        viewModel.alertsWhenPrivateHostIsSilent(for: serverID)
+    }
+
+    func setAlertsWhenPrivateHostIsSilent(_ enabled: Bool, for serverID: UUID?) {
+        viewModel.setAlertsWhenPrivateHostIsSilent(enabled, for: serverID)
     }
 
     func createSupportBundle(includeDocker: Bool) async throws -> URL {

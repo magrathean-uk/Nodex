@@ -48,10 +48,11 @@ enum ExternalProbe {
         }
     }
 
-    /// TCP-dials the server's SSH endpoint. A refused or unanswered connection
-    /// both count as unreachable: either way the monitored service entry point
+    /// Dials the server's SSH endpoint and waits for the server's greeting. The open port alone proves little:
+    /// the kernel answers for a hung server, and a proxy for one that is off. Nothing is sent. A refused or
+    /// unanswered connection both count as unreachable: either way the monitored service entry point
     /// is down from this vantage. See `BackgroundDialOutcome.judgesServer` for the rest.
-    static func tcpProbe(host: String, port: Int, timeout: TimeInterval) async -> BackgroundDialOutcome {
+    static func sshProbe(host: String, port: Int, timeout: TimeInterval) async -> BackgroundDialOutcome {
         guard port > 0, port <= 65_535, let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             return .timedOut
         }
@@ -60,38 +61,14 @@ enum ExternalProbe {
             port: nwPort,
             using: .tcp
         )
-        let waitingReason = OSAllocatedUnfairLock<BackgroundDialOutcome?>(initialState: nil)
+        // What a timeout reports: the reason the connection is still waiting, or a port without a greeting.
+        let pendingReason = OSAllocatedUnfairLock<BackgroundDialOutcome?>(initialState: nil)
 
         return await withTaskGroup(of: BackgroundDialOutcome.self) { group in
             group.addTask {
                 await withCheckedContinuation { (continuation: CheckedContinuation<BackgroundDialOutcome, Never>) in
                     let resumed = OSAllocatedUnfairLock(initialState: false)
-                    connection.stateUpdateHandler = { state in
-                        let outcome: BackgroundDialOutcome?
-                        switch state {
-                        case .ready:
-                            outcome = .connected
-                        case .cancelled:
-                            outcome = .cancelled
-                        case .failed(let error):
-                            outcome = ExternalProbe.dialOutcome(for: error)
-                        case .waiting(let error):
-                            // A refusal is the host's answer. Anything else (no route
-                            // yet, DNS not ready) may clear while the network settles:
-                            // NW retries, and the timeout below reports the last reason.
-                            let reason = ExternalProbe.dialOutcome(for: error)
-                            waitingReason.withLock { $0 = reason }
-                            outcome = reason == .refused ? reason : nil
-                        case .preparing:
-                            // Trying again: an earlier reason no longer explains a timeout.
-                            waitingReason.withLock { $0 = nil }
-                            outcome = nil
-                        case .setup:
-                            outcome = nil
-                        @unknown default:
-                            outcome = nil
-                        }
-                        guard let outcome else { return }
+                    let finish: @Sendable (BackgroundDialOutcome) -> Void = { outcome in
                         let isFirst = resumed.withLock { done -> Bool in
                             if done { return false }
                             done = true
@@ -100,6 +77,32 @@ enum ExternalProbe {
                         guard isFirst else { return }
                         continuation.resume(returning: outcome)
                     }
+                    connection.stateUpdateHandler = { [weak connection] state in
+                        switch state {
+                        case .ready:
+                            pendingReason.withLock { $0 = .sshNotAnswering }
+                            guard let connection else { return }
+                            ExternalProbe.readGreeting(from: connection, received: Data(), finish: finish)
+                        case .cancelled:
+                            finish(.cancelled)
+                        case .failed(let error):
+                            finish(ExternalProbe.dialOutcome(for: error))
+                        case .waiting(let error):
+                            // A refusal is the host's answer. Anything else (no route
+                            // yet, DNS not ready) may clear while the network settles:
+                            // NW retries, and the timeout below reports the last reason.
+                            let reason = ExternalProbe.dialOutcome(for: error)
+                            pendingReason.withLock { $0 = reason }
+                            if reason == .refused { finish(reason) }
+                        case .preparing:
+                            // Trying again: an earlier reason no longer explains a timeout.
+                            pendingReason.withLock { $0 = nil }
+                        case .setup:
+                            break
+                        @unknown default:
+                            break
+                        }
+                    }
                     connection.start(queue: .global(qos: .utility))
                 }
             }
@@ -107,7 +110,7 @@ enum ExternalProbe {
                 try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
                 // A cancelled sleep ends early: that is not a timeout.
                 if Task.isCancelled { return .cancelled }
-                return waitingReason.withLock { $0 } ?? .timedOut
+                return pendingReason.withLock { $0 } ?? .timedOut
             }
 
             let first = await group.next() ?? .cancelled
@@ -116,6 +119,26 @@ enum ExternalProbe {
             connection.cancel()
             group.cancelAll()
             return first
+        }
+    }
+
+    /// Reads until the greeting is recognised, the server closes or too much else has arrived. A fault on the
+    /// phone's side (its network went away) stays that, and is not blamed on the server.
+    private static func readGreeting(
+        from connection: NWConnection, received: Data, finish: @escaping @Sendable (BackgroundDialOutcome) -> Void
+    ) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { data, _, isComplete, error in
+            let all = received + (data ?? Data())
+            if let isSSH = SSHGreetingPolicy.isSSHServer(all) {
+                finish(isSSH ? .connected : .sshNotAnswering)
+            } else if let error {
+                let outcome = ExternalProbe.dialOutcome(for: error)
+                finish(outcome.judgesServer ? .sshNotAnswering : outcome)
+            } else if isComplete {
+                finish(.sshNotAnswering)
+            } else {
+                readGreeting(from: connection, received: all, finish: finish)
+            }
         }
     }
 

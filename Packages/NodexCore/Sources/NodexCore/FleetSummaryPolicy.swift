@@ -29,29 +29,34 @@ public struct FleetLatestReadings: Equatable, Sendable {
     }
 
     /// Folds one sample in. A field only moves forward in time, so out-of-order samples and cold loads
-    /// that arrive after a live sample cannot replace a newer reading. Nil fields leave the old value.
+    /// that arrive after a live sample cannot replace a newer reading; only one dated ahead of `now`, from a
+    /// time when the clock was wrong, gives way. Nil fields leave the old value.
     public mutating func record(
-        timestamp: Date, cpu: Double?, memory: Double?, disk: Double?, diskObservedAt: Date? = nil
+        timestamp: Date, cpu: Double?, memory: Double?, disk: Double?, diskObservedAt: Date? = nil,
+        now: Date = .now
     ) {
-        if lastSampleAt.map({ timestamp > $0 }) ?? true { lastSampleAt = timestamp }
-        Self.advance(&self.cpu, cpu, at: timestamp)
-        Self.advance(&self.memory, memory, at: timestamp)
-        Self.advance(&self.disk, disk, at: diskObservedAt ?? timestamp)
+        if ClockPolicy.replaces(timestamp, lastSampleAt, now: now) { lastSampleAt = timestamp }
+        Self.advance(&self.cpu, cpu, at: timestamp, now: now)
+        Self.advance(&self.memory, memory, at: timestamp, now: now)
+        Self.advance(&self.disk, disk, at: diskObservedAt ?? timestamp, now: now)
     }
 
     /// Keeps the newer of each field, so a cold load cannot replace a reading recorded live meanwhile.
-    public mutating func merge(_ other: FleetLatestReadings) {
-        if let theirs = other.lastSampleAt, lastSampleAt.map({ theirs > $0 }) ?? true { lastSampleAt = theirs }
+    public mutating func merge(_ other: FleetLatestReadings, now: Date = .now) {
+        if let theirs = other.lastSampleAt, ClockPolicy.replaces(theirs, lastSampleAt, now: now) {
+            lastSampleAt = theirs
+        }
         for (slot, value) in [(\FleetLatestReadings.cpu, other.cpu), (\.memory, other.memory), (\.disk, other.disk)] {
             guard let value else { continue }
-            if let mine = self[keyPath: slot], mine.observedAt >= value.observedAt { continue }
+            guard ClockPolicy.replaces(value.observedAt, self[keyPath: slot]?.observedAt, now: now) else { continue }
             self[keyPath: slot] = value
         }
     }
 
-    private static func advance(_ slot: inout FleetTimedValue?, _ value: Double?, at date: Date) {
+    private static func advance(_ slot: inout FleetTimedValue?, _ value: Double?, at date: Date, now: Date) {
         guard let value, value.isFinite else { return }
-        if let current = slot, current.observedAt > date { return }
+        if let current = slot, current.observedAt != date,
+            !ClockPolicy.replaces(date, current.observedAt, now: now) { return }
         slot = FleetTimedValue(value: value, observedAt: date)
     }
 }
@@ -224,6 +229,8 @@ public enum FleetSummaryPolicy {
         _ readings: FleetLatestReadings?, now: Date, pollInterval: TimeInterval
     ) -> FleetCoverageState {
         guard let sampleAt = readings?.lastSampleAt, let readings else { return .neverObserved }
+        // Dated ahead of the clock: nobody knows how old it is.
+        guard !ClockPolicy.isAhead(sampleAt, of: now) else { return .stale }
         let age = max(0, now.timeIntervalSince(sampleAt))
         switch PollingLifecyclePolicy.freshnessState(lastUpdatedAge: age, expectedInterval: pollInterval) {
         case .stale, .unavailable:
@@ -231,10 +238,14 @@ public enum FleetSummaryPolicy {
         case .live, .delayed:
             let window = confirmedWindow(pollInterval: pollInterval)
             let hasCurrent = [readings.cpu, readings.memory, readings.disk]
-                .contains { $0.map { now.timeIntervalSince($0.observedAt) <= window } ?? false }
+                .contains { $0.map { isCurrent($0.observedAt, now: now, window: window) } ?? false }
             guard hasCurrent else { return .unavailable }
             return age <= max(1, pollInterval) * 1.5 ? .fresh : .delayed
         }
+    }
+
+    private static func isCurrent(_ date: Date, now: Date, window: TimeInterval) -> Bool {
+        now.timeIntervalSince(date) <= window && !ClockPolicy.isAhead(date, of: now)
     }
 
     /// `polledServerIDs` are the servers the app is trying to poll; `nil` means all of them. Only
@@ -247,7 +258,7 @@ public enum FleetSummaryPolicy {
         summary.serverCount = members.count
         let window = confirmedWindow(pollInterval: pollInterval)
         func current(_ value: FleetTimedValue?) -> FleetTimedValue? {
-            value.flatMap { now.timeIntervalSince($0.observedAt) <= window ? $0 : nil }
+            value.flatMap { isCurrent($0.observedAt, now: now, window: window) ? $0 : nil }
         }
         for member in members {
             let latest = readings[member.id]
@@ -266,7 +277,8 @@ public enum FleetSummaryPolicy {
             if state == .stale, let sampleAt = latest?.lastSampleAt {
                 summary.exceptions.append(FleetException(
                     serverID: member.id, serverName: member.name, kind: .notReporting,
-                    severity: .warning, value: nil, observedAt: sampleAt))
+                    severity: .warning, value: nil,
+                    observedAt: ClockPolicy.isAhead(sampleAt, of: now) ? nil : sampleAt))
             }
             guard let latest else { continue }
             for (kind, reading, average) in [

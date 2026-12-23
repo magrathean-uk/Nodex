@@ -209,7 +209,8 @@ struct ConnectionLifecycleRuntimeTests {
         #expect(model.contains(Self.rejectionWiring))
         let connect = try Self.declaration("func performConnect(", in: "Nodex/Services/SSH/Client/RealSSHExecutor.swift")
         #expect(connect.contains("let userRejected = HostKeyHoldCheck.userRejected"))
-        #expect(connect.contains("HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)"))
+        #expect(connect.contains("HostKeyVerifier(server: server, trust: trust, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)"))
+        #expect(connect.contains("let trust = KnownHostsTrustAdapter(mayPrompt: HostKeyTrustMode.mayPrompt)"))
         let verifier = try SourceHarness.text("Nodex/Services/SSH/Client/HostKeyVerifier.swift")
         #expect(verifier.contains("HostKeyHoldCheck.$userRejected.withValue(userRejected)"))
     }
@@ -905,6 +906,8 @@ struct ConnectionLifecycleRuntimeTests {
         func clearPublicIP() { publicIP = nil }
         func recordPublicIPResult(_ ip: String?, at date: Date) { publicIP = ip ?? publicIP }
         func reconcileBackgroundAlertsWhenConnected() {}
+        func backgroundSignInWorked(for serverID: UUID) {}
+        func forgetBackgroundAlerts(for serverID: UUID) {}
         func scheduleBackgroundHealthCheck() {}
         func updateSystemSurfaceCatalog() { surfaceRefreshes += 1 }
         func updateServiceShortcutCatalog(for id: UUID, services: [String]) {}

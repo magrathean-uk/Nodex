@@ -121,6 +121,20 @@ struct HealthWidgetCacheRuntimeTests {
             """)
     }
 
+    /// A row written while the clock was days ahead must not turn away the checks made after it was corrected.
+    @Test func aRowDatedAheadOfTheClockGivesWay() throws {
+        _ = try runWriter("""
+            let a = UUID()
+            let now = Date().timeIntervalSinceReferenceDate
+            await writer.upsert(row: row(a, .clear, at: now + 2 * 86_400))
+            await writer.upsert(row: row(a, .unreachable, at: now))
+            check(cache.load()?.rows == [row(a, .unreachable, at: now)], "a check made now replaces the row from the future")
+            await writer.removeRows(serverIDs: [a], at: Date().addingTimeInterval(2 * 86_400))
+            await writer.upsert(row: row(a, .warning, at: now + 1))
+            check(cache.load()?.rows == [row(a, .warning, at: now + 1)], "nor does an invalidation from the future block it")
+            """)
+    }
+
     @Test func corruptOrNewerFileReadsAsNilAndTheNextWriteReplacesIt() throws {
         _ = try runWriter("""
             let a = UUID()

@@ -161,7 +161,7 @@ extension AppViewModel {
         favoriteServerIDs = serverStore.favoriteServerIDs
         NodexShortcutServiceCatalogStore.removeServices(for: id)
         NodexShortcutContainerCatalogStore.removeContainers(for: id)
-        Task { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [id]) }
+        forgetBackgroundAlerts(for: id)
 
         if selectedServerID == nil {
             selectedServerID = servers.first?.id

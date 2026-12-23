@@ -602,6 +602,7 @@ actor SSHClient {
         let authPause = SSHTimeoutPause()
         defer { authPause.finish() }
         let userRejected = HostKeyHoldCheck.userRejected  // the calling gate's, for a trust prompt (D40)
+        let trust = KnownHostsTrustAdapter(mayPrompt: HostKeyTrustMode.mayPrompt)
 
         let bootstrap = ClientBootstrap(group: group)
             .connectTimeout(.seconds(30))
@@ -619,7 +620,7 @@ actor SSHClient {
                     return channel.eventLoop.makeFailedFuture(error)
                 }
 
-                let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
+                let serverAuth = HostKeyVerifier(server: server, trust: trust, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
                 let handler = NIOSSHHandler(
                     role: .client(
                         .init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),

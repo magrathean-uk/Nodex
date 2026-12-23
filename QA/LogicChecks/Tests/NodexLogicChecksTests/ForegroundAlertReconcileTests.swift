@@ -33,6 +33,7 @@ struct ForegroundAlertReconcileTests {
                     post: { finding in
                         posted.append(finding.title)
                         duringDelivery()
+                        return true
                     },
                     clearDelivered: { _ in }, postRecovery: { _ in duringDelivery() })
                 return posted
