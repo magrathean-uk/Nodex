@@ -6,22 +6,25 @@ import SwiftUI
 extension AppViewModel {
     // MARK: - Helpers & Data Management
 
-    func addServer(_ server: HostConfig) {
+    /// False when the server could not be saved: nothing was added or selected then.
+    @discardableResult
+    func addServer(_ server: HostConfig) -> Bool {
         if isDemoMode && server.id != Self.demoServerConfig.id {
             triggerHaptic(.warning)
-            return
+            return false
         }
-        serverStore.add(server)
+        let saved = serverStore.add(server)
         // Adding after a failed load reads the saved rows and favourites again.
         serversLoadFailed = serverStore.loadFailed
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
-        guard servers.contains(where: { $0.id == server.id }) else {
+        guard saved else {
             triggerHaptic(.warning)
-            return
+            return false
         }
         selectServer(server.id)
         updateSystemSurfaceCatalog()
+        return true
     }
 
     func selectServer(_ id: UUID) {

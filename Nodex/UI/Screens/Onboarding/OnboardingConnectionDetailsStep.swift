@@ -6,9 +6,8 @@ struct ConnectionDetailsStep: View {
     let animationTrigger: Int
     @Binding var draft: ServerDraft
     @Binding var portText: String
-    @Binding var authTestStatus: String?
-    @Binding var authTestSucceeded: Bool
-    @Binding var testPassed: Bool
+    /// An edit of host or port: the last test says nothing about the new address.
+    let onEdit: () -> Void
     let onContinue: () -> Void
 
     enum Field: Hashable {
@@ -50,10 +49,9 @@ struct ConnectionDetailsStep: View {
                             .textContentType(.none)
                             .multilineTextAlignment(.trailing)
                             .onChange(of: draft.host) { oldValue, newValue in
+                                // The text itself stays as typed until the field is left: half an address
+                                // ("example.com:", "2001:") would lose its colon.
                                 let normalizedHost = ServerInputNormalizer.host(newValue)
-                                if normalizedHost != newValue {
-                                    draft.host = normalizedHost
-                                }
                                 let previousHost = ServerInputNormalizer.host(oldValue)
                                 if draft.serverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     || draft.serverName == oldValue
@@ -61,9 +59,12 @@ struct ConnectionDetailsStep: View {
                                 {
                                     draft.serverName = normalizedHost
                                 }
-                                testPassed = false
-                                authTestStatus = nil
-                                authTestSucceeded = false
+                                onEdit()
+                            }
+                            .onChange(of: focusedField) { oldField, newField in
+                                guard oldField == .host, newField != .host else { return }
+                                draft.applyTypedAddress()
+                                showDraftPort()
                             }
                     }
                     LabeledContent("Port") {
@@ -77,15 +78,13 @@ struct ConnectionDetailsStep: View {
                             .onChange(of: portText) { _, newValue in
                                 let sanitized = ServerInputNormalizer.sanitizedPort(
                                     from: newValue,
-                                    fallback: draft.port
+                                    fallback: ServerInputNormalizer.defaultPort
                                 )
                                 draft.port = sanitized.port
                                 if portText != sanitized.text {
                                     portText = sanitized.text
                                 }
-                                testPassed = false
-                                authTestStatus = nil
-                                authTestSucceeded = false
+                                onEdit()
                             }
                     }
                 }
@@ -96,11 +95,17 @@ struct ConnectionDetailsStep: View {
                     primaryDisabled: draft.normalizedHost.isEmpty,
                     onPrimary: {
                         draft.normalizeConnectionFields()
-                        portText = "\(draft.port)"
+                        showDraftPort()
                         onContinue()
                     }
                 )
             }
         )
+    }
+
+    /// Shows a port that came with the address; an empty field keeps showing its default.
+    private func showDraftPort() {
+        let shown = Int(portText) ?? ServerInputNormalizer.defaultPort
+        if shown != draft.port { portText = "\(draft.port)" }
     }
 }

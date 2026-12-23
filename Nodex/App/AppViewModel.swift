@@ -109,6 +109,7 @@ final class AppViewModel {
         let capabilities: ServerCapabilities?
         let netDevRaw: String?
         let diskstatsRaw: String?
+        /// When the poll behind these values started, as for `lastFastPollDate`.
         let timestamp: Date
     }
 

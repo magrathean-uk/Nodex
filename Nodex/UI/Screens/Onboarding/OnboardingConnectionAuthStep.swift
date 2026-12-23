@@ -1,20 +1,30 @@
 import SwiftUI
 import NodexCore
 
+// MARK: - Test Result
+
+/// Everything the screens show about one connection test. It is replaced as a whole, so a status, a list of
+/// limits or a log never outlives the details it belongs to.
+struct OnboardingTestResult {
+    var isRunning = false
+    var status: String?
+    var tone = OnboardingStatusTone.neutral
+    var passed = false
+    var preflightReport: OnboardingPreflightReport?
+    /// The connection log, shown after a failure so that the user can report it.
+    var log: String?
+}
+
 // MARK: - Connection Auth Step
 
 struct ConnectionAuthStep: View {
     let animationTrigger: Int
     @Binding var draft: ServerDraft
-    @Binding var authTestRunning: Bool
-    @Binding var authTestStatus: String?
-    @Binding var authTestSucceeded: Bool
-    @Binding var testPassed: Bool
-    @Binding var preflightReport: OnboardingPreflightReport?
-    @Binding var isDocumentPickerPresented: Bool
+    @Binding var test: OnboardingTestResult
     @Binding var keyImportError: String?
-    @Binding var sshDiagLog: String?
-    @Binding var authTask: Task<Void, Never>?
+    @Binding var keyNeedsPassphrase: Bool
+    /// Stops the running test and clears the last result.
+    let onEdit: () -> Void
     /// The diagnostic log of the server the running test captured, not the edited draft's (D75).
     let cancelledTestLog: () -> String
 
@@ -31,6 +41,10 @@ struct ConnectionAuthStep: View {
             ignoreKeyboard: false,
             content: {
                 Card(title: "Credentials") {
+                    LabeledContent("Server") {
+                        Text(verbatim: draft.endpointText)
+                            .accessibilityIdentifier("onboarding.endpoint")
+                    }
                     LabeledContent("Username") {
 #if os(iOS)
                         NoAutofillTextField(
@@ -47,11 +61,11 @@ struct ConnectionAuthStep: View {
                         .accessibilityIdentifier("onboarding.username")
 #endif
                     }
-                    .onChange(of: draft.username) { _, _ in
-                        testPassed = false
-                        preflightReport = nil
-                        authTestStatus = nil
-                        authTestSucceeded = false
+                    .onChange(of: draft.username) { oldValue, newValue in
+                        // Saving trims the name; that is not another user.
+                        if ServerInputNormalizer.username(oldValue) != ServerInputNormalizer.username(newValue) {
+                            onEdit()
+                        }
                     }
 
                     AppSegmentedControl(
@@ -65,10 +79,7 @@ struct ConnectionAuthStep: View {
                         }
                     }
                     .onChange(of: draft.authChoice) {
-                        testPassed = false
-                        preflightReport = nil
-                        authTestStatus = nil
-                        authTestSucceeded = false
+                        onEdit()
                     }
 
                     authFields
@@ -97,18 +108,15 @@ struct ConnectionAuthStep: View {
                     }
                     .accessibilityIdentifier("onboarding.tmuxWorkspace")
                     .onChange(of: draft.tmuxEnabled) { _, _ in
-                        testPassed = false
-                        preflightReport = nil
-                        authTestStatus = nil
-                        authTestSucceeded = false
+                        onEdit()
                     }
                 }
 
-                if let status = authTestStatus {
+                if let status = test.status {
                     Card {
                         OnboardingInlineNotice(
                             text: cleanStatusText(status),
-                            kind: statusKind(for: status),
+                            kind: statusKind,
                             isVerbatim: true
                         )
                         .accessibilityElement(children: .combine)
@@ -133,8 +141,7 @@ struct ConnectionAuthStep: View {
                     }
                 }
 
-                // SSH diagnostic log (shown after failure so user can report it)
-                if let log = sshDiagLog, !log.isEmpty {
+                if let log = test.log, !log.isEmpty {
                     Card(title: "Connection log") {
                         Text(log)
                             .font(.caption2.monospaced())
@@ -157,15 +164,12 @@ struct ConnectionAuthStep: View {
                             .foregroundStyle(DS.textSecondary)
                             .multilineTextAlignment(.center)
                     }
-                    if authTestRunning {
+                    if test.isRunning {
                         Button("Cancel & Show Log") {
-                            authTask?.cancel()
-                            authTask = nil
-                            authTestRunning = false
-                            authTestStatus = OnboardingStatusPolicy.cancelledHeadline
-                            preflightReport = nil
+                            onEdit()
                             let log = cancelledTestLog()
-                            sshDiagLog = log.isEmpty ? "(no log captured — connection may not have started)" : log
+                            test.status = OnboardingStatusPolicy.cancelledHeadline
+                            test.log = log.isEmpty ? "(No log captured. The connection may not have started.)" : log
                         }
                         .buttonStyle(.borderless)
                         .accessibilityIdentifier("onboarding.cancelShowLog")
@@ -173,10 +177,10 @@ struct ConnectionAuthStep: View {
                     OnboardingBottomBar(
                         primaryTitle: primaryTitle,
                         primaryDisabled: primaryDisabled,
-                        isLoading: authTestRunning,
+                        isLoading: test.isRunning,
                         loadingTitle: "Testing Connection",
                         onPrimary: {
-                            if shouldCompleteWithoutTesting || testPassed {
+                            if shouldCompleteWithoutTesting || test.passed {
                                 onComplete()
                             } else {
                                 onTest()
@@ -186,7 +190,7 @@ struct ConnectionAuthStep: View {
                 }
             }
         )
-        .animation(DS.springSnappy, value: testPassed)
+        .animation(DS.springSnappy, value: test.passed)
     }
 
     private var shouldCompleteWithoutTesting: Bool {
@@ -202,16 +206,16 @@ struct ConnectionAuthStep: View {
     }
 
     private var primaryTitle: String {
-        OnboardingContinuationPolicy.primaryTitle(credential: credential, testPassed: testPassed)
+        OnboardingContinuationPolicy.primaryTitle(credential: credential, testPassed: test.passed)
     }
 
     private var primaryDisabled: Bool {
-        authTestRunning || !draft.canAttemptAuthenticatedConnection
+        test.isRunning || !draft.canAttemptAuthenticatedConnection
     }
 
     /// Why the primary action is unavailable, shown beside it. Nil while a test is running.
     private var disabledReason: String? {
-        guard !authTestRunning else { return nil }
+        guard !test.isRunning else { return nil }
         return OnboardingContinuationPolicy.disabledReason(
             hasHost: !draft.normalizedHost.isEmpty,
             hasUsername: !draft.normalizedUsername.isEmpty,
@@ -220,19 +224,15 @@ struct ConnectionAuthStep: View {
     }
 
     private var checkedPresentation: OnboardingStatusPresentation? {
-        preflightReport.map { OnboardingStatusPolicy.checked(connectedHeadline: "", report: $0) }
+        test.preflightReport.map { OnboardingStatusPolicy.checked(connectedHeadline: "", report: $0) }
     }
 
-    /// Progress and cancellation are neutral; only a failed or blocked check looks like an error.
-    private func statusKind(for status: String) -> OnboardingInlineNotice.Kind {
-        if authTestRunning
-            || status == OnboardingStatusPolicy.cancelledHeadline
-            || status == OnboardingStatusPolicy.checkingHeadline
-            || status == OnboardingStatusPolicy.checkingToolsHeadline
-        {
-            return .info
+    private var statusKind: OnboardingInlineNotice.Kind {
+        switch test.tone {
+        case .neutral: return .info
+        case .success: return .success
+        case .error: return .error
         }
-        return authTestSucceeded ? .success : .error
     }
 
     @ViewBuilder
@@ -244,10 +244,7 @@ struct ConnectionAuthStep: View {
                     .accessibilityIdentifier("onboarding.password")
             }
             .onChange(of: draft.password) {
-                testPassed = false
-                preflightReport = nil
-                authTestStatus = nil
-                authTestSucceeded = false
+                onEdit()
             }
         case .sshKey:
             if let data = draft.keyData {
@@ -256,10 +253,8 @@ struct ConnectionAuthStep: View {
                         draft.keyData = nil
                         draft.sshKeyPassphrase = ""
                         keyImportError = nil
-                        testPassed = false
-                        preflightReport = nil
-                        authTestStatus = nil
-                        authTestSucceeded = false
+                        keyNeedsPassphrase = false
+                        onEdit()
                     }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("onboarding.removeKey")
@@ -282,10 +277,8 @@ struct ConnectionAuthStep: View {
                 .accessibilityIdentifier("onboarding.keyPassphrase")
             }
             .onChange(of: draft.sshKeyPassphrase) {
-                testPassed = false
-                preflightReport = nil
-                authTestStatus = nil
-                authTestSucceeded = false
+                keyImportError = nil
+                onEdit()
             }
 
             Button {
@@ -310,13 +303,21 @@ struct ConnectionAuthStep: View {
                         draft.keyData = data
                         draft.sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
                         keyImportError = nil
-                        testPassed = false
-                        preflightReport = nil
-                        authTestStatus = nil
-                        authTestSucceeded = false
+                        keyNeedsPassphrase = false
+                        onEdit()
                     }
                     showKeyLibraryPicker = false
                 }
+            }
+
+            // Gone once a passphrase is typed; the test says whether it is the right one.
+            if keyNeedsPassphrase, draft.sshKeyPassphrase.isEmpty {
+                OnboardingInlineNotice(
+                    text: "Encrypted private key imported. Enter its passphrase to continue.",
+                    kind: .info
+                )
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("onboarding.keyPassphraseNotice")
             }
 
             if let error = keyImportError {

@@ -203,20 +203,25 @@ extension OverviewView {
                 }
                 if !guidance.missingPackages.isEmpty {
                     VStack(alignment: .leading, spacing: AppSpacing.s) {
-                        Text("Run on your server to install missing:")
+                        Text(installCommand(for: guidance.missingPackages) == nil
+                            ? "Install with this server's package manager:"
+                            : "Run on your server to install missing:")
                             .font(.subheadline)
                             .foregroundStyle(DS.textSecondary)
-                        Text(installCommand(for: guidance.missingPackages))
+                        Text(installCommand(for: guidance.missingPackages)
+                            ?? guidance.missingPackages.joined(separator: " "))
                             .font(DS.codeFont)
                             .textSelection(.enabled)
                     }
-                    ShareLink(item: installCommand(for: guidance.missingPackages)) {
-                        Label("Share command", systemImage: "square.and.arrow.up")
+                    if let command = installCommand(for: guidance.missingPackages) {
+                        ShareLink(item: command) {
+                            Label("Share command", systemImage: "square.and.arrow.up")
+                        }
+                        .simultaneousGesture(
+                            TapGesture().onEnded {
+                                viewModel.triggerHaptic(.selection)
+                            })
                     }
-                    .simultaneousGesture(
-                        TapGesture().onEnded {
-                            viewModel.triggerHaptic(.selection)
-                        })
                 }
                 Button {
                     retryCapabilityCheck()
@@ -266,9 +271,13 @@ extension OverviewView {
         }
     }
 
-    fileprivate func installCommand(for packages: [String]) -> String {
+    /// Nil when the probe found none of the package managers Nodex knows, as on Alpine: a command for another
+    /// one would not run there.
+    fileprivate func installCommand(for packages: [String]) -> String? {
         let pkgs = packages.joined(separator: " ")
-        let manager = viewModel.capabilities?.packageManager ?? viewModel.hostConfig.distro.packageManager
+        let probed = viewModel.capabilities
+        guard let manager = probed == nil ? viewModel.hostConfig.distro.packageManager : probed?.packageManager
+        else { return nil }
         switch manager {
         case .apt: return "sudo apt update && sudo apt install -y \(pkgs)"
         case .dnf: return "sudo dnf install -y \(pkgs)"
