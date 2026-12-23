@@ -978,8 +978,9 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
     let name: String
     let ipv4: String?
     let ipv6: String?
-    let rxBytesPerSec: Double
-    let txBytesPerSec: Double
+    /// Nil until two readings of the counters exist.
+    let rxBytesPerSec: Double?
+    let txBytesPerSec: Double?
     let rxTotalBytes: Int64
     let txTotalBytes: Int64
     let isUp: Bool
@@ -990,8 +991,8 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
 
     var ipv4Address: String? { ipv4 }
     var ipv6Address: String? { ipv6 }
-    var rxRate: Double { rxBytesPerSec }
-    var txRate: Double { txBytesPerSec }
+    var rxRate: Double? { rxBytesPerSec }
+    var txRate: Double? { txBytesPerSec }
     var rxBytes: Int64 { rxTotalBytes }
     var txBytes: Int64 { txTotalBytes }
 

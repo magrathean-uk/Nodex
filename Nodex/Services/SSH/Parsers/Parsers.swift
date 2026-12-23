@@ -174,11 +174,10 @@ internal enum Parsers {
         var interfaces: [NetworkInterfaceSample] = []
 
         for (name, counters) in current {
-            let prevCounters = previous[name]
-            let rxDelta = max(0, counters.rxBytes - (prevCounters?.rxBytes ?? counters.rxBytes))
-            let txDelta = max(0, counters.txBytes - (prevCounters?.txBytes ?? counters.txBytes))
-            let rxRate = intervalSeconds > 0 ? Double(rxDelta) / intervalSeconds : 0
-            let txRate = intervalSeconds > 0 ? Double(txDelta) / intervalSeconds : 0
+            // Without an earlier reading there is no rate yet, which is not a rate of zero.
+            let earlier = intervalSeconds > 0 ? previous[name] : nil
+            let rxRate = earlier.map { Double(max(0, counters.rxBytes - $0.rxBytes)) / intervalSeconds }
+            let txRate = earlier.map { Double(max(0, counters.txBytes - $0.txBytes)) / intervalSeconds }
             let addrs = addrMap[name] ?? (nil, nil)
             let iface = NetworkInterfaceSample(
                 id: name,

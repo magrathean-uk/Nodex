@@ -37,6 +37,21 @@ struct MonitoringContextWiringTests {
         #expect(overlay.contains("InitialSyncPolicy.shouldReveal"))
         #expect(overlay.contains("InitialSyncPolicy.optionalStep"))
         #expect(overlay.contains("ScrollView"))
+        // The dates of a success, not of an attempt.
+        #expect(overlay.contains("succeededAt: viewModel.lastServicesListed"))
+        #expect(overlay.contains("succeededAt: viewModel.publicIPRecord.fetchedAt"))
+    }
+
+    /// Each iPad window has a phase of its own; one that closes must not stop monitoring in the others.
+    @Test func onlyTheAppsPhaseStopsMonitoring() throws {
+        let app = try source("Nodex/App/NodexApp.swift")
+        let root = try source("Nodex/UI/Navigation/RootTabView.swift")
+        for call in ["viewModel.sceneDidEnterBackground()", "viewModel.sceneDidBecomeInactive()"] {
+            #expect(app.contains(call))
+            #expect(!root.contains(call))
+        }
+        // A window that opens while the app is active gets no change of phase.
+        #expect(root.contains("if scenePhase == .active { viewModel.screensAreInFront() }"))
     }
 
     @Test func staleCompletionCannotDismissANewAttempt() throws {

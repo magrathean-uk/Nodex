@@ -271,7 +271,7 @@ struct HostileServerOutputRuntimeTests {
     func oversizedAndNegativeCountersDoNotEndTheApp() throws {
         try expectLines([
             "memory-normal used=614400", "memory-huge total=true cache=true", "memory-negative total=0",
-            "net-after-negative rate=[0.0]", "net-negative count=0",
+            "net-after-negative rate=[nil]", "net-negative count=0",
         ])
     }
 

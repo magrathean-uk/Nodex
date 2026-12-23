@@ -387,12 +387,13 @@ struct ActionOutcomeRuntimeTests {
         async let rejected = power("reboot-sudo-rejected", .reboot, probe: 1, prime: 1, command: .drop)
         async let timedOut = power("shutdown-timeout", .shutdown, probe: 0, command: .silent)
         async let returned = power("reboot-returned", .reboot, probe: 0, command: .exit(0, ""))
+        async let poweroffReturned = power("poweroff-returned", .poweroff, probe: 0, command: .exit(0, ""))
         async let writePending = power("poweroff-write-pending", .poweroff, probe: 0, command: .exit(0, ""), writeLost: true)
         async let localReset = power("poweroff-local-reset", .poweroff, probe: 0, command: .silent, resetWhenSent: true)
         async let otherServer = power("reboot-other-server", .reboot, probe: 0, command: .exit(0, ""), expectOther: true)
         async let switchedReturn = power("reboot-returned-after-switch", .reboot, probe: 0, command: .exitLater(0, ""), switchWhileRunning: true)
         async let switchedDrop = power("reboot-dropped-after-switch", .reboot, probe: 0, command: .drop, switchWhileRunning: true)
-        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, writePending, localReset, otherServer, switchedReturn, switchedDrop] { print(line) }
+        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, poweroffReturned, writePending, localReset, otherServer, switchedReturn, switchedDrop] { print(line) }
         """#
 
     /// D46 blocker 4, D48 blocker 1: a power action shows "initiated" when its command's write completed and the
@@ -412,6 +413,8 @@ struct ActionOutcomeRuntimeTests {
             "reboot-sudo-rejected sent=0 shown=wrong-sudo-password transcript=failure disconnected=false",
             "shutdown-timeout sent=1 shown=outcome-unknown transcript=failure disconnected=false",
             "reboot-returned sent=1 shown=tick:Reboot initiated transcript=success disconnected=true",
+            // Every accepted power action ends the session: the server is going away on purpose.
+            "poweroff-returned sent=1 shown=tick:Power Off initiated transcript=success disconnected=true",
             "poweroff-write-pending sent=0 shown=outcome-unknown transcript=failure disconnected=false",
             "poweroff-local-reset sent=1 shown=outcome-unknown transcript=failure disconnected=false",
             // D55: the confirmation named another server, or the active one changed after the first check.

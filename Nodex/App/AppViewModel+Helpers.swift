@@ -17,10 +17,16 @@ extension AppViewModel {
         BackgroundSessionKeeper.shared.end()
     }
 
-    func sceneDidBecomeActive() {
+    /// The screens are in front and not covered. Also for a window that opens when the app is active already, as
+    /// after onboarding: no change of phase tells it.
+    func screensAreInFront() {
         isSceneActive = true
         featurePollCoordinator.isPaused = false
         cancelBackgroundDisconnect()
+    }
+
+    func sceneDidBecomeActive() {
+        screensAreInFront()
         reconcileBackgroundAlertsWhenConnected()
 
         guard !isManuallyDisconnected, !servers.isEmpty else { return }
@@ -42,11 +48,13 @@ extension AppViewModel {
         guard autoConnect, canConnectSelectedServer,
             !sshClient.isHeld(hostConfig.id)
         else { return }
-        Task { await self.connect(assumeConnected: hasConnectedOnce, preservePrefetch: hasConnectedOnce) }
+        // The state stays "connecting", with the last readings on screen, until the server has answered.
+        Task { await self.connectAutomatically(preservePrefetch: hasConnectedOnce) }
     }
 
     /// An iOS interruption (Control Center, a call banner, the app switcher): feature polls keep their
     /// cadence and skip the fetches that fall due, and none starts, until the scene is active again (#16).
+    /// This and sceneDidEnterBackground() are for the whole app: NodexApp calls them once no window is active.
     func sceneDidBecomeInactive() {
         featurePollCoordinator.isPaused = true
     }
@@ -91,8 +99,10 @@ extension AppViewModel {
                 // its own would wait behind container and log reads and take their time for the network's.
                 try? await Task.sleep(nanoseconds: 10 * 1_000_000_000)
                 guard !Task.isCancelled, selectedServerID == target.id else { return }
-                if connectionState == .connected, let latency = await sshClient.roundTrip(for: target) {
+                if connectionState == .connected {
+                    let latency = await sshClient.roundTrip(for: target)
                     guard !Task.isCancelled, selectedServerID == target.id else { return }
+                    // Nil when this shell measured nothing: the earlier figure must not pass for a current one.
                     lastPingLatency = latency
                 }
             }
