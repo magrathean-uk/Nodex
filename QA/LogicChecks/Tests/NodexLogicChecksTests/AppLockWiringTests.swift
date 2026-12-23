@@ -32,12 +32,36 @@ struct AppLockWiringTests {
         try #require(cancelled.upperBound < failed.lowerBound && failed.upperBound < others.lowerBound)
 
         let onCancel = unlock[cancelled.upperBound..<failed.lowerBound]
-        #expect(onCancel.contains("if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {"))
-        #expect(onCancel.components(separatedBy: "NodexIntentRouteStore.queue(route)").count == 2)
+        #expect(onCancel.contains("dropQueuedAction()"))
+        let drop = try body(of: "dropQueuedAction", in: gate)
+        #expect(drop.contains("if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {"))
+        #expect(drop.components(separatedBy: "NodexIntentRouteStore.queue(route)").count == 2)
 
         let onFailure = unlock[failed.upperBound..<others.lowerBound]
         #expect(onFailure.contains("_ = NodexIntentRouteStore.consume()"))
         #expect(!onFailure.contains("NodexIntentRouteStore.queue("))
+    }
+
+    /// Whoever queued a Shortcut and left the locked app never unlocked it, so the next unlock must not run it.
+    @Test func leavingTheLockedAppDropsAQueuedAction() throws {
+        let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
+        let drop = try #require(gate.range(of: "if phase == .background, appLock.isLocked { dropQueuedAction() }"))
+        let leave = try #require(gate.range(of: "appLock.sceneDidLeaveActive("))
+        #expect(drop.lowerBound < leave.lowerBound)
+    }
+
+    /// The timer that ends the session in the background must not run on while the user unlocks.
+    @Test func theSessionIsKeptWhileUnlocking() throws {
+        let root = try source("Nodex/UI/Navigation/RootTabView.swift")
+        let keep = try #require(root.range(of: "viewModel.cancelBackgroundDisconnect()"))
+        let held = try #require(root.range(of: "if appLock.isCovered { isActivationHeld = true }"))
+        #expect(keep.lowerBound < held.lowerBound)
+    }
+
+    /// Command-R reaches the window beneath the cover.
+    @Test func refreshIsOffWhileLocked() throws {
+        let shell = try source("Nodex/UI/Navigation/RootTabShell.swift")
+        #expect(shell.contains(".disabled(isRefreshing || appLock.isLocked)"))
     }
 
     @Test func launchAndReturnConnectOnlyAfterTheCoverClears() throws {

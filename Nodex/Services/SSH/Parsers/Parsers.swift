@@ -473,7 +473,8 @@ internal enum Parsers {
                     category: category,
                     severity: severity,
                     message: message,
-                    sourceService: source
+                    sourceService: source,
+                    priority: entry.PRIORITY?.values.first.flatMap { Int($0) }
                 ))
         }
         // An unreadable journal must not pass for an empty one, which journalctl announces in words.

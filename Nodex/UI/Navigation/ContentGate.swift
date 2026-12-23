@@ -26,7 +26,9 @@ struct ContentGate: View {
 
     var body: some View {
         Group {
-            if !hasCompletedOnboarding || !viewModel.hasAnyServers {
+            if viewModel.serversLoadFailed {
+                StoreUnavailableView(message: "The saved servers could not be read.", onRetry: viewModel.retryServerLoad)
+            } else if !hasCompletedOnboarding || !viewModel.hasAnyServers {
                 onboardingFlow
                     .transition(.asymmetric(
                         insertion: .opacity,
@@ -42,6 +44,14 @@ struct ContentGate: View {
         }
         .animation(DS.contentReveal, value: hasCompletedOnboarding)
         .animation(DS.contentReveal, value: viewModel.hasAnyServers)
+        .alert(
+            "Reset Incomplete",
+            isPresented: Binding(get: { viewModel.isResetIncomplete }, set: { viewModel.isResetIncomplete = $0 })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Some saved data could not be deleted. Credentials and preferences are gone. Run Reset App in Settings again.")
+        }
         .environment(\.appLock, appLock)
         .disabled(appLock.isLocked)
         .accessibilityHidden(appLock.isCovered)
@@ -73,6 +83,8 @@ struct ContentGate: View {
                     authenticateAppLock()
                 }
             case .inactive, .background:
+                // Whoever queued it under the lock left without unlocking.
+                if phase == .background, appLock.isLocked { dropQueuedAction() }
                 appLock.sceneDidLeaveActive(toBackground: phase == .background, at: .now)
             @unknown default:
                 break
@@ -151,6 +163,13 @@ struct ContentGate: View {
         }
     }
 
+    /// A queued Shortcut can act on a server; an opened alert only shows its server and finding, so it waits.
+    private func dropQueuedAction() {
+        if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {
+            NodexIntentRouteStore.queue(route)
+        }
+    }
+
     private func authenticateAppLock() {
         guard appLockEnabled else {
             appLock.setEnabled(false)
@@ -182,10 +201,7 @@ struct ContentGate: View {
                     // An interruption by the system is no such refusal and keeps it.
                     switch (authError as? LAError)?.code {
                     case .userCancel:
-                        // An opened alert only shows its server and finding, so it waits for a retry.
-                        if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {
-                            NodexIntentRouteStore.queue(route)
-                        }
+                        dropQueuedAction()
                     case .authenticationFailed:
                         _ = NodexIntentRouteStore.consume()
                     default:

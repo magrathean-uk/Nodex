@@ -73,7 +73,8 @@ extension AppViewModel {
 
     /// Tells the widget how many existing servers are opted in, so it can count unchecked ones.
     func syncWidgetExpectedCount() async {
-        guard !isDemoMode else { return }
+        // After a failed load the list is empty, not the opted-in servers gone.
+        guard !isDemoMode, !serversLoadFailed else { return }
         let known = Set(servers.map(\.id))
         let expected = BackgroundAlertStore.loadConfig().serverIDs.filter(known.contains).count
         await HealthWidgetCacheWriter.shared.setExpectedServerCount(expected)
@@ -157,10 +158,10 @@ extension AppViewModel {
         // Re-arm first so a failure anywhere below never kills the chain.
         scheduleBackgroundHealthCheck()
 
-        // Without the persistent store the server list is empty: every configured
+        // Without the persistent store, or after a failed load, the server list is empty: every configured
         // server would look stale and be pruned, and SSHClient refuses to connect.
-        guard modelContext != nil else {
-            logger.info("Background health check skipped: persistent store unavailable")
+        guard modelContext != nil, !serversLoadFailed else {
+            logger.info("Background health check skipped: saved servers unavailable")
             return
         }
 

@@ -50,6 +50,7 @@ struct ConnectionLifecycleRuntimeTests {
 
     static let members: [(String, String)] = [
         ("Nodex/App/AppViewModel.swift", "var hostConfig: HostConfig {"),
+        ("Nodex/App/AppViewModel+Helpers.swift", "func cancelBackgroundDisconnect()"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidBecomeActive()"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidBecomeInactive()"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidEnterBackground()"),
@@ -778,6 +779,7 @@ struct ConnectionLifecycleRuntimeTests {
     @MainActor final class FakeServerStore {
         var servers: [HostConfig] = []
         var favoriteServerIDs: Set<UUID> = []
+        let loadFailed = false
         func save() {}
         func add(_ server: HostConfig) { servers.append(server) }
         /// A refused save keeps the row, as ServerPersistenceStore.delete does.
@@ -825,6 +827,7 @@ struct ConnectionLifecycleRuntimeTests {
         let serverStore = FakeServerStore()
         let metricsStore = FakeMetricsStore()
         var favoriteServerIDs: Set<UUID> = []
+        var serversLoadFailed = false
         var alertHistoryByServerID: [UUID: [String]] = [:]
         var alertOverridesByServerID: [UUID: [String]] = [:]
         func saveAlertOverrides() {}

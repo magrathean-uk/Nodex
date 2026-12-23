@@ -18,6 +18,7 @@ struct AlertEngine: Sendable {
                 if failedServices.contains(source) { failedServiceEvents[source, default: []].append(event) }
                 continue
             }
+            if let source = event.sourceService, isLoginSession(source) { continue }
             let key = "\(event.sourceService ?? "system")|\(event.message)"
             grouped[key, default: []].append(event)
         }
@@ -29,10 +30,12 @@ struct AlertEngine: Sendable {
                 continue
             }
             let severity = highestSeverity(in: groupedEvents)
-            // Sources that are not a listed service: keep critical entries, and the warnings of the kernel, which
-            // logs out-of-memory kills and disk errors below critical.
-            let keepsWarnings = last.sourceService == nil || last.sourceService == "kernel"
-            guard severity == .critical || (severity == .warning && keepsWarnings) else {
+            // Sources that are not a listed service: keep critical entries, and the errors of the kernel, which
+            // logs out-of-memory kills and disk errors below critical. Its warnings (priority 4) stay out: every
+            // packet a firewall drops is one.
+            let isKernel = last.sourceService == nil || last.sourceService == "kernel"
+            let hasError = groupedEvents.contains { $0.severity == .warning && ($0.priority ?? 3) <= 3 }
+            guard severity == .critical || (isKernel && hasError) else {
                 continue
             }
             let firstSeen = groupedEvents.compactMap { $0.timestamp }.min() ?? last.timestamp
@@ -81,6 +84,14 @@ struct AlertEngine: Sendable {
         let cutoff = Date().addingTimeInterval(-Double(max(1, lookbackMinutes)) * 60.0)
         let filtered = items.filter { $0.lastSeen >= cutoff || !$0.isResolved }
         return filtered.sorted { $0.lastSeen > $1.lastSeen }
+    }
+
+    /// Entries of a login session say what someone typed, not how the server is. sudo logs a refusal at alert
+    /// level there, Nodex's own check for passwordless sudo included.
+    private func isLoginSession(_ source: String) -> Bool {
+        source == "sudo" || source == "su"
+            || (source.hasPrefix("session-") && source.hasSuffix(".scope"))
+            || (source.hasPrefix("user@") && source.hasSuffix(".service"))
     }
 
     private func highestSeverity(in events: [LogEvent]) -> AlertSeverity {

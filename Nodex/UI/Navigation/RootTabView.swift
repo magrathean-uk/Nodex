@@ -93,6 +93,7 @@ struct RootTabView: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
+                viewModel.cancelBackgroundDisconnect()
                 if appLock.isCovered { isActivationHeld = true } else { handleActivation() }
             case .background:
                 viewModel.sceneDidEnterBackground()
@@ -188,7 +189,7 @@ struct RootTabView: View {
         updateActiveTabSideEffects(for: targetTab)
         // An opened alert is explained before the connection starts: its server is often the one that is down.
         if let alertFindingID = route.alertFindingID {
-            presentAlertOpen(route, findingID: alertFindingID)
+            viewModel.presentAlertOpen(route, findingID: alertFindingID)
         }
         guard viewModel.hasAnyServers else {
             finishIntentRoute(route)
@@ -243,13 +244,5 @@ struct RootTabView: View {
             viewModel.pendingContainerRoute = .init(
                 serverID: serverID, containerID: containerID, actionIdentifier: route.containerActionIdentifier)
         }
-    }
-
-    /// Names the server and finding behind an opened alert, or explains that it is gone.
-    private func presentAlertOpen(_ route: NodexIntentRoute, findingID: String) {
-        let server = route.serverID.flatMap { id in viewModel.servers.first { $0.id == id } }
-        let firing = route.serverID.flatMap { BackgroundAlertStore.loadState().firing[$0]?[findingID] }
-        let outcome = AlertOpenOutcome.resolve(serverName: server?.displayName, firingTitle: firing?.title)
-        viewModel.intentRouteNotice = .init(title: outcome.title, message: outcome.message)
     }
 }

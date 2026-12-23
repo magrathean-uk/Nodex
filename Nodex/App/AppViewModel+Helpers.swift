@@ -14,12 +14,17 @@ private let logger = Logger.lifecycle
 extension AppViewModel {
     private static let backgroundGraceSeconds: TimeInterval = 45
 
-    func sceneDidBecomeActive() {
-        isSceneActive = true
-        featurePollCoordinator.isPaused = false
+    /// The app is in front again, under the App Lock cover or not: the session it left open is kept.
+    func cancelBackgroundDisconnect() {
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         BackgroundSessionKeeper.shared.end()
+    }
+
+    func sceneDidBecomeActive() {
+        isSceneActive = true
+        featurePollCoordinator.isPaused = false
+        cancelBackgroundDisconnect()
         reconcileBackgroundAlertsWhenConnected()
 
         guard !isManuallyDisconnected, !servers.isEmpty else { return }
@@ -86,7 +91,14 @@ extension AppViewModel {
             return
         }
         serverStore.add(server)
+        // Adding after a failed load reads the saved rows and favourites again.
+        serversLoadFailed = serverStore.loadFailed
         servers = serverStore.servers
+        favoriteServerIDs = serverStore.favoriteServerIDs
+        guard servers.contains(where: { $0.id == server.id }) else {
+            triggerHaptic(.warning)
+            return
+        }
         selectServer(server.id)
         updateSystemSurfaceCatalog()
     }
@@ -243,9 +255,17 @@ extension AppViewModel {
 
     func loadServers() {
         serverStore.load()
+        serversLoadFailed = serverStore.loadFailed
+        guard !serversLoadFailed else { return }
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
         updateSystemSurfaceCatalog()
+    }
+
+    /// Retry on the screen that says the saved servers could not be read.
+    func retryServerLoad() {
+        guard let modelContext else { return }
+        setModelContext(modelContext)
     }
 
     /// Called from the app entry point to inject the SwiftData context
@@ -253,6 +273,7 @@ extension AppViewModel {
         self.modelContext = context
         serverStore.setModelContext(context)
         loadServers()
+        guard !serversLoadFailed else { return }
         // Demo mode continues only while the saved demo row is exactly the fixture.
         if isDemoMode && serverStore.server(for: Self.demoServerConfig.id) != Self.demoServerConfig {
             isDemoMode = false

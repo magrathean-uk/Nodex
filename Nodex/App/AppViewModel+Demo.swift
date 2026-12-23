@@ -21,6 +21,7 @@ extension AppViewModel {
         }
         isDemoMode = true
         servers = serverStore.servers
+        favoriteServerIDs = serverStore.favoriteServerIDs
         selectServer(Self.demoServerConfig.id)
         seedDemoMetricHistoryIfNeeded()
         Task { await connect(assumeConnected: true) }
@@ -73,6 +74,7 @@ extension AppViewModel {
         sshLogs = []
         temperatures = SystemTemperatures()
         alertHistoryByServerID.removeAll()
+        alertOverridesByServerID.removeAll()
         distroDetectionAttempted = false
         hasConnectedOnce = false
         capabilities = nil
@@ -112,7 +114,8 @@ extension AppViewModel {
         favoriteServerIDs = []
         savedLogSearchesByServerID = [:]
         updateSystemSurfaceCatalog()
-        return rowsDeleted && historyDeleted
+        isResetIncomplete = !(rowsDeleted && historyDeleted)
+        return !isResetIncomplete
     }
 
     func pollDemoOnce() async {

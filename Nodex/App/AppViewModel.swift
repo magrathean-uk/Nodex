@@ -222,7 +222,11 @@ final class AppViewModel {
     var alertOverridesByServerID: [UUID: [String: AlertLocalState]] = [:]
     var savedLogSearchesByServerID: [UUID: [SavedLogSearch]] = [:]
     var hasConnectedOnce = false
-    
+    /// The saved servers could not be read, so an empty `servers` does not mean there are none.
+    var serversLoadFailed = false
+    /// The last Reset App left rows it could not delete.
+    var isResetIncomplete = false
+
     // MARK: - Demo Mode
     var isDemoMode: Bool = UserDefaults.standard.bool(forKey: "isDemoMode") {
         didSet { UserDefaults.standard.set(isDemoMode, forKey: "isDemoMode") }

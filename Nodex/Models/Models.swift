@@ -852,6 +852,8 @@ struct LogEvent: Identifiable, Equatable, Sendable {
     var severity: AlertSeverity
     var message: String
     var sourceService: String?
+    /// The journal's own priority, 0 (emergency) to 7 (debug); nil when the entry carried none.
+    var priority: Int? = nil
     var raw: String? = nil
 }
 

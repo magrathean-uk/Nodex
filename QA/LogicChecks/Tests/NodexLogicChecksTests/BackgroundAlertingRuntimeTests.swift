@@ -467,6 +467,7 @@ struct BackgroundAlertingRuntimeTests {
         let records = try position(of: "serverStore.reset()", in: reset)
         let clear = try position(of: "HealthWidgetCacheWriter.shared.retainOnly(", in: reset)
         #expect(records < clear, "rows are cleared after the server records")
+        #expect(records < (try position(of: "SSHKeyStore.shared.reload()", in: reset)), "the key list is read after its rows are gone")
         let args = try arguments(of: "HealthWidgetCacheWriter.shared.retainOnly(", in: reset)
         #expect(args.contains("serverIDs: []") && args.contains("at:"), "\(args)")
         #expect(reset.components(separatedBy: "HealthWidgetCacheWriter.shared").count == 2)
@@ -539,6 +540,8 @@ struct BackgroundAlertingRuntimeTests {
                 var favoriteServerIDs: Set<UUID> = []
                 var savedLogSearchesByServerID: [UUID: [String]] = [:]
                 var alertHistoryByServerID: [UUID: [String]] = [:]
+                var alertOverridesByServerID: [UUID: [String]] = [:]
+                var isResetIncomplete = false
                 var connectionState = ConnectionState.disconnected
                 var isManuallyDisconnected = false
                 var isReconnecting = false
@@ -579,8 +582,9 @@ struct BackgroundAlertingRuntimeTests {
                 model.servers = [old, other]
                 model.toggleFavoriteServer(old.id)
                 print("before", model.favoriteServerIDs == [old.id])
+                model.alertOverridesByServerID = [old.id: ["snoozed"]]
                 let deleted = model.resetAppData()
-                print("reset", deleted, model.servers.count, model.favoriteServerIDs.count, model.serverStore.favoriteServerIDs.count)
+                print("reset", deleted, model.isResetIncomplete, model.alertOverridesByServerID.count, model.servers.count, model.favoriteServerIDs.count, model.serverStore.favoriteServerIDs.count)
                 model.toggleFavoriteServer(other.id)
                 print("toggled", model.favoriteServerIDs == [other.id], model.serverStore.favoriteServerIDs == [other.id])
             }
@@ -588,7 +592,7 @@ struct BackgroundAlertingRuntimeTests {
             """#
         let output = try SourceHarness.run(sourceFiles: [], program: program)
         #expect(output.contains("before true"), "\(output)")
-        #expect(output.contains("reset false 2 0 0"), "\(output)")
+        #expect(output.contains("reset false true 0 2 0 0"), "\(output)")
         #expect(output.contains("toggled true true"), "\(output)")
     }
 
