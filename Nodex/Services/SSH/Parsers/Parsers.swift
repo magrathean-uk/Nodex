@@ -558,26 +558,7 @@ internal enum Parsers {
     }
 
     static func parseIpAddrMap(_ raw: String) -> [String: (String?, String?)] {
-        var result: [String: (String?, String?)] = [:]
-        for line in raw.split(separator: "\n") {
-            let parts = line.split(whereSeparator: { $0.isWhitespace })
-            guard parts.count >= 4 else { continue }
-            let indexPart = parts[0]
-            guard indexPart.hasSuffix(":"), indexPart.dropLast().allSatisfy({ $0.isNumber }) else {
-                continue
-            }
-            let name = String(parts[1])
-            let family = String(parts[2])
-            let addr = String(parts[3].split(separator: "/").first ?? "")
-            var entry = result[name] ?? (nil, nil)
-            if family == "inet" {
-                entry.0 = addr
-            } else if family == "inet6" {
-                entry.1 = addr
-            }
-            result[name] = entry
-        }
-        return result
+        InterfaceAddressParser.primaryAddresses(raw).mapValues { ($0.ipv4, $0.ipv6) }
     }
 
     static func parseServiceLines(from raw: String, preferredState: ServiceState?) -> [ServiceInfo]

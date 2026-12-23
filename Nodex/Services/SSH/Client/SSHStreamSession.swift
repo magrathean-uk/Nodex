@@ -112,6 +112,20 @@ final class SSHSessionStreamHandler: ChannelInboundHandler {
         }
     }
 
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        guard event is ChannelFailureEvent else {
+            context.fireUserInboundEventTriggered(event)
+            return
+        }
+        // A server may refuse the command and leave the channel open: without this the stream would neither
+        // deliver nor end.
+        if !completed {
+            completed = true
+            continuation.finish(throwing: SSHError.commandFailed("The server refused the live stream"))
+        }
+        context.close(promise: nil)
+    }
+
     func channelInactive(context: ChannelHandlerContext) {
         if !completed {
             completed = true

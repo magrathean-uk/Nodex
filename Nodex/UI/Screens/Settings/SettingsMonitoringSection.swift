@@ -57,7 +57,16 @@ extension SettingsView {
                 .pickerStyle(.menu)
 
                 Toggle(isOn: monitoringField(of: active, \.publicIPEnabled, ServerFieldChange.publicIPEnabled)) {
-                    Label("Public IP lookup", systemImage: "network")
+                    Label {
+                        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                            Text("Public IP lookup")
+                            Text(PublicIPPolicy.lookupExplanation)
+                                .font(.subheadline)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                    } icon: {
+                        Image(systemName: "network")
+                    }
                 }
         }
     }

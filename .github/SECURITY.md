@@ -32,6 +32,11 @@ The primary security-relevant areas are:
 - The device connects to a server directly over SSH, with no cloud relay.
   User-configured health checks can also make network requests from the device
   to their configured endpoints.
+- The public IP lookup is a setting of each server and off for new ones. When it
+  is on, the server itself asks `api.ipify.org` for its address and, if that
+  fails, `ipv4.icanhazip.com`, `ifconfig.me`, `checkip.amazonaws.com` and
+  `resolver1.opendns.com`. These services see the address of the server and the
+  time of the request.
 
 ## Telemetry
 

@@ -3,11 +3,25 @@ import NodexCore
 import SwiftUI
 
 extension AppViewModel {
+    func networkStreamScreenAppeared(_ screen: String) {
+        _ = networkStreamScreens.add(screen)
+    }
+
+    /// Opening an interface takes the list off screen, so the stream ends once neither screen is left; it never
+    /// keeps running unseen. One screen may leave before the next has appeared, hence the short wait.
+    func networkStreamScreenDisappeared(_ screen: String) async {
+        guard networkStreamScreens.remove(screen) else { return }
+        try? await Task.sleep(for: .milliseconds(500))
+        guard networkStreamScreens.isEmpty else { return }
+        await stopNetworkStreaming()
+    }
+
     func stopNetworkStreaming() async {
         networkStreamTask?.cancel()
         networkStreamTask = nil
         networkStreamToken = UUID()
         isNetworkStreaming = false
+        networkStreamRequestedAt = nil
         lastNetworkFrameAt = nil
         await networkMonitor.stopMonitoring()
     }
@@ -18,12 +32,26 @@ extension AppViewModel {
         let token = UUID()
         networkStreamToken = token
         isNetworkStreaming = true
+        networkStreamRequestedAt = Date()
         lastNetworkFrameAt = nil
         // The server selected now: a start that runs after a switch still streams, and reports, this one (D46).
         let host = hostConfig
         let serverID = host.id
         networkStreamTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                Task { @MainActor in
+                    guard self.networkStreamToken == token else { return }
+                    self.isNetworkStreaming = false
+                    self.networkStreamRequestedAt = nil
+                    self.lastNetworkFrameAt = nil
+                    self.networkStreamTask = nil
+                }
+            }
+            if isDemoMode {
+                await runDemoNetworkStream(token: token)
+                return
+            }
             // Subscribed before the stream starts, so a stream that ends at once (a held server) ends this loop.
             let updates = await networkMonitor.updates()
             // A Stop (or a newer Start) while this awaited its subscription: start no hidden monitor (D48).
@@ -32,41 +60,45 @@ extension AppViewModel {
             await networkMonitor.startMonitoring(host: host, client: sshClient) { [weak self] error in
                 await self?.stopForHostKeyFailure(error, serverID: serverID)
             }
-            defer {
-                Task { @MainActor in
-                    guard self.networkStreamToken == token else { return }
-                    self.isNetworkStreaming = false
-                    self.lastNetworkFrameAt = nil
-                    self.networkStreamTask = nil
-                }
-            }
 
             for await rates in updates {
                 guard self.mayApplyResult(for: serverID), self.networkStreamToken == token else { break }
-                // Every update is one valid frame; the first only sets the baseline and carries no rates.
-                self.lastNetworkFrameAt = Date()
-
-                // Re-map the network array to apply updates
-                self.network = self.network.map { sample in
-                    guard let rate = rates[sample.name] else { return sample }
-                    return NetworkInterfaceSample(
-                        id: sample.id,
-                        name: sample.name,
-                        ipv4: sample.ipv4,
-                        ipv6: sample.ipv6,
-                        rxBytesPerSec: Double(rate.rx),
-                        txBytesPerSec: Double(rate.tx),
-                        rxTotalBytes: sample.rxTotalBytes,
-                        txTotalBytes: sample.txTotalBytes,
-                        isUp: sample.isUp,
-                        isDefaultRoute: sample.isDefaultRoute,
-                        speed: sample.speed,
-                        rxHistory: sample.rxHistory,
-                        txHistory: sample.txHistory,
-                        linkState: sample.linkState
-                    )
-                }
+                self.applyNetworkStreamRates(rates)
             }
+        }
+    }
+
+    /// The demo server does not exist: its live rates are made up here and no connection is opened.
+    private func runDemoNetworkStream(token: UUID) async {
+        while !Task.isCancelled, isDemoMode, networkStreamToken == token {
+            applyNetworkStreamRates([
+                "eth0": (rx: Int64.random(in: 1_000...500_000), tx: Int64.random(in: 1_000...200_000))
+            ])
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// Every update is one valid frame; the first only sets the baseline and carries no rates.
+    private func applyNetworkStreamRates(_ rates: [String: (rx: Int64, tx: Int64)]) {
+        lastNetworkFrameAt = Date()
+        network = network.map { sample in
+            guard let rate = rates[sample.name] else { return sample }
+            return NetworkInterfaceSample(
+                id: sample.id,
+                name: sample.name,
+                ipv4: sample.ipv4,
+                ipv6: sample.ipv6,
+                rxBytesPerSec: Double(rate.rx),
+                txBytesPerSec: Double(rate.tx),
+                rxTotalBytes: sample.rxTotalBytes,
+                txTotalBytes: sample.txTotalBytes,
+                isUp: sample.isUp,
+                isDefaultRoute: sample.isDefaultRoute,
+                speed: sample.speed,
+                rxHistory: sample.rxHistory,
+                txHistory: sample.txHistory,
+                linkState: sample.linkState
+            )
         }
     }
 }

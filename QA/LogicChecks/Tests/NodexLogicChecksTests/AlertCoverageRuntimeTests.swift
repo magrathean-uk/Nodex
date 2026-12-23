@@ -77,15 +77,16 @@ struct AlertCoverageRuntimeTests {
         }
     }
 
-    /// Counters from the lowest to the highest Int64 in frames 0.1 s apart: neither the difference nor the rate traps.
+    /// Counters from the lowest to the highest Int64 in frames that the host sent half a second apart: neither the
+    /// difference nor the rate traps.
     @Test func hugeCounterJumpsDoNotTrapTheNetworkStream() throws {
         let original = "return AsyncThrowingStream { $0.finish() }"
         #expect(NetworkStreamGateRuntimeTests.prelude.contains(original))
         let frames = #"""
             return AsyncThrowingStream { continuation in
                 Task {
-                    for count in [Int64.min, 0, Int64.max] {
-                        continuation.yield("eth0: \(count) 0 0 0 0 0 0 0 \(count) 0\n\n__NDX_END__\n")
+                    for (index, count) in [Int64.min, 0, Int64.max].enumerated() {
+                        continuation.yield("\(100 + Double(index) / 2) 0.00\neth0: \(count) 0 0 0 0 0 0 0 \(count) 0\n\n__NDX_END__\n")
                         try? await Task.sleep(nanoseconds: 100_000_000)
                     }
                     continuation.finish()

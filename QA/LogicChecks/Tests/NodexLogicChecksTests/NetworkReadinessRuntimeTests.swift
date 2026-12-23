@@ -122,10 +122,11 @@ struct NetworkReadinessRuntimeTests {
     }
 
     @Test func streamOnlyCountsFramesWithAReadableInterface() throws {
-        let source = try SourceHarness.text("Nodex/Models/Stores/Stores.swift")
-        let body = try ConnectionLifecycleRuntimeTests.declaration("private func processSnapshot(", in: "Nodex/Models/Stores/Stores.swift")
-        #expect(!source.isEmpty)
-        #expect(body.contains("guard sawInterface else { return }"))
+        // The meter answers nil for a frame without an interface (NetworkStreamRateMeterTests).
+        let body = try ConnectionLifecycleRuntimeTests.declaration(
+            "private func monitorLoop(", in: "Nodex/Models/Stores/Stores.swift")
+        #expect(body.contains(
+            "guard let rates = meter.rates(from: frame, receivedAt: Date()) else { continue }"))
     }
 
     @Test func guidanceAndStreamStateAreWiredThroughTheViews() throws {
@@ -136,7 +137,11 @@ struct NetworkReadinessRuntimeTests {
         #expect(network.contains("NetworkStreamPolicy.status("))
         #expect(network.contains("PublicIPPolicy.display("))
         #expect(network.contains("InterfaceDetailResolution.resolve("))
-        #expect(network.contains(".onDisappear"))
+        // The list and an interface's detail both keep the live stream; leaving both ends it.
+        for screen in ["list", "interface"] {
+            #expect(network.contains("viewModel.networkStreamScreenAppeared(\"\(screen)\")"))
+            #expect(network.contains("viewModel.networkStreamScreenDisappeared(\"\(screen)\")"))
+        }
         let grid = try text("Nodex/UI/Screens/Dashboard/OverviewMetricsGrid.swift")
         #expect(grid.contains("viewModel.capabilityGuidance"))
         let banner = try text("Nodex/UI/Common/SudoSuggestionBanner.swift")
