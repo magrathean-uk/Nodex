@@ -96,6 +96,23 @@ extension AppViewModel {
             alertsChecksInFlight = max(0, alertsChecksInFlight - 1)
             if selectedServerID == serverID { alertsCheck.isChecking = alertsChecksInFlight > 0 }
         }
+        // Alerts are judged against the service list, so each check reads it first.
+        let listingFailure: String?
+        switch await refreshServices() {
+        case .success:
+            // A systemd host always lists services: an empty list is a failed read, not a healthy server.
+            listingFailure = services.isEmpty ? "The server returned no services." : nil
+        case .failure(let message, _):
+            listingFailure = "The service list could not be read. \(message)"
+        case .skipped:
+            return .skipped
+        }
+        if let listingFailure {
+            alertsCheck.failure = listingFailure
+            featurePollCoordinator.recordError(.alerts, message: listingFailure)
+            return .failure(listingFailure)
+        }
+        let servicesSnapshot = services
         do {
             let now = Date()
             // Fetch fewer lines when Alerts tab isn't visible — reduces SSH payload + parse time.
@@ -107,7 +124,6 @@ extension AppViewModel {
                 useRoot: useRoot
             )
             guard mayApplyResult(for: serverID) else { return .skipped }
-            let servicesSnapshot = services
             let historySnapshot = alertHistoryByServerID[serverID] ?? [:]
             let retentionSeconds = alertRetentionSeconds
             let alertEngine = alertEngine
@@ -149,10 +165,12 @@ extension AppViewModel {
                         }
                     }
 
+                    let windowStart = now.addingTimeInterval(-Double(lookbackMinutes) * 60)
                     for (key, var alert) in history {
                         if let serviceName = alert.serviceName {
                             alert.currentServiceState = serviceState(for: serviceName)
-                        } else if !newKeys.contains(key) {
+                        } else if !newKeys.contains(key), alert.lastSeen < windowStart {
+                            // Inside the window it may only have been pushed out by the line limit.
                             alert.currentServiceState = .other("inactive")
                         }
                         history[key] = alert
@@ -187,7 +205,9 @@ extension AppViewModel {
         }
     }
 
-    func enableJournalRoot(password: String) async -> Bool {
+    /// Same binding as `manageService`: the password goes only to the server its prompt named.
+    func enableJournalRoot(password: String, expectedServerID: UUID) async -> Bool {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else { return false }
         if isDemoMode {
             journalUseRoot = true
             return true
@@ -204,7 +224,8 @@ extension AppViewModel {
             try await sshClient.primeSudoTicket(
                 on: server, password: password, channel: .ops)
             await sshClient.cacheSudoPassword(for: server, password: password)
-            journalUseRoot = true
+            // The live setting belongs to the server on screen, which may have changed during the awaits.
+            if hostConfig.id == server.id { journalUseRoot = true }
             persistJournalUseRoot(true, for: server.id)
             return true
         } catch {

@@ -12,7 +12,7 @@ public enum TmuxWorkspacePolicyLogic {
     }
 
     public static func shellQuoted(_ raw: String) -> String {
-        "'\(raw.replacingOccurrences(of: "'", with: "'\"'\"'"))'"
+        ShellArgument.quoteScalars(raw)
     }
 
     public static func ensureCommand(sessionName: String) -> String {

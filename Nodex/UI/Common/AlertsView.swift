@@ -2,13 +2,19 @@ import NodexCore
 import Observation
 import SwiftUI
 
+/// The server a sudo password is asked for, captured when the prompt opens.
+private struct JournalRootPrompt: Identifiable {
+    let id: UUID
+    let serverName: String
+}
+
 struct AlertsView: View {
     @Environment(AppViewModel.self) private var viewModel
     @State private var selectedAlert: AlertItem?
     @State private var selectedService: ServiceInfo?
     @State private var searchText = ""
     @State private var alertFilter: AlertFilter = .all
-    @State private var showRootPrompt = false
+    @State private var rootPrompt: JournalRootPrompt?
     @State private var sudoPassword = ""
     @State private var showRootError = false
     @State private var rootErrorMessage = ""
@@ -40,19 +46,22 @@ struct AlertsView: View {
         .sheet(item: $selectedService) { service in
             ServiceJournalView(service: service)
         }
-        .sheet(isPresented: $showRootPrompt) {
+        .sheet(item: $rootPrompt) { prompt in
             PasswordPromptSheet(
                 title: "Enter Sudo Password",
-                message: "Use sudo to read system journal entries for alerts and services.",
+                message: "Use sudo on \(prompt.serverName) to read system journal entries for alerts and services.",
                 confirmTitle: "Enable",
                 password: $sudoPassword,
                 onConfirm: { password in
                     isEnablingRoot = true
                     Task {
-                        let success = await viewModel.enableJournalRoot(password: password)
+                        let success = await viewModel.enableJournalRoot(
+                            password: password, expectedServerID: prompt.id)
                         if !success {
                             await MainActor.run {
-                                rootErrorMessage = "Sudo authentication failed. Try again."
+                                rootErrorMessage = viewModel.hostConfig.id == prompt.id
+                                    ? "Sudo authentication failed. Try again."
+                                    : "The active server changed. Sudo was not enabled."
                                 showRootError = true
                             }
                         }
@@ -67,6 +76,10 @@ struct AlertsView: View {
                 }
             )
             .presentationDetents([.medium])
+        }
+        .onChange(of: viewModel.selectedServerID) { _, _ in
+            rootPrompt = nil
+            sudoPassword = ""
         }
         .alert("Sudo Error", isPresented: $showRootError) {
             Button("OK", role: .cancel) {}
@@ -138,10 +151,10 @@ struct AlertsView: View {
             if filteredAlerts.isEmpty {
                 ContentUnavailableView {
                     Label {
-                        Text(viewModel.alertsCheck.lastSuccess == nil ? "Not Checked" : "No Active Alerts")
+                        Text(emptyAlertsTitle)
                     } icon: {
-                        Image(systemName: viewModel.alertsCheck.lastSuccess == nil ? "questionmark.circle" : "checkmark.shield.fill")
-                            .foregroundStyle(viewModel.alertsCheck.lastSuccess == nil ? DS.textSecondary : DS.success)
+                        Image(systemName: alertsCheckIsCurrent ? "checkmark.shield.fill" : "questionmark.circle")
+                            .foregroundStyle(alertsCheckIsCurrent ? DS.success : DS.textSecondary)
                     }
                 } description: {
                     Text(emptyAlertsSubtitle)
@@ -238,8 +251,20 @@ struct AlertsView: View {
         return "\(counts.active) active, \(counts.resolved) resolved"
     }
 
+    /// An earlier reading does not vouch for a check that has failed since.
+    private var alertsCheckIsCurrent: Bool {
+        viewModel.alertsCheck.lastSuccess != nil && viewModel.alertsCheck.failure == nil
+    }
+
+    private var emptyAlertsTitle: String {
+        if alertsCheckIsCurrent { return "No Active Alerts" }
+        return viewModel.alertsCheck.isChecking ? "Checking…" : "Not Checked"
+    }
+
     private var emptyAlertsSubtitle: String {
-        guard viewModel.alertsCheck.lastSuccess != nil else {
+        guard alertsCheckIsCurrent else {
+            // The last failure stays stored until a check succeeds, so a running check comes first.
+            if viewModel.alertsCheck.isChecking { return "Checking the server journal…" }
             if let failure = viewModel.alertsCheck.failure { return "Alerts could not be checked: \(failure)" }
             return "Alerts have not been checked yet."
         }
@@ -274,21 +299,24 @@ struct AlertsView: View {
 
     private func attemptEnableRootAccess() {
         isEnablingRoot = true
+        let prompt = JournalRootPrompt(
+            id: viewModel.hostConfig.id, serverName: viewModel.hostConfig.displayName)
         Task {
             if let saved = await viewModel.getSudoPassword() {
-                let success = await viewModel.enableJournalRoot(password: saved)
+                let success = await viewModel.enableJournalRoot(
+                    password: saved, expectedServerID: prompt.id)
                 await viewModel.refreshAlertsNow()
                 await MainActor.run {
                     isEnablingRoot = false
-                    if !success {
+                    if !success, viewModel.hostConfig.id == prompt.id {
                         sudoPassword = ""
-                        showRootPrompt = true
+                        rootPrompt = prompt
                     }
                 }
             } else {
                 await MainActor.run {
                     isEnablingRoot = false
-                    showRootPrompt = true
+                    if viewModel.hostConfig.id == prompt.id { rootPrompt = prompt }
                 }
             }
         }
