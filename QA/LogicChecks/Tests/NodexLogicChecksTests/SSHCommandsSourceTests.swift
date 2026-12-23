@@ -29,7 +29,8 @@ struct SSHCommandsSourceTests {
         // Parsers.parseServiceLines skips them because column 0 is not the unit name.
         let textFallbackLines = source
             .components(separatedBy: .newlines)
-            .filter { $0.contains("systemctl") && $0.contains("--no-legend") }
+            // list-unit-files prints no bullet, and its lines are not read as unit states.
+            .filter { $0.contains("systemctl") && $0.contains("--no-legend") && !$0.contains("list-unit-files") }
         #expect(textFallbackLines.count >= 2)
         for line in textFallbackLines {
             #expect(line.contains("--plain"), "systemctl text fallback must use --plain: \(line)")

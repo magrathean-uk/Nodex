@@ -732,7 +732,8 @@ struct ActionOutcomeRuntimeTests {
         /// An empty password is still one input line (the newline), so the line-reading command returns.
         func emptyPassword() async {
             let shell = FakeShell { line in
-                if line.contains("sudo -S -p") { return .exit(1, "sudo: no password was provided") }
+                // sudo answers only after the input line, so the reply leaves the runner time to write it.
+                if line.contains("sudo -S -p") { return .exitLater(1, "sudo: no password was provided") }
                 if line.contains("sudo -n true") { return .exit(1, "sudo: a password is required") }
                 return .exit(0, "")
             }

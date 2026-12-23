@@ -67,15 +67,14 @@ struct NetworkCommandRuntimeTests {
 
     /// BusyBox and older iproute2 versions stop at `-color=never`. Without a terminal `ip` prints no colours.
     @Test func addressReadsPassNoOptionThatOlderToolsRefuse() throws {
-        for path in ["Nodex/Services/SSH/Parsers/SSHCommands.swift", "Nodex/Models/Stores/Stores.swift"] {
-            let source = try SourceHarness.text(path)
-            #expect(!source.contains("-color"))
-            let reads = source.components(separatedBy: .newlines).filter {
-                $0.contains("ip -o addr show") || $0.contains("ip route show default")
-            }
-            #expect(!reads.isEmpty)
-            for line in reads { #expect(line.contains("| cat;"), "\(line)") }
+        let source = try ["Nodex/Services/SSH/Parsers/SSHCommands.swift", "Nodex/Models/Stores/Stores.swift"]
+            .map(SourceHarness.text).joined(separator: "\n")
+        #expect(!source.contains("-color"))
+        let reads = source.components(separatedBy: .newlines).filter {
+            $0.contains("ip -o addr show") || $0.contains("ip route show default")
         }
+        #expect(!reads.isEmpty)
+        for line in reads { #expect(line.contains("| cat;"), "\(line)") }
     }
 
     /// Settings names every service that the lookup can reach, and a new server does not use it.

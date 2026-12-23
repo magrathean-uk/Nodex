@@ -286,7 +286,9 @@ actor PTYCommandRunner {
         // Another shell would most likely stall the same way: fail the waiting commands, do not retry for ever.
         if active.continuation == nil { failQueue(error: Self.shellNotReady) }
         await resetSession()
-        await startNextIfIdle()
+        // In a task of its own: this one is the timer that `finishActive` has just cancelled, and a cancelled
+        // task would give up the new shell that the next command waits for.
+        Task { await startNextIfIdle() }
     }
 
     private func cancel(commandID: String) async {
