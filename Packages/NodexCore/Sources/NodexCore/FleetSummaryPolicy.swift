@@ -152,11 +152,19 @@ public struct FleetException: Equatable, Identifiable, Sendable {
     public var id: String { "\(serverID.uuidString)-\(kind.rawValue)" }
 }
 
+/// The highest of a server's current percentages.
+public struct FleetWorstReading: Equatable, Sendable {
+    public var kind: FleetException.Kind
+    public var value: Double
+}
+
 /// A server the app is not polling, with the age of what it last read there.
 public struct FleetUnpolledServer: Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
     public var lastSampleAt: Date?
+    /// Nil once no reading is current: an old figure says nothing about the server now.
+    public var worst: FleetWorstReading?
 }
 
 public struct FleetSummary: Equatable, Sendable {
@@ -268,8 +276,15 @@ public enum FleetSummaryPolicy {
                 ? coverageState(latest, now: now, pollInterval: pollInterval) : FleetCoverageState.notConnected
             summary.coverage.add(state)
             if !isPolled {
+                let measured: [(kind: FleetException.Kind, reading: FleetTimedValue?)] = [
+                    (.disk, current(latest?.disk)), (.memory, current(latest?.memory)), (.cpu, current(latest?.cpu)),
+                ]
+                let worst = measured
+                    .compactMap { item in item.reading.map { FleetWorstReading(kind: item.kind, value: $0.value) } }
+                    .max { $0.value < $1.value }
                 summary.notConnected.append(
-                    FleetUnpolledServer(id: member.id, name: member.name, lastSampleAt: latest?.lastSampleAt))
+                    FleetUnpolledServer(
+                        id: member.id, name: member.name, lastSampleAt: latest?.lastSampleAt, worst: worst))
             }
             if let sampleAt = latest?.lastSampleAt,
                summary.coverage.oldestSampleAt.map({ sampleAt < $0 }) ?? true {

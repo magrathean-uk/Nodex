@@ -16,7 +16,8 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ScreenScaffold(title: "Settings") {
+        // The same two lines as on the monitoring tabs; the tools below act on this server.
+        ScreenScaffold(title: "Settings", subtitle: selectedServer?.displayName ?? "") {
             if settings.isDemoMode {
                 demoModeBanner
             }

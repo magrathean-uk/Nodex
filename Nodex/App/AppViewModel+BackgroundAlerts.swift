@@ -204,7 +204,7 @@ extension AppViewModel {
 
     /// The operation's value, or nil when it fails, passes `seconds` or the caller is cancelled. It returns at
     /// that moment and leaves the cancelled operation behind: a stalled SSH connect can outlive its cancellation.
-    private nonisolated static func result<T: Sendable>(
+    nonisolated static func result<T: Sendable>(
         within seconds: TimeInterval, of operation: @escaping @Sendable () async throws -> T
     ) async -> T? {
         let (results, continuation) = AsyncStream.makeStream(of: T?.self)
@@ -495,7 +495,7 @@ extension AppViewModel {
     }
 
     /// Identifies an address and credential without storing either: a new password or key gets a new Keychain ID.
-    private static func signInMarker(for host: HostConfig) -> String {
+    static func signInMarker(for host: HostConfig) -> String {
         let method: String
         switch host.authMethod {
         case .password(let id): method = "password \(id)"

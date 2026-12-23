@@ -12,10 +12,8 @@ struct CapabilityProbeParserTests {
         HAS_SUDO
         PASSWORDLESS_SUDO
         PACKAGE_MANAGER=apt
-        HAS_SYSSTAT
         HAS_SENSORS
         HAS_NVME
-        HAS_ETHTOOL
         HAS_TMUX
         TMUX_WORKS
         HAS_DOCKER
@@ -34,10 +32,8 @@ struct CapabilityProbeParserTests {
         #expect(caps.hasSudo)
         #expect(caps.passwordlessSudo)
         #expect(caps.packageManager == "apt")
-        #expect(caps.hasSysstat)
         #expect(caps.hasSensors)
         #expect(caps.hasNvme)
-        #expect(caps.hasEthtool)
         #expect(caps.hasTmux)
         #expect(caps.tmuxWorks)
         #expect(caps.hasDocker)

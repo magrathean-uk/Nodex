@@ -17,6 +17,7 @@ struct ServicesView: View {
     @State private var isRefreshing = false
     /// The detail a Shortcut opened.
     @State private var openedRoute: ServiceDetailRoute?
+    @AppStorage(SudoSuggestionPolicy.declinedKey) private var sudoDeclined = ""
     @State private var derivationMemo = InputMemo<DerivationInput, ServiceListDerivation<ServiceInfo>>()
 
     enum Filter: String, CaseIterable, Identifiable {
@@ -68,7 +69,7 @@ struct ServicesView: View {
             errorBanner
             serviceList
         }
-        .listStyle(.insetGrouped)
+        .screenList()
         .animation(DS.springSnappy, value: filter)
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .monitoringTitle("Services")
@@ -110,11 +111,14 @@ struct ServicesView: View {
 
     @ViewBuilder
     private var sudoSuggestionBanner: some View {
-        if viewModel.connectionState == .connected
-            && !viewModel.hasSudoAccess
-            && viewModel.hostConfig.username.lowercased() != "root"
+        if SudoSuggestionPolicy.shouldShow(
+            isConnected: viewModel.connectionState == .connected, hasSudoAccess: viewModel.hasSudoAccess,
+            username: viewModel.hostConfig.username, serverID: viewModel.hostConfig.id, declined: sudoDeclined)
         {
-            SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
+            SudoSuggestionBanner(
+                serverID: viewModel.hostConfig.id,
+                limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements
+            ) {
                 viewModel.openSelectedServerSettings()
             }
         }

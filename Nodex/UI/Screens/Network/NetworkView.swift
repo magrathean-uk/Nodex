@@ -12,13 +12,12 @@ struct NetworkView: View {
 
     var body: some View {
         List {
-            sudoSuggestionBanner
             statusBanner
             streamingCard
             publicIPCard
             interfacesSection
         }
-        .listStyle(.insetGrouped)
+        .screenList()
         .monitoringTitle("Network")
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .onAppear { viewModel.networkStreamScreenAppeared("list") }
@@ -47,20 +46,6 @@ private extension AppViewModel {
 }
 
 private extension NetworkView {
-    // MARK: - Sudo Suggestion Banner
-
-    @ViewBuilder
-    var sudoSuggestionBanner: some View {
-        if viewModel.connectionState == .connected
-            && !viewModel.hasSudoAccess
-            && viewModel.hostConfig.username.lowercased() != "root"
-        {
-            SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
-                viewModel.openSelectedServerSettings()
-            }
-        }
-    }
-
     // MARK: - Connection status banner
 
     var statusBanner: some View {
@@ -218,11 +203,7 @@ private extension NetworkView {
     var interfacesSection: some View {
         Card(title: "Interfaces") {
             if viewModel.network.isEmpty {
-                EmptyStateCard(
-                    icon: "network.slash",
-                    title: "No interfaces",
-                    subtitle: "Waiting for network data"
-                )
+                noInterfaces
             } else {
                 ForEach(displayInterfaces) { iface in
                     NavigationLink {
@@ -234,6 +215,21 @@ private extension NetworkView {
                     .accessibilityIdentifier("network.interface")
                 }
             }
+        }
+    }
+
+    /// Only a reading can say that there are none.
+    @ViewBuilder
+    var noInterfaces: some View {
+        if viewModel.lastUpdated != nil {
+            EmptyStateCard(
+                icon: "network.slash", title: "No interfaces reported",
+                subtitle: "The last reading listed no network interface.")
+        } else {
+            EmptyStateCard(
+                icon: "network", title: "Interfaces not read yet",
+                subtitle: MonitoringContextPolicy.awaitsReadings(viewModel.monitoringConnectionKind)
+                    ? "Waiting for network data" : "Connect to see readings")
         }
     }
 

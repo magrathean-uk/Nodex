@@ -174,7 +174,7 @@ struct DockerLogsView: View {
     private var savedSearchesCard: some View {
         Card(
             title: "Saved Searches",
-            footer: savedSearches.isEmpty ? "Save common hunts for this container and rerun them fast." : nil
+            footer: savedSearches.isEmpty ? "Save a search you use often for this container and run it again in one tap." : nil
         ) {
             ForEach(savedSearches) { savedSearch in
                 Button {

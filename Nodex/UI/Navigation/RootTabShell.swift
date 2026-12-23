@@ -78,6 +78,8 @@ private struct RootTabToolbar: ToolbarContent {
             let serverID = viewModel.selectedServerID
             let scope = tab.refreshScope
             guard refreshes.begin(server: serverID, scope: scope) else { return }
+            // Overview holds the Fleet Board, so its refresh asks the other servers too, beside this one.
+            if tab == .overview { Task { await viewModel.refreshFleetReadings(userAsked: true) } }
             Task {
                 refreshFeedback = await viewModel.refreshOrConnect(scope: scope)
                 refreshTrigger += 1
@@ -126,7 +128,7 @@ private struct RootTabToolbar: ToolbarContent {
                 } label: {
                     Label(
                         viewModel.isFavoriteServer(selectedID)
-                            ? "Remove Current from Favourites" : "Favorite Current Server",
+                            ? "Remove Current from Favourites" : "Add Current to Favourites",
                         systemImage: viewModel.isFavoriteServer(selectedID) ? "star.slash" : "star"
                     )
                 }

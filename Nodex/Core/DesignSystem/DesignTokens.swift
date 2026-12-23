@@ -67,8 +67,8 @@ struct DS {
 
     // MARK: - Layout
 
-    /// The readable width of the onboarding action bar on iPad.
-    static let contentMaxWidth: CGFloat = 560
+    /// The widest a list and the onboarding action bar get on iPad, so that a value stays near its label.
+    static let contentMaxWidth: CGFloat = 700
 
     // MARK: - Animation
 

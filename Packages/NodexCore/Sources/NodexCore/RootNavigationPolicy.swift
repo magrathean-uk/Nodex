@@ -72,11 +72,19 @@ public enum OverviewSection: Hashable, CaseIterable, Sendable {
 
 public enum OverviewLayoutPolicy {
     /// Readings, trend, then storage and alerts, before routine tool and fleet detail.
-    public static func order(hasException: Bool) -> [OverviewSection] {
-        var sections: [OverviewSection] = [.connection]
+    public static func order(showsConnection: Bool, hasException: Bool) -> [OverviewSection] {
+        var sections: [OverviewSection] = showsConnection ? [.connection] : []
         if hasException { sections.append(.exception) }
         sections += [.metrics, .trend, .storage, .alerts, .tools, .fleet, .footer]
         return sections
+    }
+
+    /// The title already says "Live" and the age, so the connection card appears only when it has more to say:
+    /// connecting, late, offline or failed.
+    public static func showsConnection(
+        kind: MonitoringConnectionKind, isReconnecting: Bool, freshness: PollingFreshnessState
+    ) -> Bool {
+        kind != .connected || isReconnecting || freshness != .live
     }
 }
 

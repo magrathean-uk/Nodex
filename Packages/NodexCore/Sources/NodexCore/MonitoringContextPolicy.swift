@@ -16,13 +16,29 @@ public struct MonitoringStatusText: Equatable, Sendable {
 
 /// Wording that keeps the selected server, the connection and the age of the last reading apart (#38).
 public enum MonitoringContextPolicy {
-    /// A navigation subtitle: the selected server first, then the reading's state and age.
+    /// A navigation subtitle: the reading's state and age first, because a long line is cut at its end, then the
+    /// selected server. `serverName` is nil where the title is already that name.
     public static func subtitle(
-        serverName: String, kind: MonitoringConnectionKind, lastUpdatedAge: TimeInterval?, expectedInterval: TimeInterval
+        serverName: String?, kind: MonitoringConnectionKind, lastUpdatedAge: TimeInterval?, expectedInterval: TimeInterval
     ) -> String {
         let status = statusText(
             kind: kind, lastUpdatedAge: lastUpdatedAge, expectedInterval: expectedInterval, retryRemaining: nil)
-        return "\(serverName) · \(status.title) · \(shortDetail(kind: kind, lastUpdatedAge: lastUpdatedAge, expectedInterval: expectedInterval))"
+        let detail = shortDetail(kind: kind, lastUpdatedAge: lastUpdatedAge, expectedInterval: expectedInterval)
+        return [status.title, detail, serverName].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// What stands in the place of a reading that has not arrived. Without a connection nothing is on its way, so
+    /// nothing is being waited for.
+    public static func pendingReadingText(kind: MonitoringConnectionKind) -> String {
+        awaitsReadings(kind) ? "Waiting" : "Not read yet"
+    }
+
+    /// Whether a reading can still arrive without the user doing anything.
+    public static func awaitsReadings(_ kind: MonitoringConnectionKind) -> Bool {
+        switch kind {
+        case .connected, .connecting, .reconnecting: return true
+        case .offline, .failed: return false
+        }
     }
 
     private static func shortDetail(
@@ -33,7 +49,7 @@ public enum MonitoringContextPolicy {
         if kind == .connected,
             PollingLifecyclePolicy.freshnessState(lastUpdatedAge: age, expectedInterval: expectedInterval) == .live
         {
-            return "updated \(text)"
+            return text
         }
         return "last reading \(text)"
     }

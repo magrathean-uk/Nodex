@@ -881,7 +881,7 @@ struct AlertItem: Identifiable, Equatable, Sendable {
             return "Snoozed"
         }
         if localState?.isAcknowledged == true && !isResolved {
-            return "Acked"
+            return "Acknowledged"
         }
         if currentServiceState == .failed {
             return "Failed"

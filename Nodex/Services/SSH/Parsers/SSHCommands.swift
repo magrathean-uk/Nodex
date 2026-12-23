@@ -144,10 +144,8 @@ enum SSHCommand {
         elif command -v pacman >/dev/null 2>&1; then
           echo PACKAGE_MANAGER=pacman
         fi
-        command -v iostat >/dev/null 2>&1 && echo HAS_SYSSTAT || true
         command -v sensors >/dev/null 2>&1 && echo HAS_SENSORS || true
         command -v nvme >/dev/null 2>&1 && echo HAS_NVME || true
-        command -v ethtool >/dev/null 2>&1 && echo HAS_ETHTOOL || true
         command -v tmux >/dev/null 2>&1 && echo HAS_TMUX || true
         if command -v tmux >/dev/null 2>&1; then
           _NODEX_TMUX_PROBE="nodex-probe-$$"

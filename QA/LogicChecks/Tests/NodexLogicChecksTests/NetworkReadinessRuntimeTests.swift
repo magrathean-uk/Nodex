@@ -136,11 +136,13 @@ struct NetworkReadinessRuntimeTests {
         #expect(grid.contains("viewModel.capabilityGuidance"))
         let banner = try text("Nodex/UI/Common/SudoSuggestionBanner.swift")
         #expect(banner.contains("limitedMeasurements"))
-        for path in ["Nodex/UI/Screens/Network/NetworkView.swift", "Nodex/UI/Screens/Services/ServicesView.swift",
-                     "Nodex/UI/Screens/Dashboard/OverviewView.swift"] {
+        for path in ["Nodex/UI/Screens/Services/ServicesView.swift", "Nodex/UI/Screens/Dashboard/OverviewView.swift"] {
             let view = try text(path)
             #expect(view.contains("openSelectedServerSettings()"), "\(path) must keep the selected server")
+            #expect(view.contains("SudoSuggestionPolicy.shouldShow("), "\(path) must respect a declined suggestion")
         }
+        // Network readings need no sudo, so that tab does not ask for it.
+        #expect(!network.contains("SudoSuggestionBanner"))
         let polling = try text("Nodex/App/AppViewModel+Polling.swift")
         let refresh = try ConnectionLifecycleRuntimeTests.declaration("func refreshCapabilities() async {", in: "Nodex/App/AppViewModel+Polling.swift")
         #expect(!polling.isEmpty)

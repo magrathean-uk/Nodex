@@ -41,11 +41,13 @@ struct AlertsView: View {
 
             snoozedSection
 
+            Card { InspectionLink(kind: .logs) }
+
             journalAccessCard
 
             serviceJournalSection
         }
-        .listStyle(.insetGrouped)
+        .screenList()
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .animation(DS.springSnappy, value: alertFilter)
         .navigationTitle("Alerts")
@@ -521,7 +523,7 @@ private struct AlertDetailView: View {
                 snoozeAlert(for: 86_400)
             }
             if alert.localState != nil {
-                localActionRow(title: "Clear", subtitle: "Remove local ack or snooze.", icon: "arrow.counterclockwise") {
+                localActionRow(title: "Clear", subtitle: "Remove the acknowledgement or snooze.", icon: "arrow.counterclockwise") {
                     clearAlertOverride()
                 }
             }

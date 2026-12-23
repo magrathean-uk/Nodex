@@ -29,13 +29,28 @@ final class RootNavigationPolicyTests: XCTestCase {
 
     func testReadingsPrecedeSetupAndFleet() {
         for exception in [false, true] {
-            let order = OverviewLayoutPolicy.order(hasException: exception)
+            let order = OverviewLayoutPolicy.order(showsConnection: true, hasException: exception)
             let metrics = order.firstIndex(of: .metrics)!
             XCTAssertLessThan(metrics, order.firstIndex(of: .tools)!)
             XCTAssertLessThan(metrics, order.firstIndex(of: .fleet)!)
             XCTAssertLessThan(order.firstIndex(of: .alerts)!, order.firstIndex(of: .tools)!)
             XCTAssertEqual(order.contains(.exception), exception)
         }
+    }
+
+    func testConnectionCardIsLeftOutOnlyWhileReadingsAreLive() {
+        func shows(_ kind: MonitoringConnectionKind, _ freshness: PollingFreshnessState, reconnecting: Bool = false) -> Bool {
+            OverviewLayoutPolicy.showsConnection(kind: kind, isReconnecting: reconnecting, freshness: freshness)
+        }
+        XCTAssertFalse(shows(.connected, .live))
+        XCTAssertTrue(shows(.connected, .live, reconnecting: true))
+        for late in [PollingFreshnessState.unavailable, .delayed, .stale] { XCTAssertTrue(shows(.connected, late)) }
+        // A recent reading does not make a lost connection live.
+        for kind in [MonitoringConnectionKind.connecting, .reconnecting, .offline, .failed(message: "refused")] {
+            XCTAssertTrue(shows(kind, .live))
+        }
+        XCTAssertEqual(OverviewLayoutPolicy.order(showsConnection: false, hasException: false).first, .metrics)
+        XCTAssertEqual(OverviewLayoutPolicy.order(showsConnection: true, hasException: true).first, .connection)
     }
 
 }
