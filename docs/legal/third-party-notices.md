@@ -4,7 +4,7 @@ This page lists the third-party components in Nodex, their licences and the upst
 notices that must accompany a distributed copy.
 
 The short attribution is in [NOTICE](../../NOTICE). This inventory was reviewed on
-28 September 2026 against commit `248f1c572edea30ddcb197a8e22a2bda147d24a2` and the app's
+23 December 2026 against commit `e154405e58152f70ce71af9916bdcc57d009604e` and the app's
 `Nodex.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`. Re-check it
 against the current commit and lockfile before a release.
 
@@ -15,15 +15,15 @@ taken from each release's `LICENSE.txt` and source file headers.
 
 | Component | Version | Licence (SPDX) | Copyright holder | Source |
 | --- | --- | --- | --- | --- |
-| SwiftNIO | 2.103.0 | Apache-2.0 | Apple Inc. and the SwiftNIO project authors | <https://github.com/apple/swift-nio> |
-| Swift Crypto (`Crypto`, `_CryptoExtras`) | 3.15.1 | Apache-2.0 | Apple Inc. and the SwiftCrypto project authors | <https://github.com/apple/swift-crypto> |
-| BoringSSL, bundled in Swift Crypto as `CCryptoBoringSSL` | revision `0226f30467f540a3f62ef48d453f93927da199b6` | Apache-2.0 | The OpenSSL Project Authors; The BoringSSL Authors; others named in individual file headers (including Oracle, Intel, Amazon and Arm); the fiat-crypto authors for `third_party/fiat` | <https://boringssl.googlesource.com/boringssl> |
-| Swift ASN.1 | 1.7.3 | Apache-2.0 | Apple Inc. and the SwiftASN1 project authors | <https://github.com/apple/swift-asn1> |
+| SwiftNIO | 2.106.1 | Apache-2.0 | Apple Inc. and the SwiftNIO project authors | <https://github.com/apple/swift-nio> |
+| Swift Crypto (`Crypto`, `CryptoExtras`) | 5.4.0 | Apache-2.0 | Apple Inc. and the SwiftCrypto project authors | <https://github.com/apple/swift-crypto> |
+| BoringSSL, bundled in Swift Crypto as `CCryptoBoringSSL` | revision `d6467d0883ec51ec0a1f91736b0fb45c7ae7268f` | Apache-2.0 | The OpenSSL Project Authors; The BoringSSL Authors; others named in individual file headers (including Oracle, Intel, Amazon and Arm); the fiat-crypto authors for `third_party/fiat` | <https://boringssl.googlesource.com/boringssl> |
+| Swift ASN.1 | 1.8.1 | Apache-2.0 | Apple Inc. and the SwiftASN1 project authors | <https://github.com/apple/swift-asn1> |
 | Swift Atomics | 1.3.1 | Apache-2.0 WITH Swift-exception | Apple Inc. and the Swift project authors | <https://github.com/apple/swift-atomics> |
-| Swift Collections | 1.7.1 | Apache-2.0 WITH Swift-exception | Apple Inc. and the Swift project authors | <https://github.com/apple/swift-collections> |
-| Swift System | 1.8.1 | Apache-2.0 WITH Swift-exception | Apple Inc. and the Swift System project authors | <https://github.com/apple/swift-system> |
+| Swift Collections | 1.7.8 | Apache-2.0 WITH Swift-exception | Apple Inc. and the Swift project authors | <https://github.com/apple/swift-collections> |
+| Swift System | 1.9.1 | Apache-2.0 WITH Swift-exception | Apple Inc. and the Swift System project authors | <https://github.com/apple/swift-system> |
 
-The BoringSSL revision is the one recorded in Swift Crypto 3.15.1
+The BoringSSL revision is the one recorded in Swift Crypto 5.4.0
 (`Sources/CCryptoBoringSSL/hash.txt`). Its source files carry Apache-2.0 headers naming The
 OpenSSL Project Authors, The BoringSSL Authors and other contributors (among them Oracle and/or
 its affiliates, Intel Corporation, Amazon.com, Inc. or its affiliates and Arm Ltd.). Some
@@ -107,7 +107,7 @@ a distribution. Three shipped components have one. Their contents at the pinned 
 are reproduced below without change. Swift Atomics, Swift Collections, Swift System,
 BoringSSL and SwiftNIO SSH have no `NOTICE` file.
 
-### SwiftNIO 2.103.0 (`NOTICE.txt`)
+### SwiftNIO 2.106.1 (`NOTICE.txt`)
 
 ```text
 
@@ -218,7 +218,7 @@ This product contains a derivation of "TokenBucket.swift" from Swift Package Man
     * https://github.com/swiftlang/swift-package-manager
 ```
 
-### Swift Crypto 3.15.1 (`NOTICE.txt`)
+### Swift Crypto 5.4.0 (`NOTICE.txt`)
 
 ```text
                             The SwiftCrypto Project
@@ -265,7 +265,7 @@ This product contains a derivation of various files from SwiftNIO.
     * https://github.com/apple/swift-nio
 ```
 
-### Swift ASN.1 1.7.3 (`NOTICE.txt`)
+### Swift ASN.1 1.8.1 (`NOTICE.txt`)
 
 ```text
 
@@ -315,7 +315,7 @@ This product contains derivations of various scripts from Swift OpenAPI Generato
 
 ## sentry-cocoa (crash reports)
 
-Used through Magrathean's own magrathean-telemetry package, which pins sentry-cocoa 9.x (9.37.0 when
+Used through Magrathean's own magrathean-telemetry package, which pins sentry-cocoa 9.x (9.37.1 when
 this was written) and links its prebuilt `Sentry` framework. Source: https://github.com/getsentry/sentry-cocoa.
 Licence: MIT, Copyright (c) 2015 Sentry. The framework includes SentryCrash, a modified KSCrash (MIT, Karl
 Stenerud), code derived from YANDEX LLC (MIT) and facebook/fishhook (BSD 3-Clause), and portions under the Apple
