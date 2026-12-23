@@ -39,8 +39,21 @@ struct FeatureExpansionSourceTests {
         )
 
         #expect(text.contains("LocalAuthentication"))
-        #expect(text.contains("AppLockPolicy"))
+        #expect(text.contains("AppLockState"))
         #expect(!text.contains("Sentry"))
+    }
+
+    /// `AppLockState` only locks if the gate reports every scene change to it.
+    @Test
+    func appLockReceivesEverySceneChange() throws {
+        let text = try String(
+            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/ContentGate.swift"),
+            encoding: .utf8
+        )
+
+        #expect(text.contains("case .inactive, .background:"))
+        #expect(text.contains("appLock.sceneDidLeaveActive(toBackground: phase == .background, at: .now)"))
+        #expect(text.contains("if appLock.sceneDidBecomeActive(at: .now) {"))
     }
 
     @Test

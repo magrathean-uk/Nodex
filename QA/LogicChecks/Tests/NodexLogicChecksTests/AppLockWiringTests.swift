@@ -1,0 +1,68 @@
+import Foundation
+import Testing
+
+/// Wiring guards for App Lock. The decisions are tested by calling NodexCore (`AppLockStateTests`).
+struct AppLockWiringTests {
+    private func source(_ path: String) throws -> String {
+        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+    }
+
+    private func body(of function: String, in code: String) throws -> String {
+        let start = try #require(code.range(of: "func \(function)("))
+        let end = try #require(code.range(of: "\n    }\n", range: start.upperBound..<code.endIndex))
+        return String(code[start.lowerBound..<end.upperBound])
+    }
+
+    @Test func aQueuedRouteStaysQueuedUnderTheCover() throws {
+        let root = try source("Nodex/UI/Navigation/RootTabView.swift")
+        let consume = try body(of: "consumePendingIntentRoute", in: root)
+        let held = try #require(consume.range(of: "guard !appLock.isCovered"))
+        let taken = try #require(consume.range(of: "NodexIntentRouteStore.consume()"))
+        #expect(held.lowerBound < taken.lowerBound)
+        #expect(root.components(separatedBy: "NodexIntentRouteStore.consume()").count == 2)
+    }
+
+    /// Shortcut routes can act on a server, so a refusal discards them; an opened alert waits for the retry.
+    @Test func aCancelledPromptKeepsOnlyAnOpenedAlert() throws {
+        let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
+        let unlock = try body(of: "authenticateAppLock", in: gate)
+        let cancelled = try #require(unlock.range(of: "case .userCancel:"))
+        let failed = try #require(unlock.range(of: "case .authenticationFailed:"))
+        let others = try #require(unlock.range(of: "default:"))
+        try #require(cancelled.upperBound < failed.lowerBound && failed.upperBound < others.lowerBound)
+
+        let onCancel = unlock[cancelled.upperBound..<failed.lowerBound]
+        #expect(onCancel.contains("if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {"))
+        #expect(onCancel.components(separatedBy: "NodexIntentRouteStore.queue(route)").count == 2)
+
+        let onFailure = unlock[failed.upperBound..<others.lowerBound]
+        #expect(onFailure.contains("_ = NodexIntentRouteStore.consume()"))
+        #expect(!onFailure.contains("NodexIntentRouteStore.queue("))
+    }
+
+    @Test func launchAndReturnConnectOnlyAfterTheCoverClears() throws {
+        let root = try source("Nodex/UI/Navigation/RootTabView.swift")
+        #expect(root.contains(".task(id: appLock.isCovered) { if !appLock.isCovered { resumeAfterCover() } }"))
+        #expect(root.contains("if appLock.isCovered { isActivationHeld = true } else { handleActivation() }"))
+        // One definition and one call each, so no other path starts them under the cover.
+        #expect(root.components(separatedBy: "handleInitialTask()").count == 3)
+        #expect(root.components(separatedBy: "resumeAfterCover()").count == 3)
+        #expect(root.components(separatedBy: "viewModel.sceneDidBecomeActive()").count == 2)
+    }
+
+    @Test func hostKeyDecisionsAreNeitherShownNorAnsweredWhileLocked() throws {
+        let prompts = try source("Nodex/UI/Navigation/HostKeyPromptPresentation.swift")
+        #expect(prompts.contains("get: { appLock.isLocked ? nil : hostKeyPromptCenter.activePrompt }"))
+        #expect(prompts.contains("get: { appLock.isLocked ? nil : hostKeyPromptCenter.activeMismatch }"))
+        #expect(prompts.contains("if !appLock.isLocked, newValue == nil"))
+        #expect(prompts.contains("if !appLock.isLocked { hostKeyPromptCenter.clearMismatch() }"))
+    }
+
+    @Test func theCoverHasItsOwnWindowAndHidesTheContentBeneath() throws {
+        let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
+        #expect(gate.contains("windowLevel = .alert + 1"))
+        #expect(gate.contains("appWindow.accessibilityElementsHidden = true"))
+        #expect(gate.contains(".accessibilityHidden(appLock.isCovered)"))
+        #expect(gate.contains(".disabled(appLock.isLocked)"))
+    }
+}

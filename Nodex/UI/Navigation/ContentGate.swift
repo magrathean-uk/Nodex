@@ -1,6 +1,12 @@
 import LocalAuthentication
 import NodexCore
 import SwiftUI
+import UIKit
+
+extension EnvironmentValues {
+    /// The App Lock state of this window; the default never locks or covers.
+    @Entry var appLock = AppLockState(enabled: false)
+}
 
 /// Root-level onboarding and device-lock gate for the app.
 struct ContentGate: View {
@@ -9,8 +15,11 @@ struct ContentGate: View {
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("com.nodex.appLock.enabled") private var appLockEnabled = false
     @State private var pendingPostOnboardingConnect = false
-    @State private var appLockBackgroundedAt: Date?
-    @State private var isAppLocked = false
+    @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
+    /// Read from the stored setting, so the first frame is already covered.
+    @State private var appLock = AppLockState(
+        enabled: UserDefaults.standard.bool(forKey: "com.nodex.appLock.enabled")
+    )
     @State private var isAuthenticating = false
     @State private var appLockError: String?
 
@@ -33,17 +42,18 @@ struct ContentGate: View {
         }
         .animation(DS.contentReveal, value: hasCompletedOnboarding)
         .animation(DS.contentReveal, value: viewModel.hasAnyServers)
+        .environment(\.appLock, appLock)
+        .disabled(appLock.isLocked)
+        .accessibilityHidden(appLock.isCovered)
         .overlay {
-            if isAppLocked {
-                AppLockOverlay(
-                    isAuthenticating: isAuthenticating,
-                    errorMessage: appLockError,
-                    onUnlock: authenticateAppLock
-                )
-                .transition(.opacity)
+            // Covers the first frame, before the window below exists.
+            if appLock.isCovered {
+                appLockCover
             }
         }
-        .animation(DS.springSnappy, value: isAppLocked)
+        .background {
+            AppLockWindowPresenter(lock: appLock, style: appLockStyle, cover: appLockCover)
+        }
         .task {
             runPendingConnectIfNeeded()
         }
@@ -59,29 +69,26 @@ struct ContentGate: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                if AppLockPolicy.shouldLock(
-                    enabled: appLockEnabled,
-                    backgroundedAt: appLockBackgroundedAt
-                ) {
-                    lockAndAuthenticate()
+                if appLock.sceneDidBecomeActive(at: .now) {
+                    authenticateAppLock()
                 }
             case .inactive, .background:
-                appLockBackgroundedAt = Date()
+                appLock.sceneDidLeaveActive(toBackground: phase == .background, at: .now)
             @unknown default:
                 break
             }
         }
         .onChange(of: appLockEnabled) { _, enabled in
+            appLock.setEnabled(enabled)
             if enabled {
-                lockAndAuthenticate()
+                authenticateAppLock()
             } else {
-                isAppLocked = false
                 appLockError = nil
             }
         }
         .onAppear {
-            if appLockEnabled {
-                lockAndAuthenticate()
+            if appLock.isLocked {
+                authenticateAppLock()
             }
         }
     }
@@ -126,14 +133,27 @@ struct ContentGate: View {
         }
     }
 
-    private func lockAndAuthenticate() {
-        isAppLocked = true
-        authenticateAppLock()
+    private var appLockCover: AppLockCover {
+        AppLockCover(
+            isLocked: appLock.isLocked,
+            isAuthenticating: isAuthenticating,
+            errorMessage: appLockError,
+            onUnlock: authenticateAppLock
+        )
+    }
+
+    /// The cover's own window does not inherit the theme chosen in the app's window.
+    private var appLockStyle: UIUserInterfaceStyle {
+        switch themeSelection {
+        case 1: return .light
+        case 2: return .dark
+        default: return .unspecified
+        }
     }
 
     private func authenticateAppLock() {
         guard appLockEnabled else {
-            isAppLocked = false
+            appLock.setEnabled(false)
             return
         }
         guard !isAuthenticating else { return }
@@ -154,25 +174,38 @@ struct ContentGate: View {
             Task { @MainActor in
                 isAuthenticating = false
                 if success {
-                    isAppLocked = false
-                    appLockBackgroundedAt = nil
+                    appLock.unlock(at: .now)
                     appLockError = nil
                 } else {
                     appLockError = authError?.localizedDescription ?? "Authentication failed."
+                    // A route queued by someone who could not authenticate must not run at the next unlock.
+                    // An interruption by the system is no such refusal and keeps it.
+                    switch (authError as? LAError)?.code {
+                    case .userCancel:
+                        // An opened alert only shows its server and finding, so it waits for a retry.
+                        if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {
+                            NodexIntentRouteStore.queue(route)
+                        }
+                    case .authenticationFailed:
+                        _ = NodexIntentRouteStore.consume()
+                    default:
+                        break
+                    }
                 }
             }
         }
     }
 }
 
-private struct AppLockOverlay: View {
+private struct AppLockCover: View {
+    let isLocked: Bool
     let isAuthenticating: Bool
     let errorMessage: String?
     let onUnlock: () -> Void
 
     var body: some View {
         ContentUnavailableView {
-            Label("Nodex Locked", systemImage: "lock.shield")
+            Label(isLocked ? "Nodex Locked" : "Nodex", systemImage: "lock.shield")
                 .symbolEffect(.pulse, options: .repeating, value: isAuthenticating)
         } description: {
             if let errorMessage {
@@ -180,22 +213,108 @@ private struct AppLockOverlay: View {
                     .foregroundStyle(DS.destructive)
             }
         } actions: {
-            Button {
-                onUnlock()
-            } label: {
-                if isAuthenticating {
-                    ProgressView()
-                } else {
-                    Label("Unlock", systemImage: "faceid")
+            if isLocked {
+                Button {
+                    onUnlock()
+                } label: {
+                    if isAuthenticating {
+                        ProgressView()
+                    } else {
+                        Label("Unlock", systemImage: "faceid")
+                    }
                 }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .disabled(isAuthenticating)
             }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-            .disabled(isAuthenticating)
         }
         .background(AppBackground())
+        .accessibilityAddTraits(.isModal)
         .animation(DS.springSnappy, value: isAuthenticating)
         .animation(DS.microFade, value: errorMessage)
+    }
+}
+
+/// Shows the cover in a window of its own: sheets, alerts and full-screen covers are drawn above any
+/// overlay in the app's window.
+private struct AppLockWindowPresenter: UIViewRepresentable {
+    let lock: AppLockState
+    let style: UIUserInterfaceStyle
+    let cover: AppLockCover
+
+    func makeUIView(context: Context) -> AppLockWindowAnchor {
+        let anchor = AppLockWindowAnchor()
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ anchor: AppLockWindowAnchor, context: Context) {
+        anchor.presenter = self
+        anchor.apply()
+    }
+
+    static func dismantleUIView(_ anchor: AppLockWindowAnchor, coordinator: ()) {
+        anchor.removeCover()
+    }
+}
+
+/// Sits in the app's window, so the cover lands in the same scene when the app has several windows.
+private final class AppLockWindowAnchor: UIView {
+    var presenter: AppLockWindowPresenter?
+    private weak var appWindow: UIWindow?
+    private var coverWindow: UIWindow?
+    private var coverHost: UIHostingController<AppLockCover>?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        apply()
+    }
+
+    func apply() {
+        if let window { appWindow = window }
+        guard let presenter, presenter.lock.isCovered else {
+            removeCover()
+            return
+        }
+        guard let appWindow, let scene = appWindow.windowScene else { return }
+
+        if let coverHost {
+            coverHost.rootView = presenter.cover
+        } else {
+            let host = UIHostingController(rootView: presenter.cover)
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.accessibilityViewIsModal = true
+            window.rootViewController = host
+            coverHost = host
+            coverWindow = window
+        }
+        coverWindow?.overrideUserInterfaceStyle = presenter.style
+        coverWindow?.isHidden = false
+        // Hides open sheets from VoiceOver too; they live in the app's window.
+        appWindow.accessibilityElementsHidden = true
+        if presenter.lock.isLocked { moveKeyboardInputToCover() }
+    }
+
+    /// Ends typing under the lock and sends keyboard shortcuts to the cover. Runs after the current view
+    /// update, because ending an edit changes focus state.
+    private func moveKeyboardInputToCover() {
+        Task { [weak self] in
+            guard let self, self.presenter?.lock.isLocked == true,
+                let coverWindow = self.coverWindow, !coverWindow.isKeyWindow
+            else { return }
+            self.appWindow?.endEditing(true)
+            coverWindow.makeKey()
+        }
+    }
+
+    func removeCover() {
+        guard let coverWindow else { return }
+        appWindow?.accessibilityElementsHidden = false
+        if coverWindow.isKeyWindow { appWindow?.makeKey() }
+        coverWindow.isHidden = true
+        self.coverWindow = nil
+        coverHost = nil
     }
 }
 
