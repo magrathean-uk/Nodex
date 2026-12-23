@@ -250,14 +250,16 @@ extension AppViewModel {
 
     private func seedDemoMetricHistoryIfNeeded() {
         let serverID = Self.demoServerConfig.id
-        guard MetricsStore.shared.records(for: serverID, lastHours: 24).count < 24 else { return }
+        // One day at one sample every 5 minutes: the charts break the line at a gap of 15 minutes.
+        let sampleCount = 24 * 60 / 5
+        guard MetricsStore.shared.records(for: serverID, lastHours: 24).count < sampleCount / 2 else { return }
 
         MetricsStore.shared.clearRecords(for: serverID)
         let now = Date()
-        for index in 0..<72 {
-            let progress = Double(index) / 71.0
+        for index in 0..<sampleCount {
+            let progress = Double(index) / Double(sampleCount - 1)
             let wave = sin(progress * .pi * 4)
-            let timestamp = now.addingTimeInterval(Double(index - 71) * 20 * 60)
+            let timestamp = now.addingTimeInterval(Double(index - (sampleCount - 1)) * 5 * 60)
             let cpu = 24 + wave * 7 + Double(index % 5)
             let memory = 49 + cos(progress * .pi * 3) * 5
             let disk = 46 + progress * 3
@@ -270,8 +272,8 @@ extension AppViewModel {
                     memoryUsage: memory,
                     diskUsage: disk,
                     cpuTemperature: temperature,
-                    networkRxBytes: Int64(1_500_000 + index * 48_000),
-                    networkTxBytes: Int64(600_000 + index * 27_000)
+                    networkRxBytes: Int64(1_500_000 + index * 12_000),
+                    networkTxBytes: Int64(600_000 + index * 6_750)
                 )
             )
         }

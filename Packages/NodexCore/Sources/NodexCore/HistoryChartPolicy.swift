@@ -122,9 +122,11 @@ public struct HistorySeriesSummary: Equatable, Sendable {
     public let peak: Double
     public let count: Int
 
-    public init?(_ samples: [ChartSample]) {
+    /// `averaging` are the samples the average is taken from, when not every sample may count.
+    public init?(_ samples: [ChartSample], averaging: [ChartSample]? = nil) {
         let finite = ChartSeriesPolicy.ordered(samples.filter { $0.value.isFinite })
-        guard let last = finite.last, let mean = HistoryAveraging.timeWeightedMean(finite) else { return nil }
+        guard let last = finite.last,
+              let mean = HistoryAveraging.timeWeightedMean(averaging ?? finite) else { return nil }
         latest = last
         average = mean
         peak = finite.map(\.value).max() ?? last.value

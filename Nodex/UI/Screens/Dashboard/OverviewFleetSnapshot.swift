@@ -177,7 +177,7 @@ private struct FleetBoardSection: View {
                 if let oldest = summary.coverage.oldestSampleAt, summary.coverage.current < summary.serverCount {
                     CardRow(
                         title: "Latest evidence",
-                        subtitle: "Oldest stored reading",
+                        subtitle: "Oldest reading",
                         value: fleetAge(oldest, now: now),
                         leadingIcon: "clock",
                         leadingIconColor: DS.textSecondary

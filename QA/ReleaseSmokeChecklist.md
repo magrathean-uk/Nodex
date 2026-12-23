@@ -81,7 +81,11 @@ failure as a blocker.
   - `CommandSafetyClampedTests`; `BoundedRemoteInt.clamped` and
     `TmuxSessionName.defaultName` round-trip safely.
   - `MetricPersistencePolicyTests`; `shouldPersist` interval/delta
-    semantics + `HistoryDecimationPolicy` bucket boundaries.
+    semantics.
+  - `HistoryRetentionPolicyTests`; what metric history keeps: the newest
+    24 hours whole, then per 5 minutes the first sample and its peak, for
+    7 days. `StoreFailureSurfacingTests` and `StoreIsolationTests` in
+    QA/LogicChecks check the same rule in memory and on disk.
   - `SSHConnectTimingLogicTests`; connect-phase timing aggregator
     (used when `NODEX_SSH_CONNECT_TIMING=1`).
 - QA/LogicChecks suites:
@@ -110,8 +114,10 @@ failure as a blocker.
   - Manual review, not enforced: `MetricsStore` bulk deletes use
     `context.delete(model:)` (whole table, allowed in reset paths such as
     `clearAllRecords` / `resetAll`) or `delete(model:where:)` for partial
-    eviction, never fetch + loop-delete (O(1) Swift-side memory on long
-    histories).
+    eviction, not fetch + loop-delete (O(1) Swift-side memory on long
+    histories). The one exception is `thinPersistedRows`, whose choice
+    depends on the values: it reads the rows of one server between 24
+    hours and 7 days old, at most once per 5 minutes.
 
 ## Background alerts
 

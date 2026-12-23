@@ -1,6 +1,8 @@
 import Foundation
 import SwiftData
 
+/// The stored shape since schema version 1.1.0. Changing a stored property needs a new schema version: see
+/// `NodexCurrentSchema`.
 @Model
 final class MetricRecordData {
     // The composite index serves per-server chart fetches and latest-first
