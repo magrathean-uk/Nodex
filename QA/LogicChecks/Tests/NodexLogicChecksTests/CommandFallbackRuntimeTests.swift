@@ -96,10 +96,12 @@ struct CommandFallbackRuntimeTests {
 
     static let callerPrelude = #"""
         struct LogEvent: Sendable {}
+        struct JournalReading: Sendable {}
         struct DockerContainerStats: Sendable {}
         enum Parsers {
             static func parseCapabilities(from raw: String) -> ServerCapabilities { ServerCapabilities() }
             static func parseJournalEvents(from raw: String) throws -> [LogEvent] { [] }
+            static func parseJournal(from raw: String) throws -> JournalReading { JournalReading() }
             static func parseDockerStats(raw: String) -> [DockerContainerStats] { [] }
         }
         actor MonitoringService {

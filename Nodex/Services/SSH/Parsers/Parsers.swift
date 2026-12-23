@@ -430,6 +430,10 @@ internal enum Parsers {
 
     // MARK: - Journal / Alerts (existing functionality)
     static func parseJournalEvents(from raw: String) throws -> [LogEvent] {
+        try parseJournal(from: raw).events
+    }
+
+    static func parseJournal(from raw: String) throws -> JournalReading {
         /// journalctl prints a field as a string, as an array of byte values when it is not printable UTF-8
         /// (colour codes are enough), as an array of those when the field repeats, or as null when it is too long.
         struct JournalField: Decodable {
@@ -467,6 +471,8 @@ internal enum Parsers {
         var unreadableEntries = 0
         var otherLines = 0
         var saysNoEntries = false
+        var saysNoFiles = false
+        var hiddenFromAccount = false
         let lines = raw.split(separator: "\n")
         for line in lines {
             guard let data = line.data(using: .utf8),
@@ -475,6 +481,11 @@ internal enum Parsers {
                 let text = line.trimmingCharacters(in: .whitespaces)
                 if text.hasPrefix("{") {
                     unreadableEntries += 1
+                } else if text.contains("not seeing messages from ") {
+                    // journalctl's hint to an account outside the journal groups; it still exits with 0.
+                    hiddenFromAccount = true
+                } else if text.contains("No journal files were ") {
+                    saysNoFiles = true
                 } else if text.contains("-- No entries --") {
                     saysNoEntries = true
                 } else if !text.isEmpty {
@@ -501,7 +512,9 @@ internal enum Parsers {
                 ))
         }
         // An unreadable journal must not pass for an empty one, which journalctl announces in words.
-        if events.isEmpty, unreadableEntries > 0 || (otherLines > 0 && !saysNoEntries) {
+        if events.isEmpty,
+            unreadableEntries > 0 || saysNoFiles || (otherLines > 0 && !saysNoEntries && !hiddenFromAccount)
+        {
             throw NSError(
                 domain: "Nodex",
                 code: 3,
@@ -511,7 +524,8 @@ internal enum Parsers {
         if unreadableEntries > 0 {
             Logger.ssh.warning("Skipped \(unreadableEntries) unreadable journal entries")
         }
-        return events
+        return JournalReading(
+            events: events, unreadableEntries: unreadableEntries, hiddenFromAccount: hiddenFromAccount)
     }
 
     private static func diskstatsMap(from raw: String) -> [String: DiskstatSnapshot] {

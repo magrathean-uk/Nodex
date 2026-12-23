@@ -218,7 +218,7 @@ public enum ServiceIncidentTimelinePolicy {
         }
     }
 
-    private static func parseJournalTimestamp(_ raw: String) -> Date? {
+    static func parseJournalTimestamp(_ raw: String) -> Date? {
         let colonTZ = DateFormatter()
         colonTZ.locale = Locale(identifier: "en_US_POSIX")
         colonTZ.timeZone = TimeZone(secondsFromGMT: 0)
