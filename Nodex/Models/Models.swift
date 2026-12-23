@@ -708,6 +708,15 @@ struct DockerContainer: Identifiable, Sendable, Equatable {
     /// Read from root's Podman, which is separate from the login user's: every command for it goes through sudo.
     var runsAsRoot = false
 
+    /// The name with its owner, because root and the login user can each have a container of the same name. It is
+    /// what Shortcuts, routes and confirmations use; no container name holds a space, so it matches nothing else.
+    var ownedName: String { runsAsRoot ? "\(name) (root)" : name }
+
+    /// Whether a route means this container: by its ID, or by its name for one that was created again since.
+    func isMeant(by routeIdentifier: String?) -> Bool {
+        routeIdentifier == id || routeIdentifier == shortID || routeIdentifier == ownedName
+    }
+
     var isRunning: Bool { status.isRunning }
     /// A container that fails its health check still has the state "running".
     var isUnhealthy: Bool { isRunning && health == .unhealthy }

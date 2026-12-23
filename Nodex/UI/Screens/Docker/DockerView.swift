@@ -178,9 +178,7 @@ struct DockerView: View {
             viewModel.pendingContainerRoute = nil
             return
         }
-        guard let container = viewModel.dockerContainers.first(where: {
-            $0.id == pending.containerID || $0.shortID == pending.containerID || $0.name == pending.containerID
-        }) else {
+        guard let container = viewModel.dockerContainers.first(where: { $0.isMeant(by: pending.containerID) }) else {
             // It was listed when the route was armed. Kept, the route would open by itself once it is listed again.
             viewModel.pendingContainerRoute = nil
             viewModel.explainUnopenedRoute(

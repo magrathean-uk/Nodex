@@ -17,9 +17,12 @@ struct ShortcutCatalogueTests {
             "struct SurfaceCatalogPayload", "func updateSystemSurfaceCatalog() {", "func updateServiceShortcutCatalog(",
             "func updateContainerShortcutCatalog(", "func loadServers() {", "func setModelContext(",
         ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: helpers) }
+        let container = try ["var ownedName: String {", "func isMeant(by"]
+            .map { try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Models.swift") }
         let output = try SourceHarness.run(
             sourceFiles: ["Nodex/App/NodexSystemSurfaceStore.swift"],
-            program: prelude + "\n" + types.joined(separator: "\n\n") + "\n\nextension AppViewModel {\n"
+            program: prelude + "\nextension DockerContainer {\n" + container.joined(separator: "\n") + "\n}\n"
+                + types.joined(separator: "\n\n") + "\n\nextension AppViewModel {\n"
                 + members.joined(separator: "\n\n") + "\n}\n" + scenarios,
             linkNodexCore: true)
         return output.split(whereSeparator: \.isNewline).map(String.init)
@@ -41,6 +44,15 @@ struct ShortcutCatalogueTests {
         #expect(lines.contains("same-listing written=false announced=0"))
         #expect(lines.contains("changed-listing written=true announced=1"))
         #expect(lines.contains("stored-listing-after-relaunch announced=0"))
+    }
+
+    /// With Podman root and the login user can each run a container of the same name.
+    @Test(.timeLimit(.minutes(5)))
+    func aShortcutNamesTheOwnerOfAContainer() throws {
+        let lines = try Self.output.get()
+        #expect(lines.contains("saved-identities=2"))
+        #expect(lines.contains("aaaa1111 by-name=[true, false] by-id=true none=false"), "\(lines)")
+        #expect(lines.contains("bbbb2222 by-name=[false, true] by-id=true none=false"), "\(lines)")
     }
 
     /// A placeholder counts as the user's choice, so the system would never ask for a server, service or container.
@@ -121,7 +133,9 @@ struct ShortcutCatalogueTests {
     }
     struct DockerContainer {
         var id: String
+        var shortID: String { String(id.prefix(4)) }
         var name: String
+        var runsAsRoot = false
         var image = "image"
         var composeProject: String? = nil
         var podName: String? = nil
@@ -209,6 +223,16 @@ struct ShortcutCatalogueTests {
     later.updateServiceShortcutCatalog(
         for: first.id, services: ["nginx.service", "ssh.service"].map { ServiceInfo(name: $0) })
     print("stored-listing-after-relaunch announced=\(NodexAppShortcuts.announced)")
+
+    let own = DockerContainer(id: "aaaa1111", name: "web")
+    let roots = DockerContainer(id: "bbbb2222", name: "web", runsAsRoot: true)
+    later.updateContainerShortcutCatalog(for: first.id, containers: [own, roots])
+    let saved = NodexShortcutContainerCatalogStore.loadContainers()
+    print("saved-identities=\(Set(saved.map(\.savedIdentifier)).count)")
+    for container in [own, roots] {
+        let meant = saved.map { container.isMeant(by: $0.containerName) }
+        print("\(container.id) by-name=\(meant) by-id=\(container.isMeant(by: container.id)) none=\(container.isMeant(by: nil))")
+    }
     clearStoredCatalogue()
     """#
 }

@@ -63,7 +63,7 @@ extension AppViewModel {
                 serverDisplayName: server.displayName,
                 serverGroupName: server.groupName,
                 containerID: container.id,
-                containerName: container.name,
+                containerName: container.ownedName,
                 image: container.image,
                 composeProject: container.composeProject,
                 podName: container.podName
@@ -107,9 +107,7 @@ extension AppViewModel {
         let containerID = route.containerID
         return .resolve(
             isConnected: isConnected,
-            isListed: dockerContainers.contains {
-                $0.id == containerID || $0.shortID == containerID || $0.name == containerID
-            },
+            isListed: dockerContainers.contains { $0.isMeant(by: containerID) },
             // A server known to have no runtime has no containers to wait for.
             hasListing: dockerContainersLoaded || (dockerCapabilitiesKnown && !hasDockerRuntime),
             listingFailed: dockerError != nil || (!dockerCapabilitiesKnown && capabilityDetectionError != nil))
