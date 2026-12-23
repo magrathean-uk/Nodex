@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 /// Output a hostile or unusual server can print must neither end the app nor read as a normal value. The app's
-/// own Parsers.swift, its value models and the two view-model functions that use the numbers are cut from the
+/// own Parsers.swift, its value models and the view-model functions that use the numbers are cut from the
 /// source and run on synthetic output; only the logger, the view model's state and the metrics store are stand-ins.
 struct HostileServerOutputRuntimeTests {
     static let output: Result<[String], any Error> = Result {
@@ -19,7 +19,7 @@ struct HostileServerOutputRuntimeTests {
             let end = allModels.range(of: "\n// MARK: - Action Types")
         else { throw SourceHarnessError.compileFailed("the value types moved in Models.swift") }
         let models = allModels[start.lowerBound..<end.lowerBound]
-        let members = try ["func persistMetricSnapshot(", "func overviewFromSnapshot("].map {
+        let members = try ["func persistMetricSnapshot(", "static func makeEmptyOverview(", "func overviewFromSnapshot("].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/App/AppViewModel+Helpers.swift")
         }.joined(separator: "\n\n")
         let program = """
@@ -94,22 +94,70 @@ struct HostileServerOutputRuntimeTests {
     func counters() {
         print("net-after-negative rate=\(interfaces(netDev(top), netDev(bottom)).map(\.rxBytesPerSec))")
         print("net-negative count=\(interfaces(netDev(bottom), nil).count)")
-        func disk(_ value: String) -> String { "8 0 sda \(value) 0 \(value) 1 \(value) 0 \(value) 1 0 \(value) 1" }
-        func devices(_ now: String, _ before: String) -> Int {
-            Parsers.parseDiskstats(currentRaw: disk(now), previousRaw: disk(before), intervalSeconds: 1).count
-        }
-        print("disk after-negative=\(devices(top, bottom)) from-zero=\(devices(top, "0"))")
     }
 
-    func sizes() {
-        let values = ["nan", "inf", "-2", "2K", "9000000T"].map { Parsers.bytes(fromSizeString: $0) }
-        print("sizes \(values.map { size in size.map { "\($0)" } ?? "nil" }.joined(separator: " "))")
+    func shown(_ value: Double?) -> String { value.map { "\($0)" } ?? "none" }
+
+    // A reading the server did not give is no reading: never the average since boot, and never 0%.
+    @MainActor func missingReadings() {
+        func parse(_ stat: String, _ previous: CPUSummary?) -> CPUSummary {
+            Parsers.parseCPU(from: stat, loadRaw: "0.42 0.30 0.20 1/90 1", uptimeRaw: "", previous: previous)
+        }
+        func show(_ label: String, _ cpu: CPUSummary) {
+            print("cpu \(label)=\(shown(cpu.totalUsage)) waiting=\(cpu.isWaiting) cores=\(cpu.perCore.map(\.totalUsage))")
+        }
+        let first = parse("cpu 100 0 100 800 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0 0 0", nil)
+        let second = parse("cpu 130 0 130 840 0 0 0 0 0 0\ncpu0 130 0 130 840 0 0 0 0 0 0", first)
+        show("first", first)
+        show("second", second)
+        show("restarted", parse("cpu 10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0", second))
+        show("unreadable", parse("", second))
+        show("not-numbers", parse("cpu nan inf 1 1 1 1 1 1", second))
+        print("load read=\(shown(first.load1))")
+        let none = Parsers.parseCPU(from: "", loadRaw: "", uptimeRaw: "", previous: nil)
+        print("load missing=\(shown(none.load1)) \(shown(none.load5)) \(shown(none.load15))")
+        let empty = AppViewModel.makeEmptyOverview()
+        print("empty cpu=\(shown(empty.cpuUsagePercent)) waiting=\(empty.cpuIsWaiting) load=\(shown(empty.load1)) root=\(empty.rootVolume == nil ? "none" : "set")")
+    }
+
+    // One server, read by Overview's parsers and by the health check: reserved blocks, a virtual machine's
+    // guest time and no MemAvailable must not make the two disagree.
+    @MainActor func sameNumbers() {
+        let before = "cpu 100 0 0 900 0 0 0 0 100 0"
+        let after = "cpu 170 0 0 930 0 0 0 0 170 0"
+        let memory = "MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 100 kB\nCached: 200 kB\n"
+        let sizes = "107374182400 83751862272 18253611008 83% /"
+        let facts = BackgroundHostFactsPolicy.parse(
+            "[CPU1]\n\(before)\n[CPU2]\n\(after)\n[MEM]\n\(memory)[DISK]\nFilesystem 1-blocks Used Available Capacity Mounted on\n/dev/sda1 \(sizes)\n").facts
+        print("health cpu=\(shown(facts.cpuUsage)) memory=\(shown(facts.memoryUsage)) disk=\(shown(facts.diskUsage))")
+
+        let first = Parsers.parseCPU(from: before, loadRaw: "", uptimeRaw: "", previous: nil)
+        let overview = AppViewModel().overviewFromSnapshot(
+            SystemSnapshot(
+                cpu: Parsers.parseCPU(from: after, loadRaw: "", uptimeRaw: "", previous: first),
+                memory: Parsers.parseMemory(from: memory),
+                mounts: Parsers.parseMounts(dfRaw: "Filesystem Type 1-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 \(sizes)"),
+                interfaces: []),
+            cpuTemp: nil)
+        let memoryUse = MetricReadingPolicy.percent(used: overview.memUsedBytes, total: overview.memTotalBytes)
+        print("overview cpu=\(shown(overview.cpuUsagePercent)) memory=\(shown(memoryUse)) disk=\(shown(overview.rootVolume?.usagePercent))")
+    }
+
+    func mounts() {
+        let found = Parsers.parseMounts(dfRaw: """
+            Filesystem Type 1-blocks Used Available Capacity Mounted on
+            overlay overlay 1000 400 600 40% /
+            tmpfs tmpfs 1000 0 1000 0% /run
+            overlay overlay 1000 400 600 40% /var/lib/docker/overlay2/a/merged
+            /dev/sdb1 ext4 1000 100 900 - /data
+            """)
+        print("mounts \(found.map { "\($0.mountPoint):\(shown($0.usagePercent))" }.joined(separator: " "))")
     }
 
     func snapshot(uptime: TimeInterval, interfaces: [NetworkInterfaceSample] = []) -> SystemSnapshot {
         SystemSnapshot(
             cpu: CPUSummary(totalUsage: 1, perCore: [], load1: 0, load5: 0, load15: 0, uptimeSeconds: uptime),
-            memory: Parsers.parseMemory(from: ""), mounts: [], disks: [], interfaces: interfaces)
+            memory: Parsers.parseMemory(from: ""), mounts: [], interfaces: interfaces)
     }
     @MainActor func viewModel() {
         let model = AppViewModel()
@@ -200,7 +248,9 @@ struct HostileServerOutputRuntimeTests {
 
     meminfo()
     counters()
-    sizes()
+    missingReadings()
+    sameNumbers()
+    mounts()
     await viewModel()
     temperatures()
     plainSensors()
@@ -219,8 +269,30 @@ struct HostileServerOutputRuntimeTests {
         try expectLines([
             "memory-normal used=614400", "memory-huge total=true cache=true", "memory-negative total=0",
             "net-after-negative rate=[0.0]", "net-negative count=0",
-            "disk after-negative=0 from-zero=1", "sizes nil nil nil 2048 9223372036854775807",
         ])
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aMissingReadingIsNeitherZeroNorTheAverageSinceBoot() throws {
+        try expectLines([
+            "cpu first=none waiting=true cores=[]", "cpu second=60.0 waiting=false cores=[60.0]",
+            "cpu restarted=none waiting=true cores=[]", "cpu unreadable=none waiting=false cores=[]",
+            "cpu not-numbers=none waiting=false cores=[]", "load read=0.42", "load missing=none none none",
+            "empty cpu=none waiting=true load=none root=none",
+        ])
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func overviewAndHealthRulesShowTheSameNumbers() throws {
+        try expectLines([
+            "health cpu=70.0 memory=60.0 disk=83.0", "overview cpu=70.0 memory=60.0 disk=83.0",
+        ])
+    }
+
+    /// Without its root volume a container's disk reading would wait for ever.
+    @Test(.timeLimit(.minutes(5)))
+    func anOverlayRootIsAVolumeAndAContainerLayerIsNot() throws {
+        try expectLines(["mounts /:40.0 /data:none"])
     }
 
     @Test(.timeLimit(.minutes(5)))

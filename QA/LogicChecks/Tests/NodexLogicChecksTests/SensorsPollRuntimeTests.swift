@@ -41,7 +41,6 @@ struct SensorsPollRuntimeTests {
         @MainActor final class PollingState {
             var previousCPUSummary: CPUSummary?
             var previousNetDevRaw: String?
-            var previousDiskstatsRaw: String?
             var lastSlowPollDate: Date?
             var lastPublicIPUpdated: Date?
             var sensorsFallbackSettledServerID: UUID?
@@ -82,9 +81,9 @@ struct SensorsPollRuntimeTests {
             var capabilityDetectionError: String?
             var storedTemperatures: [Double] = []
             func persistSlowReadings(
-                rootUsed: Int64?, rootTotal: Int64?, temperature: Double?, now: Date = Date(), serverID: UUID
+                disk: Double?, temperature: Double?, now: Date = Date(), serverID: UUID
             ) {
-                guard selectedServerID == serverID, rootUsed == nil, rootTotal == nil, let temperature else { return }
+                guard selectedServerID == serverID, disk == nil, let temperature else { return }
                 storedTemperatures.append(temperature)
             }
         }

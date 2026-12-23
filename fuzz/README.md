@@ -10,7 +10,7 @@ changed.
 |---|---|---|---|
 | `openssh-key` | `OpenSSHKeyParser`, `RSAKeySupport`, `BcryptKDF` (and the C `CBcrypt`) | `parse(String)` equals `parse(Data)`; an encrypted key never parses without a passphrase; `parseKeyVariants` agrees with `parse`; no crash, no huge allocation | 8 KiB (bcrypt rounds in the key text are clamped to 2, the product cap is 1024) |
 | `ssh-agent` | `AgentProtocol`, `AgentServerHandler` | wire mode: reader checked against an array model, writer round trip; stream mode: input through an `EmbeddedChannel` whole and chunked, exactly one well-formed reply (type 5 or 6) per complete frame, reply bytes independent of chunking | 4 KiB (the handler has a 1 MiB frame cap; message types 11 and 13 are rewritten to an unknown type because they spawn a `Task`) |
-| `nodex-parsers` | every function in `Parsers.swift` | no crash, deterministic, CPU usage finite and within 0...100, sizes not negative | 8 KiB |
+| `nodex-parsers` | every function in `Parsers.swift` | no crash, deterministic, CPU usage finite and within 0...100 | 8 KiB |
 | `nodex-core-output` | `NodexCore` output parsers and policies (sectioned, Docker, sensors, capability probe, systemd, storage, security updates, auto discovery, uptime, Prometheus, Glances, command status, network stream frames, incremental UTF-8, bounded buffer) | no crash, chunk independence for the stream parser and decoder, buffer cap respected | 8 KiB |
 | `nodex-core-input` | shell quoting, name validators and command builders, tmux and sudo wrappers, redaction, SSH config import policy, tags, fingerprint | `ShellArgument.quote` round trips through a POSIX word lexer, builders produce the expected word shape, redaction deterministic, ports within range | 4 KiB |
 
@@ -80,10 +80,10 @@ All reproduce with the committed files. Replace `$FZ` with `/work/fuzz-nodex`.
    these texts. Repro: `$FZ/bin/nodex-core-input fuzz/crashes-smoke/nodex-core-input/quote-combining-mark`
    (the first two bytes, `AA`, are the harness selector).
 3. **Int64 overflow traps in `Parsers.swift` (true bug, medium; fixed).** Arithmetic on parsed sizes and counters
-   trapped on large inputs: `crashes-smoke/nodex-parsers/crash-89146b4732589ff5f38e3fb82ee2b30b75bd96aa`,
-   `lsblk-size-overflow`, `meminfo-overflow` (inputs read from remote hosts, so a hostile server could crash the app).
-   Reproduce: `$FZ/bin/nodex-parsers fuzz/crashes-smoke/nodex-parsers/<file>`. A fourth input (`df` used size) hit the
-   same kind of overflow and is not kept.
+   trapped on large inputs: `crashes-smoke/nodex-parsers/meminfo-overflow` (read from remote hosts, so a hostile
+   server could crash the app). Reproduce: `$FZ/bin/nodex-parsers fuzz/crashes-smoke/nodex-parsers/meminfo-overflow`.
+   Other inputs hit the same kind of overflow in the `df` used size and in the `lsblk` parser, which has since been
+   removed with its cases; they are not kept.
 4. **`CFGetTypeID` missing on Linux (portability; fixed).** `NodexCore` called it without a Linux guard and now has
    one; the `CoreFoundation` import of the fuzz build is left over from that.
 5. **Termex finding does not apply.** `OpenSSHKeyParser.parseHeader` here only accepts one key before reserving, so the

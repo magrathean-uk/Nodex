@@ -11,13 +11,12 @@ import SwiftUI
 extension OverviewView {
     var metricsGrid: some View {
         let overview = viewModel.overview
-        let now = Date()
+        let now = readingNow
         let memoryReading = MetricReadingPolicy.memory(used: overview.memUsedBytes, total: overview.memTotalBytes)
         let memoryMeasured = memoryReading != .waiting
         let cpuReading = MetricReadingPolicy.cpu(percent: overview.cpuUsagePercent, isWaiting: overview.cpuIsWaiting)
         let diskReading = MetricReadingPolicy.rootDisk(
-            used: overview.rootUsedBytes, total: overview.rootTotalBytes,
-            observedAt: overview.rootObservedAt, now: now)
+            percent: overview.rootVolume?.usagePercent, observedAt: overview.volumesObservedAt, now: now)
         let swapReading = MetricReadingPolicy.swap(
             used: overview.swapUsedBytes, total: overview.swapTotalBytes, memoryMeasured: memoryMeasured)
 
@@ -26,13 +25,14 @@ extension OverviewView {
                 CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
                     .onAppear { NodexTelemetry.recordMetricView("cpu") }
             } label: {
-                metricRow("CPU", systemImage: "cpu", reading: cpuReading)
+                metricRow("CPU", systemImage: "cpu", reading: viewModel.agedCoreReading(cpuReading, now: now))
             }
             NavigationLink {
                 MemoryDetailView(snapshot: viewModel.overview)
                     .onAppear { NodexTelemetry.recordMetricView("memory") }
             } label: {
-                metricRow("Memory", systemImage: "memorychip", reading: memoryReading)
+                metricRow(
+                    "Memory", systemImage: "memorychip", reading: viewModel.agedCoreReading(memoryReading, now: now))
             }
             NavigationLink {
                 DiskDetailView(snapshot: viewModel.overview)
@@ -40,7 +40,8 @@ extension OverviewView {
             } label: {
                 metricRow("Disk", systemImage: "internaldrive", reading: diskReading)
             }
-            metricRow("Swap", systemImage: "arrow.left.arrow.right", reading: swapReading)
+            metricRow(
+                "Swap", systemImage: "arrow.left.arrow.right", reading: viewModel.agedCoreReading(swapReading, now: now))
         }
     }
 
@@ -70,7 +71,7 @@ extension OverviewView {
                         .contentTransition(.numericText())
                         .animation(DS.valueChange, value: percent)
                     if case .stale(_, let observedAt) = reading {
-                        Text("Measured \(observedAt.formatted(.relative(presentation: .named)))")
+                        Text(ReadingAge.measured(at: observedAt))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -99,12 +100,19 @@ extension OverviewView {
         let samples = viewModel.cpuHistory
         return Card(title: "Recent Trend") {
             if samples.count >= 2 {
-                Chart(samples, id: \.date) { sample in
+                // The line breaks where nothing was measured; a sample alone between two breaks is a point.
+                Chart(trendPoints(samples)) { point in
                     LineMark(
-                        x: .value("Time", sample.date),
-                        y: .value("CPU", sample.value)
+                        x: .value("Time", point.date),
+                        y: .value("CPU", point.value),
+                        series: .value("Segment", point.segment)
                     )
                     .foregroundStyle(DS.accentPrimary)
+                    if point.isIsolated {
+                        PointMark(x: .value("Time", point.date), y: .value("CPU", point.value))
+                            .symbolSize(30)
+                            .foregroundStyle(DS.accentPrimary)
+                    }
                 }
                 .chartYScale(domain: 0...100)
                 .chartYAxis {
@@ -124,6 +132,11 @@ extension OverviewView {
                 Label("History", systemImage: "chart.xyaxis.line")
             }
         }
+    }
+
+    private func trendPoints(_ samples: [ChartSample]) -> [ChartPlotPoint] {
+        ChartSeriesPolicy.plot(
+            samples, maxGap: ChartGapPolicy.liveMaxGap(pollInterval: viewModel.configuredPollInterval))
     }
 }
 

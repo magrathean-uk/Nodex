@@ -130,7 +130,7 @@ extension AppViewModel {
         var cores: [CPUCoreSample] = []
         for i in 0..<4 {
             let usage = Double.random(in: 10...40)
-            cores.append(CPUCoreSample(id: i, user: usage, system: 5, idle: 100 - usage - 5, iowait: 0, totalUsage: usage + 5))
+            cores.append(CPUCoreSample(id: i, totalUsage: usage + 5))
         }
         let cpuSummary = CPUSummary(
             totalUsage: totalUsage,
@@ -170,14 +170,14 @@ extension AppViewModel {
         let root = DiskMount(
             id: "/", device: "/dev/sda1", mountPoint: "/", fsType: "ext4",
             totalBytes: 256 * 1024 * 1024 * 1024,
-            usedBytes: 120 * 1024 * 1024 * 1024
+            usedBytes: 120 * 1024 * 1024 * 1024,
+            usagePercent: 47
         )
         
         let snapshot = SystemSnapshot(
             cpu: cpuSummary,
             memory: memInfo,
             mounts: [root],
-            disks: [],
             interfaces: [net]
         )
         
@@ -186,7 +186,6 @@ extension AppViewModel {
             snapshot: snapshot,
             cpuSummary: cpuSummary,
             tempReading: Double.random(in: 40...55),
-            diskstatsRaw: "",
             netDevRaw: "",
             fastStart: fastStart
         )

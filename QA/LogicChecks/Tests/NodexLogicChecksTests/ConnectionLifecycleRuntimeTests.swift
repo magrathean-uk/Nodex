@@ -778,7 +778,7 @@ struct ConnectionLifecycleRuntimeTests {
         }
         func fetchFastPollDirect(
             host: HostConfig, previousCPUSummary: Double?, previousNetDevRaw: String?
-        ) async throws -> (Int, Double, Double?, Int, String, String) {
+        ) async throws -> (Int, Double, Double?, Int, String) {
             try await reach(host, "fast-poll-direct")
             throw SSHError.timeout
         }
@@ -938,7 +938,7 @@ struct ConnectionLifecycleRuntimeTests {
         func appendSSHLog(_ entry: SSHLogEntry) {}
         func applyFastPollResult(
             for serverID: UUID, snapshot: Int, cpuSummary: Double, tempReading: Double?,
-            diskstatsRaw: String, netDevRaw: String, fastStart: Date
+            netDevRaw: String, fastStart: Date
         ) async {}
         func triggerHaptic(_ event: HapticEvent) {}
     }

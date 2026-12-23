@@ -32,7 +32,7 @@ actor MonitoringService {
         host: HostConfig,
         previousCPUSummary: CPUSummary?,
         previousNetDevRaw: String?
-    ) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
+    ) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String) {
         let raw = try await fetchFastPollRawDirect(host: host)
         return parseFastPoll(
             raw: raw,
@@ -50,7 +50,7 @@ actor MonitoringService {
         previousNetDevRaw: String?,
         interval: TimeInterval,
         staticRaw: String? = nil
-    ) -> (SystemSnapshot, CPUSummary, Double?, String, String, String) {
+    ) -> (SystemSnapshot, CPUSummary, Double?, String, String) {
         let sections = Parsers.splitSections(raw: raw)
         let staticSections = staticRaw.map { Parsers.splitSections(raw: $0) }
 
@@ -63,7 +63,6 @@ actor MonitoringService {
 
         let memoryInfo = Parsers.parseMemory(from: sections["MEMINFO"] ?? "")
         let mounts = Parsers.parseMounts(dfRaw: staticSections?["DF"] ?? sections["DF"] ?? "")
-        let diskstatsRaw = sections["DISKSTATS"] ?? ""
         let netDevRaw = sections["NET_DEV"] ?? ""
         let netSpeedRaw = staticSections?["NET_SPEED"] ?? sections["NET_SPEED"]
         let thermalTemp = Parsers.parseRawThermalTemp(
@@ -87,11 +86,10 @@ actor MonitoringService {
             cpu: cpuSummary,
             memory: memoryInfo,
             mounts: mounts,
-            disks: [],
             interfaces: interfaces
         )
 
-        return (snapshot, cpuSummary, thermalTemp, raw, diskstatsRaw, netDevRaw)
+        return (snapshot, cpuSummary, thermalTemp, raw, netDevRaw)
     }
 
     func fetchNetworkStats(host: HostConfig) async throws -> ([NetworkInterfaceSample], String) {
@@ -162,7 +160,10 @@ actor MonitoringService {
 
     func fetchTemperatures(host: HostConfig) async throws -> SystemTemperatures {
         let raw = try await sshClient.execute(on: host, plan: SSHCommand.temperature.plan(timeout: 15, readOnly: true))
-        return Parsers.parseTemperatures(from: raw)
+        // Off this actor, which every poll of every server goes through.
+        return await Task.detached(priority: .userInitiated) {
+            Parsers.parseTemperatures(from: raw)
+        }.value
     }
 
     func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
@@ -448,7 +449,7 @@ actor MonitoringService {
         }.value
     }
 
-    /// Background-cycle variant of the health probe: one atomic composite
+    /// The probe of the background cycle and of Evaluate Now: one atomic composite
     /// command gathers exactly the facts the on-host rules need (CPU, memory,
     /// disk, failed services, ports, on-host HTTP, GPU). Command shape and
     /// parsing live in `BackgroundHostFactsPolicy` (NodexCore) under
@@ -471,108 +472,4 @@ actor MonitoringService {
         )
         return BackgroundHostFactsPolicy.parse(raw)
     }
-
-    func fetchHealthProbeFacts(host: HostConfig, rules: [HealthRule]) async throws -> HealthFacts {
-        guard let command = try healthProbeCommand(for: rules) else {
-            return HealthFacts()
-        }
-        let raw = try await sshClient.execute(
-            on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .ops, readOnly: true)
-        )
-        return parseHealthProbe(raw)
-    }
-
-    private func healthProbeCommand(for rules: [HealthRule]) throws -> String? {
-        let ports = Set(
-            rules.compactMap { rule -> Int? in
-                guard case .portClosed(_, let port, _, let enabled) = rule, enabled else { return nil }
-                return port
-            }
-        )
-        let httpChecks = rules.compactMap { rule -> (name: String, url: String)? in
-            guard case .httpCheck(_, let name, let url, _, let enabled) = rule, enabled else { return nil }
-            return (name, url)
-        }
-        let needsGPU = rules.contains { rule in
-            guard case .gpuThreshold(_, _, _, let enabled) = rule else { return false }
-            return enabled
-        }
-        guard !ports.isEmpty || !httpChecks.isEmpty || needsGPU else { return nil }
-
-        var command = """
-        set +e
-        printf '[PORTS]\\n'
-        if command -v ss >/dev/null 2>&1; then
-          ss -H -ltn 2>/dev/null | awk '{print $4}' | awk -F: '{print $NF}' | sort -nu
-        elif command -v netstat >/dev/null 2>&1; then
-          netstat -ltn 2>/dev/null | awk 'NR>2 {print $4}' | awk -F: '{print $NF}' | sort -nu
-        fi
-        """
-
-        if !httpChecks.isEmpty {
-            command += "\nprintf '[HTTP]\\n'\n"
-            for check in httpChecks {
-                command += """
-                printf '%s\\t' \(try ShellArgument.quote(check.name))
-                if command -v curl >/dev/null 2>&1; then
-                  curl -fsS --connect-timeout 3 --max-time 5 \(try ShellArgument.quote(check.url)) >/dev/null && printf 'ok\\n' || printf 'fail\\n'
-                elif command -v wget >/dev/null 2>&1; then
-                  wget -q --timeout=5 --spider \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
-                else
-                  printf 'fail\\n'
-                fi
-                """
-                command += "\n"
-            }
-        }
-
-        if needsGPU {
-            command += """
-            printf '[GPU]\\n'
-            if command -v nvidia-smi >/dev/null 2>&1; then
-              nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -n 1
-            fi
-            """
-        }
-
-        return command
-    }
-
-    private func parseHealthProbe(_ raw: String) -> HealthFacts {
-        var section = ""
-        var ports: Set<Int> = []
-        var httpResults: [String: Bool] = [:]
-        var gpuUsage: Double?
-
-        for line in raw.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            if trimmed == "[PORTS]" || trimmed == "[HTTP]" || trimmed == "[GPU]" {
-                section = trimmed
-                continue
-            }
-
-            switch section {
-            case "[PORTS]":
-                if let port = Int(trimmed) {
-                    ports.insert(port)
-                }
-            case "[HTTP]":
-                let parts = trimmed.split(separator: "\t", maxSplits: 1).map(String.init)
-                if parts.count == 2 {
-                    httpResults[parts[0]] = parts[1] == "ok"
-                }
-            case "[GPU]":
-                if gpuUsage == nil, let value = Double(trimmed) {
-                    gpuUsage = value
-                }
-            default:
-                continue
-            }
-        }
-
-        return HealthFacts(openPorts: ports, httpResults: httpResults, gpuUsage: gpuUsage)
-    }
-
 }
