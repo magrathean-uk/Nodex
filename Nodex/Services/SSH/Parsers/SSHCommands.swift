@@ -88,13 +88,15 @@ enum SSHCommand {
     case .services:
       // Interactive PTYs otherwise make some systemd versions colour JSON; systemd 219
       // ignores SYSTEMD_COLORS, so the listings also go through `cat` (stdout not a tty).
+      // The pipe hides systemctl's status, so [SERVICES_END] is printed only when the full
+      // listing exits 0. That listing includes failed units, so it alone decides success.
       return """
         export SYSTEMD_COLORS=0
         printf '[SERVICES]\\n';
         if systemctl list-units --type=service --all --output=json --no-pager >/dev/null 2>&1; then
-          systemctl list-units --type=service --all --output=json --no-pager | cat || true;
+          { systemctl list-units --type=service --all --output=json --no-pager && printf '\\n[SERVICES_END]\\n'; } | cat || true;
         else
-          systemctl list-units --type=service --all --plain --no-legend --no-pager | cat || true;
+          { systemctl list-units --type=service --all --plain --no-legend --no-pager && printf '\\n[SERVICES_END]\\n'; } | cat || true;
         fi;
 
         printf '\\n[SERVICES_FAILED]\\n';
