@@ -146,16 +146,24 @@ extension AppViewModel {
             let rules = HealthRuleStorage.load(for: serverID).filter(\.enabled)
             let plan = BackgroundProbePlanner.plan(for: rules)
 
-            var reachable = await ExternalProbe.tcpReachable(
+            var probe = await ExternalProbe.tcpProbe(
                 host: host.hostname, port: host.port, timeout: Self.reachabilityTimeout)
             guard !Task.isCancelled else { return }
-            if !reachable {
+            if probe != .connected, probe.judgesServer {
                 // One retry guards against a transient blip becoming a page.
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                reachable = await ExternalProbe.tcpReachable(
+                probe = await ExternalProbe.tcpProbe(
                     host: host.hostname, port: host.port, timeout: Self.reachabilityTimeout)
                 guard !Task.isCancelled else { return }
             }
+            // A DNS or routing fault on the phone's side is not a reading of the
+            // server: its firing state, widget row and last-check time stay as they
+            // were. No retry above, so such a server barely uses the run budget.
+            guard probe.judgesServer else {
+                logger.info("Background health check: server not checked, name or route unavailable from this device")
+                continue
+            }
+            let reachable = probe == .connected
 
             var httpResults: [String: Bool] = [:]
             if reachable, !plan.externalHTTPProbes.isEmpty {
@@ -177,7 +185,7 @@ extension AppViewModel {
                 }
             }
 
-            let evaluation = BackgroundCheckEvaluator.evaluate(
+            var evaluation = BackgroundCheckEvaluator.evaluate(
                 serverDisplayName: host.displayName,
                 rules: rules,
                 plan: plan,
@@ -187,6 +195,14 @@ extension AppViewModel {
                 firing: AlertReNotificationPolicy.firingSeverities(
                     BackgroundAlertStore.loadState().firing[serverID] ?? [:])
             )
+            // Say how the dial failed. Only the message changes: the finding's ID and
+            // title identify the firing alert across cycles.
+            if let message = probe.failureMessage(serverName: host.displayName) {
+                for index in evaluation.findings.indices
+                where evaluation.findings[index].ruleID == BackgroundReachabilityRule.ruleID {
+                    evaluation.findings[index].message = message
+                }
+            }
             // Read the persisted state now, after the awaits, so a Snooze tapped
             // during the probes is seen by this decision.
             let (stamp, seenState) = BackgroundAlertStore.beginEvaluation()
