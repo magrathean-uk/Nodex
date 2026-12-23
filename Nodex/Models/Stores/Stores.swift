@@ -177,24 +177,24 @@ actor MonitoringService {
         return Parsers.parseCapabilities(from: raw)
     }
 
-    func fetchDockerContainers(host: HostConfig) async throws -> [DockerContainer] {
+    func fetchDockerContainers(host: HostConfig, access: ContainerAccess) async throws -> [DockerContainer] {
         let cmd = SSHCommand.dockerList(binary: runtimeBinary(for: host).rawValue)
-        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         let raw = try await sshClient.execute(
             on: host,
-            plan: cmd.plan(timeout: 15, privilege: privilege, readOnly: true)
+            plan: cmd.plan(timeout: 15, privilege: access.privilege, readOnly: true),
+            sudoPassword: access.sudoPassword
         )
         return await Task.detached(priority: .userInitiated) {
             Parsers.parseDockerContainers(raw: raw)
         }.value
     }
 
-    func fetchDockerStats(host: HostConfig) async throws -> [DockerContainerStats] {
+    func fetchDockerStats(host: HostConfig, access: ContainerAccess) async throws -> [DockerContainerStats] {
         let cmd = SSHCommand.dockerStats(binary: runtimeBinary(for: host).rawValue)
-        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         let raw = try await sshClient.execute(
             on: host,
-            plan: cmd.plan(timeout: 15, privilege: privilege, readOnly: true)
+            plan: cmd.plan(timeout: 15, privilege: access.privilege, readOnly: true),
+            sudoPassword: access.sudoPassword
         )
         return await Task.detached(priority: .userInitiated) {
             Parsers.parseDockerStats(raw: raw)
@@ -204,30 +204,18 @@ actor MonitoringService {
     func performDockerAction(
         host: HostConfig,
         action: DockerCommandAction,
-        containerID: String
+        containerID: String,
+        access: ContainerAccess
     ) async throws -> String {
         let cmd = SSHCommand.dockerAction(
             binary: runtimeBinary(for: host).rawValue,
             action: action.rawValue,
             containerID: containerID
         )
-        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         return try await sshClient.execute(
             on: host,
-            plan: cmd.plan(timeout: 20, privilege: privilege)
-        )
-    }
-
-    func fetchDockerLogs(host: HostConfig, containerID: String, lines: Int = 100) async throws -> String {
-        let cmd = SSHCommand.dockerLogs(
-            binary: runtimeBinary(for: host).rawValue,
-            containerID: containerID,
-            lines: lines
-        )
-        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
-        return try await sshClient.execute(
-            on: host,
-            plan: cmd.plan(timeout: 15, privilege: privilege, readOnly: true)
+            plan: cmd.plan(timeout: 20, privilege: access.privilege),
+            sudoPassword: access.sudoPassword
         )
     }
 
@@ -424,7 +412,8 @@ actor MonitoringService {
         lines: Int,
         sinceMinutes: Int,
         search: String?,
-        windowEnd: Date? = nil
+        windowEnd: Date? = nil,
+        access: ContainerAccess
     ) async throws -> String {
         let command = try DockerLogExplorerPolicy.command(
             runtime: runtimeBinary(for: host),
@@ -434,10 +423,10 @@ actor MonitoringService {
             search: search,
             windowEnd: windowEnd
         )
-        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         return try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege, readOnly: true)
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: access.privilege, readOnly: true),
+            sudoPassword: access.sudoPassword
         )
     }
 
@@ -445,7 +434,8 @@ actor MonitoringService {
         host: HostConfig,
         containerID: String,
         sinceMinutes: Int,
-        windowEnd: Date? = nil
+        windowEnd: Date? = nil,
+        access: ContainerAccess
     ) async throws -> [DockerContainerEvent] {
         let command = try HardenedCommandBuilder.dockerEvents(
             binary: runtimeBinary(for: host),
@@ -453,10 +443,10 @@ actor MonitoringService {
             sinceMinutes: sinceMinutes,
             windowEnd: windowEnd
         )
-        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: privilege, readOnly: true)
+            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: access.privilege, readOnly: true),
+            sudoPassword: access.sudoPassword
         )
         return await Task.detached(priority: .userInitiated) {
             Parsers.parseDockerEvents(raw: raw)

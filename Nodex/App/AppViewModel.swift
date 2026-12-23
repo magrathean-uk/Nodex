@@ -89,8 +89,16 @@ final class AppViewModel {
     var dockerError: String? = nil
     /// True once a container list has been read for the selected server, so an empty list is not a first load.
     var dockerContainersLoaded = false
+    /// When the list on screen was asked for: a failed refresh keeps the list, and an action is judged by it.
+    var dockerListedAt: Date?
+    /// Whether the list covers root's containers, which Podman keeps apart from the login user's.
+    var dockerRootListing: ContainerRootListing = .sharedDaemon
     /// When the retained `dockerStats` were read; shown dated if a later refresh fails.
     var dockerStatsUpdatedAt: Date?
+    /// The last statistics read failed. The list can be fresh all the same.
+    var dockerStatsError: String?
+    /// The hash of the sudo password that the server refused, so polling does not send it again and lock the account.
+    var dockerRefusedSudoPassword: Int?
 
     var journalUseRoot: Bool = false
     /// The live stream was requested. Whether it is delivering is `lastNetworkFrameAt`, never this flag alone.

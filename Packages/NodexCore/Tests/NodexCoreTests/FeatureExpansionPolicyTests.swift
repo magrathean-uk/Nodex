@@ -178,7 +178,7 @@ struct FeatureExpansionPolicyTests {
         #expect(groups[0].title == "site")
         #expect(groups[0].health == .partial)
         #expect(groups[0].runningCount == 1)
-        #expect(groups[0].attentionCount == 1)
+        #expect(groups[0].attentionCount == 0)
         #expect(groups[0].totalCount == 2)
         #expect(groups[0].subtitle.contains("Compose stack"))
         #expect(groups[1].title == "edge")

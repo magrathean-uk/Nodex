@@ -962,49 +962,15 @@ internal enum Parsers {
     }
 
     static func parseDockerEvents(raw: String) -> [DockerContainerEvent] {
-        raw.split(separator: "\n", omittingEmptySubsequences: true)
-            .compactMap { line -> DockerContainerEvent? in
-                let trimmed = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty, trimmed.hasPrefix("{") else { return nil }
-                guard let data = trimmed.data(using: .utf8),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                else { return nil }
-
-                let timeNumber = json["timeNano"] as? Double
-                    ?? json["time"] as? Double
-                    ?? json["TimeNano"] as? Double
-                    ?? json["Time"] as? Double
-                let timestamp = timeNumber.map {
-                    $0 > 9_999_999_999 ? Date(timeIntervalSince1970: $0 / 1_000_000_000) : Date(timeIntervalSince1970: $0)
-                } ?? Date()
-
-                let action = (json["Action"] as? String ?? json["status"] as? String ?? "event")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let actor = json["Actor"] as? [String: Any]
-                let attributes = actor?["Attributes"] as? [String: Any]
-                let actorName = (attributes?["name"] as? String ?? json["id"] as? String ?? "container")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-
-                var detailParts: [String] = []
-                for key in ["exitCode", "signal", "health_status", "image"] {
-                    if let value = attributes?[key] as? String, !value.isEmpty {
-                        detailParts.append("\(key)=\(value)")
-                    }
-                }
-                if let from = json["from"] as? String, !from.isEmpty, !detailParts.contains(where: { $0.contains("image=") }) {
-                    detailParts.append("image=\(from)")
-                }
-
-                let eventID = (json["id"] as? String ?? actor?["ID"] as? String ?? actorName) + "|\(action)|\(timestamp.timeIntervalSince1970)"
-                return DockerContainerEvent(
-                    id: eventID,
-                    timestamp: timestamp,
-                    action: action,
-                    actorName: actorName,
-                    detail: detailParts.joined(separator: " • ")
-                )
-            }
-            .sorted { $0.timestamp > $1.timestamp }
+        DockerOutputParser.events(raw: raw).map { e in
+            DockerContainerEvent(
+                id: e.id,
+                timestamp: e.timestamp,
+                action: e.action,
+                actorName: e.actorName,
+                detail: e.detail
+            )
+        }
     }
 
 }

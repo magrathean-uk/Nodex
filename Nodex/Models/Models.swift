@@ -698,26 +698,29 @@ struct DockerContainer: Identifiable, Sendable, Equatable {
     let command: String
     /// Nil when the container has no health check.
     var health: ContainerHealthCheck? = nil
+    /// Read from root's Podman, which is separate from the login user's: every command for it goes through sudo.
+    var runsAsRoot = false
 
     var isRunning: Bool { status.isRunning }
     /// A container that fails its health check still has the state "running".
     var isUnhealthy: Bool { isRunning && health == .unhealthy }
 }
 
+/// Nil is a value the runtime could not read, never 0.
 struct DockerContainerStats: Identifiable, Sendable {
     let id: String
     let name: String
-    let cpuPercent: Double
-    let memUsageBytes: Int64
-    let memLimitBytes: Int64
-    let memPercent: Double
-    let netRxBytes: Int64
-    let netTxBytes: Int64
-    let blockReadBytes: Int64
-    let blockWriteBytes: Int64
-    let pids: Int
+    let cpuPercent: Double?
+    let memUsageBytes: Int64?
+    let memLimitBytes: Int64?
+    let memPercent: Double?
+    let netRxBytes: Int64?
+    let netTxBytes: Int64?
+    let blockReadBytes: Int64?
+    let blockWriteBytes: Int64?
+    let pids: Int?
 
-    var memPercent0to100: Double { min(memPercent, 100) }
+    var memPercent0to100: Double? { memPercent.map { min($0, 100) } }
 }
 
 struct DockerImage: Identifiable, Sendable {

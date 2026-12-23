@@ -160,22 +160,7 @@ enum SSHCommand {
           tmux kill-session -t "$_NODEX_TMUX_PROBE" >/dev/null 2>&1 || true
         fi
         
-        DOCKER_BIN=""
-        if command -v docker >/dev/null 2>&1; then DOCKER_BIN="docker";
-        elif command -v podman >/dev/null 2>&1; then DOCKER_BIN="podman";
-        elif [ -x /snap/bin/docker ]; then DOCKER_BIN="/snap/bin/docker";
-        elif [ -x /usr/bin/docker ]; then DOCKER_BIN="/usr/bin/docker";
-        elif [ -x /usr/local/bin/docker ]; then DOCKER_BIN="/usr/local/bin/docker";
-        fi
-
-        if [ -n "$DOCKER_BIN" ]; then
-          echo HAS_DOCKER
-          "$DOCKER_BIN" --version 2>/dev/null | grep -qi podman && echo IS_PODMAN
-          [ "$DOCKER_BIN" = "podman" ] && echo IS_PODMAN
-          if ! "$DOCKER_BIN" info >/dev/null 2>&1; then
-            echo DOCKER_NEEDS_SUDO
-          fi
-        fi
+        \(DockerCommandPolicy.runtimeProbe)
         true
         """
     case .temperature:

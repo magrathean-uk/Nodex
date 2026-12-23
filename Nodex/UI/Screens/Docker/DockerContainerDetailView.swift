@@ -9,6 +9,8 @@ struct DockerContainerDetailView: View {
     let initialContainer: DockerContainer
     /// The server the detail was opened for. Every confirmation and action stays bound to it (issue #37).
     let serverID: UUID
+    /// Told why when the detail closes by itself while a confirmation is open; this screen is gone by then.
+    let onConfirmationCancelled: (String) -> Void
     @State private var showingLogs = false
     @State private var lastSucceededAction: DockerCommandAction?
     @State private var actionInProgress: DockerCommandAction? = nil
@@ -21,9 +23,10 @@ struct DockerContainerDetailView: View {
     @State private var actionFailure: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(container: DockerContainer, serverID: UUID) {
+    init(container: DockerContainer, serverID: UUID, onConfirmationCancelled: @escaping (String) -> Void) {
         self.initialContainer = container
         self.serverID = serverID
+        self.onConfirmationCancelled = onConfirmationCancelled
     }
 
     private var liveContainer: DockerContainer? {
@@ -39,9 +42,13 @@ struct DockerContainerDetailView: View {
             containerListed: liveContainer != nil)
     }
 
-    private var isPendingVerification: Bool {
-        guard let action = lastSucceededAction else { return false }
-        return ContainerActionVerification.isPendingVerification(after: action, listedRunning: container.isRunning)
+    /// What the list says about the last action that succeeded here; confirmed while there is none.
+    private var verification: ContainerActionVerification {
+        guard let action = lastSucceededAction,
+            let endedAt = viewModel.containerActionEnd(containerID: container.id, serverID: serverID)
+        else { return .confirmed }
+        return ContainerActionVerification.outcome(
+            after: action, endedAt: endedAt, listReadAt: viewModel.dockerListedAt, listedRunning: container.isRunning)
     }
 
     var stats: DockerContainerStats? {
@@ -51,8 +58,15 @@ struct DockerContainerDetailView: View {
     var body: some View {
         NavigationStack {
             ScreenScaffold {
+                staleCard
                 statusCard
-                if let s = stats { statsCard(s) }
+                if let s = stats {
+                    statsCard(s)
+                } else if container.isRunning, let error = viewModel.dockerStatsError {
+                    Card(title: "Resources") {
+                        CardRow(title: "Statistics unavailable", subtitle: error)
+                    }
+                }
                 if !container.ports.isEmpty { portsCard }
                 actionsCard
                 eventsCard
@@ -72,6 +86,7 @@ struct DockerContainerDetailView: View {
             // A server change or a removed container invalidates any pending confirmation (issue #37).
             .onChange(of: binding, initial: true) { _, state in
                 guard !state.allowsAction else { return }
+                reportCancelledConfirmation(state)
                 pendingDestructiveAction = nil
                 shortcutActionConfirmation = nil
                 dismiss()
@@ -117,7 +132,7 @@ struct DockerContainerDetailView: View {
                 titleVisibility: .visible
             ) {
                 if let action = shortcutActionConfirmation {
-                    Button(shortcutActionDisplayName(action), role: action == .removeForce ? .destructive : nil) {
+                    Button(shortcutActionDisplayName(action), role: action == .remove ? .destructive : nil) {
                         shortcutActionConfirmation = nil
                         Task { await runAction(action, serverID: serverID, containerID: container.id) }
                     }
@@ -129,6 +144,32 @@ struct DockerContainerDetailView: View {
                 Text(shortcutActionConfirmationMessage)
             }
         }
+    }
+
+    private func reportCancelledConfirmation(_ state: ContainerDetailBinding) {
+        guard pendingDestructiveAction != nil || shortcutActionConfirmation != nil,
+            let message = state.invalidationMessage
+        else { return }
+        onConfirmationCancelled(message)
+    }
+
+    /// The facts below stay on screen when a refresh fails, so say that they are old.
+    @ViewBuilder
+    private var staleCard: some View {
+        if let reason = viewModel.dockerStaleReason {
+            Card {
+                CardRow(
+                    title: viewModel.dockerListedAt.map { "Not updated since \(readTime($0))" } ?? "Not updated",
+                    subtitle: reason,
+                    leadingIcon: "exclamationmark.triangle",
+                    leadingIconColor: DS.warning
+                )
+            }
+        }
+    }
+
+    private func readTime(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .standard)
     }
 
     private var statusCard: some View {
@@ -146,6 +187,9 @@ struct DockerContainerDetailView: View {
             CardRow(title: "Image", subtitle: container.image)
             CardRow(title: "Uptime", subtitle: container.statusString)
             CardRow(title: "ID", value: container.shortID)
+            if container.runsAsRoot {
+                CardRow(title: "Owner", value: "root")
+            }
             if let project = container.composeProject {
                 CardRow(title: "Compose", subtitle: project)
             }
@@ -170,26 +214,39 @@ struct DockerContainerDetailView: View {
     }
 
     private func statsCard(_ s: DockerContainerStats) -> some View {
-        Card(title: "Resources") {
+        Card(title: "Resources", footer: statsFooter) {
             CardRow(
                 title: "CPU",
-                value: String(format: "%.2f%%", s.cpuPercent),
+                value: reading(s.cpuPercent.map { String(format: "%.2f%%", $0) }),
                 isMonospaced: true
             )
             CardRow(
                 title: "Memory",
-                value: String(format: "%.1f%%", s.memPercent0to100),
+                value: reading(s.memPercent0to100.map { String(format: "%.1f%%", $0) }),
                 isMonospaced: true
             )
-            CardRow(
-                title: "Net I/O",
-                value: "\(formatBytes(s.netRxBytes)) / \(formatBytes(s.netTxBytes))",
-                isMonospaced: true
-            )
-            CardRow(title: "PIDs", value: "\(s.pids)", isMonospaced: true)
+            CardRow(title: "Net I/O", value: networkReading(s), isMonospaced: true)
+            CardRow(title: "PIDs", value: reading(s.pids.map { "\($0)" }), isMonospaced: true)
         }
         .animation(DS.valueChange, value: s.cpuPercent)
         .animation(DS.valueChange, value: s.memPercent0to100)
+    }
+
+    private var statsFooter: String? {
+        guard let updated = viewModel.dockerStatsUpdatedAt else { return nil }
+        guard let error = viewModel.dockerStatsError else { return "Read at \(readTime(updated))" }
+        return "Statistics unavailable, last read at \(readTime(updated)). \(error)"
+    }
+
+    private func reading(_ value: String?) -> String {
+        value ?? "Unavailable"
+    }
+
+    private func networkReading(_ s: DockerContainerStats) -> String {
+        guard s.netRxBytes != nil || s.netTxBytes != nil else { return reading(nil) }
+        let received = s.netRxBytes.map { formatBytes($0) }
+        let sent = s.netTxBytes.map { formatBytes($0) }
+        return "\(reading(received)) / \(reading(sent))"
     }
 
     private var portsCard: some View {
@@ -210,7 +267,8 @@ struct DockerContainerDetailView: View {
                 LabeledContent("Loading events…") { ProgressView() }
             case .interrupted where recentEvents.isEmpty:
                 interruptedRow(shown)
-            case .empty:
+            // The status covers the whole timeline: a period with log lines and no events counts as loaded.
+            case .loaded where recentEvents.isEmpty, .empty:
                 CardRow(
                     title: "No events in this period",
                     subtitle: activitySummary(shown.shownWindow),
@@ -337,20 +395,11 @@ struct DockerContainerDetailView: View {
 
     private var actionsCard: some View {
         Card(title: "Actions") {
-            if isPendingVerification {
-                CardRow(
-                    title: "Waiting for the server to confirm the change",
-                    subtitle: "The list still shows the previous state. It refreshes shortly.",
-                    leadingIcon: "hourglass",
-                    leadingIconColor: DS.warning
-                )
-            }
-            if container.isRunning {
-                actionRow(title: "Stop", icon: "stop.fill", color: DS.warning, action: .stop)
-                actionRow(title: "Restart", icon: "arrow.clockwise", color: DS.accentPrimary, action: .restart)
-            } else {
-                actionRow(title: "Start", icon: "play.fill", color: DS.success, action: .start)
-                actionRow(title: "Remove", icon: "trash.fill", color: DS.destructive, action: .removeForce)
+            verificationRow
+            ForEach(DockerCommandPolicy.actions(forState: container.status.rawValue), id: \.self) { action in
+                actionRow(
+                    title: shortcutActionDisplayName(action), icon: actionIcon(action), color: actionColor(action),
+                    action: action)
             }
             CardRow(
                 title: "View Logs",
@@ -363,6 +412,49 @@ struct DockerContainerDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private var verificationRow: some View {
+        if let action = lastSucceededAction {
+            switch verification {
+            case .confirmed:
+                EmptyView()
+            case .waiting:
+                CardRow(
+                    title: "Waiting for the server to confirm the change",
+                    subtitle: "The list still shows the state from before the action.",
+                    leadingIcon: "hourglass",
+                    leadingIconColor: DS.warning
+                )
+            case .differs:
+                CardRow(
+                    title: ContainerActionVerification.differenceText(
+                        after: action, state: container.status.displayName),
+                    subtitle: "Its logs may say why.",
+                    leadingIcon: "exclamationmark.triangle",
+                    leadingIconColor: DS.warning
+                )
+            }
+        }
+    }
+
+    private func actionIcon(_ action: DockerCommandAction) -> String {
+        switch action {
+        case .start, .unpause: return "play.fill"
+        case .stop: return "stop.fill"
+        case .restart: return "arrow.clockwise"
+        case .remove: return "trash.fill"
+        }
+    }
+
+    private func actionColor(_ action: DockerCommandAction) -> Color {
+        switch action {
+        case .start, .unpause: return DS.success
+        case .stop: return DS.warning
+        case .restart: return DS.accentPrimary
+        case .remove: return DS.destructive
+        }
+    }
+
     private func actionRow(
         title: String,
         icon: String,
@@ -370,10 +462,10 @@ struct DockerContainerDetailView: View {
         action: DockerCommandAction
     ) -> some View {
         CardRow(
-            title: actionInProgress == action ? progressTitle(for: action, fallback: title) : title,
+            title: actionInProgress == action ? progressTitle(for: action) : title,
             leadingIcon: icon,
             leadingIconColor: color,
-            role: action == .removeForce ? .destructive : nil,
+            role: action == .remove ? .destructive : nil,
             action: actionInProgress == nil ? { requestAction(action) } : nil,
             accessory: {
                 if actionInProgress == action {
@@ -383,7 +475,7 @@ struct DockerContainerDetailView: View {
         )
     }
 
-    /// Stop, restart and remove require confirmation; start runs at once.
+    /// Stop, restart and remove require confirmation; start and resume run at once.
     private func requestAction(_ action: DockerCommandAction) {
         switch containerRoute(for: action) {
         case .confirm(let confirmation):
@@ -400,7 +492,7 @@ struct DockerContainerDetailView: View {
             server: viewModel.servers.first(where: { $0.id == serverID })?.displayName ?? viewModel.hostConfig.displayName)
     }
 
-    private func progressTitle(for action: DockerCommandAction, fallback: String) -> String {
+    private func progressTitle(for action: DockerCommandAction) -> String {
         switch action {
         case .start:
             return "Starting…"
@@ -408,10 +500,10 @@ struct DockerContainerDetailView: View {
             return "Stopping…"
         case .restart:
             return "Restarting…"
-        case .removeForce:
+        case .unpause:
+            return "Resuming…"
+        case .remove:
             return "Removing…"
-        @unknown default:
-            return "\(fallback)…"
         }
     }
 
@@ -424,14 +516,14 @@ struct DockerContainerDetailView: View {
         actionInProgress = nil
         switch result {
         case .success:
-            if action == .removeForce { dismiss() }
+            if action == .remove { dismiss() }
         case .failure(let message):
             actionFailure = message
         }
-        if case .success = result, action != .removeForce {
-            // Show the refreshed state; if the list still lags, say so and look once more.
+        if case .success = result, action != .remove {
+            // Show the refreshed state; if the list does not show the change yet, look once more.
             lastSucceededAction = action
-            if isPendingVerification {
+            if verification != .confirmed {
                 try? await Task.sleep(for: .seconds(2))
                 await viewModel.refreshDockerNow()
             }
@@ -449,6 +541,7 @@ struct DockerContainerDetailView: View {
         return "Shortcut opened Nodex. Run \(shortcutActionDisplayName(action).lowercased()) on \(container.name) now?"
     }
 
+    /// The name of an action on its row and in the Shortcut dialog.
     private func shortcutActionDisplayName(_ action: DockerCommandAction) -> String {
         switch action {
         case .start:
@@ -457,7 +550,9 @@ struct DockerContainerDetailView: View {
             return "Stop"
         case .restart:
             return "Restart"
-        case .removeForce:
+        case .unpause:
+            return "Resume"
+        case .remove:
             return "Remove"
         }
     }

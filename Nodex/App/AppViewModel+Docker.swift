@@ -35,22 +35,7 @@ extension AppViewModel {
         guard connectionState == .connected else { return .skipped }
         let host = hostConfig
         if isDemoMode {
-            // Demo mode data is handled in pollDemoOnce or seeded here
-            if dockerContainers.isEmpty {
-                dockerContainers = [
-                    DockerContainer(id: "d1", shortID: "d1", name: "nginx-proxy", image: "nginx:latest", imageID: "i1", status: .running, statusString: "Up 2 hours", ports: ["80:80"], composeProject: "proxy", composeService: "nginx", podName: nil, createdAt: "2023-01-01", command: "nginx -g 'daemon off;'"),
-                    DockerContainer(id: "d2", shortID: "d2", name: "redis-cache", image: "redis:6-alpine", imageID: "i2", status: .running, statusString: "Up 5 hours", ports: ["6379:6379"], composeProject: "cache", composeService: "redis", podName: nil, createdAt: "2023-01-01", command: "docker-entrypoint.sh redis-server"),
-                    DockerContainer(id: "d3", shortID: "d3", name: "postgres-db", image: "postgres:14", imageID: "i3", status: .exited, statusString: "Exited (0) 10 minutes ago", ports: ["5432:5432"], composeProject: "db", composeService: "postgres", podName: nil, createdAt: "2023-01-01", command: "postgres")
-                ]
-            }
-            dockerContainersLoaded = true
-            if dockerTabActive {
-                dockerStatsUpdatedAt = .now
-                dockerStats = [
-                    "d1": DockerContainerStats(id: "d1", name: "nginx-proxy", cpuPercent: 0.5, memUsageBytes: 45 * 1024 * 1024, memLimitBytes: 512 * 1024 * 1024, memPercent: 8.7, netRxBytes: 1024 * 100, netTxBytes: 1024 * 50, blockReadBytes: 0, blockWriteBytes: 0, pids: 3),
-                    "d2": DockerContainerStats(id: "d2", name: "redis-cache", cpuPercent: 0.1, memUsageBytes: 12 * 1024 * 1024, memLimitBytes: 256 * 1024 * 1024, memPercent: 4.6, netRxBytes: 1024 * 10, netTxBytes: 1024 * 20, blockReadBytes: 0, blockWriteBytes: 0, pids: 1)
-                ]
-            }
+            refreshDemoContainers()
             updateContainerShortcutCatalog(for: host.id, containers: dockerContainers)
             featurePollCoordinator.recordSuccess(.docker)
             return .success()
@@ -67,36 +52,218 @@ extension AppViewModel {
                 isRefreshingDocker = false
             }
         }
+        let askedAt = Date()
         do {
-            let containers = try await monitoringService.fetchDockerContainers(host: host)
-            guard mayApplyResult(for: host.id) else { return .skipped }
-            self.dockerContainers = containers
-            self.dockerContainersLoaded = true
+            let (containers, rootListing) = try await readContainerList(on: host)
+            // A refresh that started later has the newer list, so this one is dropped.
+            guard mayApplyResult(for: host.id), dockerRefreshToken == refreshToken else { return .skipped }
+            dockerContainers = containers
+            dockerRootListing = rootListing
+            dockerListedAt = askedAt
+            dockerContainersLoaded = true
             updateContainerShortcutCatalog(for: host.id, containers: containers)
-            self.dockerError = nil
-            // Only fetch stats when tab is active (avoids extra load), and not once the scene went inactive
-            // while the list loaded (#16).
-            if dockerTabActive, !featurePollCoordinator.isPaused {
-                let stats = try await monitoringService.fetchDockerStats(host: host)
-                guard mayApplyResult(for: host.id) else { return .skipped }
-                var statsMap: [String: DockerContainerStats] = [:]
-                for stat in stats {
-                    statsMap[stat.id] = stat
-                    // Also index by short ID
-                    statsMap[String(stat.id.prefix(12))] = stat
-                }
-                self.dockerStats = statsMap
-                self.dockerStatsUpdatedAt = .now
-            }
-            featurePollCoordinator.recordSuccess(.docker)
-            return .success()
+            dockerError = nil
         } catch {
-            guard mayApplyResult(for: host.id) else { return .skipped }
-            self.dockerError = error.localizedDescription
-            featurePollCoordinator.recordError(.docker, message: error.localizedDescription)
-            return .failure(error.localizedDescription)
+            guard mayApplyResult(for: host.id), dockerRefreshToken == refreshToken else { return .skipped }
+            let message = containerErrorText(error)
+            dockerError = message
+            featurePollCoordinator.recordError(.docker, message: message)
+            // The socket refuses an account that the last check did not see refused, such as after an outage:
+            // check again, so the next list goes through sudo.
+            if ContainerRuntimeFailure(message: message) == .permissionDenied,
+                host.capabilities?.isPodman != true, host.capabilities?.dockerNeedsSudo != true,
+                !capabilitiesCheckInFlight, capabilityDetectionError == nil
+            {
+                await refreshCapabilities()
+            }
+            return .failure(message)
+        }
+        // Only fetch stats when tab is active (avoids extra load), and not once the scene went inactive
+        // while the list loaded (#16).
+        if dockerTabActive, !featurePollCoordinator.isPaused {
+            await refreshContainerStats(on: host)
+        }
+        featurePollCoordinator.recordSuccess(.docker)
+        return .success()
+    }
+
+    /// One list for the whole server where the runtime has one. Podman keeps every user's containers apart, so
+    /// root's are read as well where Nodex has sudo access, and the result says when they are missing.
+    private func readContainerList(on host: HostConfig) async throws
+        -> (containers: [DockerContainer], rootListing: ContainerRootListing)
+    {
+        let access = await containerAccess(for: nil, on: host)
+        let listed: [DockerContainer]
+        do {
+            listed = try await monitoringService.fetchDockerContainers(host: host, access: access)
+        } catch {
+            rememberRefusedSudoPassword(access, after: error)
+            throw error
+        }
+        guard host.capabilities?.isPodman == true else { return (listed, .sharedDaemon) }
+        guard access.privilege == .user, host.username.lowercased() != "root" else { return (listed, .rootOnly) }
+        guard let rootAccess = await sudoAccess(on: host) else { return (listed, .notRead) }
+        do {
+            var ownedByRoot = try await monitoringService.fetchDockerContainers(host: host, access: rootAccess)
+            let known = Set(listed.map(\.id))
+            ownedByRoot.removeAll { known.contains($0.id) }
+            for index in ownedByRoot.indices {
+                ownedByRoot[index].runsAsRoot = true
+            }
+            return (listed + ownedByRoot, .included)
+        } catch {
+            rememberRefusedSudoPassword(rootAccess, after: error)
+            // Root's containers on screen would vanish as if they were gone: keep the list and report the failure.
+            if dockerContainers.contains(where: \.runsAsRoot) { throw error }
+            return (listed, .failed(containerErrorText(error)))
         }
     }
+
+    /// Statistics fail on their own: the list was read a moment ago and stays a success.
+    private func refreshContainerStats(on host: HostConfig) async {
+        do {
+            var stats: [DockerContainerStats] = []
+            for asRoot in [false, true] {
+                // A runtime with nothing running has no statistics to print.
+                guard let sample = dockerContainers.first(where: { $0.isRunning && $0.runsAsRoot == asRoot }) else {
+                    continue
+                }
+                let access = await containerAccess(for: sample.id, on: host)
+                let rows = try await monitoringService.fetchDockerStats(host: host, access: access)
+                stats.append(contentsOf: rows)
+            }
+            guard mayApplyResult(for: host.id) else { return }
+            var statsMap: [String: DockerContainerStats] = [:]
+            for stat in stats {
+                statsMap[stat.id] = stat
+                // Also index by short ID
+                statsMap[String(stat.id.prefix(12))] = stat
+            }
+            dockerStats = statsMap
+            dockerStatsUpdatedAt = .now
+            dockerStatsError = nil
+        } catch {
+            guard mayApplyResult(for: host.id) else { return }
+            dockerStatsError = containerErrorText(error)
+        }
+    }
+
+    /// What a failed container command said, without the JSON lines it may have printed before it failed.
+    private func containerErrorText(_ error: Error) -> String {
+        let lines = error.localizedDescription.split(separator: "\n").filter {
+            !$0.trimmingCharacters(in: .whitespaces).hasPrefix("{")
+        }
+        return ActionTranscriptFormatter.sanitize(lines.joined(separator: "\n"), maxLength: 300)
+    }
+
+    /// Why the list on screen may be out of date; nil while refreshes succeed.
+    var dockerStaleReason: String? {
+        if let dockerError { return dockerError }
+        return connectionState == .connected ? nil : "Not connected to the server."
+    }
+
+    // MARK: - Sudo for containers
+
+    /// How to send a command for this container, or for the list when `containerID` is nil.
+    func containerAccess(for containerID: String?, on host: HostConfig) async -> ContainerAccess {
+        let runsAsRoot = dockerContainers.contains { $0.id == containerID && $0.runsAsRoot }
+        guard runsAsRoot || host.capabilities?.dockerNeedsSudo == true else { return .loginUser }
+        // Without a password sudo may still work from a ticket of this session; if not, it says what is missing.
+        return await sudoAccess(on: host) ?? .sudo(password: nil)
+    }
+
+    /// Nil when the user has given Nodex no sudo access on this server.
+    private func sudoAccess(on host: HostConfig) async -> ContainerAccess? {
+        if host.passwordlessSudo { return .sudo(password: nil) }
+        var password = await sshClient.getCachedSudoPassword(for: host)
+        if password == nil, let keychainID = host.sudoKeychainID {
+            password = AppCredentialStore.live.readString(id: keychainID)
+        }
+        guard let password, !password.isEmpty, password.hashValue != dockerRefusedSudoPassword else { return nil }
+        return .sudo(password: password)
+    }
+
+    private func rememberRefusedSudoPassword(_ access: ContainerAccess, after error: Error) {
+        guard let password = access.sudoPassword,
+            ContainerRuntimeFailure(message: error.localizedDescription) == .sudoRefused
+        else { return }
+        dockerRefusedSudoPassword = password.hashValue
+    }
+
+    /// Checks a sudo password on the server it was typed for and keeps it for this connection only. Returns what
+    /// went wrong, or nil.
+    func useSudoPasswordForContainers(_ password: String, expectedServerID: UUID) async -> String? {
+        let host = hostConfig
+        guard host.id == expectedServerID else { return PowerExecutionGuard.refusal }
+        guard connectionState == .connected else { return "Not connected to the server." }
+        do {
+            try await sshClient.primeSudoTicket(on: host, password: password, channel: .ops)
+        } catch {
+            return containerErrorText(error)
+        }
+        await sshClient.cacheSudoPassword(for: host, password: password)
+        guard hostConfig.id == expectedServerID else { return nil }
+        dockerRefusedSudoPassword = nil
+        await refreshDockerNow()
+        return nil
+    }
+
+    // MARK: - Demo containers
+
+    private func refreshDemoContainers() {
+        if !dockerContainersLoaded {
+            dockerContainers = [
+                DockerContainer(id: "d1", shortID: "d1", name: "nginx-proxy", image: "nginx:latest", imageID: "i1", status: .running, statusString: "Up 2 hours", ports: ["80:80"], composeProject: "proxy", composeService: "nginx", podName: nil, createdAt: "2023-01-01", command: "nginx -g 'daemon off;'"),
+                DockerContainer(id: "d2", shortID: "d2", name: "redis-cache", image: "redis:6-alpine", imageID: "i2", status: .running, statusString: "Up 5 hours", ports: ["6379:6379"], composeProject: "cache", composeService: "redis", podName: nil, createdAt: "2023-01-01", command: "docker-entrypoint.sh redis-server"),
+                DockerContainer(id: "d3", shortID: "d3", name: "postgres-db", image: "postgres:14", imageID: "i3", status: .exited, statusString: "Exited (0) 10 minutes ago", ports: ["5432:5432"], composeProject: "db", composeService: "postgres", podName: nil, createdAt: "2023-01-01", command: "postgres")
+            ]
+        }
+        dockerContainersLoaded = true
+        dockerListedAt = .now
+        guard dockerTabActive else { return }
+        dockerStatsUpdatedAt = .now
+        let running = Set(dockerContainers.filter(\.isRunning).map(\.id))
+        let samples = [
+            demoStats("d1", "nginx-proxy", cpu: 0.5, memoryMiB: 45, limitMiB: 512, receivedKiB: 100, sentKiB: 50, pids: 3),
+            demoStats("d2", "redis-cache", cpu: 0.1, memoryMiB: 12, limitMiB: 256, receivedKiB: 10, sentKiB: 20, pids: 1),
+            demoStats("d3", "postgres-db", cpu: 0.8, memoryMiB: 96, limitMiB: 512, receivedKiB: 30, sentKiB: 60, pids: 7),
+        ]
+        dockerStats = [:]
+        for sample in samples where running.contains(sample.id) {
+            dockerStats[sample.id] = sample
+        }
+    }
+
+    private func demoStats(
+        _ id: String, _ name: String, cpu: Double, memoryMiB: Int64, limitMiB: Int64, receivedKiB: Int64,
+        sentKiB: Int64, pids: Int
+    ) -> DockerContainerStats {
+        let mebibyte: Int64 = 1_048_576
+        let kibibyte: Int64 = 1_024
+        return DockerContainerStats(
+            id: id, name: name, cpuPercent: cpu, memUsageBytes: memoryMiB * mebibyte,
+            memLimitBytes: limitMiB * mebibyte, memPercent: Double(memoryMiB) / Double(limitMiB) * 100,
+            netRxBytes: receivedKiB * kibibyte, netTxBytes: sentKiB * kibibyte, blockReadBytes: 0,
+            blockWriteBytes: 0, pids: pids)
+    }
+
+    /// The demo has no server to read again, so an action changes the simulated row itself.
+    private func applySimulatedContainerAction(_ action: DockerCommandAction, containerID: String) {
+        guard let index = dockerContainers.firstIndex(where: { $0.id == containerID }) else { return }
+        guard let running = ContainerActionVerification.expectedRunning(after: action) else {
+            dockerContainers.remove(at: index)
+            return
+        }
+        let old = dockerContainers[index]
+        dockerContainers[index] = DockerContainer(
+            id: old.id, shortID: old.shortID, name: old.name, image: old.image, imageID: old.imageID,
+            status: running ? .running : .exited, statusString: running ? "Up 1 second" : "Exited (0) 1 second ago",
+            ports: old.ports, composeProject: old.composeProject, composeService: old.composeService,
+            podName: old.podName, createdAt: old.createdAt, command: old.command
+        )
+    }
+
+    // MARK: - Actions
 
     /// Runs a container action and says how it ended, so the screen can show a refusal or a failure instead of
     /// treating every return as done (issue #26 item 25).
@@ -110,32 +277,41 @@ extension AppViewModel {
             return .failure(PowerExecutionGuard.refusal)
         }
         guard connectionState == .connected else { return .failure("Not connected to the server.") }
-        let privilege = hostConfig.capabilities?.dockerNeedsSudo == true ? "sudo" : "user"
+        let host = hostConfig
         let command = "docker \(action.rawValue) \(containerID)"
         if isDemoMode {
+            let startedAt = Date()
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
+            applySimulatedContainerAction(action, containerID: containerID)
             appendActionTranscript(
                 ActionTranscriptEntry(
                     serverID: expectedServerID,
                     feature: "docker.\(action.rawValue)",
                     target: containerID,
                     command: command,
-                    privilege: privilege,
+                    privilege: "user",
                     summary: "Simulated \(action.rawValue)",
                     evidence: "demo mode",
                     outcome: .success,
-                    timestamp: Date(),
-                    duration: 0.5
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
                 )
             )
             await refreshDockerNow()
             return .success("Simulated \(action.rawValue)")
         }
-        let host = hostConfig
+        let access = await containerAccess(for: containerID, on: host)
+        // The server may have changed while the sudo password was looked up.
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            triggerHaptic(.warning)
+            return .failure(PowerExecutionGuard.refusal)
+        }
+        let privilege = access.privilege == .sudo ? "sudo" : "user"
         let startedAt = Date()
         do {
-            let result = try await monitoringService.performDockerAction(host: host, action: action, containerID: containerID)
+            let result = try await monitoringService.performDockerAction(
+                host: host, action: action, containerID: containerID, access: access)
             let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
             appendActionTranscript(
                 ActionTranscriptEntry(
@@ -176,20 +352,29 @@ extension AppViewModel {
         }
     }
 
-    func fetchDockerLogs(containerID: String, lines: Int = 200) async -> String {
-        guard connectionState == .connected else { return "" }
-        let host = hostConfig
-        do {
-            return try await monitoringService.fetchDockerLogs(host: host, containerID: containerID, lines: lines)
-        } catch {
-            return "Failed to fetch logs: \(error.localizedDescription)"
-        }
+    /// When the newest successful action on this container ended: a list asked for earlier cannot show its result.
+    func containerActionEnd(containerID: String, serverID: UUID) -> Date? {
+        recentActionTranscripts(for: containerID, serverID: serverID)
+            .first { $0.outcome == .success }
+            .map { $0.timestamp.addingTimeInterval($0.duration) }
     }
 
     /// One acquisition of a frozen interval: the events list and the merged timeline come from the same read.
     func fetchDockerTimeline(containerID: String, window: ActivityWindow) async -> DockerActivityResult {
         guard connectionState == .connected else { return DockerActivityResult(events: [], outcome: .interrupted) }
         let host = hostConfig
+        if isDemoMode {
+            // The demo has no server to ask; the actions taken in it are its only activity.
+            return DockerActivityResult(
+                events: [],
+                outcome: .loaded(
+                    ContainerIncidentTimelinePolicy.merge(
+                        events: [], logText: "",
+                        actionTranscripts: recentActionTranscripts(
+                            for: containerID, serverID: host.id, window: window, limit: 12),
+                        window: window)))
+        }
+        let access = await containerAccess(for: containerID, on: host)
         let minutes = Int((window.end.timeIntervalSince(window.start) / 60).rounded())
 
         let events: [DockerContainerEvent]
@@ -199,7 +384,8 @@ extension AppViewModel {
                 host: host,
                 containerID: containerID,
                 sinceMinutes: minutes,
-                windowEnd: window.end
+                windowEnd: window.end,
+                access: access
             )
             logText = try await monitoringService.fetchDockerLogExplorer(
                 host: host,
@@ -207,7 +393,8 @@ extension AppViewModel {
                 lines: 120,
                 sinceMinutes: minutes,
                 search: nil,
-                windowEnd: window.end
+                windowEnd: window.end,
+                access: access
             )
         } catch {
             return DockerActivityResult(events: [], outcome: .interrupted)

@@ -84,10 +84,10 @@ struct HostileServerOutputTests {
         #expect(try group([.healthy, nil]).health == .running)
         #expect(try group([nil]).health == .running)
         #expect(try group([nil]).attentionCount == 0)
-        // A stopped container keeps its last check result; it counts once.
+        // A stopped container keeps its last check result, which says nothing about now.
         let stopped = try group([.unhealthy], running: false)
         #expect(stopped.health == .stopped)
-        #expect(stopped.attentionCount == 1)
+        #expect(stopped.attentionCount == 0)
     }
 
     /// The Containers screen passes the rows a search or filter leaves, so the failing container may be hidden.
