@@ -135,6 +135,54 @@ enum KeychainHelper {
         #endif
     }
 
+    /// The IDs of every stored item, or nil when the Keychain did not answer: "could not list" is not "none".
+    static func storedIDs() -> [String]? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        var result: AnyObject?
+        switch SecItemCopyMatching(query as CFDictionary, &result) {
+        case errSecSuccess:
+            return (result as? [[String: Any]])?.compactMap { $0[kSecAttrAccount as String] as? String }
+        case errSecItemNotFound:
+            return []
+        default:
+            return nil
+        }
+    }
+
+    private static let accessClassKey = "com.nodex.keychain.accessClass.v1"
+
+    /// The first App Store versions saved items that a locked phone can still read, and an item keeps the
+    /// access class it was saved with. Moves them all to the class that `save` uses, once per install. Only an
+    /// answer that covers every item counts as done, so a launch on a locked phone tries again next time.
+    static func tightenStoredItemsOnce(
+        defaults: UserDefaults = .standard,
+        update: () -> OSStatus = tightenStoredItems
+    ) {
+        guard !defaults.bool(forKey: accessClassKey) else { return }
+        let status = update()
+        if status == errSecSuccess || status == errSecItemNotFound {
+            defaults.set(true, forKey: accessClassKey)
+        }
+    }
+
+    private static func tightenStoredItems() -> OSStatus {
+        let everyItem: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        let attributes: [String: Any] = [
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        return SecItemUpdate(everyItem as CFDictionary, attributes as CFDictionary)
+    }
+
     enum KeychainError: Error {
         case saveFailed(OSStatus)
         case updateFailed(OSStatus)

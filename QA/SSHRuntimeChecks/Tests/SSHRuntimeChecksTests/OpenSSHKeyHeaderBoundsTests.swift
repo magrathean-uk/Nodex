@@ -1,11 +1,10 @@
 import Foundation
-import NIOConcurrencyHelpers
 import Testing
 @testable import SSHRuntimeChecks
 
 /// Crafted OpenSSH private keys: a huge key count or bcrypt round count must be a parse error, not a
 /// trap, a multi-gigabyte reserve or a multi-hour KDF. Every input is a real ssh-keygen key with one
-/// header field patched in place, run through the app's real OpenSSHPrivateKeyParser.
+/// header field patched in place, run through the app's real OpenSSHPrivateKeyParser and key derivation.
 struct OpenSSHKeyHeaderBoundsTests {
     private static let passphrase = "secret"
 
@@ -81,30 +80,40 @@ struct OpenSSHKeyHeaderBoundsTests {
         #expect(throws: OpenSSHKeyParserError.invalidFormat) { _ = try OpenSSHPrivateKeyParser.isEncrypted(crafted) }
     }
 
-    /// The package's BcryptKDF is a recorder (Stubs.swift), so "rejected quickly" is asserted as: the
-    /// parser throws invalidFormat and the KDF never saw that round count.
-    @Test(arguments: [UInt32.max, 0x0100_0000, 1025, 0])
-    func excessiveBcryptRoundsAreRejectedBeforeTheKDF(rounds: UInt32) throws {
-        let layout = try Self.layout(of: Self.generate(encrypted: true))
-        let offset = try #require(layout.roundsOffset)
-        let crafted = Self.patched(layout, at: offset, to: rounds)
-        #expect(throws: OpenSSHKeyParserError.invalidFormat) {
-            _ = try OpenSSHPrivateKeyParser.parse(crafted, passphrase: Self.passphrase)
-        }
-        #expect(!BcryptKDF.requestedRounds.withLockedValue { $0.contains(rounds) })
+    /// The key derivation options of a key with this round count: string salt, uint32 rounds.
+    private static func options(rounds: UInt32) -> Data {
+        let bytes = { (value: UInt32) in Data((0..<4).map { UInt8(truncatingIfNeeded: value >> UInt32(24 - 8 * $0)) }) }
+        return bytes(16) + Data(repeating: 7, count: 16) + bytes(rounds)
     }
 
-    /// Real ssh-keygen round counts (default 16, a few hundred when raised) still reach the KDF; the stub
-    /// then reports unsupportedCipher, which is how this package ends every encrypted parse.
-    @Test(arguments: [UInt32(1), 16, 400, 1024])
-    func realisticBcryptRoundsReachTheKDF(rounds: UInt32) throws {
+    /// The options are read before the key derivation runs, so a refusal here costs no time.
+    @Test(arguments: [UInt32.max, 0x0100_0000, 1025, 0])
+    func excessiveBcryptRoundsAreRefused(rounds: UInt32) {
+        #expect(throws: OpenSSHKeyParserError.invalidFormat) {
+            _ = try OpenSSHPrivateKeyParser.parseBcryptOptions(from: Self.options(rounds: rounds))
+        }
+    }
+
+    /// Real ssh-keygen round counts (a default of 16 or 24, a few hundred when raised) are accepted.
+    @Test(arguments: [UInt32(1), 16, 24, 400, 1024])
+    func realisticBcryptRoundsAreAccepted(rounds: UInt32) throws {
+        #expect(try OpenSSHPrivateKeyParser.parseBcryptOptions(from: Self.options(rounds: rounds)).rounds == rounds)
+    }
+
+    private static let wholeKeyCases: [(UInt32, OpenSSHKeyParserError)] = [
+        (1025, .invalidFormat), (0, .invalidFormat), (1, .wrongPassphrase),
+    ]
+
+    /// The parser applies that limit to a whole key. A round count that is allowed but not the key's own gives
+    /// the wrong AES key, which reads as a wrong passphrase.
+    @Test(arguments: wholeKeyCases)
+    func bcryptRoundsOfAWholeKeyAreChecked(rounds: UInt32, expected: OpenSSHKeyParserError) throws {
         let layout = try Self.layout(of: Self.generate(encrypted: true))
         let offset = try #require(layout.roundsOffset)
         let crafted = Self.patched(layout, at: offset, to: rounds)
-        #expect(throws: OpenSSHKeyParserError.unsupportedCipher) {
+        #expect(throws: expected) {
             _ = try OpenSSHPrivateKeyParser.parse(crafted, passphrase: Self.passphrase)
         }
-        #expect(BcryptKDF.requestedRounds.withLockedValue { $0.contains(rounds) })
     }
 }
 
