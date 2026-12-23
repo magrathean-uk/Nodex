@@ -21,7 +21,7 @@ struct CPUTemperatureParserTests {
             try? decl($0, in: parsers)
         }
         let models = try [
-            "enum TemperatureStatus", "struct TemperatureReading", "struct SystemTemperatures",
+            "struct TemperatureReading", "struct SystemTemperatures",
         ].map { try decl($0, in: "Nodex/Models/Models.swift") }.joined(separator: "\n\n")
         let program = """
             import Foundation
@@ -91,7 +91,7 @@ struct CPUTemperatureParserTests {
         let source = try SourceHarness.text("Nodex/Services/SSH/Parsers/SSHCommands.swift")
         let start = try #require(source.range(of: "case .temperature:"))
         let tail = source[start.upperBound...]
-        let end = tail.range(of: "case .keepAlive")?.lowerBound ?? tail.endIndex
+        let end = try #require(tail.range(of: "case .dockerList")).lowerBound
         let body = tail[..<end].split(separator: "\n", omittingEmptySubsequences: false)
             .map { line -> String in
                 var s = String(line)

@@ -68,20 +68,6 @@ public enum MonitoringContextPolicy {
         }
     }
 
-    /// Seconds until the reading's state next changes (live to delayed to stale), or nil when it cannot change.
-    /// A screen schedules one local timer for it; nothing is fetched.
-    public static func secondsUntilFreshnessChange(
-        lastUpdatedAge: TimeInterval?, expectedInterval: TimeInterval
-    ) -> TimeInterval? {
-        guard let lastUpdatedAge else { return nil }
-        let interval = max(1, expectedInterval)
-        let age = max(0, lastUpdatedAge)
-        for limit in [interval * 1.5, interval * 3] where age <= limit {
-            return limit - age + 0.05
-        }
-        return nil
-    }
-
     /// Seconds until the next age label changes: each second under a minute, then each minute.
     public static func secondsUntilAgeLabelChange(lastUpdatedAge: TimeInterval?) -> TimeInterval? {
         guard let age = lastUpdatedAge.map({ max(0, $0) }) else { return nil }

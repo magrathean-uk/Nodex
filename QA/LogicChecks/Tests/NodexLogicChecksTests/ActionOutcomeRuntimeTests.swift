@@ -422,12 +422,9 @@ struct ActionOutcomeRuntimeTests {
     }
 
     static let serviceScenarios = #"""
-        /// manageService and killProcess, each on the confirmed server, on another one, and with the active server
-        /// switched after the first check (an Open Server Shortcut landing while the sudo lookup was suspended).
-        func guarded(
-            _ label: String, kill: Bool, expectOther: Bool = false
-        ) async -> String {
-            let command = kill ? "kill -15 4242" : "systemctl stop"
+        /// manageService on the confirmed server and on another one.
+        func guarded(_ label: String, expectOther: Bool = false) async -> String {
+            let command = "systemctl stop"
             let shell = FakeShell { line in
                 if line.contains("sudo -S -p") || line.contains("sudo -n true") { return .exit(0, "") }
                 if line.contains(command) { return .exit(0, "") }
@@ -435,12 +432,7 @@ struct ActionOutcomeRuntimeTests {
             }
             let vm = await AppViewModel(sshClient: SSHClient(shell: shell))
             let expected = expectOther ? UUID() : await vm.hostConfig.id
-            let result: QuickActionResult
-            if kill {
-                result = await vm.killProcess(pid: 4242, expectedServerID: expected, sudoPassword: "pw")
-            } else {
-                result = await vm.manageService("nginx.service", action: .stop, expectedServerID: expected, sudoPassword: "pw")
-            }
+            let result = await vm.manageService("nginx.service", action: .stop, expectedServerID: expected, sudoPassword: "pw")
             let shown: String
             switch result {
             case .success(let message): shown = "tick:\(message)"
@@ -470,33 +462,24 @@ struct ActionOutcomeRuntimeTests {
         async let s3 = status("status-bad-name", name: "nginx; reboot", answer: "active")
         for line in await [s1, s2, s3] { print(line) }
 
-        async let a = guarded("service-confirmed-server", kill: false)
-        async let b = guarded("service-other-server", kill: false, expectOther: true)
-        async let d = guarded("kill-confirmed-server", kill: true)
-        async let e = guarded("kill-other-server", kill: true, expectOther: true)
-        for line in await [a, b, d, e] { print(line) }
+        async let a = guarded("service-confirmed-server")
+        async let b = guarded("service-other-server", expectOther: true)
+        for line in await [a, b] { print(line) }
         """#
 
-    /// Issue #26 item 33 (D87): a confirmed service action or process kill runs only on the server the user
+    /// Issue #26 item 33 (D87): a confirmed service action runs only on the server the user
     /// confirmed it for; a server mismatch at entry sends nothing. A status check reports the state it was told.
     @Test(.timeLimit(.minutes(5)))
-    func serviceAndKillActionsRunOnlyOnTheConfirmedServer() throws {
+    func serviceActionsRunOnlyOnTheConfirmedServer() throws {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
             "enum ServiceAction: String, CaseIterable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
-        let signal = try ConnectionLifecycleRuntimeTests.declaration(
-            "enum ProcessSignal: String, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
         let manage = try ConnectionLifecycleRuntimeTests.declaration(
             "func manageService(", in: "Nodex/App/AppViewModel+Services.swift")
-        let kill = try ConnectionLifecycleRuntimeTests.declaration(
-            "func killProcess(", in: "Nodex/App/AppViewModel+Services.swift")
-        let extra = Self.viewModel + models + "\n" + signal
-            + "\n\nextension AppViewModel {\n" + manage + "\n\n" + kill + "\n}\n"
+        let extra = Self.viewModel + models + "\n\nextension AppViewModel {\n" + manage + "\n}\n"
         let refusal = "fail:The active server changed. Nothing was sent."
         Self.expect(try Self.run(extra: extra, scenarios: Self.serviceScenarios), [
             "service-confirmed-server sent=1 shown=tick:Done transcript=success",
             "service-other-server sent=0 shown=\(refusal) transcript=none",
-            "kill-confirmed-server sent=1 shown=tick:Killed 4242 transcript=success",
-            "kill-other-server sent=0 shown=\(refusal) transcript=none",
             "status-stopped sent=1 shown=tick:inactive",
             "status-no-bus sent=1 shown=fail:SSH command failed: Failed to connect to bus",
             "status-bad-name sent=0 shown=fail:Nothing was sent: systemd unit contains unsupported characters.",

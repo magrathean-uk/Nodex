@@ -10,8 +10,7 @@ struct MemoryBreakdownTests {
     func cacheLargerThanAvailableStillSumsToTotal() throws {
         let b = try #require(MemoryBreakdown(total: 8 * gib, available: 1 * gib, free: 512 * mib, buffers: 100 * mib, cached: 3 * gib))
         #expect(b.usedBytes == 7 * gib)
-        #expect(b.ringBytes.map(\.bytes).reduce(0, +) == b.totalBytes)
-        #expect(b.ringBytes.allSatisfy { $0.bytes >= 0 })
+        #expect(b.usedBytes + b.availableBytes == b.totalBytes)
     }
 
     @Test

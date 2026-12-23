@@ -463,7 +463,7 @@ actor SSHClient {
         let diagnostics = SSHDiagnosticLog.shared.begin(for: server)
         diagnostics.log("performConnect: \(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authAttempts = SSHAuthPromiseBox()
-        let timing = SSHConnectTimingRecorder()
+        let timing = SSHConnectTimingRecorder.makeIfRequested()
         // Stops the auth timeout during host-key checks (the trust prompt); cancels a pending one on exit (D74).
         let authPause = SSHTimeoutPause()
         defer { authPause.finish() }
@@ -521,9 +521,9 @@ actor SSHClient {
         let channel: Channel
         do {
             diagnostics.log("performConnect: TCP connecting...")
-            timing.markStart(.tcp)
+            timing?.markStart(.tcp)
             channel = try await bootstrap.connect(host: server.hostname, port: server.port).get()
-            timing.markEnd(.tcp, andStart: .auth)
+            timing?.markEnd(.tcp, andStart: .auth)
             diagnostics.log("performConnect: TCP connected, waiting for SSH auth...")
         } catch {
             diagnostics.log("performConnect: TCP connect FAILED — \(error)")
@@ -542,7 +542,7 @@ actor SSHClient {
                 pause: authPause,
                 onCancel: { channel.close(promise: nil) }
             )
-            timing.markEnd(.auth)
+            timing?.markEnd(.auth)
             diagnostics.log("performConnect: SSH auth SUCCEEDED")
         } catch {
             diagnostics.log("performConnect: SSH auth FAILED — \(error)")
@@ -550,7 +550,7 @@ actor SSHClient {
             throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
         }
 
-        timing.emitIfEnabled(to: diagnostics)
+        timing?.emit(to: diagnostics)
         return channel
     }
 

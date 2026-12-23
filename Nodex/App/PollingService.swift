@@ -47,9 +47,6 @@ final class PollingService {
             uniqueKeysWithValues: previous.map { ($0.name, $0) }
         )
         var updatedInterfaces: [NetworkInterfaceSample] = []
-        // No per-interface rate history is kept here. No screen reads `rxHistory`/`txHistory` (the
-        // Network screens show current rates only), so accumulating up to 240 values per direction per
-        // interface on every poll only cost allocations (issue #63).
 
         for interface in interfaces {
             let previousSample = previousByName[interface.name]
@@ -76,7 +73,7 @@ final class PollingService {
     }
 
     /// While the live stream owns the active rates, a core poll adds only metadata: every interface keeps the
-    /// rates and history it already has, so an older poll never replaces a newer stream reading.
+    /// rates it already has, so an older poll never replaces a newer stream reading.
     nonisolated static func keepingRates(
         of current: [NetworkInterfaceSample], in polled: [NetworkInterfaceSample]
     ) -> [NetworkInterfaceSample] {
@@ -89,7 +86,7 @@ final class PollingService {
                 rxBytesPerSec: existing.rxBytesPerSec, txBytesPerSec: existing.txBytesPerSec,
                 rxTotalBytes: sample.rxTotalBytes, txTotalBytes: sample.txTotalBytes,
                 isUp: sample.isUp, isDefaultRoute: sample.isDefaultRoute, speed: sample.speed,
-                rxHistory: existing.rxHistory, txHistory: existing.txHistory, linkState: sample.linkState)
+                linkState: sample.linkState)
         }
     }
 }

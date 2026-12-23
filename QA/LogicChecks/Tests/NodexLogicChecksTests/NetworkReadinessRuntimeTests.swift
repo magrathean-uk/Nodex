@@ -67,17 +67,12 @@ struct NetworkReadinessRuntimeTests {
     func sample(_ rx: Double, speed: String?) -> NetworkInterfaceSample {
         NetworkInterfaceSample(
             id: "eth0", name: "eth0", ipv4: nil, ipv6: nil, rxBytesPerSec: rx, txBytesPerSec: rx,
-            rxTotalBytes: Int64(rx), txTotalBytes: Int64(rx), isUp: true, isDefaultRoute: false, speed: speed,
-            rxHistory: [rx])
+            rxTotalBytes: Int64(rx), txTotalBytes: Int64(rx), isUp: true, isDefaultRoute: false, speed: speed)
     }
     let streamed = [sample(900, speed: nil)]
     let polled = [sample(100, speed: "1000")]
     let merged = PollingService.keepingRates(of: streamed, in: polled)
-    // Rate-only polls keep no per-interface history: nothing reads it (issue #63).
-    var rolling = withState
-    for _ in 0..<5 { rolling = PollingService.rateAwareNetwork(from: noState, previous: rolling) }
-    print("rateHistory rx=\(rolling.map { $0.rxHistory.count }.reduce(0, +)) tx=\(rolling.map { $0.txHistory.count }.reduce(0, +))")
-    print("merge rx=\(merged[0].rxBytesPerSec) speed=\(merged[0].speed ?? "nil") history=\(merged[0].rxHistory)")
+    print("merge rx=\(merged[0].rxBytesPerSec) speed=\(merged[0].speed ?? "nil")")
     """#
 
     @Test func linkStateComesFromReportedOperstate() throws {
@@ -95,12 +90,7 @@ struct NetworkReadinessRuntimeTests {
 
     @Test func corePollDuringStreamingKeepsNewerRatesAndTakesMetadata() throws {
         let lines = try Self.output.get()
-        #expect(lines.contains("merge rx=900.0 speed=1000 history=[900.0]"))
-    }
-
-    @Test func ratePollsDoNotAccumulateUnreadHistory() throws {
-        let lines = try Self.output.get()
-        #expect(lines.contains("rateHistory rx=0 tx=0"))
+        #expect(lines.contains("merge rx=900.0 speed=1000"))
     }
 
     @Test func routineRefreshesReuseCataloguesOrderAndRows() throws {

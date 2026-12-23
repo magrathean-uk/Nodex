@@ -1,11 +1,11 @@
 // Fuzz target: Nodex Parsers.swift (Nodex/Services/SSH/Parsers), the parsers for what a remote host prints for the
-// poll commands: /proc/stat, /proc/meminfo, df, /proc/net/dev, ip addr/route, ps, systemctl
+// poll commands: /proc/stat, /proc/meminfo, df, /proc/net/dev, ip addr/route, systemctl
 // (text and JSON), journalctl JSON lines, thermal zones, hwmon, lm-sensors, docker ps/stats/events, capability probe.
 // All of it is attacker-controlled text (a compromised or hostile server).
 //
 // Input: byte 0 selects the parser; the rest is UTF-8 text (invalid bytes become U+FFFD) split at 0x1E into up to
 // four arguments for parsers that take several (CPU: stat, loadavg, uptime, previous-sample text;
-// interfaces: net/dev, ip addr, net speed, previous net/dev). Selectors 4, 19, 20 and 28 are unused: their
+// interfaces: net/dev, ip addr, net speed, previous net/dev). Selectors 4, 7, 19, 20 and 28 are unused: their
 // parsers are gone, and the others keep their number for the corpus. Selector >= 40 runs every single-argument
 // parser on the whole text, which gives the corpus a shared starting point. Input cap 8 KiB.
 // Oracles beyond crashes: CPU usage figures are finite and within 0...100; calling a parser twice on the same text
@@ -39,10 +39,9 @@ private func single(_ index: Int, _ text: String) {
     case 3: _ = Parsers.parseMounts(dfRaw: text)
     case 5: _ = Parsers.parseNetworkSpeeds(from: text)
     case 6: _ = Parsers.parseDefaultRoute(from: text)
-    case 7: _ = Parsers.parseTopProcesses(psRaw: text)
     case 8: _ = Parsers.parseServices(from: text)
     case 9: _ = Parsers.parsePublicIP(text)
-    case 10: _ = try? Parsers.parseJournalEvents(from: text)
+    case 10: _ = try? Parsers.parseJournal(from: text)
     case 11: _ = Parsers.parseCapabilities(from: text)
     case 12: _ = Parsers.parseThermalZones(raw: text)
     case 13: _ = Parsers.parseRawThermalTemp(raw: text)

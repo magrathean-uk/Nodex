@@ -87,7 +87,6 @@ struct CommandFallbackRuntimeTests {
     static let callers = [
         "func fetchCapabilities(host: HostConfig)",
         "func fetchSupportBundleBase64(",
-        "func fetchServiceLogs(",
         "func fetchRecentLogs(",
         "func fetchServiceJournal(",
         "func fetchServiceDetails(",
@@ -96,12 +95,10 @@ struct CommandFallbackRuntimeTests {
     ]
 
     static let callerPrelude = #"""
-        struct LogEvent: Sendable {}
         struct JournalReading: Sendable {}
         struct DockerContainerStats: Sendable {}
         enum Parsers {
             static func parseCapabilities(from raw: String) -> ServerCapabilities { ServerCapabilities() }
-            static func parseJournalEvents(from raw: String) throws -> [LogEvent] { [] }
             static func parseJournal(from raw: String) throws -> JournalReading { JournalReading() }
             static func parseDockerStats(raw: String) -> [DockerContainerStats] { [] }
         }
@@ -126,10 +123,6 @@ struct CommandFallbackRuntimeTests {
         await lost("sudo-plan") { try await $0.execute(on: host, plan: stats) }
         await lost("root-sudo-plan") { try await $0.execute(on: rootUser, plan: stats) }
         await lost("sudo-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host, access: .sudo(password: nil)); return "parsed" }
-        await lost("root-service-logs") { _ in
-            _ = try await monitor.fetchServiceLogs(host: host, service: "nginx.service", lines: 50, useRoot: true)
-            return "parsed"
-        }
         await lost("root-recent-logs") { _ in
             _ = try await monitor.fetchRecentLogs(host: host, minutesBack: 30, useRoot: true)
             return "parsed"
@@ -145,8 +138,8 @@ struct CommandFallbackRuntimeTests {
         await lost("root-log-explorer") { _ in
             try await monitor.fetchLogExplorer(host: host, request: LogExplorerRequest(minutesBack: 30, lines: 100), useRoot: true)
         }
-        await lost("user-service-logs") { _ in
-            _ = try await monitor.fetchServiceLogs(host: host, service: "nginx.service", lines: 50, useRoot: false)
+        await lost("user-service-journal") { _ in
+            _ = try await monitor.fetchServiceJournal(host: host, serviceName: "nginx.service", lines: 50, useRoot: false)
             return "parsed"
         }
         await lost("user-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host, access: .loginUser); return "parsed" }
@@ -282,7 +275,8 @@ struct CommandFallbackRuntimeTests {
             shellFails: SSHError.commandFailed("Exit 1: printf: __nodex_tmp: invalid number")
         ) { try await $0.execute(on: host, plan: restart) }
         await scenario("sudo-timeout", shellFails: SSHError.timeout) {
-            try await $0.execute(on: host, plan: restart.requiringSudo(), sudoPassword: "pw")
+            let plan = RemoteCommandPlan.shell("systemctl restart nginx", timeout: 30, privilege: .sudo)
+            return try await $0.execute(on: host, plan: plan, sudoPassword: "pw")
         }
         print("sudo-sent=\(await client.shellSends.first ?? "none")")
         await scenario("raw-timeout", shellFails: SSHError.timeout) {
@@ -356,20 +350,19 @@ struct CommandFallbackRuntimeTests {
     }
 
     /// D46 blocker 3: a privileged command never falls back, whether sudo comes from the plan (SudoSession,
-    /// also for a root login) or sits in the command text (root journal, service-log, service-detail and log
-    /// explorer reads). The same reads without root keep their fallback.
+    /// also for a root login) or sits in the command text (root journal, service-journal, service-detail and
+    /// log explorer reads). The same reads without root keep their fallback.
     @Test(.timeLimit(.minutes(5)))
     func privilegedReadsNeverFallBack() throws {
         Self.expect(try Self.callerLines.get(), [
             "sudo-plan shell=1 direct=0 result=outcome-unknown",
             "root-sudo-plan shell=1 direct=0 result=outcome-unknown",
             "sudo-docker-stats shell=1 direct=0 result=outcome-unknown",
-            "root-service-logs shell=1 direct=0 result=outcome-unknown",
             "root-recent-logs shell=1 direct=0 result=outcome-unknown",
             "root-service-journal shell=1 direct=0 result=outcome-unknown",
             "root-service-details shell=1 direct=0 result=outcome-unknown",
             "root-log-explorer shell=1 direct=0 result=outcome-unknown",
-            "user-service-logs shell=1 direct=1 result=ok:parsed",
+            "user-service-journal shell=1 direct=1 result=ok:parsed",
             "user-docker-stats shell=1 direct=1 result=ok:parsed",
         ])
     }

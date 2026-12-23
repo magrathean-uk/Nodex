@@ -230,8 +230,6 @@ public struct HealthWidgetSummary: Equatable, Sendable {
     /// When the oldest of those was last measured; `nil` when any of the times is unknown.
     public let unconfirmedSince: Date?
     private let freshCounts: [HealthWidgetStatus: Int]
-    private let snapshot: HealthWidgetSnapshot?
-    private let staleAfter: TimeInterval
 
     public func freshCount(_ status: HealthWidgetStatus) -> Int { freshCounts[status] ?? 0 }
 
@@ -253,8 +251,6 @@ public struct HealthWidgetSummary: Equatable, Sendable {
     }
 
     public init(snapshot: HealthWidgetSnapshot?, now: Date, staleAfter: TimeInterval = defaultStaleAfter) {
-        self.snapshot = snapshot
-        self.staleAfter = staleAfter
         let rows = snapshot?.rows ?? []
         var counts: [HealthWidgetStatus: Int] = [:]
         var stale = 0
@@ -297,14 +293,6 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         } else {
             display = .stale
         }
-    }
-
-    /// The earliest instant strictly after `now` at which the display or its counts can
-    /// change as a row turns stale. `nil` when nothing will change.
-    public func nextBoundary(after now: Date) -> Date? {
-        guard let snapshot else { return nil }
-        let candidates = snapshot.rows.map { $0.checkedAt.addingTimeInterval(staleAfter) }
-        return candidates.filter { $0 > now }.min()
     }
 }
 

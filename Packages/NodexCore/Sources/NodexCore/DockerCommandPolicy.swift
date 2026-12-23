@@ -22,10 +22,6 @@ public enum DockerCommandPolicy {
         try? ContainerRuntimeBinary(discovered: value)
     }
 
-    public static func sanitizedLogTail(_ lines: Int) -> Int {
-        BoundedRemoteInt.clamped(lines, min: 1, max: 2_000).value
-    }
-
     /// The actions that make sense for a container in this state, in reading order. A restarting or paused
     /// container still holds its processes, so it can be stopped but not started or removed.
     public static func actions(forState state: String) -> [DockerCommandAction] {
