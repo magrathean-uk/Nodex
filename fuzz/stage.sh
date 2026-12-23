@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a small git repo to copy to a build machine without a full checkout. Usage: fuzz/stage.sh <stage-dir>
 # Copies only what the fuzz build needs from the worktree: fuzz/, the three packages whose sources it compiles, and the
-# few app files it compiles unchanged (Nodex/Services/SSH/{Encryption,Agent,Parsers} and Nodex/Models/Models.swift).
+# few app files it compiles unchanged (Nodex/Services/SSH/{Encryption,Parsers} and Nodex/Models/Models.swift).
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="${1:?usage: stage.sh <stage-dir>}"
@@ -14,7 +14,7 @@ tar -C "$REPO" \
   --exclude 'fuzz/Sources/NodexSSH' --exclude 'fuzz/Sources/NodexParsersLib/Parsers.swift' \
   --exclude 'fuzz/Sources/NodexParsersLib/Models.swift' --exclude 'fuzz/crashes-smoke' \
   -cf - fuzz Packages/swift-nio-ssh Packages/NodexCore \
-  Nodex/Services/SSH/Encryption Nodex/Services/SSH/Agent Nodex/Services/SSH/Parsers/Parsers.swift Nodex/Models/Models.swift \
+  Nodex/Services/SSH/Encryption Nodex/Services/SSH/Parsers/Parsers.swift Nodex/Models/Models.swift \
   | tar -C "$STAGE" -xf -
 cd "$STAGE"
 [ -d .git ] || git init -q

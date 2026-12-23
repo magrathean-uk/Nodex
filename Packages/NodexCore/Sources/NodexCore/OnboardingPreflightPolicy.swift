@@ -61,10 +61,6 @@ public struct OnboardingPreflightReport: Equatable, Sendable {
         self.items = items
     }
 
-    public var requiresAttention: Bool {
-        items.contains { $0.severity == .warning }
-    }
-
     public var blockingItem: OnboardingPreflightItem? {
         items.first { $0.blocksContinue }
     }

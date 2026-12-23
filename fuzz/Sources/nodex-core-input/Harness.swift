@@ -120,10 +120,6 @@ private func names(_ text: String, lines: Int) {
         if unit.rawValue.hasPrefix("-") { fatalError("unit name starts with '-'") }
         guard requireService else { continue }
         for useRoot in [false, true] {
-            if let command = try? HardenedCommandBuilder.serviceJournal(unit: unit.rawValue, lines: lines, useRoot: useRoot),
-               let baseline = try? HardenedCommandBuilder.serviceJournal(unit: "a.service", lines: lines, useRoot: useRoot) {
-                requireShape(command, like: baseline, whole: unit.rawValue, at: useRoot ? nil : 3, "serviceJournal")
-            }
             if let command = try? HardenedCommandBuilder.serviceDetails(unit: unit.rawValue, useRoot: useRoot),
                let baseline = try? HardenedCommandBuilder.serviceDetails(unit: "a.service", useRoot: useRoot) {
                 requireShape(command, like: baseline, whole: unit.rawValue, at: useRoot ? nil : 2, "serviceDetails")
@@ -144,10 +140,6 @@ private func names(_ text: String, lines: Int) {
                    let baseline = try? HardenedCommandBuilder.dockerAction(binary: binary, action: action, container: "a") {
                     requireShape(command, like: baseline, whole: ref.rawValue, "dockerAction")
                 }
-            }
-            if let command = try? HardenedCommandBuilder.dockerLogs(binary: binary, container: ref.rawValue, lines: lines),
-               let baseline = try? HardenedCommandBuilder.dockerLogs(binary: binary, container: "a", lines: lines) {
-                requireShape(command, like: baseline, whole: ref.rawValue, "dockerLogs")
             }
             if let command = try? HardenedCommandBuilder.dockerEvents(binary: binary, container: ref.rawValue, sinceMinutes: lines, windowEnd: nil),
                let baseline = try? HardenedCommandBuilder.dockerEvents(binary: binary, container: "a", sinceMinutes: lines, windowEnd: nil) {

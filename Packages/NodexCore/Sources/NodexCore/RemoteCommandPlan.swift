@@ -69,10 +69,4 @@ public struct RemoteCommandPlan: Equatable, Sendable {
             isReadOnly: readOnly
         )
     }
-
-    public func requiringSudo() -> RemoteCommandPlan {
-        var plan = self
-        plan.privilege = .sudo
-        return plan
-    }
 }

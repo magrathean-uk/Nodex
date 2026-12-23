@@ -31,11 +31,6 @@ public enum ValueRowPolicy {
         return .text
     }
 
-    /// Only a changing figure should roll like a counter.
-    public static func usesNumericTransition(_ value: String) -> Bool {
-        classify(value) == .number
-    }
-
     /// Fleet wording shared by the board: one label for favourites everywhere (UK spelling).
     public static let favouritesLabel = "Favourites"
 

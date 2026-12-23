@@ -82,10 +82,6 @@ public struct BoundedRemoteInt: Equatable, Sendable {
     public static func serviceLogLines(_ value: Int) throws -> BoundedRemoteInt {
         try BoundedRemoteInt(value, field: "Service log lines", min: 1, max: 500)
     }
-
-    public static func dockerLogLines(_ value: Int) throws -> BoundedRemoteInt {
-        try BoundedRemoteInt(value, field: "Container log lines", min: 1, max: 2_000)
-    }
 }
 
 /// systemd unit and container names are ASCII on the server; CharacterSet.alphanumerics also holds combining marks.
@@ -227,13 +223,6 @@ public enum HardenedCommandBuilder {
         return formatter.string(from: date)
     }
 
-    public static func recentJournal(minutesBack: Int, lines: Int, useRoot: Bool) throws -> String {
-        let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
-        let count = try BoundedRemoteInt.recentJournalLines(lines).value
-        let base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
-        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
-    }
-
     /// The journal as the alerts check reads it: errors and worse from every source, and everything the failed
     /// units logged. Unfiltered, routine messages would use up the line limit and push errors out unseen.
     public static func recentJournalWindow(
@@ -261,13 +250,6 @@ public enum HardenedCommandBuilder {
             base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count) \(matches)"
         }
 
-        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
-    }
-
-    public static func serviceJournal(unit: String, lines: Int, useRoot: Bool) throws -> String {
-        let validated = try SystemdUnitName(unit, requireService: true)
-        let count = try BoundedRemoteInt.serviceLogLines(lines).value
-        let base = "\(journalctl) -xeu \(try ShellArgument.quote(validated.rawValue)) --no-pager --lines=\(count)"
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
@@ -318,10 +300,6 @@ public enum HardenedCommandBuilder {
         "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) stats --no-stream --format '{{json .}}'"
     }
 
-    public static func dockerImages(binary: ContainerRuntimeBinary) -> String {
-        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) images --format '{{json .}}' 2>/dev/null"
-    }
-
     public static func dockerAction(
         binary: ContainerRuntimeBinary,
         action: DockerCommandAction,
@@ -329,16 +307,6 @@ public enum HardenedCommandBuilder {
     ) throws -> String {
         let ref = try DockerObjectReference(container)
         return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) \(action.rawValue) \(try ShellArgument.quote(ref.rawValue)) 2>&1"
-    }
-
-    public static func dockerLogs(
-        binary: ContainerRuntimeBinary,
-        container: String,
-        lines: Int
-    ) throws -> String {
-        let ref = try DockerObjectReference(container)
-        let count = try BoundedRemoteInt.dockerLogLines(lines).value
-        return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) logs --tail \(count) --timestamps \(try ShellArgument.quote(ref.rawValue)) 2>&1"
     }
 
     public static func dockerEvents(

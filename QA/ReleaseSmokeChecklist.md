@@ -87,7 +87,7 @@ failure as a blocker.
     7 days. `StoreFailureSurfacingTests` and `StoreIsolationTests` in
     QA/LogicChecks check the same rule in memory and on disk.
   - `SSHConnectTimingLogicTests`; connect-phase timing aggregator
-    (used when `NODEX_SSH_CONNECT_TIMING=1`).
+    (used in a debug build with `NODEX_SSH_CONNECT_TIMING=1`).
 - QA/LogicChecks suites:
   - `SSHRuntimePolicyLogicTests`; shell-runner reset + sudo-wrap
     formula; `-S`/`-A`/`--password` must never appear in wrapped
@@ -98,8 +98,6 @@ failure as a blocker.
   - `KeychainAccessibilityChecksTests`; single-surface Keychain
     access in Models.swift, strict accessibility tier, iCloud-sync
     disabled, no weaker tier anywhere.
-  - `AgentForwardingScopeChecksTests`; agent forwarding is dormant;
-    zero `AgentServerHandler` instantiations or pipeline wiring.
   - `NIOSSHAlgorithmAllowlistTests`; vendored NIOSSH bundles only
     modern AEAD ciphers + elliptic-curve KEX. Tripwire on a vendored
     checkout bump that adds a weak scheme.
@@ -112,12 +110,12 @@ failure as a blocker.
   - Enforced by `CodeShapeTests`: the `#Index` above is present, and
     `Nodex/` has no `try!`, `as!` or `!!` outside comments and strings.
   - Manual review, not enforced: `MetricsStore` bulk deletes use
-    `context.delete(model:)` (whole table, allowed in reset paths such as
-    `clearAllRecords` / `resetAll`) or `delete(model:where:)` for partial
-    eviction, not fetch + loop-delete (O(1) Swift-side memory on long
-    histories). The one exception is `thinPersistedRows`, whose choice
-    depends on the values: it reads the rows of one server between 24
-    hours and 7 days old, at most once per 5 minutes.
+    `context.delete(model:)` (whole table, allowed in a reset path such as
+    `resetAll`) or `delete(model:where:)` for partial eviction, not
+    fetch + loop-delete (O(1) Swift-side memory on long histories). The one
+    exception is `thinPersistedRows`, whose choice depends on the values: it
+    reads the rows of one server between 24 hours and 7 days old, at most
+    once per 5 minutes.
 
 ## Background alerts
 

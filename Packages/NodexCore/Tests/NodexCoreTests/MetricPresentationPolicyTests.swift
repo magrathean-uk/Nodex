@@ -33,9 +33,8 @@ struct MetricPresentationPolicyTests {
         #expect(MetricFormatPolicy.rate(bytesPerSecond: 0) == "0 B/s")
     }
 
-    @Test func percentPrecision() {
+    @Test func compactPercentIsAWholeNumber() {
         #expect(MetricFormatPolicy.compactPercent(46.9) == "47%")
-        #expect(MetricFormatPolicy.detailPercent(46.94) == "46.9%")
     }
 
     @Test func dfMountPointKeepsSpaces() {

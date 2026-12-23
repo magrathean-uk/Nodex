@@ -83,12 +83,6 @@ struct MetricReadingPolicyTests {
         #expect(aged(.absent, 3_600) == .absent)
         #expect(MetricReadingPolicy.aged(.value(12), observedAt: nil, now: now, pollInterval: 10) == .value(12))
     }
-
-    @Test func fleetMeanIgnoresMissingValues() {
-        #expect(MetricReadingPolicy.mean([nil, nil]) == nil)
-        #expect(MetricReadingPolicy.mean([nil, 40, 60]) == 50)
-        #expect(MetricReadingPolicy.mean([0, 40]) == 20)
-    }
 }
 
 struct ChartGapPolicyTests {

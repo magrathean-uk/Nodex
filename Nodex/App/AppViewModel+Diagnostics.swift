@@ -109,10 +109,6 @@ extension AppViewModel {
         return RedactionPolicy.redact(report)
     }
 
-    func commandMetrics() async -> [CommandMetricSample] {
-        await sshClient.commandMetricsSnapshot()
-    }
-
     private func safeFilenameComponent(_ value: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         let cleaned = value

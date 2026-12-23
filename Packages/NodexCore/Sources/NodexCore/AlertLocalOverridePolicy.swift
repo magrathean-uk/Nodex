@@ -34,10 +34,6 @@ public enum AlertLocalOverridePolicy {
         return state
     }
 
-    public static func clear() -> AlertLocalOverrideState? {
-        nil
-    }
-
     public static func isSnoozed(_ state: AlertLocalOverrideState?, now: Date = .now) -> Bool {
         guard let until = state?.snoozedUntil else { return false }
         return until > now

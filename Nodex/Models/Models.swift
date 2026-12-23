@@ -467,26 +467,6 @@ enum DistroFamily: String, Codable, CaseIterable, Identifiable, Sendable {
             return .pacman
         }
     }
-
-    var group: DistroGroup {
-        switch self {
-        case .debian:
-            return .debian
-        case .fedora, .rhel:
-            return .redhat
-        case .suse, .opensuse:
-            return .suse
-        case .arch:
-            return .arch
-        }
-    }
-}
-
-enum DistroGroup: String, Sendable {
-    case debian = "Debian-based"
-    case redhat = "Red Hat-based"
-    case suse = "SUSE-based"
-    case arch = "Arch-based"
 }
 
 enum PackageManager: String, Codable, Hashable, Sendable {
@@ -494,19 +474,6 @@ enum PackageManager: String, Codable, Hashable, Sendable {
     case dnf = "dnf"
     case zypper = "zypper"
     case pacman = "pacman"
-
-    var updateCommand: String {
-        switch self {
-        case .apt:
-            return "apt-get update"
-        case .dnf:
-            return "dnf check-update || true"
-        case .zypper:
-            return "zypper refresh"
-        case .pacman:
-            return "pacman -Sy"
-        }
-    }
 }
 
 struct HostConfig: Identifiable, Codable, Equatable, Sendable {
@@ -614,8 +581,6 @@ struct ServerGroupSection: Identifiable, Equatable, Sendable {
 struct ServerCapabilities: Codable, Hashable, Sendable {
     var kernel: String?
     var hasLsblk: Bool = false
-    var hasLsblkJSON: Bool = false
-    var hasIPJSON: Bool = false
     var hasSystemctl: Bool = false
     var hasJournalctl: Bool = false
     var hasSudo: Bool = false
@@ -635,8 +600,6 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     init(
         kernel: String? = nil,
         hasLsblk: Bool = false,
-        hasLsblkJSON: Bool = false,
-        hasIPJSON: Bool = false,
         hasSystemctl: Bool = false,
         hasJournalctl: Bool = false,
         hasSudo: Bool = false,
@@ -654,8 +617,6 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     ) {
         self.kernel = kernel
         self.hasLsblk = hasLsblk
-        self.hasLsblkJSON = hasLsblkJSON
-        self.hasIPJSON = hasIPJSON
         self.hasSystemctl = hasSystemctl
         self.hasJournalctl = hasJournalctl
         self.hasSudo = hasSudo
@@ -673,7 +634,7 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case kernel, hasLsblk, hasLsblkJSON, hasIPJSON
+        case kernel, hasLsblk
         case hasSystemctl, hasJournalctl, hasSudo, passwordlessSudo, packageManager
         case hasSysstat, hasSensors
         case hasNvme, hasEthtool, hasDocker, dockerNeedsSudo, isPodman, hasTmux, tmuxWorks
@@ -683,8 +644,6 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         kernel = try container.decodeIfPresent(String.self, forKey: .kernel)
         hasLsblk = try container.decodeIfPresent(Bool.self, forKey: .hasLsblk) ?? false
-        hasLsblkJSON = try container.decodeIfPresent(Bool.self, forKey: .hasLsblkJSON) ?? false
-        hasIPJSON = try container.decodeIfPresent(Bool.self, forKey: .hasIPJSON) ?? false
         hasSystemctl = try container.decodeIfPresent(Bool.self, forKey: .hasSystemctl) ?? false
         hasJournalctl = try container.decodeIfPresent(Bool.self, forKey: .hasJournalctl) ?? false
         hasSudo = try container.decodeIfPresent(Bool.self, forKey: .hasSudo) ?? false
@@ -771,15 +730,6 @@ struct DockerContainerStats: Identifiable, Sendable {
     var memPercent0to100: Double? { memPercent.map { min($0, 100) } }
 }
 
-struct DockerImage: Identifiable, Sendable {
-    let id: String
-    let repository: String
-    let tag: String
-    let digest: String
-    let createdSince: String
-    let size: String
-}
-
 struct DockerContainerEvent: Identifiable, Sendable, Equatable {
     let id: String
     let timestamp: Date
@@ -799,43 +749,12 @@ struct TemperatureReading: Identifiable, Equatable, Sendable {
     let criticalCelsius: Double?
     /// When it was read, which is when it is made. A reading kept over later polls keeps its time.
     var observedAt = Date()
-
-    var temperatureStatus: TemperatureStatus {
-        if let critical = criticalCelsius, currentCelsius >= critical {
-            return .critical
-        }
-        if let high = highCelsius, currentCelsius >= high {
-            return .warning
-        }
-        if currentCelsius >= 80 {
-            return .warning
-        }
-        return .normal
-    }
-}
-
-enum TemperatureStatus: Sendable {
-    case normal
-    case warning
-    case critical
-
-    var color: String {
-        switch self {
-        case .normal: return "green"
-        case .warning: return "orange"
-        case .critical: return "red"
-        }
-    }
 }
 
 struct SystemTemperatures: Equatable, Sendable {
     var cpu: TemperatureReading?
     var gpu: TemperatureReading?
     var all: [TemperatureReading] = []
-
-    var averageCpuTemp: Double? {
-        cpu?.currentCelsius
-    }
 }
 
 struct OverviewMetrics: Equatable, Sendable {
@@ -922,12 +841,6 @@ struct JournalReading: Equatable, Sendable {
     var unreadableEntries = 0
     /// journalctl said that this account does not see the system's messages.
     var hiddenFromAccount = false
-}
-
-extension LogEvent {
-    var eventDescription: String {
-        message
-    }
 }
 
 struct AlertItem: Identifiable, Equatable, Sendable {
@@ -1072,8 +985,6 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
     let isUp: Bool
     let isDefaultRoute: Bool
     let speed: String?
-    var rxHistory: [Double] = []
-    var txHistory: [Double] = []
     /// What the kernel reported for the link; `.notReported` when only the counters were read.
     var linkState: NetworkLinkState = .notReported
 
@@ -1093,7 +1004,6 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
 }
 
 typealias NetworkInterface = NetworkInterfaceSample
-typealias ServiceUnit = ServiceInfo
 
 enum ServiceState: Equatable, Sendable {
     case running
@@ -1110,16 +1020,6 @@ struct ServiceInfo: Identifiable, Equatable, Sendable {
     let activeState: String
     let subState: String
     let state: ServiceState
-}
-
-struct ProcessInfo: Identifiable, Equatable, Sendable {
-    let id: Int
-    let pid: Int
-    let ppid: Int
-    let user: String
-    let cpuPercent: Double
-    let memPercent: Double
-    let command: String
 }
 
 struct PublicIPInfo: Equatable, Sendable {
@@ -1217,22 +1117,6 @@ enum ServiceAction: String, CaseIterable, Equatable, Sendable {
             return "systemctl is-active \(quoted) || true"
         default:
             return "systemctl \(rawValue) \(quoted)"
-        }
-    }
-}
-
-enum ProcessSignal: String, Equatable, Sendable {
-    case term = "SIGTERM"
-    case kill = "SIGKILL"
-    case hup = "SIGHUP"
-    case int = "SIGINT"
-
-    var flag: String {
-        switch self {
-        case .term: return "-15"
-        case .kill: return "-9"
-        case .hup: return "-1"
-        case .int: return "-2"
         }
     }
 }

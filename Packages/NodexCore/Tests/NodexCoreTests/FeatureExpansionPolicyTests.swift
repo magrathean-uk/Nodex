@@ -252,26 +252,18 @@ struct FeatureExpansionPolicyTests {
 
         #expect(recorder.recent.count == 2)
         #expect(recorder.recent.first?.label == "logs")
-        #expect(recorder.summary.totalCommands == 2)
-        #expect(recorder.summary.fallbackCount == 1)
+        #expect(recorder.recent.last?.label == "docker")
     }
 
     @Test
-    func actionTranscriptRecorderKeepsBoundedEvidenceAndRedactsSecrets() {
-        let now = Date(timeIntervalSince1970: 2_000)
-        var recorder = ActionTranscriptRecorder(maxEntries: 2)
-        recorder.record(.init(feature: "service.restart", target: "nginx.service", command: "systemctl restart nginx.service", privilege: "sudo", summary: "Done", evidence: "ok", outcome: .success, timestamp: now, duration: 0.4))
-        recorder.record(.init(feature: "service.stop", target: "postgres.service", command: "systemctl stop postgres.service", privilege: "sudo", summary: "Failed", evidence: "password=hunter2", outcome: .failure, timestamp: now.addingTimeInterval(1), duration: 0.6))
-        recorder.record(.init(feature: "server.reboot", target: "prod", command: "reboot", privilege: "sudo", summary: "Queued", evidence: "token=abc", outcome: .success, timestamp: now.addingTimeInterval(2), duration: 0.2))
-
-        #expect(recorder.recent.count == 2)
-        #expect(recorder.recent.first?.feature == "service.stop")
-        #expect(recorder.recent.last?.feature == "server.reboot")
-
+    func actionTranscriptTextRedactsSecretsAndNamesThePrivilege() {
+        let entry = ActionTranscriptEntry(
+            feature: "server.reboot", target: "prod", command: "reboot", privilege: "sudo", summary: "Queued",
+            evidence: "ok", outcome: .success, timestamp: Date(timeIntervalSince1970: 2_000), duration: 0.2)
         let sanitized = ActionTranscriptFormatter.sanitize("password=hunter2\n" + String(repeating: "x", count: 1_500))
         #expect(sanitized.contains("password=[REDACTED]"))
         #expect(sanitized.hasSuffix("..."))
-        #expect(ActionTranscriptFormatter.renderLine(recorder.recent.last!).contains("privilege=sudo"))
+        #expect(ActionTranscriptFormatter.renderLine(entry).contains("privilege=sudo"))
     }
 
     @Test
@@ -309,7 +301,6 @@ struct FeatureExpansionPolicyTests {
         #expect(AlertLocalOverridePolicy.isAcknowledged(acked))
         #expect(AlertLocalOverridePolicy.isSnoozed(snoozed, now: now.addingTimeInterval(60)))
         #expect(!AlertLocalOverridePolicy.isSnoozed(snoozed, now: now.addingTimeInterval(4_000)))
-        #expect(AlertLocalOverridePolicy.clear() == nil)
     }
 
     @Test
@@ -416,21 +407,13 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
-    func processInspectorBuildsSafeListAndActionCommands() throws {
+    func processInspectorBuildsABoundedSortedList() {
         let list = ProcessInspectorPolicy.listCommand(sort: .memory, limit: 30)
-        let renice = try ProcessInspectorPolicy.reniceCommand(pid: 4242, priority: 5)
-        let files = try ProcessInspectorPolicy.openFilesCommand(pid: 4242, limit: 40)
-        let sockets = try ProcessInspectorPolicy.socketsCommand(pid: 4242)
 
         #expect(list.contains("ps -eo pid,ppid,user,%cpu,%mem,stat,etime,comm,args"))
         #expect(list.contains("--sort=-%mem"))
-        #expect(renice == "renice -n 5 -p 4242")
-        #expect(files.contains("lsof -p 4242"))
-        #expect(files.contains("head -n 40"))
-        #expect(sockets.contains("ss -tpn"))
-        #expect(throws: ProcessInspectorPolicyError.self) {
-            _ = try ProcessInspectorPolicy.reniceCommand(pid: -1, priority: 0)
-        }
+        #expect(list.hasSuffix("| head -n 31"))
+        #expect(ProcessInspectorPolicy.listCommand(sort: .cpu, limit: 100_000).hasSuffix("| head -n 201"))
     }
 
     @Test

@@ -68,8 +68,4 @@ public struct CommandMetricsRecorder: Sendable {
             recent.removeFirst(recent.count - maxEntries)
         }
     }
-
-    public var summary: CommandMetricsSummary {
-        CommandMetricsSummary(recent)
-    }
 }

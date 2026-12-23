@@ -68,10 +68,6 @@ struct DockerView: View {
         viewModel.dockerContainers.filter(\.isRunning).count
     }
 
-    private var stoppedCount: Int {
-        viewModel.dockerContainers.count - runningCount
-    }
-
     /// Groups are judged on every container; the search and filter only choose which rows show.
     private var containerGroups: [ContainerGroupSummary] {
         ContainerGroupingPolicy.summarize(

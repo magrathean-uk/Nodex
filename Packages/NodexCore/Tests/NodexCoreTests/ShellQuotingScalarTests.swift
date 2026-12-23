@@ -25,10 +25,8 @@ struct ShellQuotingScalarTests {
     func journalCommandsTurnColoursOffOnTheCommandItself(_ useRoot: Bool) throws {
         let end = Date(timeIntervalSince1970: 1_700_000_000)
         let commands = [
-            try HardenedCommandBuilder.recentJournal(minutesBack: 60, lines: 50, useRoot: useRoot),
             try HardenedCommandBuilder.recentJournalWindow(minutesBack: 60, lines: 50, useRoot: useRoot, windowEnd: nil),
             try HardenedCommandBuilder.recentJournalWindow(minutesBack: 60, lines: 50, useRoot: useRoot, windowEnd: end),
-            try HardenedCommandBuilder.serviceJournal(unit: "web.service", lines: 50, useRoot: useRoot),
             try HardenedCommandBuilder.serviceJournalWindow(
                 unit: "web.service", minutesBack: 60, lines: 50, useRoot: useRoot, windowEnd: nil),
             try HardenedCommandBuilder.serviceJournalWindow(

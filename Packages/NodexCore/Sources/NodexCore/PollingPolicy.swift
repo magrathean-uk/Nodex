@@ -34,16 +34,6 @@ public enum PollingLifecyclePolicy {
         max(30, max(0, pollInterval) * 3)
     }
 
-    public static func appFreshnessState(
-        lastUpdated: Date?,
-        now: Date,
-        pollInterval: TimeInterval
-    ) -> PollingFreshnessState {
-        guard let lastUpdated else { return .unavailable }
-        let age = max(0, now.timeIntervalSince(lastUpdated))
-        return age >= freshnessWindow(forPollInterval: pollInterval) ? .stale : .live
-    }
-
     public static func freshnessState(
         lastUpdatedAge: Double?,
         expectedInterval: Double

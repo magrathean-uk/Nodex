@@ -5,23 +5,6 @@ import NIOCore
 import NIOFoundationCompat
 @preconcurrency import NIOSSH
 
-public enum RSAKeyAlgorithm: Sendable {
-    case sshRsa
-    case rsaSha256
-    case rsaSha512
-
-    var signaturePrefix: String {
-        switch self {
-        case .sshRsa:
-            return "ssh-rsa"
-        case .rsaSha256:
-            return "rsa-sha2-256"
-        case .rsaSha512:
-            return "rsa-sha2-512"
-        }
-    }
-}
-
 public struct RSAKeyMaterial: Sendable, Hashable {
     public let modulus: Data
     public let publicExponent: Data
@@ -98,37 +81,6 @@ public enum RSAKeySupport {
         guard let signature = try? rsaSign(data: probe, material: material, algorithm: RSASHA256Algorithm.self)
         else { return false }
         return rsaVerify(data: probe, signature: signature, material: material, algorithm: RSASHA256Algorithm.self)
-    }
-
-    public static func verify(
-        signature: Data,
-        data: Data,
-        material: RSAKeyMaterial,
-        algorithm: RSAKeyAlgorithm
-    ) -> Bool {
-        switch algorithm {
-        case .sshRsa:
-            return rsaVerify(
-                data: data,
-                signature: signature,
-                material: material,
-                algorithm: RSASHA1Algorithm.self
-            )
-        case .rsaSha256:
-            return rsaVerify(
-                data: data,
-                signature: signature,
-                material: material,
-                algorithm: RSASHA256Algorithm.self
-            )
-        case .rsaSha512:
-            return rsaVerify(
-                data: data,
-                signature: signature,
-                material: material,
-                algorithm: RSASHA512Algorithm.self
-            )
-        }
     }
 }
 

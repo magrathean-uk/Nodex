@@ -14,7 +14,6 @@ private struct ServiceActionLogEntry: Identifiable {
     let startedAt: Date
     var status: Status
     var output: String?
-    var finishedAt: Date?
 
     /// The check worked, and its output is the answer: "failed" there must not stand in green.
     var isStatusAnswer: Bool { action == .status && status == .success }
@@ -799,8 +798,7 @@ struct ServiceDetailView: View {
             command: displayCommand,
             startedAt: Date(),
             status: .running,
-            output: nil,
-            finishedAt: nil
+            output: nil
         )
         actionHistory.insert(entry, at: 0)
         if actionHistory.count > maxActionHistory {
@@ -823,7 +821,6 @@ struct ServiceDetailView: View {
         }
         actionHistory[index].status = status
         actionHistory[index].output = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        actionHistory[index].finishedAt = Date()
     }
 
     private func shouldPromptForSudo(_ message: String) -> Bool {

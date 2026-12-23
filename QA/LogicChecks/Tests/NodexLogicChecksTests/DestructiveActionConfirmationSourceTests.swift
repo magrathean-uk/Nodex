@@ -173,7 +173,7 @@ struct DestructiveActionConfirmationSourceTests {
     /// created (on a tap, a Shortcut or the sudo sheet), and the execution layer checks it before it sends. The
     /// detail holds the server it was opened for, so a tap never takes the one selected meanwhile.
     @Test
-    func serviceAndKillExecutionIsBoundToTheCapturedServer() throws {
+    func serviceExecutionIsBoundToTheCapturedServer() throws {
         let view = try Self.code("Nodex/UI/Screens/Services/ServicesView.swift")
         let tap = Self.functionBody(view, "handleActionTap")
         #expect(view.contains("let serverID: UUID\n") && !tap.contains("hostConfig"))
@@ -190,19 +190,17 @@ struct DestructiveActionConfirmationSourceTests {
 
         let services = try Self.code("Nodex/App/AppViewModel+Services.swift")
         let guardCall = "PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id)"
-        for name in ["manageService", "killProcess"] {
-            let body = Self.functionBody(services, name)
-            #expect(Self.occurrences(body, guardCall) == 2, "\(name)")
-            let first = body.range(of: guardCall)
-            let send = body.range(of: "sshClient.execute(")
-            let second = first.flatMap { body.range(of: guardCall, range: $0.upperBound..<body.endIndex) }
-            let demo = body.range(of: "if isDemoMode")
-            if let first, let second, let send, let demo {
-                #expect(first.lowerBound < demo.lowerBound, "\(name)")
-                #expect(second.lowerBound < send.lowerBound, "\(name)")
-            } else {
-                Issue.record("\(name) must guard before its demo path and again before sshClient.execute")
-            }
+        let body = Self.functionBody(services, "manageService")
+        #expect(Self.occurrences(body, guardCall) == 2)
+        let first = body.range(of: guardCall)
+        let send = body.range(of: "sshClient.execute(")
+        let second = first.flatMap { body.range(of: guardCall, range: $0.upperBound..<body.endIndex) }
+        let demo = body.range(of: "if isDemoMode")
+        if let first, let second, let send, let demo {
+            #expect(first.lowerBound < demo.lowerBound)
+            #expect(second.lowerBound < send.lowerBound)
+        } else {
+            Issue.record("manageService must guard before its demo path and again before sshClient.execute")
         }
     }
 

@@ -8,17 +8,12 @@ enum SSHCommand {
   case staticPoll  // slow-changing metrics
   case slowPoll  // processes, services, public IP
   case services  // standalone services refresh
-  case recentJournal(minutesBack: Int)  // recent log events
-  case serviceJournal(unit: String, lines: Int)  // journal for a specific service
   case capabilities  // one-time capability detection
   case temperature  // temperature readings from lm-sensors
   case detectDistro  // Detect OS distribution
-  case keepAlive
   case dockerList(binary: String)
   case dockerStats(binary: String)
-  case dockerImages(binary: String)
   case dockerAction(binary: String, action: String, containerID: String)
-  case dockerLogs(binary: String, containerID: String, lines: Int)
 
   var raw: String {
     switch self {
@@ -131,24 +126,12 @@ enum SSHCommand {
         find /etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system \
           /lib/systemd/system -maxdepth 1 -type l -name '*.service' -printf '%f %l\\n' 2>/dev/null || true;
         """
-    case .recentJournal(let minutesBack):
-      guard let lookback = try? BoundedRemoteInt.journalLookbackMinutes(minutesBack).value else {
-        return "printf '%s\\n' 'Invalid journal lookback' 1>&2; exit 64"
-      }
-      return "journalctl --since='-\(lookback) minutes' --output=json --no-pager --lines=400"
-    case .serviceJournal(let unit, let lines):
-      guard let command = try? HardenedCommandBuilder.serviceJournal(unit: unit, lines: lines, useRoot: false) else {
-        return "printf '%s\\n' 'Unsupported service name' 1>&2; exit 64"
-      }
-      return command
     case .capabilities:
       return """
         export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
         set +e
         uname -r || true
         command -v lsblk >/dev/null 2>&1 && echo HAS_LSBLK || true
-        lsblk -J >/dev/null 2>&1 && echo HAS_LSBLK_JSON || true
-        ip -j addr >/dev/null 2>&1 && echo HAS_IP_JSON || true
         command -v systemctl >/dev/null 2>&1 && echo HAS_SYSTEMCTL || true
         command -v journalctl >/dev/null 2>&1 && echo HAS_JOURNALCTL || true
         command -v sudo >/dev/null 2>&1 && echo HAS_SUDO || true
@@ -210,8 +193,6 @@ enum SSHCommand {
         done
         true
         """
-    case .keepAlive:
-      return "echo ok"
     case .dockerList(let binary):
       guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
         return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
@@ -222,11 +203,6 @@ enum SSHCommand {
         return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
       }
       return HardenedCommandBuilder.dockerStats(binary: runtime)
-    case .dockerImages(let binary):
-      guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
-        return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
-      }
-      return HardenedCommandBuilder.dockerImages(binary: runtime)
     case .dockerAction(let binary, let action, let containerID):
       guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
         return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
@@ -243,21 +219,6 @@ enum SSHCommand {
         container: containerID
       ) else {
         return "printf '%s\\n' 'Invalid Docker container reference' 1>&2; exit 64"
-      }
-      return command
-    case .dockerLogs(let binary, let containerID, let lines):
-      guard let runtime = DockerCommandPolicy.validatedRuntimeBinary(binary) else {
-        return "printf '%s\\n' 'Unsupported Docker runtime' 1>&2; exit 64"
-      }
-      guard Self.sanitizeDockerContainerIdentifier(containerID) != nil else {
-        return "printf '%s\\n' 'Invalid Docker container reference' 1>&2; exit 64"
-      }
-      guard let command = try? HardenedCommandBuilder.dockerLogs(
-        binary: runtime,
-        container: containerID,
-        lines: lines
-      ) else {
-        return "printf '%s\\n' 'Invalid Docker log request' 1>&2; exit 64"
       }
       return command
     }
