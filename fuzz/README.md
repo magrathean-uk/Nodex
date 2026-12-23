@@ -8,7 +8,7 @@ changed.
 
 | target | product code | oracles | input cap |
 |---|---|---|---|
-| `openssh-key` | `OpenSSHKeyParser`, `RSAKeySupport`, `BcryptKDF` (and the C `CBcrypt`) | `parse(String)` equals `parse(Data)`; an encrypted key never parses without a passphrase; `parseKeyVariants` and `parseSigner` agree with `parse`; a non-RSA signer signs; no crash, no huge allocation | 8 KiB (bcrypt rounds in the key text are clamped to 2, the product cap is 1024) |
+| `openssh-key` | `OpenSSHKeyParser`, `RSAKeySupport`, `BcryptKDF` (and the C `CBcrypt`) | `parse(String)` equals `parse(Data)`; an encrypted key never parses without a passphrase; `parseKeyVariants` agrees with `parse`; no crash, no huge allocation | 8 KiB (bcrypt rounds in the key text are clamped to 2, the product cap is 1024) |
 | `ssh-agent` | `AgentProtocol`, `AgentServerHandler` | wire mode: reader checked against an array model, writer round trip; stream mode: input through an `EmbeddedChannel` whole and chunked, exactly one well-formed reply (type 5 or 6) per complete frame, reply bytes independent of chunking | 4 KiB (the handler has a 1 MiB frame cap; message types 11 and 13 are rewritten to an unknown type because they spawn a `Task`) |
 | `nodex-parsers` | every function in `Parsers.swift` | no crash, deterministic, CPU usage finite and within 0...100, sizes not negative | 8 KiB |
 | `nodex-core-output` | `NodexCore` output parsers and policies (sectioned, Docker, sensors, capability probe, systemd, storage, security updates, auto discovery, uptime, Prometheus, Glances, command status, network stream frames, incremental UTF-8, bounded buffer) | no crash, chunk independence for the stream parser and decoder, buffer cap respected | 8 KiB |

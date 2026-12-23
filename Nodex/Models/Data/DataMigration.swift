@@ -15,6 +15,9 @@ enum DataMigration {
     private static let legacyServersKey = "com.nodex.servers"
     private static let legacyMetricsKey = "com.nodex.metrics.history"
     
+    /// False while servers or metrics of an old version still wait in UserDefaults, so the store may lack rows.
+    static var isComplete: Bool { UserDefaults.standard.bool(forKey: migrationKey) }
+
     /// Performs one-time migration from UserDefaults to SwiftData.
     /// Safe to call multiple times - will no-op after first successful migration.
     static func migrateIfNeeded(

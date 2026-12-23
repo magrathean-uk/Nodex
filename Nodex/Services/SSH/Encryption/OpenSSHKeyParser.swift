@@ -5,25 +5,34 @@ import NIOCore
 import NIOFoundationCompat
 @preconcurrency import NIOSSH
 
+/// Why a private key cannot be used. Import screens decide by the case, never by its text.
 public enum OpenSSHKeyParserError: LocalizedError {
     case invalidFormat
     case unsupportedCipher
     case invalidKeyType
     case invalidKeyData
+    /// The key is encrypted and no passphrase was given.
     case encryptedKeyUnsupported
+    /// The decrypted check numbers differ: nearly always a mistyped passphrase.
+    case wrongPassphrase
+    case rsaKeyTooSmall
 
     public var errorDescription: String? {
         switch self {
         case .invalidFormat:
-            return "Invalid OpenSSH private key format."
+            return "Unsupported private key format. Nodex reads OpenSSH keys (Ed25519, ECDSA, RSA) and unencrypted PEM keys (RSA, or ECDSA on the named P-256, P-384 or P-521 curve). Export or re-create the key in OpenSSH format, for example with ssh-keygen -p -f <key> for PEM RSA and ECDSA keys."
         case .unsupportedCipher:
-            return "Unsupported OpenSSH key cipher."
+            return "Nodex cannot read the encryption of this key. Convert it on your computer with ssh-keygen -p -Z aes256-ctr -f <key>, then import it again."
         case .invalidKeyType:
-            return "Unsupported key type in OpenSSH key."
+            return "Nodex cannot use this type of key. It reads Ed25519, ECDSA and RSA keys."
         case .invalidKeyData:
-            return "OpenSSH key data is invalid."
+            return "The private key is damaged or incomplete."
         case .encryptedKeyUnsupported:
-            return "Passphrase required for encrypted OpenSSH keys."
+            return "This private key is encrypted. Enter its passphrase and try again."
+        case .wrongPassphrase:
+            return "The passphrase is wrong, or the key file is damaged."
+        case .rsaKeyTooSmall:
+            return "RSA keys need at least 2048 bits. Create a new key."
         }
     }
 }
@@ -136,7 +145,7 @@ public struct OpenSSHPrivateKeyParser {
     /// crafted file that would keep the KDF busy for minutes.
     private static let maxBcryptRounds: UInt32 = 1024
 
-    private struct BcryptOptions {
+    struct BcryptOptions {
         let salt: Data
         let rounds: UInt32
     }
@@ -197,7 +206,7 @@ public struct OpenSSHPrivateKeyParser {
         )
     }
 
-    private static func parseBcryptOptions(from data: Data) throws -> BcryptOptions {
+    static func parseBcryptOptions(from data: Data) throws -> BcryptOptions {
         var buffer = ByteBuffer(data: data)
         guard let salt = buffer.readSSHString(),
             let rounds = buffer.readInteger(as: UInt32.self),
@@ -321,58 +330,48 @@ public struct OpenSSHPrivateKeyParser {
         -> ByteBuffer
     {
         let header = try parseHeader(from: text)
-        if header.cipherName != "none", passphrase == nil {
-            throw OpenSSHKeyParserError.encryptedKeyUnsupported
-        }
-
-        guard header.publicKeys.count == 1 else {
-            throw OpenSSHKeyParserError.invalidFormat
-        }
-
-        let privateKeyData: Data
-        switch header.cipherName {
-        case "none":
+        guard header.cipherName != "none" else {
             guard header.kdfName == "none" else {
                 throw OpenSSHKeyParserError.unsupportedCipher
             }
-            privateKeyData = header.privateKeyData
-        default:
-            guard let cipher = CipherInfo.info(for: header.cipherName),
-                header.kdfName == "bcrypt"
-            else {
-                throw OpenSSHKeyParserError.unsupportedCipher
-            }
-            guard let passphrase else {
-                throw OpenSSHKeyParserError.encryptedKeyUnsupported
-            }
-
-            let options = try parseBcryptOptions(from: header.kdfOptions)
-            let passwordData = Data(passphrase.utf8)
-            let keyMaterial = try BcryptKDF.deriveKey(
-                password: passwordData,
-                salt: options.salt,
-                rounds: options.rounds,
-                length: cipher.keyLength + cipher.ivLength
-            )
-            let key = Data(keyMaterial.prefix(cipher.keyLength))
-            let iv = Data(keyMaterial.suffix(cipher.ivLength))
-            privateKeyData = try aesCTRDecrypt(
-                header.privateKeyData,
-                key: key,
-                iv: iv
-            )
+            return try checkedPrivateSection(header.privateKeyData, onMismatch: .invalidKeyData)
         }
 
-        var privateKeyBuffer = ByteBuffer(data: privateKeyData)
+        // The cipher first: no passphrase helps with a key that cannot be decrypted here.
+        guard let cipher = CipherInfo.info(for: header.cipherName), header.kdfName == "bcrypt" else {
+            throw OpenSSHKeyParserError.unsupportedCipher
+        }
+        guard let passphrase else {
+            throw OpenSSHKeyParserError.encryptedKeyUnsupported
+        }
 
-        guard let check1 = privateKeyBuffer.readInteger(as: UInt32.self),
-            let check2 = privateKeyBuffer.readInteger(as: UInt32.self),
+        let options = try parseBcryptOptions(from: header.kdfOptions)
+        let keyMaterial = try BcryptKDF.deriveKey(
+            password: Data(passphrase.utf8),
+            salt: options.salt,
+            rounds: options.rounds,
+            length: cipher.keyLength + cipher.ivLength
+        )
+        let decrypted = try aesCTRDecrypt(
+            header.privateKeyData,
+            key: Data(keyMaterial.prefix(cipher.keyLength)),
+            iv: Data(keyMaterial.suffix(cipher.ivLength))
+        )
+        return try checkedPrivateSection(decrypted, onMismatch: .wrongPassphrase)
+    }
+
+    /// The private section after its two check numbers, which are equal only in a section that was read right.
+    private static func checkedPrivateSection(_ data: Data, onMismatch mismatch: OpenSSHKeyParserError) throws
+        -> ByteBuffer
+    {
+        var buffer = ByteBuffer(data: data)
+        guard let check1 = buffer.readInteger(as: UInt32.self),
+            let check2 = buffer.readInteger(as: UInt32.self),
             check1 == check2
         else {
-            throw OpenSSHKeyParserError.invalidKeyData
+            throw mismatch
         }
-
-        return privateKeyBuffer
+        return buffer
     }
 
     private static func privateKeys(from parsed: ParsedKeyMaterial) -> [NIOSSHPrivateKey] {
@@ -422,7 +421,7 @@ public struct OpenSSHPrivateKeyParser {
         return try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
     }
 
-    fileprivate enum ECDSACurve {
+    private enum ECDSACurve {
         case p256
         case p384
         case p521
@@ -498,18 +497,26 @@ public struct OpenSSHPrivateKeyParser {
     private static let maxRSAModulusBytes = 16384 / 8 + 1
 
     /// Refuses an RSA integer longer than the key allows (the modulus beyond 16384 bits; the exponents,
-    /// primes and coefficient beyond the modulus' own length), before anything walks or copies it.
+    /// primes and coefficient beyond the modulus' own length), before anything walks or copies it. Then
+    /// refuses a key that could not sign, which sign-in would report as rejected by the server.
     private static func checkedRSAMaterial(_ material: RSAKeyMaterial) throws -> RSAKeyMaterial {
         let limit = material.modulus.count
         let others = [material.publicExponent, material.privateExponent, material.prime1, material.prime2, material.coefficient]
         guard limit <= maxRSAModulusBytes, others.allSatisfy({ ($0?.count ?? 0) <= limit }) else {
             throw OpenSSHKeyParserError.invalidFormat
         }
-        return material
+        let trimmed = material.withoutLeadingZeros
+        guard trimmed.modulus.count >= RSAKeySupport.minimumModulusBytes else {
+            throw OpenSSHKeyParserError.rsaKeyTooSmall
+        }
+        guard RSAKeySupport.canSign(trimmed) else {
+            throw OpenSSHKeyParserError.invalidKeyData
+        }
+        return trimmed
     }
 
     /// The scalar without leading zero bytes, left-padded to `size`; a value that needs more is refused.
-    fileprivate static func normalizeBigInt(_ data: Data, to size: Int) throws -> Data {
+    private static func normalizeBigInt(_ data: Data, to size: Int) throws -> Data {
         let significant = data.drop(while: { $0 == 0 })
         guard significant.count <= size else { throw OpenSSHKeyParserError.invalidFormat }
         return Data(repeating: 0, count: size - significant.count) + significant
@@ -736,133 +743,6 @@ public struct OpenSSHPrivateKeyParser {
     }
 }
 
-public enum SSHKeySigner {
-    case ed25519(Curve25519.Signing.PrivateKey)
-    case ecdsaP256(P256.Signing.PrivateKey)
-    case ecdsaP384(P384.Signing.PrivateKey)
-    case ecdsaP521(P521.Signing.PrivateKey)
-    case rsa(RSAKeyMaterial)
-
-    public func publicKeyBlob() throws -> Data {
-        var writer = SSHWireWriter()
-        switch self {
-        case .ed25519(let key):
-            writer.writeString("ssh-ed25519".utf8)
-            writer.writeString(key.publicKey.rawRepresentation)
-        case .ecdsaP256(let key):
-            writer.writeString("ecdsa-sha2-nistp256".utf8)
-            writer.writeString("nistp256".utf8)
-            writer.writeString(key.publicKey.x963Representation)
-        case .ecdsaP384(let key):
-            writer.writeString("ecdsa-sha2-nistp384".utf8)
-            writer.writeString("nistp384".utf8)
-            writer.writeString(key.publicKey.x963Representation)
-        case .ecdsaP521(let key):
-            writer.writeString("ecdsa-sha2-nistp521".utf8)
-            writer.writeString("nistp521".utf8)
-            writer.writeString(key.publicKey.x963Representation)
-        case .rsa(let material):
-            writer.writeString("ssh-rsa".utf8)
-            writer.writeString(encodeMPInt(material.publicExponent))
-            writer.writeString(encodeMPInt(material.modulus))
-        }
-        return writer.data
-    }
-
-    public func sign(data: Data, rsaAlgorithm: RSAKeyAlgorithm? = nil) throws -> Data {
-        var writer = SSHWireWriter()
-        switch self {
-        case .ed25519(let key):
-            let signature = try key.signature(for: data)
-            writer.writeString("ssh-ed25519".utf8)
-            writer.writeString(signature)
-        case .ecdsaP256(let key):
-            let signature = try key.signature(for: data)
-            writer.writeString("ecdsa-sha2-nistp256".utf8)
-            writer.writeString(encodeECDSASignature(signature.rawRepresentation, partSize: 32))
-        case .ecdsaP384(let key):
-            let signature = try key.signature(for: data)
-            writer.writeString("ecdsa-sha2-nistp384".utf8)
-            writer.writeString(encodeECDSASignature(signature.rawRepresentation, partSize: 48))
-        case .ecdsaP521(let key):
-            let signature = try key.signature(for: data)
-            writer.writeString("ecdsa-sha2-nistp521".utf8)
-            writer.writeString(encodeECDSASignature(signature.rawRepresentation, partSize: 66))
-        case .rsa(let material):
-            let algorithm = rsaAlgorithm ?? .rsaSha256
-            let signature = try RSAKeySupport.sign(
-                data: data, material: material, algorithm: algorithm)
-            writer.writeString(algorithm.signaturePrefix.utf8)
-            writer.writeString(signature)
-        }
-        return writer.data
-    }
-}
-
-extension OpenSSHPrivateKeyParser {
-    public static func parseSigner(_ data: Data, passphrase: String?) throws -> SSHKeySigner {
-        guard let text = String(data: data, encoding: .utf8) else {
-            throw OpenSSHKeyParserError.invalidFormat
-        }
-        return try parseSigner(text, passphrase: passphrase)
-    }
-
-    public static func parseSigner(_ text: String, passphrase: String?) throws -> SSHKeySigner {
-        let parsed = try OpenSSHPrivateKeyParser.parseKeyMaterial(
-            from: text, passphrase: passphrase)
-        switch parsed {
-        case .ed25519(let key):
-            return .ed25519(key)
-        case .ecdsaP256(let key):
-            return .ecdsaP256(key)
-        case .ecdsaP384(let key):
-            return .ecdsaP384(key)
-        case .ecdsaP521(let key):
-            return .ecdsaP521(key)
-        case .rsa(let material):
-            return .rsa(material)
-        }
-    }
-}
-
-private func encodeECDSASignature(_ raw: Data, partSize: Int) -> Data {
-    let r = raw.prefix(partSize)
-    let s = raw.suffix(partSize)
-    var writer = SSHWireWriter()
-    writer.writeString(encodeMPInt(Data(r)))
-    writer.writeString(encodeMPInt(Data(s)))
-    return writer.data
-}
-
-private func encodeMPInt(_ data: Data) -> Data {
-    // One scan past the leading zero bytes (keeping the last byte of an all-zero value), never a removeFirst loop.
-    let significant = data.drop(while: { $0 == 0 })
-    var bytes = [UInt8](significant.isEmpty ? data.suffix(1) : significant)
-    if let first = bytes.first, first & 0x80 != 0 {
-        bytes.insert(0, at: 0)
-    }
-    return Data(bytes)
-}
-
-private struct SSHWireWriter {
-    private(set) var data = Data()
-
-    mutating func writeUInt32(_ value: UInt32) {
-        var bigEndian = value.bigEndian
-        data.append(Data(bytes: &bigEndian, count: MemoryLayout<UInt32>.size))
-    }
-
-    mutating func writeString<S: Collection>(_ bytes: S) where S.Element == UInt8 {
-        writeUInt32(UInt32(bytes.count))
-        data.append(contentsOf: bytes)
-    }
-
-    mutating func writeString(_ dataValue: Data) {
-        writeUInt32(UInt32(dataValue.count))
-        data.append(dataValue)
-    }
-}
-
 extension ByteBuffer {
     fileprivate mutating func readSSHString() -> Data? {
         guard let length = readInteger(as: UInt32.self) else { return nil }
@@ -872,10 +752,5 @@ extension ByteBuffer {
     fileprivate mutating func readSSHStringAsString() -> String? {
         guard let data = readSSHString() else { return nil }
         return String(data: data, encoding: .utf8)
-    }
-
-    fileprivate mutating func readSSHStringBuffer() -> ByteBuffer? {
-        guard let length = readInteger(as: UInt32.self) else { return nil }
-        return readSlice(length: Int(length)).map { ByteBuffer(buffer: $0) }
     }
 }

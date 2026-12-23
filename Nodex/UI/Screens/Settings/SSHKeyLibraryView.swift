@@ -1,68 +1,38 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - SSH Key Library View
 
 struct SSHKeyLibraryView: View {
     @State private var keyStore = SSHKeyStore.shared
-    @State private var isImporting = false
-    @State private var importError: String?
-    @State private var showNamePrompt = false
-    @State private var pendingKeyData: Data?
-    @State private var keyName: String = ""
-    @State private var keyPassphrase: String = ""
-    @State private var pendingKeyAppearsEncrypted = false
+    @State private var importer = SSHKeyImporter()
     @State private var deleteConfirmID: UUID?
-
-    /// Importer read cap: far above any real private key (an RSA 16384 key is under 13 KB), small enough
-    /// that a crafted file cannot exhaust memory (D64).
-    nonisolated private static let maxKeyFileBytes = 64 * 1024
 
     var body: some View {
         ScreenScaffold(
             title: "SSH Key Library",
             subtitle: "Private keys saved securely for reuse across servers."
         ) {
+            SSHKeyImportStatus(importer: importer)
             if keyStore.keys.isEmpty {
-                emptyState
+                SSHKeyLibraryEmptyState(loadFailed: keyStore.loadFailed)
             } else {
                 keyListSection
             }
-            importSection
+            Card(footer: "A new key stays on this device. Copy its public key to every server that it should open.") {
+                SSHKeyImportButtons(importer: importer)
+            }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    importError = nil
-                    isImporting = true
+                    importer.pickFile()
                 } label: {
                     Label("Import Private Key", systemImage: "plus")
                 }
+                .disabled(importer.isWorking)
             }
         }
-        .fileImporter(
-            isPresented: $isImporting,
-            allowedContentTypes: [.data, .text, .item],
-            allowsMultipleSelection: false
-        ) { result in
-            handleImport(result)
-        }
-        .alert("Import SSH Key", isPresented: $showNamePrompt) {
-            TextField("e.g. MacBook Ed25519", text: $keyName)
-            SecureField("Passphrase (if needed)", text: $keyPassphrase)
-            Button("Save") { saveImportedKey() }
-            Button("Cancel", role: .cancel) {
-                pendingKeyData = nil
-                keyPassphrase = ""
-                pendingKeyAppearsEncrypted = false
-            }
-        } message: {
-            Text(
-                pendingKeyAppearsEncrypted
-                    ? "This key appears to be encrypted. Give it a name and enter its passphrase to save it securely."
-                    : "Give this key a name to identify it in the library. Add a passphrase only if the key is encrypted."
-            )
-        }
+        .sshKeyImportPrompts(importer)
     }
 
     // MARK: - Key List
@@ -70,65 +40,57 @@ struct SSHKeyLibraryView: View {
     private var keyListSection: some View {
         Card(title: "Saved Keys", footer: "Swipe left on a key to remove it from the secure store.") {
             ForEach(keyStore.keys) { record in
-                Label {
-                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                        Text(record.name)
-                            .foregroundStyle(DS.textPrimary)
-                        ExpandableValueText(value: record.fingerprint, font: .caption.monospaced(), collapsedLines: 1)
-                    }
-                } icon: {
-                    Image(systemName: keyTypeIcon(record.keyType))
-                        .foregroundStyle(DS.accentPrimary)
-                }
-                .swipeActions {
-                    Button("Delete", role: .destructive) {
-                        deleteConfirmID = record.id
-                    }
-                }
-                .contextMenu {
-                    Button("Delete", systemImage: "trash", role: .destructive) {
-                        deleteConfirmID = record.id
-                    }
-                }
-                .confirmationDialog(
-                    "Delete \"\(record.name)\"?",
-                    isPresented: Binding(
-                        get: { deleteConfirmID == record.id },
-                        set: { if !$0 { deleteConfirmID = nil } }
-                    ),
-                    titleVisibility: .visible
-                ) {
-                    Button("Delete Key", role: .destructive) {
-                        do {
-                            try keyStore.delete(record)
-                        } catch {
-                            importError = "Failed to delete key: \(error.localizedDescription)"
+                keyRow(record)
+                    .swipeActions {
+                        Button("Delete", role: .destructive) {
+                            deleteConfirmID = record.id
                         }
                     }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("This removes the key from the library and cannot be undone. Servers that already use it keep their own copy.")
-                }
+                    .contextMenu {
+                        Button("Copy Public Key", systemImage: "doc.on.doc") {
+                            importer.copyPublicKey(of: record)
+                        }
+                        Button("Delete", systemImage: "trash", role: .destructive) {
+                            deleteConfirmID = record.id
+                        }
+                    }
+                    .confirmationDialog(
+                        "Delete \"\(record.name)\"?",
+                        isPresented: Binding(
+                            get: { deleteConfirmID == record.id },
+                            set: { if !$0 { deleteConfirmID = nil } }
+                        ),
+                        titleVisibility: .visible
+                    ) {
+                        Button("Delete Key", role: .destructive) {
+                            do {
+                                try keyStore.delete(record)
+                            } catch {
+                                importer.report(error, doing: "Failed to delete key")
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This removes the key from the library and cannot be undone. Servers that already use it keep their own copy.")
+                    }
             }
         }
     }
 
-    private var emptyState: some View {
-        EmptyStateCard(
-            icon: "key.slash",
-            title: "No keys saved",
-            subtitle: "Import private keys here and reuse them across multiple servers."
-        )
-    }
-
-    private var importSection: some View {
-        Card(footer: importError ?? "Load a private key file into the secure key store.") {
-            Button {
-                importError = nil
-                isImporting = true
-            } label: {
-                Label("Import Private Key", systemImage: "key.badge.plus")
+    private func keyRow(_ record: SSHKeyRecord) -> some View {
+        HStack(alignment: .top) {
+            Label {
+                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                    Text(record.name)
+                        .foregroundStyle(DS.textPrimary)
+                    ExpandableValueText(value: record.fingerprint, font: .caption.monospaced(), collapsedLines: 1)
+                }
+            } icon: {
+                Image(systemName: keyTypeIcon(record.keyType))
+                    .foregroundStyle(DS.accentPrimary)
             }
+            Spacer(minLength: AppSpacing.s)
+            CopyPublicKeyButton(record: record, importer: importer)
         }
     }
 
@@ -139,99 +101,49 @@ struct SSHKeyLibraryView: View {
         default:        return "key.fill"
         }
     }
+}
 
-    // MARK: - Import Handling
+private struct SSHKeyLibraryEmptyState: View {
+    let loadFailed: Bool
 
-    private func handleImport(_ result: Result<[URL], Error>) {
-        importError = nil
-        switch result {
-        case .failure(let err):
-            importError = err.localizedDescription
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            Task {
-                do {
-                    let data = try await Task.detached {
-                        let granted = url.startAccessingSecurityScopedResource()
-                        defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                        // A real private key is a few KB; refuse a huge file before reading it whole (D64).
-                        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                        guard size <= Self.maxKeyFileBytes else { throw CocoaError(.fileReadTooLarge) }
-                        return try Data(contentsOf: url)
-                    }.value
-                    await MainActor.run {
-                        pendingKeyData = data
-                        keyName = url.deletingPathExtension().lastPathComponent
-                        keyPassphrase = ""
-                        pendingKeyAppearsEncrypted = (try? OpenSSHPrivateKeyParser.isEncrypted(data)) ?? false
-                        showNamePrompt = true
-                    }
-                } catch {
-                    await MainActor.run {
-                        importError = "Invalid key: \(error.localizedDescription)"
-                    }
-                }
-            }
-        }
-    }
-
-    private func saveImportedKey() {
-        guard let data = pendingKeyData else { return }
-        let finalName = keyName.trimmingCharacters(in: .whitespacesAndNewlines)
-            .isEmpty ? "Imported Key" : keyName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let passphrase = keyPassphrase.isEmpty ? nil : keyPassphrase
-        do {
-            try validatePrivateKeyData(data, passphrase: passphrase)
-            try keyStore.importKey(name: finalName, data: data, passphrase: passphrase)
-            pendingKeyData = nil
-            keyName = ""
-            keyPassphrase = ""
-            pendingKeyAppearsEncrypted = false
-            importError = nil
-        } catch {
-            importError = "Failed to save key: \(error.localizedDescription)"
-        }
+    var body: some View {
+        EmptyStateCard(
+            icon: loadFailed ? "exclamationmark.triangle" : "key.slash",
+            title: loadFailed ? "Keys could not be read" : "No keys saved",
+            subtitle: loadFailed
+                ? "The key library did not open. Your keys are not deleted. Close Nodex and open it again."
+                : "Add a private key here and reuse it across multiple servers."
+        )
     }
 }
 
 // MARK: - Key Library Picker Sheet
 
 struct KeyLibraryPickerSheet: View {
-    let onSelect: (SSHKeyRecord) -> Void
+    /// Gets the private key file and its passphrase, "" when it has none.
+    let onSelect: (Data, String) -> Void
     @State private var keyStore = SSHKeyStore.shared
+    @State private var importer = SSHKeyImporter()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Group {
+            List {
+                SSHKeyImportStatus(importer: importer)
                 if keyStore.keys.isEmpty {
-                    ContentUnavailableView(
-                        "No saved keys",
-                        systemImage: "key.slash",
-                        description: Text("Go to SSH Key Library in Settings to import keys.")
-                    )
+                    SSHKeyLibraryEmptyState(loadFailed: keyStore.loadFailed)
                 } else {
-                    List(keyStore.keys) { record in
-                        Button {
-                            onSelect(record)
-                        } label: {
-                            Label {
-                                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                                    Text(record.name)
-                                        .foregroundStyle(DS.textPrimary)
-                                    Text(record.fingerprint)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(DS.textSecondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            } icon: {
-                                Image(systemName: "key.fill")
-                            }
+                    Section {
+                        ForEach(keyStore.keys) { record in
+                            keyRow(record)
                         }
                     }
-                    .listStyle(.insetGrouped)
+                }
+                Section {
+                    SSHKeyImportButtons(importer: importer)
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Choose a Key")
 #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -241,7 +153,43 @@ struct KeyLibraryPickerSheet: View {
                     Button(role: .cancel) { dismiss() }
                 }
             }
+            .sshKeyImportPrompts(importer) { choose($0) }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func keyRow(_ record: SSHKeyRecord) -> some View {
+        HStack {
+            Button {
+                choose(record)
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                        Text(record.name)
+                            .foregroundStyle(DS.textPrimary)
+                        Text(record.fingerprint)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(DS.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } icon: {
+                    Image(systemName: "key.fill")
+                        .foregroundStyle(DS.accentPrimary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            CopyPublicKeyButton(record: record, importer: importer)
+        }
+    }
+
+    /// A key whose data does not come back stays unchosen, and the sheet says so.
+    private func choose(_ record: SSHKeyRecord) {
+        guard let data = keyStore.keyData(for: record) else {
+            importer.report(SSHKeyStoreError.unreadable)
+            return
+        }
+        onSelect(data, keyStore.passphrase(for: record) ?? "")
     }
 }

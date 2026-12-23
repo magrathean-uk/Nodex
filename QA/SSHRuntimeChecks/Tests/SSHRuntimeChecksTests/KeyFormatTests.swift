@@ -147,10 +147,10 @@ func openSSHLine(_ key: NIOSSHPrivateKey) -> String {
 /// Accepted at import, offered by the connection and fingerprinted by the library, all through the
 /// one shared parse, with ssh-keygen's public key and fingerprint.
 func expectAcceptedEverywhere(_ key: GeneratedKey) throws {
-    try SSHKeyMaterialParser.validate(key.privateKey)
+    try validatePrivateKeyData(key.privateKey)
     #expect(openSSHLine(try connectionOfferedKey(key.privateKey)) == key.publicKeyLine)
     #expect(
-        try SSHKeyMaterialParser.keyLibraryFingerprint(key.privateKey, passphrase: nil)
+        try SSHKeyMaterialParser.details(key.privateKey, passphrase: nil).fingerprint
             == normalizeSSHFingerprint(key.fingerprint)
     )
 }
@@ -159,9 +159,12 @@ func expectAcceptedEverywhere(_ key: GeneratedKey) throws {
 /// refused by the connection and the key library too.
 func expectRefusedWithConversionHint(_ data: Data, passphrase: String? = nil) {
     do {
-        try SSHKeyMaterialParser.validate(data, passphrase: passphrase)
+        try validatePrivateKeyData(data, passphrase: passphrase)
         Issue.record("validate accepted a key the shared parser must refuse")
-    } catch SSHError.connectionFailed(let message) {
+    } catch let problem as OpenSSHKeyParserError {
+        // Only a missing passphrase lets the import screens keep a file that did not open.
+        #expect(problem == .invalidFormat)
+        let message = problem.localizedDescription
         #expect(message.contains("Unsupported private key format"), "\(message)")
         #expect(message.contains("ssh-keygen -p -f <key>"), "\(message)")
         // Low 8: true for every refused format (ssh-keygen -p cannot convert PKCS#8 Ed25519).
@@ -171,7 +174,7 @@ func expectRefusedWithConversionHint(_ data: Data, passphrase: String? = nil) {
     }
     #expect(throws: (any Error).self) { _ = try connectionOfferedKey(data) }
     #expect(throws: (any Error).self) {
-        _ = try SSHKeyMaterialParser.keyLibraryFingerprint(data, passphrase: passphrase)
+        _ = try SSHKeyMaterialParser.details(data, passphrase: passphrase).fingerprint
     }
 }
 
@@ -303,9 +306,9 @@ struct ECPEMKeyFormatTests {
     @Test(arguments: Hostile.allCases)
     func hostilePEMInputIsRefusedWithoutACrash(_ input: Hostile) {
         let data = input.data
-        #expect(throws: SSHError.self) { try SSHKeyMaterialParser.validate(data) }
+        #expect(throws: OpenSSHKeyParserError.self) { try validatePrivateKeyData(data) }
         #expect(throws: (any Error).self) { _ = try connectionOfferedKey(data) }
-        #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.keyLibraryFingerprint(data, passphrase: nil) }
+        #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.details(data, passphrase: nil).fingerprint }
     }
 
     /// The control for the hand-built fixtures above: the same builder declaring the key's own curve
@@ -316,7 +319,7 @@ struct ECPEMKeyFormatTests {
         let expected = openSSHLine(NIOSSHPrivateKey(p256Key: key))
         for data in [DER.pem("PRIVATE KEY", DER.pkcs8(key, declaring: DER.p256)),
                      DER.pem("EC PRIVATE KEY", DER.sec1(key, declaring: DER.p256))] {
-            try SSHKeyMaterialParser.validate(data)
+            try validatePrivateKeyData(data)
             #expect(openSSHLine(try connectionOfferedKey(data)) == expected)
         }
     }
@@ -339,9 +342,9 @@ struct ECPEMKeyFormatTests {
         let expected = openSSHLine(NIOSSHPrivateKey(p256Key: named))
         for data in [DER.pem("EC PRIVATE KEY", DER.sec1(named, declaring: DER.p256)),
                      DER.pem("PRIVATE KEY", DER.pkcs8(named, declaring: DER.p256))] {
-            try SSHKeyMaterialParser.validate(data)
+            try validatePrivateKeyData(data)
             #expect(openSSHLine(try connectionOfferedKey(data)) == expected)
-            #expect(try SSHKeyMaterialParser.keyLibraryFingerprint(data, passphrase: nil)
+            #expect(try SSHKeyMaterialParser.details(data, passphrase: nil).fingerprint
                 == SSHKeyMaterialParser.publicKeyFingerprint(NIOSSHPrivateKey(p256Key: named)))
         }
     }
@@ -354,9 +357,9 @@ struct ECPEMKeyFormatTests {
         let ec = DER.pem("EC PRIVATE KEY", DER.sec1(P256.Signing.PrivateKey(), declaring: DER.p256))
         let encrypted = DER.pem("ENCRYPTED PRIVATE KEY", DER.tlv(0x30, DER.filler))
         for bundle in [openSSH + ec, ec + openSSH, encrypted + ec, ec + encrypted, openSSH + openSSH] {
-            #expect(throws: SSHError.self) { try SSHKeyMaterialParser.validate(bundle) }
+            #expect(throws: OpenSSHKeyParserError.self) { try validatePrivateKeyData(bundle) }
             #expect(throws: (any Error).self) { _ = try connectionOfferedKey(bundle) }
-            #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.keyLibraryFingerprint(bundle, passphrase: nil) }
+            #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.details(bundle, passphrase: nil).fingerprint }
         }
     }
 
@@ -381,9 +384,9 @@ struct ECPEMKeyFormatTests {
         der[2] = 0
         der[3] = declared  // the remaining fields follow unchanged
         let data = DER.pem(label, der)
-        #expect(throws: SSHError.self) { try SSHKeyMaterialParser.validate(data) }
+        #expect(throws: OpenSSHKeyParserError.self) { try validatePrivateKeyData(data) }
         #expect(throws: (any Error).self) { _ = try connectionOfferedKey(data) }
-        #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.keyLibraryFingerprint(data, passphrase: nil) }
+        #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.details(data, passphrase: nil).fingerprint }
     }
 
     @Test(arguments: [
@@ -395,9 +398,9 @@ struct ECPEMKeyFormatTests {
     ])
     func existingFormatsStillWorkEverywhere(_ recipe: GeneratedKey.Recipe) throws {
         let key = try GeneratedKey.make(recipe)
-        try SSHKeyMaterialParser.validate(key.privateKey)
+        try validatePrivateKeyData(key.privateKey)
         #expect(
-            try SSHKeyMaterialParser.keyLibraryFingerprint(key.privateKey, passphrase: nil)
+            try SSHKeyMaterialParser.details(key.privateKey, passphrase: nil).fingerprint
                 == normalizeSSHFingerprint(key.fingerprint)
         )
         _ = try connectionOfferedKey(key.privateKey)
