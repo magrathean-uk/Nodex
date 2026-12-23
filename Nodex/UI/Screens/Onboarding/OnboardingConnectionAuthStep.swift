@@ -123,7 +123,7 @@ struct ConnectionAuthStep: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("onboarding.authStatus")
                         .accessibilityLabel(cleanStatusText(status))
-                        if !authTestRunning, !authTestSucceeded {
+                        if !test.isRunning, !test.passed {
                             ContactSupportLink()
                         }
                     }
