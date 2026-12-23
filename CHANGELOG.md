@@ -15,14 +15,17 @@ with the release metadata, not here.
 - **Overview** reads every other saved server once when it opens and when you refresh, if Auto-connect is on. The Fleet
   Board shows the highest value and age for each one, or why it could not be read, and a tap opens the server. The page
   is shorter, shows how long the server has been up, and offers sudo only until you decline.
+  A sign-in that a server refused or did not answer is not tried again until you connect or change the credential.
 - **Server settings** save with Save and Cancel, so a half-typed password or address no longer replaces a working one.
-  A corrected credential connects again by itself, and the screen names what could not be saved.
+  A corrected credential connects again by itself, and the screen names what could not be saved. If a new address was
+  saved without its new password or key, nothing connects on its own.
 - **Staying connected:** Nodex keeps trying while it is open and at once when the network returns, and says why it is not
   connected. Readings from before an absence are no longer averaged into the current ones, and closing one iPad window
   no longer stops the others. After Power Off it disconnects.
 - **Actions:** restarting a service asks first, and stopping the SSH or network service warns that you can lose access.
   A lost answer reads "Outcome unknown" instead of "Failed", also after a slow restart. The sudo prompt says why it
-  asks, root logins are never asked, and a password that the server refused is not sent again.
+  asks, root logins are never asked, and a password that the server refused is not sent again by itself. A running
+  action stays visible after its page is closed, and a second one on the same server is refused until it has ended.
 - **Containers:** root's Podman containers and containers behind a sudo password can be listed and managed. Remove no
   longer deletes a container that has started again, statistics that could not be read are no longer shown as 0, and
   only dead, restarting and unhealthy containers count as a problem.
