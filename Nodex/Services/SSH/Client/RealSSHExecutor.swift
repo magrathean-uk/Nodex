@@ -55,49 +55,6 @@ actor SSHClient {
             on: server, rawCommand: command.raw, timeout: timeout, channel: channel)
     }
 
-    /// Execute a command with automatic retry on transient failures.
-    /// Uses exponential backoff between attempts.
-    func executeWithRetry(
-        on server: HostConfig,
-        rawCommand: String,
-        maxRetries: Int = 2,
-        timeout: TimeInterval = 10,
-        channel: CommandChannel = .ops
-    ) async throws -> String {
-        var lastError: Error?
-        for attempt in 0...maxRetries {
-            try Task.checkCancellation()
-            do {
-                return try await execute(
-                    on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
-            } catch let error as SSHError {
-                lastError = error
-
-                // Don't retry auth failures or parse errors
-                switch error {
-                case .authenticationFailed:
-                    throw error
-                case .parseError:
-                    throw error
-                case .timeout, .connectionFailed, .commandFailed:
-                    // These are retriable
-                    if attempt < maxRetries {
-                        let delay = pow(2.0, Double(attempt)) * 0.5  // 0.5s, 1s, 2s...
-                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                    }
-                default:
-                    throw error
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
-                throw error
-            }
-        }
-        throw lastError ?? SSHError.commandFailed("Max retries exceeded")
-    }
-
     /// A command sent this way is treated as mutating: the shell losing it is never followed by a re-send.
     func execute(
         on server: HostConfig,
@@ -254,46 +211,6 @@ actor SSHClient {
             )
             throw error
         }
-    }
-
-    func executeDirectWithRetry(
-        on server: HostConfig,
-        rawCommand: String,
-        maxRetries: Int = 1,
-        timeout: TimeInterval = 10
-    ) async throws -> String {
-        var lastError: Error?
-        for attempt in 0...maxRetries {
-            try Task.checkCancellation()
-            do {
-                return try await executeDirect(
-                    on: server, rawCommand: rawCommand, timeout: timeout)
-            } catch let error as SSHError {
-                lastError = error
-                try Task.checkCancellation()
-                switch error {
-                case .authenticationFailed, .parseError, .hostKeyMismatch, .hostKeyNotTrusted:
-                    throw error
-                default:
-                    await disconnect(server: server)
-                    if attempt < maxRetries {
-                        continue
-                    }
-                    throw error
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
-                await disconnect(server: server)
-                try Task.checkCancellation()
-                if attempt < maxRetries {
-                    continue
-                }
-                throw error
-            }
-        }
-        throw lastError ?? SSHError.commandFailed("Max retries exceeded")
     }
 
     func executeWithStatus(
@@ -579,15 +496,6 @@ actor SSHClient {
     }
 
 
-    /// NIO wraps the failure of each address it tried in one opaque error; the user needs the socket's own.
-    /// A refusal comes first: only it shows that the host answered.
-    private static func connectCause(_ error: Error) -> Error {
-        guard let failed = error as? NIOConnectionError else { return error }
-        let causes = failed.connectionErrors.map(\.error)
-        return causes.first { ($0 as? IOError)?.errnoCode == ECONNREFUSED } ?? causes.first
-            ?? SSHError.connectionFailed("The server name could not be looked up.")
-    }
-
     func performConnect(
         to server: HostConfig,
         group: MultiThreadedEventLoopGroup,
@@ -602,6 +510,10 @@ actor SSHClient {
         let authPause = SSHTimeoutPause()
         defer { authPause.finish() }
         let userRejected = HostKeyHoldCheck.userRejected  // the calling gate's, for a trust prompt (D40)
+        // A server with several host keys presents the first type the client lists: ask for the trusted one first,
+        // or a key added beside it would look like a changed one.
+        let savedKeyType = await KnownHostsStore.shared.savedKeyType(
+            host: server.hostname, port: server.port, username: server.username)
 
         let bootstrap = ClientBootstrap(group: group)
             .connectTimeout(.seconds(30))
@@ -620,9 +532,10 @@ actor SSHClient {
                 }
 
                 let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
+                var configuration = SSHClientConfiguration(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)
+                configuration.preferredHostKeyAlgorithms = savedKeyType.map { [$0] } ?? []
                 let handler = NIOSSHHandler(
-                    role: .client(
-                        .init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),
+                    role: .client(configuration),
                     allocator: channel.allocator,
                     inboundChildChannelInitializer: nil
                 )
@@ -645,7 +558,7 @@ actor SSHClient {
             diagnostics.log("performConnect: TCP connected, waiting for SSH auth...")
         } catch {
             diagnostics.log("performConnect: TCP connect FAILED — \(error)")
-            throw SSHConnectionErrorMapper.map(Self.connectCause(error), server: server, authTracker: authTracker)
+            throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
         }
 
         // The authentication of the attempt that won the connection race, never another attempt's (D42).

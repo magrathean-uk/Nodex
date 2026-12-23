@@ -6,24 +6,23 @@ struct KnownHostsAuditView: View {
     @State private var trustedHosts: [KnownHostTrustedRecordSnapshot] = []
     @State private var auditEvents: [HostKeyTrustAuditEvent] = []
     @State private var pendingForgetHost: KnownHostTrustedRecordSnapshot?
-    @State private var errorMessage: String?
+    /// False until a read succeeded: only then may an empty list say that nothing is saved.
+    @State private var hasLoaded = false
+    @State private var loadFailure: String?
+    /// Set when removing a saved host key fails, with the host, so Try Again acts on the same one.
+    @State private var removalFailure: String?
+    @State private var failedRemoval: KnownHostTrustedRecordSnapshot?
 
     var body: some View {
         ScreenScaffold(
-            title: "Known Hosts",
+            title: SettingsPlace.knownHostsTitle,
             subtitle: "Review trusted host keys and recent trust decisions."
         ) {
-            trustedHostsSection
-            auditEventsSection
-            if let errorMessage {
-                Card {
-                    CardRow(
-                        title: "Audit unavailable",
-                        subtitle: errorMessage,
-                        leadingIcon: "exclamationmark.triangle",
-                        leadingIconColor: DS.destructive
-                    )
-                }
+            if let loadFailure {
+                loadFailureSection(loadFailure)
+            } else if hasLoaded {
+                trustedHostsSection
+                auditEventsSection
             }
         }
         .toolbar {
@@ -47,6 +46,31 @@ struct KnownHostsAuditView: View {
                     forget(host)
                 },
                 secondaryButton: .cancel()
+            )
+        }
+        .alert(
+            HostKeyConfirmationText.removalFailureTitle(),
+            isPresented: Binding(
+                get: { removalFailure != nil },
+                set: { if !$0 { removalFailure = nil } }
+            )
+        ) {
+            if let failed = failedRemoval {
+                Button("Try Again") { forget(failed) }
+            }
+            Button("OK", role: .cancel) { failedRemoval = nil }
+        } message: {
+            Text(removalFailure ?? "")
+        }
+    }
+
+    private func loadFailureSection(_ message: String) -> some View {
+        Card {
+            CardRow(
+                title: "Saved host keys could not be read",
+                subtitle: message,
+                leadingIcon: "exclamationmark.triangle",
+                leadingIconColor: DS.destructive
             )
         }
     }
@@ -151,6 +175,8 @@ struct KnownHostsAuditView: View {
             return .statusSuccess
         case .rejected:
             return .statusNeutral
+        case .refused:
+            return .statusWarning
         case .mismatchDetected:
             return .statusDanger
         case .forgotten:
@@ -166,20 +192,18 @@ struct KnownHostsAuditView: View {
         do {
             trustedHosts = try KnownHostsStore.shared.trustedHosts()
             auditEvents = try KnownHostsStore.shared.recentAuditEvents(limit: 30)
-            errorMessage = nil
+            loadFailure = nil
+            hasLoaded = true
         } catch {
-            trustedHosts = []
-            auditEvents = []
-            errorMessage = error.localizedDescription
+            loadFailure = error.localizedDescription
         }
     }
 
     private func forget(_ host: KnownHostTrustedRecordSnapshot) {
-        do {
+        removalFailure = StorePersistence.attempt("remove the saved host key") {
             try KnownHostsStore.shared.remove(host: host.host, port: host.port, username: host.username)
-            loadData()
-        } catch {
-            errorMessage = error.localizedDescription
         }
+        failedRemoval = removalFailure == nil ? nil : host
+        if removalFailure == nil { loadData() }
     }
 }

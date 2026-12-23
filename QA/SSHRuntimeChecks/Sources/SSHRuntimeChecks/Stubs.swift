@@ -16,6 +16,7 @@ enum SSHError: Error, Sendable {
     case timeout
     case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
     case hostKeyNotTrusted(host: String)
+    case hostKeyStoreFailed(String)
 }
 
 enum AuthMethod: Sendable {

@@ -168,7 +168,7 @@ extension AppViewModel {
                 // A host-key decision must reach the poll loop, not vanish in a log line.
                 if let sshError = error as? SSHError {
                     switch sshError {
-                    case .hostKeyMismatch, .hostKeyNotTrusted:
+                    case .hostKeyMismatch, .hostKeyNotTrusted, .hostKeyStoreFailed:
                         throw error
                     default:
                         break
@@ -423,8 +423,9 @@ extension AppViewModel {
                     return "SSH command failed. Tap to reconnect."
                 }
                 return sshError.localizedDescription
-            case .authenticationFailed:
-                return "Authentication failed. Tap to reconnect."
+            case .authenticationFailed(let message), .hostKeyStoreFailed(let message):
+                // Fixed texts of the app that name the cause: a rejection, a further step, no answer in time.
+                return message
             case .connectionFailed(let message):
                 let lower = message.lowercased()
                 if lower.contains("__nodex") || lower.contains("printf")

@@ -73,6 +73,24 @@ public struct KnownHostRecordSnapshot: Equatable, Sendable {
     }
 }
 
+/// Why a host key was turned down without asking the user. Both fail closed.
+public enum HostKeyAutomaticRefusal: Equatable, Sendable {
+    /// The host is on hold after an earlier rejected or changed key, until the user reconnects.
+    case endpointHeld
+    /// The host presented this key while the prompt for another key of the same host was still open.
+    case otherKeyPending
+
+    /// What the list of trust decisions says about it.
+    public var auditDetail: String {
+        switch self {
+        case .endpointHeld:
+            return "Refused without asking: this host is on hold after an earlier host key decision."
+        case .otherKeyPending:
+            return "Refused without asking: the host presented this key while a prompt for a different key was open."
+        }
+    }
+}
+
 public enum HostKeyTrustEvaluationResult: Equatable, Sendable {
     case trusted(KnownHostRecordSnapshot)
     case promptRequired

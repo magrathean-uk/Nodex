@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: needs no common MAC when the negotiated cipher is an AEAD scheme.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: needs no common MAC when the negotiated cipher is an AEAD scheme, and offers preferred host key algorithms first.
 
 import Crypto
 import NIOCore
@@ -489,8 +489,10 @@ struct SSHKeyExchangeStateMachine {
     // The host key algorithms supported by this peer, in order of preference.
     private var supportedHostKeyAlgorithms: [Substring] {
         switch self.role {
-        case .client:
-            return Self.supportedServerHostKeyAlgorithms
+        case .client(let configuration):
+            let supported = Self.supportedServerHostKeyAlgorithms
+            let preferred = configuration.preferredHostKeyAlgorithms.map { Substring($0) }
+            return supported.filter { preferred.contains($0) } + supported.filter { !preferred.contains($0) }
         case .server(let configuration):
             return configuration.hostKeys.flatMap { $0.hostKeyAlgorithms }
         }
