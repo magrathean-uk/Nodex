@@ -13,9 +13,26 @@ extension AppViewModel {
         guard networkStreamScreens.remove(screen) else { return }
         try? await Task.sleep(for: .milliseconds(500))
         guard networkStreamScreens.isEmpty else { return }
+        await endNetworkStreaming()
+    }
+
+    /// The user turned the stream off or left its screens.
+    func endNetworkStreaming() async {
+        networkStreamServerID = nil
         await stopNetworkStreaming()
     }
 
+    /// Connected again, or back in the app: the stream that the user had on for this server goes on.
+    func resumeNetworkStreaming() {
+        guard let requested = networkStreamServerID, networkStreamTask == nil else { return }
+        guard requested == hostConfig.id else {
+            networkStreamServerID = nil
+            return
+        }
+        startNetworkStreaming()
+    }
+
+    /// Ends the running stream only. The user's request stays, so that a failed poll does not turn it off.
     func stopNetworkStreaming() async {
         networkStreamTask?.cancel()
         networkStreamTask = nil
@@ -28,6 +45,7 @@ extension AppViewModel {
 
     func startNetworkStreaming() {
         guard connectionState == .connected else { return }
+        networkStreamServerID = hostConfig.id
         networkStreamTask?.cancel()
         let token = UUID()
         networkStreamToken = token

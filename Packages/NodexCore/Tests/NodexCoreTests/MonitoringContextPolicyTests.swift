@@ -85,7 +85,10 @@ final class MonitoringContextPolicyTests: XCTestCase {
         XCTAssertEqual(
             InitialSyncPolicy.optionalStep(succeededAt: start.addingTimeInterval(-5), failed: false, attemptStart: start), .pending)
         XCTAssertEqual(
-            InitialSyncPolicy.optionalStep(succeededAt: start.addingTimeInterval(2), failed: true, attemptStart: start), .done)
+            InitialSyncPolicy.optionalStep(succeededAt: start.addingTimeInterval(2), failed: false, attemptStart: start), .done)
+        // The latest check failed: an earlier success does not tick the step.
+        XCTAssertEqual(
+            InitialSyncPolicy.optionalStep(succeededAt: start.addingTimeInterval(2), failed: true, attemptStart: start), .failed)
         let progress = InitialSyncPolicy.progress([.done, .failed, .pending])
         XCTAssertEqual(progress.done, 1)
         XCTAssertEqual(progress.total, 3)

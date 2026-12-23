@@ -559,7 +559,7 @@ extension AppViewModel {
 
         guard let outcome = await evaluateHealthRulesOutcome(rules) else { return }
         guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
-        // The state can say connected before the server has answered (a resume assumes it), so a probe
+        // The state can say connected before the server has answered (the first connect after setup assumes it), so a probe
         // that failed proves nothing: not even a stored "unreachable" alert may recover from it.
         guard !outcome.unevaluated.contains(where: { $0.reason == .probeFailed || $0.reason == .notConnected })
         else { return }

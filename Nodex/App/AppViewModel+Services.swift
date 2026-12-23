@@ -194,9 +194,7 @@ extension AppViewModel {
             lastServicesUpdated = Date()
             lastServicesListed = lastServicesUpdated
             featurePollCoordinator.recordSuccess(.services, at: lastServicesUpdated ?? .now)
-            if case .error = connectionState {
-                connectionState = .connected
-            }
+            recoverAfterServicesRead()
             return .success(lastServicesUpdated ?? .now)
         } catch {
             guard mayApplyResult(for: host.id) else { return .skipped }

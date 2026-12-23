@@ -48,6 +48,8 @@ extension AppViewModel {
             return
         }
         selectServer(id)
+        // Demo mode refuses the switch; nothing connects in its place.
+        guard selectedServerID == id else { return }
         await connect()
     }
 
@@ -125,7 +127,7 @@ extension AppViewModel {
             // Prefetched data (counters for the first CPU and network rates) belongs to the endpoint it was
             // read from, so it is kept only when the host and port are unchanged (issue #26 item 26).
             let sameEndpoint = previous.hostname == server.hostname && previous.port == server.port
-            disconnect(markManual: false, preservePrefetch: sameEndpoint)
+            disconnect(markManual: false, preservePrefetch: sameEndpoint, closing: previous)
             if canConnectSelectedServer {
                 Task { await self.connect(preservePrefetch: sameEndpoint) }
             }

@@ -51,6 +51,7 @@ struct ConnectionLifecycleRuntimeTests {
     static let members: [(String, String)] = [
         ("Nodex/App/AppViewModel.swift", "var hostConfig: HostConfig {"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func cancelBackgroundDisconnect()"),
+        ("Nodex/App/AppViewModel+Helpers.swift", "func screensAreInFront()"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidBecomeActive()"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidBecomeInactive()"),
         ("Nodex/App/AppViewModel+Helpers.swift", "func sceneDidEnterBackground()"),
@@ -144,7 +145,7 @@ struct ConnectionLifecycleRuntimeTests {
     /// #8 (2): no distro probe after a failed connect (it could raise a second prompt or alert beside
     /// the reconnect); it runs once after the first successful connection.
     /// D30: the reconnect retry uses the server as saved now, so a password moved to the other slot
-    /// during the backoff connects instead of ending at "Connection lost".
+    /// during the backoff connects instead of ending at an error.
     @Test(.timeLimit(.minutes(5)))
     func failedConnectSkipsDistroAndRetryUsesTheCurrentCredentialSlot() throws {
         try Self.expectLines([
@@ -484,6 +485,72 @@ struct ConnectionLifecycleRuntimeTests {
         #expect(!overlay.contains("@State private var hasError"))
     }
 
+    /// The cause of a failed connection stays on screen while it is tried again, and a server that was never
+    /// reached is not "lost". After the quick attempts Nodex goes on with long waits and offers Connect
+    /// meanwhile; a network that comes back ends a wait at once.
+    @Test(.timeLimit(.minutes(5)))
+    func reconnectKeepsTheCauseAndNeverGivesUp() throws {
+        try Self.expectLines([
+            "cause-state=Could not connect. SSH connection failed. reconnecting=true",
+            "longwait-state=Could not connect. No answer. Nodex tries again every 5 minutes.",
+            "longwait-reconnecting=false scheduled=true retry-offered=true",
+            "netreturn-state=connected attempts=2",
+        ])
+    }
+
+    /// A refresh joins the running poll. When a disconnect or the background ends that poll, no connection failed.
+    @Test(.timeLimit(.minutes(5)))
+    func cancelledRefreshIsNoConnectionError() throws {
+        try Self.expectLines([
+            "cancelled-by-disconnect=disconnected",
+            "cancelled-by-background=connected",
+            "cancelled-after-return=connected polling=true new-attempts=0",
+        ])
+    }
+
+    /// Back in the app nothing is called connected before the server answered, and Control Center during the
+    /// handshake does not start it again.
+    @Test(.timeLimit(.minutes(5)))
+    func returnShowsConnectingAndKeepsARunningHandshake() throws {
+        try Self.expectLines([
+            "return-state=connecting",
+            "return-after-second-activation=connected attempts=1",
+        ])
+    }
+
+    /// A services read that works after the metric polls have ended starts them again.
+    @Test(.timeLimit(.minutes(5)))
+    func servicesReadAfterAnOutageRestartsMonitoring() throws {
+        try Self.expectLines(["recovered-state=connected polling=true reconnect=none"])
+    }
+
+    /// Retry on the first-connection screen of a connected server asks for a reading instead of connecting again.
+    @Test(.timeLimit(.minutes(5)))
+    func initialSyncRetryPollsAConnectedServer() throws {
+        try Self.expectLines(["syncretry-new-attempts=0 polled=true state=connected"])
+    }
+
+    /// The simulated server needs no credentials, so Auto-connect brings it back like any other.
+    @Test(.timeLimit(.minutes(5)))
+    func demoServerConnectsAgainOnReturn() throws {
+        try Self.expectLines(["demo-after-return=connected polling=true"])
+    }
+
+    /// A Shortcut that names a server which is gone, or which demo mode refuses, connects and refreshes nothing.
+    @Test(.timeLimit(.minutes(5)))
+    func routeToAnUnavailableServerTouchesNoOther() throws {
+        try Self.expectLines([
+            "route-missing=disconnected attempts=0",
+            "route-demo=disconnected selected=demo.example",
+        ])
+    }
+
+    /// The pool knows a connection by host, port and user, so an edit closes the one opened before it.
+    @Test(.timeLimit(.minutes(5)))
+    func editedServerClosesItsOldConnection() throws {
+        try Self.expectLines(["edit-closed=a.example then=b.example"])
+    }
+
     /// D35 blocker 2, the real transport (it cannot be built here): SSHClient runs the gate's hold check
     /// after its trust-store await and before it opens a connection, and before it sends a command.
     @Test
@@ -700,7 +767,9 @@ struct ConnectionLifecycleRuntimeTests {
         func primeSudoTicket(on server: HostConfig, password: String, channel: CommandChannel = .ops) async throws {
             try await reach(server, "sudo")
         }
+        private(set) var closed: [String] = []
         func disconnect(server: HostConfig) async {
+            closed.append(server.hostname)
             guard holdsNextDisconnect else { return }
             holdsNextDisconnect = false
             await withCheckedContinuation { heldDisconnect = $0 }
@@ -776,12 +845,6 @@ struct ConnectionLifecycleRuntimeTests {
             try await reach(host, "capabilities")
             capabilityProbes.append(host.hostname)
             return ServerCapabilities(isPodman: host.hostname == "a.example", hasDocker: true)
-        }
-        func fetchFastPollDirect(
-            host: HostConfig, previousCPUSummary: Double?, previousNetDevRaw: String?
-        ) async throws -> (Int, Double, Double?, Int, String) {
-            try await reach(host, "fast-poll-direct")
-            throw SSHError.timeout
         }
         func fetchServicesDirect(host: HostConfig) async throws -> [String] {
             try await reach(host, "services-direct")
@@ -887,8 +950,6 @@ struct ConnectionLifecycleRuntimeTests {
         var reconnectTaskToken = UUID()
         var connectionAttemptToken = UUID()
         var connectAttemptInFlight: (token: UUID, serverID: UUID)?
-        var seedTask: Task<Void, Never>?
-        var seedTaskToken = UUID()
         var servicesSeedTask: Task<Void, Never>?
         var servicesSeedTaskToken = UUID()
         var publicIPTask: Task<Void, Never>?
@@ -900,12 +961,12 @@ struct ConnectionLifecycleRuntimeTests {
         var isSceneActive = true
         var consecutiveFailures = 0
         let maxConsecutiveFailures = 5
-        let maxReconnectAttempts = 10
         var isManuallyDisconnected = false
         var distroDetectionAttempted = false
         var previousCPUSummary: Double?
         var lastFastPollDate: Date?
         var latencyHistory: [TimeInterval] = []
+        var lastPingLatency: TimeInterval?
         var hasConnectedOnce = false
         var isDemoMode = false
         static let demoServerConfig = HostConfig(hostname: "demo.example")
@@ -929,6 +990,13 @@ struct ConnectionLifecycleRuntimeTests {
         func pollDemoOnce() async {}
         func startHeartbeat() {}
         func stopNetworkStreaming() async {}
+        func resumeNetworkStreaming() {}
+        /// The wait before a retry; with a value here the network comes back after that many seconds.
+        var networkReturnsAfter: TimeInterval?
+        func waitForRetry(_ delay: TimeInterval) async -> Bool {
+            try? await Task.sleep(nanoseconds: UInt64((networkReturnsAfter ?? delay) * 1_000_000_000))
+            return networkReturnsAfter != nil
+        }
         func resetLiveData() {}
         func clearPublicIP() { publicIP = nil }
         func recordPublicIPResult(_ ip: String?, at date: Date) { publicIP = ip ?? publicIP }
@@ -939,10 +1007,6 @@ struct ConnectionLifecycleRuntimeTests {
         func updateSystemSurfaceCatalog() { surfaceRefreshes += 1 }
         func updateServiceShortcutCatalog(for id: UUID, services: [String]) {}
         func appendSSHLog(_ entry: SSHLogEntry) {}
-        func applyFastPollResult(
-            for serverID: UUID, snapshot: Int, cpuSummary: Double, tempReading: Double?,
-            netDevRaw: String, fastStart: Date
-        ) async {}
         func triggerHaptic(_ event: HapticEvent) {}
     }
     """#
@@ -1620,6 +1684,150 @@ struct ConnectionLifecycleRuntimeTests {
         model.disconnect()
     }
 
+    @MainActor func failedConnectKeepsItsCause() async {
+        let model = makeModel("cause")
+        await model.sshClient.base.script([refused])
+        await model.connect()
+        await pause()
+        print("cause-state=\(state(model)) reconnecting=\(model.isReconnecting)")
+        model.disconnect()
+
+        let patient = makeModel("longwait")
+        patient.reconnectAttempt = 10  // the quick attempts are used up
+        await patient.reconnectWithBackoff(after: "No answer. Tap to reconnect.")
+        await pause()
+        print("longwait-state=\(state(patient))")
+        print("longwait-reconnecting=\(patient.isReconnecting) scheduled=\(patient.reconnectTask != nil) retry-offered=\(patient.offersConnectionRetry)")
+        patient.disconnect()
+    }
+
+    @MainActor func networkReturnEndsTheWait() async {
+        let model = makeModel("netreturn")
+        model.networkReturnsAfter = 0.1
+        await model.sshClient.base.script([refused])
+        await model.connect()
+        await waitFor(1.2) { model.connectionState == .connected }  // the first wait alone takes 1.6 s or more
+        print("netreturn-state=\(state(model)) attempts=\(await attempts(model))")
+        model.disconnect()
+    }
+
+    @MainActor func refreshCancelledFromOutside() async {
+        let model = makeModel("cancelled")
+        await model.connect()
+        await waitFor(2) { model.monitoringService.polls >= 1 }
+        await pause()
+        model.monitoringService.holdNextPoll = true
+        let first = Task { await model.refreshNow(scope: .overview) }
+        await waitFor(2) { model.monitoringService.isHoldingPoll }
+        model.disconnect()  // Settings: Disconnect
+        model.monitoringService.releasePoll(throwing: refused)  // the teardown breaks the poll's channel
+        await first.value
+        print("cancelled-by-disconnect=\(state(model))")
+
+        let polls = model.monitoringService.polls
+        await model.connect()
+        await waitFor(2) { model.monitoringService.polls > polls }
+        await pause()
+        model.monitoringService.holdNextPoll = true
+        let second = Task { await model.refreshNow(scope: .overview) }
+        await waitFor(2) { model.monitoringService.isHoldingPoll }
+        let before = await attempts(model)
+        model.sceneDidEnterBackground()
+        model.monitoringService.releasePoll(throwing: CancellationError())
+        await second.value
+        print("cancelled-by-background=\(state(model))")
+        model.sceneDidBecomeActive()
+        await pause()
+        print("cancelled-after-return=\(state(model)) polling=\(model.pollTask != nil) new-attempts=\(await attempts(model) - before)")
+    }
+
+    @MainActor func returnWhileTheHandshakeRuns() async {
+        let model = makeModel("return")
+        await model.connect()
+        await waitFor(2) { model.hasConnectedOnce }
+        await pause()
+        model.sceneDidEnterBackground()
+        model.disconnect(markManual: false, preservePrefetch: true)  // the background grace ends
+        await pause()
+        let before = await attempts(model)
+        await model.sshClient.base.holdNext("echo ok", beforeContact: true)
+        model.sceneDidBecomeActive()
+        await waitFor(2) { await model.sshClient.base.isHoldingCommand }
+        print("return-state=\(state(model))")
+        model.sceneDidBecomeInactive()  // Control Center
+        model.sceneDidBecomeActive()
+        await pause()
+        await model.sshClient.base.releaseCommand()
+        await waitFor(2) { model.connectionState == .connected }
+        await pause()
+        print("return-after-second-activation=\(state(model)) attempts=\(await attempts(model) - before)")
+    }
+
+    @MainActor func servicesReadAfterAnOutage() async {
+        let model = makeModel("recovered")
+        await model.sshClient.base.script([refused])
+        await model.connect()  // fails: no poll loop runs, a retry waits
+        await pause()
+        _ = await model.refreshServices()  // the mounted Services poll reaches the server first
+        print("recovered-state=\(state(model)) polling=\(model.pollTask != nil) reconnect=\(model.reconnectTask == nil ? "none" : "scheduled")")
+    }
+
+    @MainActor func initialSyncRetryWhileConnected() async {
+        let model = makeModel("syncretry")
+        await model.connect()
+        await waitFor(2) { model.monitoringService.polls >= 1 }
+        await pause()
+        let before = await attempts(model)
+        let polls = model.monitoringService.polls
+        await model.retryInitialSync(serverID: model.hostConfig.id)
+        print("syncretry-new-attempts=\(await attempts(model) - before) polled=\(model.monitoringService.polls > polls) state=\(state(model))")
+    }
+
+    @MainActor func makeDemoModel(_ tag: String) -> (AppViewModel, HostConfig) {
+        let model = makeModel(tag)
+        let other = model.hostConfig
+        let demo = AppViewModel.demoServerConfig
+        model.serverStore.servers.append(demo)
+        model.servers = model.serverStore.servers
+        model.selectedServerID = demo.id
+        model.isDemoMode = true
+        return (model, other)
+    }
+
+    @MainActor func demoReturns() async {
+        let (model, _) = makeDemoModel("demo-return")
+        await model.connect()
+        model.sceneDidEnterBackground()
+        model.disconnect(markManual: false, preservePrefetch: true)  // the background grace ends
+        await pause()
+        model.sceneDidBecomeActive()
+        await pause()
+        print("demo-after-return=\(state(model)) polling=\(model.pollTask != nil)")
+        model.disconnect()
+    }
+
+    @MainActor func routeToUnavailableServer() async {
+        let model = makeModel("route")
+        await model.performIntentRoute(serverID: UUID(), shouldConnect: true, shouldRefresh: true, scope: .overview)
+        print("route-missing=\(state(model)) attempts=\(await attempts(model))")
+        let (demo, other) = makeDemoModel("route-demo")
+        await demo.performIntentRoute(serverID: other.id, shouldConnect: true, shouldRefresh: true, scope: .overview)
+        print("route-demo=\(state(demo)) selected=\(demo.hostConfig.hostname)")
+    }
+
+    @MainActor func editClosesTheOldConnection() async {
+        let model = makeModel("edit")
+        await model.connect()
+        await pause()
+        let before = await model.sshClient.base.closed.count
+        var edited = model.hostConfig
+        edited.hostname = "b.example"
+        _ = model.commitServerCredentials(edited)
+        await waitFor(2) { model.connectionState == .connected }
+        let closed = await model.sshClient.base.closed.dropFirst(before)
+        print("edit-closed=\(closed.first ?? "none") then=\(closed.dropFirst().first ?? "none")")
+    }
+
     DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
         print("harness-timeout")
         exit(3)
@@ -1662,6 +1870,15 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await reconnectStopsOnRejectedCredential() }
             group.addTask { await failedTrustStoreStopsReconnect() }
             group.addTask { await credentialHoldStopsAutomaticCallers() }
+            group.addTask { await failedConnectKeepsItsCause() }
+            group.addTask { await networkReturnEndsTheWait() }
+            group.addTask { await refreshCancelledFromOutside() }
+            group.addTask { await returnWhileTheHandshakeRuns() }
+            group.addTask { await servicesReadAfterAnOutage() }
+            group.addTask { await initialSyncRetryWhileConnected() }
+            group.addTask { await demoReturns() }
+            group.addTask { await routeToUnavailableServer() }
+            group.addTask { await editClosesTheOldConnection() }
         }
         exit(0)
     }

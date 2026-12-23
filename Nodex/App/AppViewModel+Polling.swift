@@ -81,7 +81,7 @@ extension AppViewModel {
                     if stopForHostKeyFailure(error, serverID: serverID) { return }
                     handlePollError(error, serverID: serverID)
                     if consecutiveFailures >= maxConsecutiveFailures {
-                        await reconnectWithBackoff()
+                        await reconnectWithBackoff(after: displayErrorMessage(error))
                         return
                     }
                 }
@@ -120,15 +120,17 @@ extension AppViewModel {
     func pollOnce() async throws {
         let config = hostConfig
         let fastStart = Date()
-        let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
-        let interval = elapsed > 0 ? elapsed : configuredPollInterval
-        self.lastPollInterval = interval  // Set the property here
 
         // Always pull core metrics first so the Overview can paint ASAP.
         let fastRaw = try await monitoringService.fetchFastPollRaw(host: config)
-        let previousCPUSummary = self.previousCPUSummary
-        let previousNetDevRaw = self.pollingService.previousNetDevRaw
-        let lastPollInterval = self.lastPollInterval
+        // The earlier counters and their time are taken together, after the read, so they belong to each other.
+        // Counters from before a longer absence would give its average as the load now, so they are left out.
+        let baselineInterval = RateBaselinePolicy.interval(
+            since: lastFastPollDate, to: fastStart, pollInterval: configuredPollInterval)
+        let previousCPUSummary = baselineInterval == nil ? nil : self.previousCPUSummary
+        let previousNetDevRaw = baselineInterval == nil ? nil : self.pollingService.previousNetDevRaw
+        let lastPollInterval = baselineInterval ?? configuredPollInterval
+        self.lastPollInterval = lastPollInterval
         let monitoringService = self.monitoringService
         let res = await Task.detached(priority: .medium) {
             return await monitoringService.parseFastPoll(
@@ -356,7 +358,8 @@ extension AppViewModel {
     /// says nothing about the selected one and changes nothing (D34).
     func handlePollError(_ error: Error, serverID: UUID) {
         if stopForHostKeyFailure(error, serverID: serverID) { return }
-        guard selectedServerID == serverID else { return }
+        // The user disconnected meanwhile: the error says nothing about a connection that is wanted.
+        guard selectedServerID == serverID, !isManuallyDisconnected else { return }
         consecutiveFailures += 1
         if !hasConnectedOnce {
             if connectionState != .connecting {
@@ -463,7 +466,8 @@ extension AppViewModel {
             guard let detected = detectDistro(from: osRelease), detected != hostConfig.distro else { return }
             updateServerFields(config.id, [.distro(detected)])
         } catch {
-            // Best-effort; keep existing distro if detection fails.
+            // Best-effort; keep existing distro if detection fails, and ask again on the next connection.
+            if mayApplyResult(for: config.id) { distroDetectionAttempted = false }
         }
     }
 
@@ -519,6 +523,7 @@ extension AppViewModel {
 
         guard connectionState == .connected else { return }
         let config = hostConfig
+        let attempt = connectionAttemptToken
         do {
             try await performPollOnce()
             guard mayApplyResult(for: config.id) else { return }
@@ -529,6 +534,11 @@ extension AppViewModel {
             }
         } catch {
             if Task.isCancelled { return }
+            // The poll it joined was ended by a disconnect, the background or a new attempt: no connection failed.
+            if error is CancellationError || connectionAttemptToken != attempt {
+                stopForHostKeyFailure(error, serverID: config.id)
+                return
+            }
             handlePollError(error, serverID: config.id)
         }
     }
