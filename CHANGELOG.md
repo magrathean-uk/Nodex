@@ -35,8 +35,9 @@ with the release metadata, not here.
 - **Sign-in and host keys:** errors name their cause, including a second sign-in step that Nodex does not support. After
   a sign-in that got no answer the credential is not sent again by itself, a trusted server still connects when the
   storage is full, and RSA keys no longer sign with SHA-1, so servers older than OpenSSH 7.2 need an Ed25519 key.
-- **SSH library:** servers whose only host key is RSA, and servers without AES-GCM, can be reached. A protocol error
-  closes the connection at once, and commands that start while the keys are renewed wait and run.
+- **SSH library:** servers whose only host key is RSA, and servers without AES-GCM, can be reached. Strict
+  key exchange protects against packets removed on the way. A protocol error closes the connection at once, and
+  commands that start while the keys are renewed wait and run.
 - **SSH keys** can be created, pasted and added during the first setup, and their public key copied. An encrypted key no
   longer freezes the app. Items saved by the first versions of Nodex can no longer be read while the device is locked,
   and passwords and keys that belong to no server are removed at launch.

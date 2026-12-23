@@ -683,9 +683,9 @@ struct BackgroundAlertingRuntimeTests {
     /// Every way in which the user's own connection gets connected ends the pause of the background checks.
     @Test func everyConnectionOfTheUsersEndsThePause() throws {
         for (path, name) in [
-            ("Nodex/App/AppViewModel+Connection.swift", "reconnectWithBackoff()"),
+            ("Nodex/App/AppViewModel+Connection.swift", "reconnectWithBackoff(after"),
             ("Nodex/App/AppViewModel+Polling.swift", "pollLoop("),
-            ("Nodex/App/AppViewModel+Services.swift", "refreshServices()"),
+            ("Nodex/App/AppViewModel+Connection.swift", "recoverAfterServicesRead()"),
         ] {
             let text = try body(of: name, in: try stripped(path))
             let rest = String(text.dropFirst(try position(of: "connectionState = .connected", in: text)))

@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: carries the configured maximum packet size, sends no window adjustment after close and refuses a peer maximum packet size of zero.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: carries the configured maximum packet size, sends no window adjustment after close and refuses a peer maximum packet size of zero; refuses a channel type that can't be used.
 
 import Atomics
 import NIOConcurrencyHelpers
@@ -760,7 +760,7 @@ extension SSHChildChannel {
 
         // If we got through the state machine, this is a channel opening maneuver. We can
         // now kick off the initializer. Inbound channels never have user promises.
-        self.configure(userPromise: nil, channelType: SSHChannelType(message))
+        self.configure(userPromise: nil, channelType: try SSHChannelType(message))
     }
 
     private func handleInboundChannelOpenConfirmation(_ message: SSHMessage.ChannelOpenConfirmationMessage) throws {
