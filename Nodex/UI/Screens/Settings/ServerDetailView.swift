@@ -49,7 +49,7 @@ struct ServerDetailView: View {
     @State private var hasSavedSudoPassword: Bool
     @State private var passwordlessSudo: Bool
 
-    private enum Field: Hashable { case port }
+    private enum Field: Hashable { case host, port }
     @FocusState private var focusedField: Field?
 
     private var isDemoServer: Bool {
@@ -93,27 +93,7 @@ struct ServerDetailView: View {
                         .multilineTextAlignment(.trailing)
                 }
                 LabeledContent("Host") {
-                    TextField("", text: $workingServer.hostname)
-#if os(iOS)
-                        .textInputAutocapitalization(.never)
-#endif
-                        .textContentType(.none)
-                        .textFieldStyle(.plain)
-                        .foregroundStyle(DS.textSecondary)
-                        .multilineTextAlignment(.trailing)
-                        .onChange(of: workingServer.hostname) { oldValue, newValue in
-                            let normalizedHost = ServerInputNormalizer.host(newValue)
-                            if normalizedHost != newValue {
-                                workingServer.hostname = normalizedHost
-                            }
-                            let previousHost = ServerInputNormalizer.host(oldValue)
-                            if workingServer.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || workingServer.displayName == oldValue
-                                || workingServer.displayName == previousHost
-                            {
-                                workingServer.displayName = normalizedHost
-                            }
-                        }
+                    hostField
                 }
                 LabeledContent("Port") {
                     TextField("", text: $portText)
@@ -436,7 +416,7 @@ struct ServerDetailView: View {
                             defer {
                                 if accessGranted { url.stopAccessingSecurityScopedResource() }
                             }
-                            return try Data(contentsOf: url)
+                            return try PrivateKeyFileReader.read(from: url)
                         }.value
                         await importKey(data)
                     } catch {
@@ -458,6 +438,32 @@ struct ServerDetailView: View {
                 showKeyLibraryPicker = false
             }
         }
+    }
+
+    private var hostField: some View {
+        TextField("", text: $workingServer.hostname)
+            .focused($focusedField, equals: .host)
+#if os(iOS)
+            .textInputAutocapitalization(.never)
+#endif
+            .textContentType(.none)
+            .textFieldStyle(.plain)
+            .foregroundStyle(DS.textSecondary)
+            .multilineTextAlignment(.trailing)
+            .onChange(of: workingServer.hostname) { oldValue, newValue in
+                // The text stays as typed until the field is left, or "2001:" would lose its colon.
+                let normalizedHost = ServerInputNormalizer.host(newValue)
+                let previousHost = ServerInputNormalizer.host(oldValue)
+                if workingServer.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || workingServer.displayName == oldValue
+                    || workingServer.displayName == previousHost
+                {
+                    workingServer.displayName = normalizedHost
+                }
+            }
+            .onChange(of: focusedField) { oldField, newField in
+                if oldField == .host, newField != .host { applyTypedAddress() }
+            }
     }
 
     private var connectionBinding: Binding<Bool> {
@@ -502,6 +508,16 @@ struct ServerDetailView: View {
                 sshKeyPassphrase = newValue
             }
         )
+    }
+
+    /// Splits "admin@example.com:2222" or an ssh:// link into the fields it names. The address is what the user
+    /// entered last, so its port and username replace the shown ones.
+    private func applyTypedAddress() {
+        let address = ServerInputNormalizer.connectionComponents(from: workingServer.hostname)
+        guard !address.host.isEmpty else { return }
+        workingServer.hostname = address.host
+        if let port = address.port { portText = "\(port)" }
+        if let username = address.username { workingServer.username = username }
     }
 
     private func normalizedSSHKeyPassphrase() -> String? {

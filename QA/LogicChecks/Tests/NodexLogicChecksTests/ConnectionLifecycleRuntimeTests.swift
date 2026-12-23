@@ -439,7 +439,7 @@ struct ConnectionLifecycleRuntimeTests {
     func onboardingTestOfAHeldHostShowsTheFirstPrompt() throws {
         try Self.expectLines(["onboarding-test-prompt=o.example server-held=true"])
         let test = try Self.declaration(
-            "private func testAuthentication() async {", in: "Nodex/UI/Screens/Onboarding/OnboardingView.swift")
+            "private func testAuthentication(_ testID: UUID) async {", in: "Nodex/UI/Screens/Onboarding/OnboardingView.swift")
         let release = try #require(test.range(of: "viewModel.allowHostKeyPromptForUserTest(of: config)"))
         let firstRequest = try #require(test.range(of: "SSHClient.shared.executeOnPrivateConnection("))
         #expect(release.lowerBound < firstRequest.lowerBound)
@@ -529,7 +529,7 @@ struct ConnectionLifecycleRuntimeTests {
         case keyData(keychainID: String)
         case none
     }
-    enum DistroFamily: Equatable, Sendable { case debian, rhel, fedora, opensuse, suse, arch }
+    enum DistroFamily: String, Sendable { case debian, rhel, fedora, opensuse, suse, arch }
     struct ServerCapabilities: Equatable, Sendable {
         var isPodman = false
         var hasDocker = true
@@ -802,7 +802,7 @@ struct ConnectionLifecycleRuntimeTests {
         var favoriteServerIDs: Set<UUID> = []
         let loadFailed = false
         func save() {}
-        func add(_ server: HostConfig) { servers.append(server) }
+        func add(_ server: HostConfig) -> Bool { servers.append(server); return true }
         /// A refused save keeps the row, as ServerPersistenceStore.delete does.
         var refuseDelete = false
         func delete(_ id: UUID, metricsStore: FakeMetricsStore) -> Bool {

@@ -94,10 +94,6 @@ struct ServerSetupCredentialResult {
 struct ServerSetupAuthenticationTest {
     let config: HostConfig
     let temporarySecretID: String
-
-    var passphraseSecretID: String {
-        KeychainID.passphraseCompanion(for: temporarySecretID)
-    }
 }
 
 struct ServerSavedCredentialState {
@@ -344,6 +340,23 @@ enum ServerDetailLeavePolicy {
     }
 }
 
+/// The Keychain IDs of connection tests that have not been cleaned up yet, never a secret. iOS can end the app
+/// during a test, for example behind the trust prompt; nothing else knows these IDs, so the next launch reads
+/// them here.
+private enum PendingTestSecrets {
+    private static let key = "com.nodex.pendingTestSecretIDs"
+
+    static var ids: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+
+    static func add(_ id: String) {
+        UserDefaults.standard.set(ids + [id], forKey: key)
+    }
+
+    static func remove(_ id: String) {
+        UserDefaults.standard.set(ids.filter { $0 != id }, forKey: key)
+    }
+}
+
 struct ServerSetupCoordinator {
     private let credentials: any CredentialVault
     /// The Keychain's read status for one item (KeychainHelper.lookupStatus in the app).
@@ -392,15 +405,24 @@ struct ServerSetupCoordinator {
         guard validationIssue(for: draft, requireCredentials: true) == nil else { return nil }
 
         let tempID = UUID().uuidString
-        switch draft.authChoice {
-        case .password:
-            try credentials.saveString(draft.password, id: tempID)
-        case .sshKey:
-            guard let data = draft.keyData else { return nil }
-            try credentials.saveData(data, id: tempID)
-            try credentials.savePassphrase(normalizedPassphrase(draft.sshKeyPassphrase), companionFor: tempID)
-        case .none:
-            break
+        // Noted before the first write, so no interruption leaves a secret that nothing knows about.
+        PendingTestSecrets.add(tempID)
+        do {
+            switch draft.authChoice {
+            case .password:
+                try credentials.saveString(draft.password, id: tempID)
+            case .sshKey:
+                guard let data = draft.keyData else {
+                    throw ServerSetupError.validation("Select a private key before testing the connection.")
+                }
+                try credentials.saveData(data, id: tempID)
+                try credentials.savePassphrase(normalizedPassphrase(draft.sshKeyPassphrase), companionFor: tempID)
+            case .none:
+                break
+            }
+        } catch {
+            deleteTestSecrets(id: tempID)
+            throw error
         }
 
         let config = HostConfig(
@@ -419,8 +441,32 @@ struct ServerSetupCoordinator {
 
     func clearTemporaryCredentials(_ test: ServerSetupAuthenticationTest?) {
         guard let test else { return }
-        deleteSecret(id: test.temporarySecretID)
-        deleteSecret(id: test.passphraseSecretID)
+        deleteTestSecrets(id: test.temporarySecretID)
+    }
+
+    /// Call at launch: removes the credentials of a connection test that the app did not live to clean up.
+    func removeInterruptedTestCredentials() {
+        for id in PendingTestSecrets.ids {
+            deleteTestSecrets(id: id)
+        }
+    }
+
+    /// The ID stays noted until both items are known to be gone.
+    private func deleteTestSecrets(id: String) {
+        clearAuthSecret(id: id)
+        let items = [id, KeychainID.passphraseCompanion(for: id)]
+        if items.allSatisfy({ secretStatus($0) == errSecItemNotFound }) {
+            PendingTestSecrets.remove(id)
+        }
+    }
+
+    /// Removes the credentials `submit` wrote for a server whose row could not be saved.
+    func discardCredentials(of server: HostConfig) {
+        credentials.clearServerSecrets(
+            serverID: server.id,
+            authSecretID: server.authMethod.keychainSecretID,
+            sudoSecretID: server.sudoKeychainID
+        )
     }
 
     func submit(
@@ -477,6 +523,7 @@ struct ServerSetupCoordinator {
         return ServerSetupResult(server: hostConfig, shouldConnect: draft.authChoice != .none && testPassed)
     }
 
+    /// For a new server: either every credential is stored, or none is left behind.
     func saveCredentials(
         serverID: UUID,
         authChoice: ServerDraft.AuthChoice,
@@ -485,19 +532,24 @@ struct ServerSetupCoordinator {
         passphrase: String?,
         sudoPassword: String?
     ) throws -> ServerSetupCredentialResult {
-        let authMethod = try saveAuthCredential(
-            serverID: serverID,
-            authChoice: authChoice,
-            password: password,
-            keyData: keyData,
-            passphrase: passphrase
-        )
-        let sudoID = try saveSudoPassword(sudoPassword, serverID: serverID)
-        return ServerSetupCredentialResult(
-            authMethod: authMethod,
-            authKeychainID: authMethod.keychainSecretID,
-            sudoKeychainID: sudoID
-        )
+        do {
+            let authMethod = try saveAuthCredential(
+                serverID: serverID,
+                authChoice: authChoice,
+                password: password,
+                keyData: keyData,
+                passphrase: passphrase
+            )
+            let sudoID = try saveSudoPassword(sudoPassword, serverID: serverID)
+            return ServerSetupCredentialResult(
+                authMethod: authMethod,
+                authKeychainID: authMethod.keychainSecretID,
+                sudoKeychainID: sudoID
+            )
+        } catch {
+            credentials.clearServerSecrets(serverID: serverID, authSecretID: nil, sudoSecretID: nil)
+            throw error
+        }
     }
 
     @discardableResult
@@ -583,18 +635,21 @@ struct ServerSetupCoordinator {
         var shouldClearSavedSudoPassword = edit.shouldClearSavedSudoPassword
         var sudoOverwrite: String?
 
+        // The screen splits "admin@example.com:2222" when the host field loses focus; leaving the screen first
+        // must not lose the port and the name.
+        let typedAddress = ServerInputNormalizer.connectionComponents(from: updated.hostname)
         let sanitizedPort = ServerInputNormalizer.sanitizedPort(
-            from: edit.portText,
+            from: typedAddress.port.map { "\($0)" } ?? edit.portText,
             fallback: originalServer.port
         )
         updated.port = sanitizedPort.port
 
-        let normalizedHost = ServerInputNormalizer.host(updated.hostname)
+        let normalizedHost = typedAddress.host
         updated.hostname = normalizedHost.isEmpty
             ? ServerInputNormalizer.host(originalServer.hostname)
             : normalizedHost
 
-        let normalizedUsername = ServerInputNormalizer.username(updated.username)
+        let normalizedUsername = ServerInputNormalizer.username(typedAddress.username ?? updated.username)
         updated.username = normalizedUsername.isEmpty
             ? ServerInputNormalizer.username(originalServer.username)
             : normalizedUsername

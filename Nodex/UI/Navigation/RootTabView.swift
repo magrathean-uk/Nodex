@@ -148,8 +148,9 @@ struct RootTabView: View {
             Task { await viewModel.stopNetworkStreaming() }
         }
     }
-    private func handleOnboardingComplete(_ result: ServerSetupResult) {
-        viewModel.addServer(result.server)
+    /// False keeps onboarding open: the server could not be saved.
+    private func handleOnboardingComplete(_ result: ServerSetupResult) -> Bool {
+        guard viewModel.addServer(result.server) else { return false }
         let decision = ServerAddFlowPolicy.decision(
             for: result,
             autoConnect: viewModel.autoConnect,
@@ -168,6 +169,7 @@ struct RootTabView: View {
                 )
             }
         }
+        return true
     }
     private var colorSchemeOverride: ColorScheme? {
         switch themeSelection {

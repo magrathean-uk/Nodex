@@ -26,7 +26,7 @@ struct ServerDraft {
     static func prefilled() -> ServerDraft {
         ServerDraft(
             host: "",
-            port: 22,
+            port: ServerInputNormalizer.defaultPort,
             distro: .debian,
             username: "",
             authChoice: .password,
@@ -51,6 +51,12 @@ struct ServerDraft {
         ServerInputNormalizer.displayName(serverName, fallbackHost: normalizedHost)
     }
 
+    /// Host and port as one line, with an IPv6 address in brackets.
+    var endpointText: String {
+        let host = normalizedHost
+        return host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+    }
+
     var hasRequiredIdentity: Bool {
         !normalizedHost.isEmpty && !normalizedUsername.isEmpty
     }
@@ -67,7 +73,18 @@ struct ServerDraft {
         }
     }
 
+    /// Splits an address such as "admin@example.com:2222" or an ssh:// link into host, port and username.
+    /// The address is what the user entered last, so the port and name in it replace the ones in their fields.
+    mutating func applyTypedAddress() {
+        let address = ServerInputNormalizer.connectionComponents(from: host)
+        guard !address.host.isEmpty else { return }
+        host = address.host
+        if let typedPort = address.port { port = typedPort }
+        if let typedUsername = address.username { username = typedUsername }
+    }
+
     mutating func normalizeConnectionFields() {
+        applyTypedAddress()
         host = normalizedHost
         username = normalizedUsername
         serverName = normalizedServerName
@@ -76,6 +93,13 @@ struct ServerDraft {
 }
 
 enum ServerInputNormalizer {
+    /// The port of an empty port field, which shows it as its placeholder.
+    static let defaultPort = 22
+
+    static func connectionComponents(from raw: String) -> ServerInputConnectionComponentsLogic {
+        ServerInputNormalizerLogic.connectionComponents(from: raw)
+    }
+
     static func host(_ raw: String) -> String {
         ServerInputNormalizerLogic.host(raw)
     }

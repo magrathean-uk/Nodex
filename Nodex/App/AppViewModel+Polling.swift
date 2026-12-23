@@ -506,52 +506,9 @@ extension AppViewModel {
         }
     }
 
+    /// Nil for a distribution without a family of its own; the caller keeps what it has.
     func detectDistro(from output: String) -> DistroFamily? {
-        let lines = output.split(separator: "\n")
-        var props: [String: String] = [:]
-
-        for line in lines {
-            let parts = line.split(separator: "=", maxSplits: 1).map {
-                $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
-            }
-            if parts.count == 2 {
-                props[parts[0]] = parts[1].lowercased()
-            }
-        }
-
-        if let id = props["ID"] {
-            if id.contains("debian") || id.contains("ubuntu") || id.contains("pop")
-                || id.contains("mint") || id.contains("elementary")
-            {
-                return .debian
-            }
-            if id.contains("almalinux") || id.contains("rocky") || id.contains("centos")
-                || id.contains("rhel")
-            {
-                return .rhel
-            }
-            if id.contains("fedora") { return .fedora }
-            if id.contains("opensuse") { return .opensuse }
-            if id.contains("suse") || id.contains("sled") { return .suse }
-            if id.contains("manjaro") || id.contains("arch") { return .arch }
-        }
-
-        let lower = output.lowercased()
-        if lower.contains("debian") || lower.contains("ubuntu") || lower.contains("pop")
-            || lower.contains("mint") || lower.contains("elementary")
-        {
-            return .debian
-        }
-        if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") {
-            return .rhel
-        }
-        if lower.contains("fedora") { return .fedora }
-        if lower.contains("rhel") || lower.contains("red hat") { return .rhel }
-        if lower.contains("opensuse") { return .opensuse }
-        if lower.contains("suse") || lower.contains("sled") { return .suse }
-        if lower.contains("manjaro") || lower.contains("arch") { return .arch }
-
-        return nil
+        LinuxDistroDetection.detect(osRelease: output).family.flatMap { DistroFamily(rawValue: $0.rawValue) }
     }
 
     // MARK: - Ad-hoc Refresh
@@ -652,8 +609,15 @@ extension AppViewModel {
         overview = updated
     }
 
-    func prefetchOnboardingData(for config: HostConfig) async -> OnboardingPrefetch? {
+    /// Reads the first screen's data for a server that is not saved yet, on the connection its test opened.
+    /// `capabilities` are the ones that test has just read.
+    func prefetchOnboardingData(
+        for config: HostConfig,
+        using monitoringService: MonitoringService,
+        capabilities: ServerCapabilities
+    ) async -> OnboardingPrefetch? {
         do {
+            let started = Date()
             let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
                 try await monitoringService.fetchFastPollDirect(
                     host: config,
@@ -692,7 +656,6 @@ extension AppViewModel {
             } else {
                 publicIP = nil
             }
-            let capabilities = try? await monitoringService.fetchCapabilities(host: config)
             return OnboardingPrefetch(
                 overview: overview,
                 network: snapshot.interfaces,
@@ -702,14 +665,17 @@ extension AppViewModel {
                 capabilities: capabilities,
                 netDevRaw: netDevRaw,
                 diskstatsRaw: diskstatsRaw,
-                timestamp: Date()
+                timestamp: started
             )
         } catch {
             return nil
         }
     }
 
+    /// A prefetch that ends after the first live poll is older than what is on screen, so it is dropped.
     func applyOnboardingPrefetch(_ prefetch: OnboardingPrefetch) {
+        guard PublicationOrder.mayPublish(observedAt: prefetch.timestamp, newestPublished: lastFastPollDate)
+        else { return }
         overview = prefetch.overview
         network = prefetch.network
         temperatures = prefetch.temperatures
