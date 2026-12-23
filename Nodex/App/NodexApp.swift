@@ -39,6 +39,7 @@ struct NodexApp: App {
         // After both lists are loaded, and before any screen can write a new item.
         KeychainHousekeeping.run(
             servers: viewModel.servers, serversLoadFailed: viewModel.serversLoadFailed, keyStore: SSHKeyStore.shared)
+        ServerSetupCoordinator().removeInterruptedTestCredentials()
     }
 
     private func retryStoreLoad() {

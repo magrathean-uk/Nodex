@@ -117,7 +117,7 @@ struct ContentGate: View {
     private var onboardingFlow: some View {
         OnboardingFlow(
             onComplete: { result in
-                viewModel.addServer(result.server)
+                guard viewModel.addServer(result.server) else { return false }
                 hasCompletedOnboarding = true
                 let connectionIssue = viewModel.connectionIssue(for: result.server)
                 let decision = ServerAddFlowPolicy.decision(
@@ -135,6 +135,7 @@ struct ContentGate: View {
                 }
 
                 runPendingConnectIfNeeded()
+                return true
             },
             hasExistingServers: viewModel.hasAnyServers
         )

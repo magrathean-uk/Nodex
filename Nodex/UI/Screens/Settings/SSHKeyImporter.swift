@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -162,18 +163,11 @@ final class SSHKeyImporter {
 
 /// Reads a key file that the user picked.
 enum SSHKeyFile {
-    /// Far above any real private key (an RSA 16384 key is under 13 KB), small enough that a crafted file
-    /// cannot exhaust memory (D64).
-    private static let maxBytes = 64 * 1024
-
     static func read(_ url: URL) async throws -> Data {
         try await Task.detached {
             let granted = url.startAccessingSecurityScopedResource()
             defer { if granted { url.stopAccessingSecurityScopedResource() } }
-            // Refuse a huge file before reading it whole.
-            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size <= Self.maxBytes else { throw CocoaError(.fileReadTooLarge) }
-            return try Data(contentsOf: url)
+            return try PrivateKeyFileReader.read(from: url)
         }.value
     }
 }

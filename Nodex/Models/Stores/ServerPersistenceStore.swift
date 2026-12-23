@@ -147,15 +147,19 @@ final class ServerPersistenceStore {
     // MARK: - CRUD
 
     /// After a failed load the saved rows are read once more first; the server is not added while they
-    /// still cannot be read.
+    /// still cannot be read. Returns false, with the list as before, when the server could not be saved.
     @discardableResult
-    func add(_ server: HostConfig) -> UUID {
+    func add(_ server: HostConfig) -> Bool {
         if loadFailed { load() }
-        guard !loadFailed else { return server.id }
-        guard !servers.contains(where: { $0.id == server.id }) else { return server.id }
+        guard !loadFailed else { return false }
+        guard !servers.contains(where: { $0.id == server.id }) else { return true }
+        let before = servers
         servers.append(server)
-        save()
-        return server.id
+        guard save() else {
+            restage(previous: before)
+            return false
+        }
+        return true
     }
 
     /// A background or toggle writer's save (tmux, capabilities, distro, journal, monitoring): only the

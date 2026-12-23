@@ -787,9 +787,6 @@ final class NodexUITests: XCTestCase {
                     !label.isEmpty,
                     label != "Connecting…",
                     label.hasPrefix("Failed:")
-                        // Apostrophe-insensitive: match "supported yet" so a straight (U+0027)
-                        // vs curly (U+2019) apostrophe can never silently break the fast-fail.
-                        || label.localizedCaseInsensitiveContains("supported yet")
                 {
                     XCTFail("Live auth did not complete: \(label)")
                     return status

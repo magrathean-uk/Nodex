@@ -88,8 +88,9 @@ final class SettingsState {
         viewModel.addServer(server)
     }
 
-    func addServer(_ result: ServerSetupResult) -> ServerAddFlowDecision {
-        viewModel.addServer(result.server)
+    /// Nil when the server could not be saved: nothing was added then.
+    func addServer(_ result: ServerSetupResult) -> ServerAddFlowDecision? {
+        guard viewModel.addServer(result.server) else { return nil }
         let connectionIssue = viewModel.connectionIssue(for: result.server)
         let decision = ServerAddFlowPolicy.decision(
             for: result,

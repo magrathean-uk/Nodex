@@ -105,6 +105,22 @@ final class OnboardingPreflightPolicyTests: XCTestCase {
         )
     }
 
+    /// Monitoring does not depend on the distribution, so an unlisted one informs and never blocks.
+    func testUnlistedDistributionIsInformationOnly() throws {
+        let report = OnboardingPreflightPolicy.report(
+            capabilities: OnboardingPreflightCapabilities(hasDocker: true),
+            tmuxEnabled: false,
+            hasSudoPassword: false,
+            passwordlessSudo: false,
+            unlistedDistro: "Alpine Linux"
+        )
+
+        let item = try XCTUnwrap(report.items.first)
+        XCTAssertEqual(item.message, "Alpine Linux is not tested with Nodex. Some features may be missing.")
+        XCTAssertEqual(item.severity, .info)
+        XCTAssertNil(report.blockingItem)
+    }
+
     func testHealthyServerIncludesReadySummary() {
         let report = OnboardingPreflightPolicy.report(
             capabilities: OnboardingPreflightCapabilities(
