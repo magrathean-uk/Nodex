@@ -11,12 +11,17 @@ struct BackgroundCheckReportTests {
     private func report(
         enabled: Bool = true, checkedAgo: TimeInterval? = 60, rowAgo: TimeInterval = 65,
         rowStatus: HealthWidgetStatus? = .clear, partial: Bool = false, firing: [HealthRuleSeverity] = [],
-        snoozed: Bool = false
+        unannounced: [HealthRuleSeverity] = [], snoozed: Bool = false, allRulesChecked: Bool = true
     ) -> BackgroundCheckReport {
         var state = BackgroundAlertState()
         state.lastCheckedAt[server] = checkedAgo.map { now.addingTimeInterval(-$0) }
+        state.rulesCheckedAt[server] = allRulesChecked ? state.lastCheckedAt[server] : nil
         for severity in firing {
             state.firing[server, default: [:]][severity.rawValue] = FiringAlert(
+                ruleID: UUID(), title: severity.rawValue, severity: severity)
+        }
+        for severity in unannounced {
+            state.unannounced[server, default: [:]][severity.rawValue] = FiringAlert(
                 ruleID: UUID(), title: severity.rawValue, severity: severity)
         }
         if snoozed {
@@ -39,6 +44,30 @@ struct BackgroundCheckReportTests {
         #expect(report(snoozed: true).status == .snoozed)
         #expect(report(rowStatus: .critical).status == .changedSince)
         #expect(report(enabled: false).status == .off)
+    }
+
+    /// Notifications are off, so the outage of the last check was not announced. It has not recovered either.
+    @Test func aFaultThatWasNotAnnouncedIsListed() {
+        let down = report(rowStatus: .unreachable, unannounced: [.critical])
+        #expect(down.status == .findings(.critical))
+        #expect(down.findings.count == 1)
+        // One alert that was announced as a warning and has become critical since is one finding.
+        #expect(report(firing: [.warning], unannounced: [.warning]).findings.count == 1)
+    }
+
+    /// A rule that was added since, or that came with an app update, was in no check yet.
+    @Test func aRuleThatNoCheckHasReadIsNotClear() {
+        #expect(report(allRulesChecked: false).status == .incomplete)
+    }
+
+    /// The clock was two days ahead during the check and has been corrected since.
+    @Test func aCheckFromTheFutureIsOutOfDateWithoutAnAge() {
+        let ahead: TimeInterval = -2 * 86_400
+        let future = report(checkedAgo: ahead, rowAgo: ahead)
+        #expect(future.status == .outOfDate)
+        #expect(future.lastChecked == nil)
+        #expect(report(checkedAgo: -30, rowAgo: -30).status == .clear)
+        #expect(report(checkedAgo: ahead, rowAgo: ahead, firing: [.warning]).status == .findings(.warning))
     }
 
     @Test func aKnownFindingIsNamedHoweverOldTheCheckIs() {

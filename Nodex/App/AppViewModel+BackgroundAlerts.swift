@@ -50,7 +50,7 @@ extension AppViewModel {
     private nonisolated static let reachabilityTimeout: TimeInterval = 8
     private nonisolated static let httpProbeTimeout: TimeInterval = 8
     private nonisolated static let onHostFactsTimeout: TimeInterval = 10
-    private static let leadAttemptsKey = "com.nodex.backgroundAlerts.leadAttempts"
+    private static let turnsKey = "com.nodex.backgroundAlerts.turns"
 
     // MARK: - Configuration
 
@@ -138,6 +138,10 @@ extension AppViewModel {
         let known = Set(servers.map(\.id))
         let expected = BackgroundAlertStore.loadConfig().serverIDs.filter(known.contains).count
         await HealthWidgetCacheWriter.shared.setExpectedServerCount(expected)
+        // A row can be older than the rules: an app update can add one to those that were saved.
+        let state = BackgroundAlertStore.loadState()
+        await HealthWidgetCacheWriter.shared.markPartial(
+            checkedBy: state.lastCheckedAt.filter { state.rulesCheckedAt[$0.key] == nil })
     }
 
     var backgroundAlertsLastRunAt: Date? {
@@ -150,6 +154,9 @@ extension AppViewModel {
         guard let serverID else { return nil }
         let state = BackgroundAlertStore.loadState()
         guard let lastChecked = state.lastCheckedAt[serverID] else { return nil }
+        guard !ClockPolicy.isAhead(lastChecked, of: .now) else {
+            return "The clock of this device was wrong during the last check."
+        }
         return BackgroundCheckNote.text(
             lastChecked: lastChecked, rulesChecked: state.rulesCheckedAt[serverID],
             hasEnabledRules: rules.contains(where: \.enabled), signIn: state.signInProblems[serverID]?.outcome,
@@ -187,19 +194,16 @@ extension AppViewModel {
 
     // MARK: - Fair order
 
-    /// When each server was last dialled. A run that ends inside its first dials completes no check, so this
-    /// moves those servers back next time. A server that no run had a free slot for keeps its place and leads
-    /// the next run.
-    private static func loadLeadAttempts() -> [UUID: Date] {
-        BackgroundAlertStore.defaults.data(forKey: leadAttemptsKey)
+    /// When each server last had its turn in a run (`BackgroundRunQueue.turns`). The time of its last check is no
+    /// substitute: that also moves when a server answered too late for its rules.
+    private static func loadTurns() -> [UUID: Date] {
+        BackgroundAlertStore.defaults.data(forKey: turnsKey)
             .flatMap { try? JSONDecoder().decode([UUID: Date].self, from: $0) } ?? [:]
     }
 
-    private static func recordLeadAttempt(_ serverID: UUID, configured: [UUID]) {
-        var attempts = loadLeadAttempts().filter { configured.contains($0.key) }
-        attempts[serverID] = Date()
-        guard let data = try? JSONEncoder().encode(attempts) else { return }
-        BackgroundAlertStore.defaults.set(data, forKey: leadAttemptsKey)
+    private static func saveTurns(_ turns: [UUID: Date]) {
+        guard let data = try? JSONEncoder().encode(turns) else { return }
+        BackgroundAlertStore.defaults.set(data, forKey: turnsKey)
     }
 
     /// The operation's value, or nil when it fails, passes `seconds` or the caller is cancelled. It returns at
@@ -256,13 +260,7 @@ extension AppViewModel {
         await HealthWidgetCacheWriter.shared.beginBatch()
         defer { Task { await HealthWidgetCacheWriter.shared.endBatch() } }
 
-        // A run with more servers than it can dial at once starts with those checked least recently, so it does
-        // not always skip the same ones. Having been dialled counts too, completed or not.
-        let ordered = BackgroundCheckOrder.order(
-            config.serverIDs,
-            lastCheckedAt: BackgroundAlertStore.loadState().lastCheckedAt
-                .merging(Self.loadLeadAttempts()) { max($0, $1) })
-        for serverID in ordered where !servers.contains(where: { $0.id == serverID }) {
+        for serverID in config.serverIDs where !servers.contains(where: { $0.id == serverID }) {
             staleServerIDs.insert(serverID)
             await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date())
         }
@@ -270,8 +268,8 @@ extension AppViewModel {
         if !staleServerIDs.isEmpty { BackgroundAlertStore.removeServers(staleServerIDs) }
 
         await checkServers(
-            ordered.filter { !staleServerIDs.contains($0) }, configured: config.serverIDs,
-            notifyRecoveries: config.notifyRecoveries, since: started)
+            config.serverIDs.filter { !staleServerIDs.contains($0) }, notifyRecoveries: config.notifyRecoveries,
+            since: started)
 
         guard !Task.isCancelled else { return }
         BackgroundAlertStore.update { $0.lastRunAt = Date() }
@@ -279,26 +277,26 @@ extension AppViewModel {
     }
 
     /// Dials the servers side by side and reports each as soon as it is known, so one that stays silent delays
-    /// nobody else. Those that answer go on to their rules, a few at a time.
-    private func checkServers(
-        _ order: [UUID], configured: [UUID], notifyRecoveries: Bool, since started: Date
-    ) async {
+    /// nobody else. Those that answer go on to their rules, a few at a time. A run with more servers than it has
+    /// time for starts with those whose last turn is longest ago, so it does not always skip the same ones.
+    private func checkServers(_ serverIDs: [UUID], notifyRecoveries: Bool, since started: Date) async {
         await withTaskGroup(of: BackgroundCheckStep.self) { group in
-            var queue = BackgroundRunQueue(order: order)
+            var queue = BackgroundRunQueue(servers: serverIDs, turns: Self.loadTurns(), started: started)
             var answered: [UUID: BackgroundCheckTarget] = [:]
 
             while !Task.isCancelled {
                 let elapsed = Date().timeIntervalSince(started)
                 while let serverID = queue.nextDial(elapsed: elapsed) {
                     guard BackgroundAlertStore.isEnabled(serverID: serverID), let target = checkTarget(serverID) else {
-                        queue.finishedDial(serverID, needsMeasurement: false)
+                        queue.finishedDial(serverID, needsMeasurement: false, elapsed: elapsed)
                         continue
                     }
                     // Saved before the dial, so a run that ends inside it has already moved this server back.
-                    Self.recordLeadAttempt(serverID, configured: configured)
+                    Self.saveTurns(queue.turns)
                     group.addTask { BackgroundCheckStep.dialled(target, await AppViewModel.dial(target.host)) }
                 }
                 while let serverID = queue.nextMeasurement(elapsed: elapsed) {
+                    Self.saveTurns(queue.turns)
                     guard let target = answered.removeValue(forKey: serverID) else {
                         queue.finishedMeasurement()
                         continue
@@ -317,13 +315,19 @@ extension AppViewModel {
                         target, dial: .connected, reading: BackgroundServerReading(), notifyRecoveries: notifyRecoveries)
                 }
 
-                guard let step = await group.next(), !Task.isCancelled else { break }
+                guard let step = await group.next() else { break }
+                guard !Task.isCancelled else {
+                    keepSignIn(of: step)
+                    break
+                }
                 switch step {
                 case .dialled(let target, let probe):
                     let serverID = target.host.id
                     let hasMore = probe == .connected
                         && !(target.plan.externalHTTPProbes.isEmpty && target.plan.onHostRules.isEmpty)
-                    queue.finishedDial(serverID, needsMeasurement: hasMore)
+                    queue.finishedDial(
+                        serverID, needsMeasurement: hasMore, elapsed: Date().timeIntervalSince(started))
+                    Self.saveTurns(queue.turns)
                     if hasMore {
                         answered[serverID] = target
                         continue
@@ -336,8 +340,6 @@ extension AppViewModel {
                         alertsWhenPrivateHostIsSilent: BackgroundAlertStore.alertsWhenPrivateHostIsSilent(serverID: serverID))
                     else {
                         logger.info("Background health check: server not checked, not reachable from this network")
-                        // It held a slot for a whole dial, so it goes to the back as if it had been checked.
-                        Self.recordLeadAttempt(serverID, configured: configured)
                         continue
                     }
                     await completeCheck(
@@ -348,7 +350,15 @@ extension AppViewModel {
                 }
             }
             group.cancelAll()
+            for await step in group { keepSignIn(of: step) }
         }
+    }
+
+    /// iOS ended the run during this step, so nothing is evaluated any more. How the sign-in went is kept all the
+    /// same: the next run must not offer a refused credential again.
+    private func keepSignIn(of step: BackgroundCheckStep) {
+        guard case .measured(let target, let reading) = step, isStillChecked(target.host) else { return }
+        _ = applySignIn(reading, to: target.host)
     }
 
     private func checkTarget(_ serverID: UUID) -> BackgroundCheckTarget? {
@@ -371,7 +381,8 @@ extension AppViewModel {
     /// The rules of a server that answered: public URLs from the phone, the rest on the host. On a locked device
     /// the Keychain read inside SSH auth fails and this falls through to phone-side facts only. Never prompt,
     /// never weaken the credential tier. A host that greets but stalls in SSH ends here at the deadline the
-    /// same way. `standingSignIn` is a refusal that still stands: the server is not asked again.
+    /// same way, unless the credential went out by then. `standingSignIn` is a refusal that still stands: the
+    /// server is not asked again.
     private nonisolated static func measure(
         _ target: BackgroundCheckTarget, standingSignIn: BackgroundSignInOutcome?, client: HostKeyGatedSSHClient
     ) async -> BackgroundServerReading {
@@ -382,11 +393,16 @@ extension AppViewModel {
                 reading.signIn = standingSignIn
             } else {
                 let limit = onHostFactsTimeout
+                let tracker = SSHAuthenticationCoordinator.makeTracker(for: target.host)
                 let gathered = await result(within: limit, of: {
                     await client.backgroundReading(
-                        of: target.host, rules: target.plan.onHostRules, commandTimeout: limit)
+                        of: target.host, rules: target.plan.onHostRules, commandTimeout: limit, tracker: tracker)
                 })
-                if let gathered { reading = gathered }
+                // A run that iOS ended proves less than a server that had its whole time.
+                reading = gathered ?? BackgroundServerReading(
+                    signIn: tracker?.outcome(ranOutOfTime: !Task.isCancelled) ?? .notKnown,
+                    signInFailure: .authenticationFailed(
+                        SSHAuthenticationCoordinator.failureMessage(for: tracker, reason: .noAnswer)))
             }
         }
         reading.httpResults = await httpResults
@@ -401,9 +417,10 @@ extension AppViewModel {
         guard !Task.isCancelled, isStillChecked(target.host) else { return }
         let host = target.host
         let serverID = host.id
-        applySignIn(reading, to: host)
+        let signIn = applySignIn(reading, to: host)
+        guard hasCurrentRules(target) else { return }
 
-        let outcome = BackgroundProbeOutcome(sshReachable: dial == .connected, httpResults: reading.httpResults)
+        let outcome = BackgroundProbeOutcome(sshReachable: dial.isReachable, httpResults: reading.httpResults)
         var evaluation = BackgroundCheckEvaluator.evaluate(
             serverDisplayName: host.displayName,
             rules: target.rules,
@@ -414,6 +431,7 @@ extension AppViewModel {
             firing: AlertReNotificationPolicy.firingSeverities(
                 BackgroundAlertStore.loadState().firing[serverID] ?? [:])
         )
+        evaluation.skippedRuleIDs.formUnion(dial.unjudgedRuleIDs)
         // Say how the dial failed. Only the message changes: the finding's ID and
         // title identify the firing alert across cycles.
         if let message = dial.failureMessage(serverName: host.displayName) {
@@ -423,7 +441,7 @@ extension AppViewModel {
             }
         }
         if let refused = BackgroundSignInRule.finding(
-            for: reading.signIn, serverDisplayName: host.displayName, host: host.hostname) {
+            for: signIn, serverDisplayName: host.displayName, host: host.hostname) {
             evaluation.findings.append(refused)
         }
         // Read the persisted state now, after the awaits, so a Snooze tapped
@@ -434,8 +452,10 @@ extension AppViewModel {
             findings: evaluation.findings,
             previouslyFiring: seenState.firing[serverID] ?? [:],
             overrides: seenOverrides,
-            skippedRuleIDs: evaluation.skippedRuleIDs.union(reading.signIn.unjudgedRuleIDs),
+            skippedRuleIDs: evaluation.skippedRuleIDs.union(signIn.unjudgedRuleIDs),
+            configuredRuleIDs: AlertDeliveryPolicy.ruleIDsInForce(target.rules),
             recentlyRecovered: seenState.recentlyRecovered[serverID] ?? [:],
+            unannounced: seenState.unannounced[serverID] ?? [:],
             now: target.startedAt
         )
 
@@ -446,8 +466,9 @@ extension AppViewModel {
             row: HealthWidgetRow.make(
                 serverID: serverID, checkedAt: target.startedAt, outcome: outcome,
                 findings: evaluation.findings, skippedRuleIDs: evaluation.skippedRuleIDs,
-                firing: decision.newFiring, hasEnabledRules: !target.rules.isEmpty, signIn: reading.signIn))
-        guard !Task.isCancelled, isStillChecked(host) else { return }
+                firing: decision.newFiring.merging(decision.newUnannounced) { $1 },
+                hasEnabledRules: !target.rules.isEmpty, signIn: signIn))
+        guard !Task.isCancelled, isStillChecked(host), hasCurrentRules(target) else { return }
 
         // Per finding: post (or clear), then persist that finding's firing
         // change; the state is re-read before each post (see deliver).
@@ -479,19 +500,31 @@ extension AppViewModel {
             && current.authMethod == host.authMethod
     }
 
-    /// Records how the sign-in went. A refusal holds the server for every automatic caller, as it does when the
-    /// app itself meets one (D40), and is kept for the next launch, so the credential is offered once.
-    private func applySignIn(_ reading: BackgroundServerReading, to host: HostConfig) {
-        let pauses = reading.signIn == .credentialRejected
-            || (reading.signIn == .hostKeyChanged && BackgroundSignInRule.pausesAfterHostKeyChange(host: host.hostname))
-        BackgroundAlertStore.recordSignIn(
-            reading.signIn, pausedFor: pauses ? Self.signInMarker(for: host) : nil, serverID: host.id)
-        guard pauses, let failure = reading.signInFailure else { return }
-        if host.id == selectedServerID {
-            stopForHostKeyFailure(failure, serverID: host.id)
-        } else {
-            sshClient.hold(host.id, after: failure)
+    /// False when the user changed the rules while the server was probing: the old ones judge nothing any more, and
+    /// the next check reads the present ones.
+    private func hasCurrentRules(_ target: BackgroundCheckTarget) -> Bool {
+        HealthRuleStorage.load(for: target.host.id).filter(\.enabled) == target.rules
+    }
+
+    /// Records how a sign-in went that this check tried, and returns what the check can say about it. A refusal
+    /// that pauses holds the server for every automatic caller, as it does when the app itself meets one (D40),
+    /// and is kept for the next launch, so the credential is offered once. A refusal that was known before, from
+    /// an earlier check or from the app's own hold, is reported but recorded nowhere: nobody was asked.
+    private func applySignIn(_ reading: BackgroundServerReading, to host: HostConfig) -> BackgroundSignInOutcome {
+        guard reading.signIn == .accepted || reading.signInFailure != nil else { return reading.signIn }
+        // With the app open on this server the user's own connection decides, which waits longer for an answer.
+        if [.signInNotAnswered, .signInCutOff].contains(reading.signIn), host.id == selectedServerID,
+            UIApplication.shared.applicationState == .active { return .notKnown }
+        let problem = BackgroundAlertStore.recordSignIn(
+            reading.signIn, marker: Self.signInMarker(for: host), host: host.hostname, serverID: host.id)
+        if let failure = reading.signInFailure, problem?.pausedFor != nil {
+            if host.id == selectedServerID {
+                stopForHostKeyFailure(failure, serverID: host.id)
+            } else {
+                sshClient.hold(host.id, after: failure)
+            }
         }
+        return problem?.outcome ?? reading.signIn
     }
 
     /// Identifies an address and credential without storing either: a new password or key gets a new Keychain ID.
@@ -581,7 +614,7 @@ private extension HostKeyGatedSSHClient {
     /// suspends the app and none that the user opened is touched. Nothing is shown to the user, and the one
     /// command runs with the user's own rights.
     func backgroundReading(
-        of host: HostConfig, rules: [HealthRule], commandTimeout: TimeInterval
+        of host: HostConfig, rules: [HealthRule], commandTimeout: TimeInterval, tracker: AuthAttemptTracker?
     ) async -> BackgroundServerReading {
         do {
             guard let plan = try BackgroundHostFactsPolicy.plan(
@@ -593,27 +626,42 @@ private extension HostKeyGatedSSHClient {
             let raw = try await HostKeyTrustMode.$mayPrompt.withValue(false) {
                 try await gated(host) {
                     try await base.executeOnPrivateConnection(
-                        on: host, rawCommand: command, timeout: min(plan.timeout, commandTimeout), maxRetries: 0)
+                        on: host, rawCommand: command, timeout: min(plan.timeout, commandTimeout), maxRetries: 0,
+                        authTracker: tracker)
                 }
             }
             let gathered = BackgroundHostFactsPolicy.parse(raw)
             return BackgroundServerReading(
                 onHostFacts: gathered.facts, onHostCoverage: gathered.coverage, signIn: .accepted)
         } catch let refusal as HostKeyHoldRefusal {
-            return BackgroundServerReading(signIn: Self.signInOutcome(for: refusal.hostKeyError))
+            // The app holds the server itself. Without a failure of its own the check records nothing.
+            if case .authenticationFailed = refusal.hostKeyError {
+                return BackgroundServerReading(signIn: .credentialRejected)
+            }
+            return BackgroundServerReading(signIn: Self.signInOutcome(for: refusal.hostKeyError, tracker: nil))
         } catch let error as SSHError {
-            return BackgroundServerReading(signIn: Self.signInOutcome(for: error), signInFailure: error)
+            return BackgroundServerReading(
+                signIn: Self.signInOutcome(for: error, tracker: tracker), signInFailure: error)
         } catch {
             return BackgroundServerReading()
         }
     }
 
-    static func signInOutcome(for error: SSHError) -> BackgroundSignInOutcome {
+    /// Read from the tracker, because the error calls every sign-in rejected whose connection ended.
+    static func signInOutcome(for error: SSHError, tracker: AuthAttemptTracker?) -> BackgroundSignInOutcome {
         switch error {
-        case .authenticationFailed: return .credentialRejected
         case .hostKeyMismatch: return .hostKeyChanged
         case .hostKeyNotTrusted: return .hostKeyNotTrusted
-        default: return .notKnown
+        default: return tracker?.outcome(ranOutOfTime: false) ?? .notKnown
         }
+    }
+}
+
+private extension AuthAttemptTracker {
+    func outcome(ranOutOfTime: Bool) -> BackgroundSignInOutcome {
+        let wasLate = failureReason == .noAnswer
+        return .ofCredential(
+            offered: credentialOffered, accepted: credentialAccepted, refused: failureReason != nil && !wasLate,
+            ranOutOfTime: ranOutOfTime || wasLate)
     }
 }

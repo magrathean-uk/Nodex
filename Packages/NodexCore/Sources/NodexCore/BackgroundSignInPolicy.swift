@@ -3,20 +3,36 @@ import Foundation
 /// How the sign-in of a background check went. The check runs without the user, so it never asks anything
 /// and never offers a rejected credential again.
 public enum BackgroundSignInOutcome: String, Codable, Equatable, Sendable {
-    /// No sign-in was tried, or it ended without an answer (locked phone, timeout): nothing is known.
+    /// No credential went out (locked phone, no connection): nothing is known.
     case notKnown
     case accepted
     case credentialRejected
+    /// The credential went out and no answer came in time, or the connection ended without one twice in a row.
+    /// Offering it again could mean another approval prompt or another counted failure.
+    case signInNotAnswered
+    /// The connection ended after the credential went out, before an answer. A lost connection looks the same as
+    /// a server that hangs up, so one such end proves nothing yet.
+    case signInCutOff
     case hostKeyChanged
     /// No host key is stored for the server, so the user has to connect once and look at it.
     case hostKeyNotTrusted
 
+    /// What is known of a sign-in that ended, or whose time ran out, given how far its credential got.
+    public static func ofCredential(
+        offered: Bool, accepted: Bool, refused: Bool, ranOutOfTime: Bool
+    ) -> BackgroundSignInOutcome {
+        if accepted { return .accepted }
+        if refused { return .credentialRejected }
+        guard offered else { return .notKnown }
+        return ranOutOfTime ? .signInNotAnswered : .signInCutOff
+    }
+
     /// The fixed rules of `BackgroundSignInRule` that this outcome says nothing about: they keep their state.
     public var unjudgedRuleIDs: Set<UUID> {
         switch self {
-        case .accepted, .credentialRejected: return []
+        case .accepted, .credentialRejected, .signInNotAnswered: return []
         case .hostKeyChanged: return [BackgroundSignInRule.credentialRuleID]
-        case .notKnown, .hostKeyNotTrusted:
+        case .notKnown, .signInCutOff, .hostKeyNotTrusted:
             return [BackgroundSignInRule.credentialRuleID, BackgroundSignInRule.hostKeyRuleID]
         }
     }
@@ -28,10 +44,35 @@ public struct BackgroundSignInProblem: Codable, Equatable, Sendable {
     /// Identifies the address and credential that were refused, never what they are. While it still matches,
     /// no background check signs in; nil means that the next one tries again.
     public var pausedFor: String?
+    /// The same for a sign-in that was cut off: the next one in a row for this address and credential pauses.
+    public var cutOffFor: String?
 
-    public init(outcome: BackgroundSignInOutcome, pausedFor: String? = nil) {
+    public init(outcome: BackgroundSignInOutcome, pausedFor: String? = nil, cutOffFor: String? = nil) {
         self.outcome = outcome
         self.pausedFor = pausedFor
+        self.cutOffFor = cutOffFor
+    }
+
+    /// What to keep after a sign-in that a check tried, or nil when nothing stands in the way of the next one.
+    /// `marker` identifies the address and credential it used.
+    public static func after(
+        _ outcome: BackgroundSignInOutcome, marker: String, host: String, previous: BackgroundSignInProblem?
+    ) -> BackgroundSignInProblem? {
+        switch outcome {
+        case .notKnown: return previous
+        case .accepted: return nil
+        case .credentialRejected, .signInNotAnswered:
+            return BackgroundSignInProblem(outcome: outcome, pausedFor: marker)
+        case .signInCutOff:
+            return previous?.cutOffFor == marker
+                ? BackgroundSignInProblem(outcome: .signInNotAnswered, pausedFor: marker)
+                : BackgroundSignInProblem(outcome: .signInCutOff, cutOffFor: marker)
+        case .hostKeyChanged:
+            let pauses = BackgroundSignInRule.pausesAfterHostKeyChange(host: host)
+            return BackgroundSignInProblem(outcome: outcome, pausedFor: pauses ? marker : nil)
+        case .hostKeyNotTrusted:
+            return BackgroundSignInProblem(outcome: outcome)
+        }
     }
 
     /// The outcome to report without contacting the server, or nil when a sign-in may be tried.
@@ -54,13 +95,20 @@ public enum BackgroundSignInRule {
         for outcome: BackgroundSignInOutcome, serverDisplayName: String, host: String
     ) -> HealthFinding? {
         switch outcome {
-        case .notKnown, .accepted, .hostKeyNotTrusted:
+        case .notKnown, .accepted, .signInCutOff, .hostKeyNotTrusted:
             return nil
         case .credentialRejected:
             return HealthFinding(
                 ruleID: credentialRuleID,
                 title: "Sign-in rejected",
                 message: "\(serverDisplayName) did not accept the saved sign-in. "
+                    + "Rules that need a sign-in are paused until you connect in Nodex.",
+                severity: .warning)
+        case .signInNotAnswered:
+            return HealthFinding(
+                ruleID: credentialRuleID,
+                title: "Sign-in not answered",
+                message: "\(serverDisplayName) did not answer the saved sign-in. "
                     + "Rules that need a sign-in are paused until you connect in Nodex.",
                 severity: .warning)
         case .hostKeyChanged:
@@ -100,6 +148,10 @@ public enum BackgroundCheckNote {
         switch signIn {
         case .credentialRejected?:
             sentences.append("The server rejected the saved sign-in: connect to resume the rules that need it.")
+        case .signInNotAnswered?:
+            sentences.append("The server did not answer the saved sign-in: connect to resume the rules that need it.")
+        case .signInCutOff?:
+            sentences.append("The connection ended during the last sign-in: the next check tries again.")
         case .hostKeyChanged?:
             sentences.append("The server's host key changed: connect to check it.")
         case .hostKeyNotTrusted?:
