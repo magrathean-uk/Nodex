@@ -121,11 +121,9 @@ extension AppViewModel {
         case .skipped:
             return .skipped
         }
-        if let listingFailure {
-            alertsCheck.failure = listingFailure
-            featurePollCoordinator.recordError(.alerts, message: listingFailure)
-            return .failure(listingFailure)
-        }
+        // Without a listing the journal is still read, because a broken systemd is when its errors matter most.
+        // The check counts as failed, and nothing is said about services.
+        let hasListing = listingFailure == nil
         let servicesSnapshot = services
         do {
             let now = Date()
@@ -148,7 +146,7 @@ extension AppViewModel {
                         events: events,
                         services: servicesSnapshot,
                         lookbackMinutes: lookbackMinutes
-                    )
+                    ).filter { hasListing || $0.serviceName == nil }
                     var newKeys = Set<String>()
 
                     func serviceState(for name: String?) -> ServiceState {
@@ -182,7 +180,7 @@ extension AppViewModel {
                     let windowStart = now.addingTimeInterval(-Double(lookbackMinutes) * 60)
                     for (key, var alert) in history {
                         if let serviceName = alert.serviceName {
-                            alert.currentServiceState = serviceState(for: serviceName)
+                            if hasListing { alert.currentServiceState = serviceState(for: serviceName) }
                         } else if !newKeys.contains(key), alert.lastSeen < windowStart {
                             // Inside the window it may only have been pushed out by the line limit.
                             alert.currentServiceState = .other("inactive")
@@ -205,17 +203,23 @@ extension AppViewModel {
             guard mayApplyResult(for: serverID) else { return .skipped }
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
+            applyAlertOverridesForSelectedServer(now: now)
+            if let listingFailure {
+                alertsCheck.failure = listingFailure
+                featurePollCoordinator.recordError(.alerts, message: listingFailure)
+                return .failure(listingFailure)
+            }
             alertsCheck.lastSuccess = Date()
             alertsCheck.windowMinutes = lookbackMinutes
             alertsCheck.failure = nil
-            applyAlertOverridesForSelectedServer(now: now)
             featurePollCoordinator.recordSuccess(.alerts)
             return .success()
         } catch {
             guard mayApplyResult(for: serverID) else { return .skipped }
-            alertsCheck.failure = error.localizedDescription
-            featurePollCoordinator.recordError(.alerts, message: error.localizedDescription)
-            return .failure(error.localizedDescription)
+            let failure = listingFailure ?? error.localizedDescription
+            alertsCheck.failure = failure
+            featurePollCoordinator.recordError(.alerts, message: failure)
+            return .failure(failure)
         }
     }
 
