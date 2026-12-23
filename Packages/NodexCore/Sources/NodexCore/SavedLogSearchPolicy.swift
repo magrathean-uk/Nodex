@@ -134,7 +134,7 @@ public enum SavedLogSearchPolicy {
     private static func normalizedService(_ raw: String?) throws -> String? {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return nil }
-        return try SystemdUnitName(trimmed, requireService: true).rawValue
+        return try LogExplorerPolicy.unit(trimmed)
     }
 
     private static func normalizedSearch(_ raw: String?, field: String) throws -> String? {

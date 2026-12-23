@@ -1,3 +1,4 @@
+import AppIntents
 import Foundation
 import NodexCore
 import SwiftUI
@@ -25,9 +26,7 @@ extension SettingsView {
         case .discovery: return .discovery
         case .anomalies: return .anomalies
         case .uptime: return .uptime
-        case .dockerLogs: return .dockerLogs
         case .integrations: return .integrations
-        case .shortcuts: return .shortcuts
         default: return nil
         }
     }
@@ -163,6 +162,9 @@ extension SettingsView {
                         leadingIconColor: DS.textSecondary
                     )
                 }
+            case .shortcuts:
+                // The system's own button: it opens Nodex in the Shortcuts app.
+                ShortcutsLink()
             default:
                 EmptyView()
             }
