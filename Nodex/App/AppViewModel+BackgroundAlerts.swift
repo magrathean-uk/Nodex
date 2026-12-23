@@ -91,6 +91,14 @@ extension AppViewModel {
         return BackgroundAlertStore.loadState().lastCheckedAt[serverID]
     }
 
+    /// Names the server and finding behind an opened alert, or explains that it is gone.
+    func presentAlertOpen(_ route: NodexIntentRoute, findingID: String) {
+        let server = route.serverID.flatMap { id in servers.first { $0.id == id } }
+        let firing = route.serverID.flatMap { BackgroundAlertStore.loadState().firing[$0]?[findingID] }
+        let outcome = AlertOpenOutcome.resolve(serverName: server?.displayName, firingTitle: firing?.title)
+        intentRouteNotice = .init(title: outcome.title, message: outcome.message)
+    }
+
     // MARK: - Scheduling
 
     /// False when a check is wanted but iOS did not accept the request.

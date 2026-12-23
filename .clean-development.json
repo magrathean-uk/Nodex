@@ -12,9 +12,9 @@
       "reason": "POSIX sh, grep and git only"
     },
     "nodexcore-tests": {
-      "host": "mac",
+      "host": "linux",
       "cmd": "swift test -j 4 --package-path Packages/NodexCore",
-      "reason": "SensorsOutputParser calls CoreFoundation functions that do not compile on Linux"
+      "reason": "Pure Swift package with only Foundation; builds and passes on Linux"
     },
     "logic-checks": {
       "host": "mac",

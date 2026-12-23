@@ -101,34 +101,9 @@ private func normalizer(_ text: String) {
     _ = ServerInputNormalizerLogic.clampedPort(Int(text) ?? Int.max)
 }
 
-// Known product bug: ShellArgument.quote and TmuxWorkspacePolicyLogic.shellQuoted find the single quote with a
-// grapheme-aware string replace, so a quote followed by a combining mark (U+0329 and the like) is not escaped and
-// ends the quoting. Such texts are skipped (guard on by default, in every selector, including the unit-name and
-// command builders) so the campaign keeps finding other things; set FUZZ_STRICT=1 (or the older FUZZ_ALLOW_QUOTE_BUG=1)
-// to reproduce (fuzz/crashes-smoke/nodex-core-input/quote-combining-mark). Listed in KNOWN-CRASHES.md.
 private let strictMode = ProcessInfo.processInfo.environment["FUZZ_STRICT"] == "1"
-private let allowQuoteBug = strictMode || ProcessInfo.processInfo.environment["FUZZ_ALLOW_QUOTE_BUG"] != nil
-
-private func hidesQuote(_ text: String) -> Bool {
-    // A combining mark (or ZWJ/ZWNJ/variation selector) anywhere can merge with a quote that the product adds around the
-    // text ("'" + U+0301 is one Character), e.g. serviceDetails with the unit name U+0301 + ".service" (arm64 crash C).
-    for scalar in text.unicodeScalars {
-        if scalar.value < 0x300 { continue }
-        switch scalar.properties.generalCategory {
-        case .nonspacingMark, .spacingMark, .enclosingMark: return true
-        default: break
-        }
-        if scalar.value == 0x200C || scalar.value == 0x200D || (0xFE00...0xFE0F).contains(scalar.value) { return true }
-    }
-    var scalarCount = 0
-    for scalar in text.unicodeScalars where scalar == "'" { scalarCount += 1 }
-    var characterCount = 0
-    for character in text where character == "'" { characterCount += 1 }
-    return scalarCount != characterCount
-}
 
 private func quoting(_ text: String) {
-    if !allowQuoteBug, hidesQuote(text) { return }
     guard let quoted = try? ShellArgument.quote(text) else { return }
     guard let lexed = lex(quoted), lexed.words == [text], lexed.operators == 0 else {
         fatalError("quote() does not round-trip: \(text.debugDescription) -> \(quoted)")
@@ -147,7 +122,7 @@ private func names(_ text: String, lines: Int) {
         for useRoot in [false, true] {
             if let command = try? HardenedCommandBuilder.serviceJournal(unit: unit.rawValue, lines: lines, useRoot: useRoot),
                let baseline = try? HardenedCommandBuilder.serviceJournal(unit: "a.service", lines: lines, useRoot: useRoot) {
-                requireShape(command, like: baseline, whole: unit.rawValue, at: useRoot ? nil : 2, "serviceJournal")
+                requireShape(command, like: baseline, whole: unit.rawValue, at: useRoot ? nil : 3, "serviceJournal")
             }
             if let command = try? HardenedCommandBuilder.serviceDetails(unit: unit.rawValue, useRoot: useRoot),
                let baseline = try? HardenedCommandBuilder.serviceDetails(unit: "a.service", useRoot: useRoot) {
@@ -157,7 +132,7 @@ private func names(_ text: String, lines: Int) {
                 unit: unit.rawValue, minutesBack: lines, lines: lines, useRoot: useRoot, windowEnd: nil),
                let baseline = try? HardenedCommandBuilder.serviceJournalWindow(
                 unit: "a.service", minutesBack: lines, lines: lines, useRoot: useRoot, windowEnd: nil) {
-                requireShape(command, like: baseline, whole: unit.rawValue, at: useRoot ? nil : 2, "serviceJournalWindow")
+                requireShape(command, like: baseline, whole: unit.rawValue, at: useRoot ? nil : 3, "serviceJournalWindow")
             }
         }
     }
@@ -192,7 +167,6 @@ private func names(_ text: String, lines: Int) {
 }
 
 private func commandText(_ text: String, lines: Int) {
-    if !allowQuoteBug, hidesQuote(text) { return }  // same quote bug as above, reached through the command builders
     let session = "work"
     if let command = try? HardenedCommandBuilder.tmuxSendLiteral(session: session, text: text) {
         guard let lexed = lex(command), lexed.words.count == 7, lexed.words[6] == text else {
@@ -305,7 +279,6 @@ public func fuzzOneInput(_ data: UnsafePointer<UInt8>?, _ size: Int) -> CInt {
     let selector = Int(data[0])
     let lines = Int(data[1]) * 7 - 5  // spans negative values, in-range values and values past every cap
     let text = String(decoding: UnsafeBufferPointer(start: data + 2, count: size - 2), as: UTF8.self)
-    if !allowQuoteBug, hidesQuote(text) { return 0 }  // known product bug, see above: every selector reaches the quoting code
     switch selector {
     case 0: normalizer(text)
     case 1: quoting(text)

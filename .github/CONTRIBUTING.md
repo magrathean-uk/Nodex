@@ -10,7 +10,7 @@ Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and
 
 ## Fast checks
 
-There is no hosted CI. Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards and the commands below. The suites need a Mac.
+There is no hosted CI. Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards and the commands below. `Packages/NodexCore` also builds and passes on Linux; the other two suites need a Mac.
 
 ```sh
 swift test --package-path Packages/NodexCore      # policies and parsers

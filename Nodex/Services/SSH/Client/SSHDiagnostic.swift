@@ -62,7 +62,7 @@ struct SSHDiagnostic: Sendable {
 
     /// User-facing error string combining summary + suggestion.
     var userMessage: String {
-        "\(summary) \(suggestion)"
+        suggestion.isEmpty ? summary : "\(summary) \(suggestion)"
     }
 
     // MARK: - Nodex SSHError
@@ -110,7 +110,8 @@ struct SSHDiagnostic: Sendable {
             return .init(
                 title: "Connection Failed",
                 summary: msg,
-                suggestion: "Check your server settings and try again.",
+                // A message from SSHConnectionErrorMapper ends with its own advice, after a dash.
+                suggestion: msg.contains(" — ") ? "" : "Check your server settings and try again.",
                 rawMessage: msg
             )
         case .authenticationFailed(let msg):

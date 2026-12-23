@@ -412,24 +412,13 @@ struct OnboardingFlow: View {
                 return message
             case .connectionFailed(let message):
                 let lower = message.lowercased()
-                if lower.contains("unable to reach") {
-                    return message
-                }
-                if lower.contains("auth") || lower.contains("permission denied") {
-                    return "Wrong username or password."
-                }
                 if lower.contains("__nodex") || lower.contains("printf")
                     || lower.contains("export path") || message.contains("\n")
-                    || message.count > 140
                 {
                     return "Connection failed. Check the host and credentials."
                 }
-                if lower.contains("nioposix") || lower.contains("niocore")
-                    || lower.contains("operation couldn't be completed")
-                {
-                    return "Unable to reach the server. Check the host and port."
-                }
-                return message
+                // A rejected sign-in arrives as authenticationFailed, so this is about the way to the server.
+                return SSHDiagnostic.from(sshError).userMessage
             case .commandFailed(let message):
                 let lower = message.lowercased()
                 if lower.contains("__nodex") || lower.contains("printf")

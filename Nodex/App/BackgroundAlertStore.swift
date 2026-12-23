@@ -4,8 +4,8 @@
 //
 //  Persistence for background alerting configuration and the cross-cycle state
 //  `AlertDeliveryPolicy` needs (firing findings, snooze and acknowledge
-//  overrides). It lives in standard UserDefaults (`NodexSystemSurfaceStorage`);
-//  there is no app group and the entitlements file is empty. Stores no
+//  overrides). It lives in standard UserDefaults (`NodexSystemSurfaceStorage`),
+//  not in the App Group, which holds only the widget file. Stores no
 //  credentials and no command output — only server IDs, rule identities,
 //  titles, and severities.
 //

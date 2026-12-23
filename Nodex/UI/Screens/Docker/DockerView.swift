@@ -1308,6 +1308,8 @@ struct DockerLogsView: View {
                     .textSelection(.enabled)
             }
         }
+        // The header names the search as it was typed.
+        .textCase(nil)
     }
 
     private var trimmedSearch: String? {

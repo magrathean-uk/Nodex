@@ -5,8 +5,9 @@ useDefault = true
 
 # fuzz/seeds and fuzz/crashes-smoke hold throwaway OpenSSH key files generated with ssh-keygen by fuzz/seedgen.py
 # (passphrase "fuzz" or none, never used anywhere). They are parser inputs on purpose.
+# BcryptKeyDerivationTests.swift holds known answers of bcrypt_pbkdf for invented passwords.
 [allowlist]
-description = "synthetic fuzz seeds and crash repros"
+description = "synthetic fuzz seeds, crash repros and key derivation test vectors"
 paths = [
   '''fuzz/seeds/''',
   '''fuzz/crashes-smoke/''',
@@ -14,4 +15,5 @@ paths = [
   '''fuzz/seedgen\.py''',
   '''fuzz/Sources/openssh-key/Harness\.swift''',
   '''fuzz/Sources/seedgen/main\.swift''',
+  '''QA/LogicChecks/Tests/NodexLogicChecksTests/BcryptKeyDerivationTests\.swift''',
 ]

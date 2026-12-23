@@ -477,8 +477,8 @@ extension AppViewModel {
             capabilityDetectionError = nil
         } catch {
             guard mayApplyResult(for: config.id) else { return }
-            // A failed check is not a finished one: the guidance shows the failure and a retry, no list.
-            capabilitiesReady = false
+            // A failed check is not a finished one: the guidance shows the failure and a retry, no list. An
+            // earlier finished check on this connection stays valid.
             capabilityDetectionError = error.localizedDescription
         }
     }

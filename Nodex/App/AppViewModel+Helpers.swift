@@ -822,12 +822,8 @@ extension AppViewModel {
         guard connectionState == .connected else { return "Connect first." }
         do {
             let report = try await monitoringService.fetchSecurityUpdateReport(host: hostConfig)
-            var lines = [
-                "Updates: \(report.pendingUpdates)",
-                "Open ports: \(report.openPorts.map(String.init).joined(separator: ", "))",
-                "Failed SSH logins: \(report.failedLoginCount)",
-                "Reboot required: \(report.rebootRequired ? "yes" : "no")"
-            ]
+            // A reading the server could not give says "not checked", never 0 or "no".
+            var lines = report.summaryLines
             let findings = formatFindings(report.findings, empty: "No security findings.")
             lines.append("")
             lines.append(findings)

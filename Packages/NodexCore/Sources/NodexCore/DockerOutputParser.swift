@@ -79,10 +79,13 @@ public enum DockerOutputParser {
         .filter { !$0.id.isEmpty && knownIDs.insert($0.id).inserted }
     }
 
-    /// Newer Docker prints HealthStatus; older Docker and Podman only add it to Status, "Up 2 hours (unhealthy)".
+    /// Newer Docker prints HealthStatus; older Docker adds it to Status, "Up 2 hours (unhealthy)". Podman's JSON
+    /// has only the health word in Status.
     private static func healthCheck(field: String?, status: String) -> ContainerHealthCheck? {
-        if let field, let health = ContainerHealthCheck(rawValue: field.lowercased()) { return health }
         let status = status.lowercased()
+        for word in [field?.lowercased(), status] {
+            if let word, let health = ContainerHealthCheck(rawValue: word) { return health }
+        }
         if status.contains("(unhealthy)") { return .unhealthy }
         if status.contains("(healthy)") { return .healthy }
         if status.contains("(health: starting)") || status.contains("(starting)") { return .starting }

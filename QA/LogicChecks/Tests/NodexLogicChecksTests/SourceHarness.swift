@@ -27,19 +27,19 @@ struct SourceHarness {
         repoRoot.appendingPathComponent(relativePath)
     }
 
-    private static func compilerInvocation() -> (url: URL, prefixArguments: [String]) {
+    private static func compilerInvocation(_ compiler: String) -> (url: URL, prefixArguments: [String]) {
         let fileManager = FileManager.default
         let xcrun = "/usr/bin/xcrun"
         if fileManager.isExecutableFile(atPath: xcrun) {
-            return (URL(fileURLWithPath: xcrun), ["swiftc"])
+            return (URL(fileURLWithPath: xcrun), [compiler])
         }
 
         let env = "/usr/bin/env"
         if fileManager.isExecutableFile(atPath: env) {
-            return (URL(fileURLWithPath: env), ["swiftc"])
+            return (URL(fileURLWithPath: env), [compiler])
         }
 
-        return (URL(fileURLWithPath: "/usr/bin/swiftc"), [])
+        return (URL(fileURLWithPath: "/usr/bin/\(compiler)"), [])
     }
 
     /// NodexCore built once per test process as a static library, so app sources
@@ -70,8 +70,21 @@ struct SourceHarness {
         return directory
     }
 
-    private static func runCompiler(_ arguments: [String]) throws -> (Int32, String) {
-        let compiler = compilerInvocation()
+    /// Compiles the app's C sources to object files in `directory`, for `run(sourceFiles:)`.
+    static func compileC(_ sourceFiles: [String], into directory: URL) throws -> [String] {
+        try sourceFiles.map { path in
+            let source = repoFile(path)
+            let object = directory.appendingPathComponent(source.lastPathComponent + ".o").path
+            let (status, output) = try runCompiler(
+                ["-c", "-I", source.deletingLastPathComponent().appendingPathComponent("include").path, source.path, "-o", object],
+                compiler: "clang")
+            guard status == 0 else { throw SourceHarnessError.compileFailed(output) }
+            return object
+        }
+    }
+
+    private static func runCompiler(_ arguments: [String], compiler name: String = "swiftc") throws -> (Int32, String) {
+        let compiler = compilerInvocation(name)
         let compile = Process()
         compile.executableURL = compiler.url
         compile.arguments = compiler.prefixArguments + arguments
@@ -87,7 +100,9 @@ struct SourceHarness {
         return (compile.terminationStatus, output)
     }
 
-    static func run(sourceFiles: [String], program: String, linkNodexCore: Bool = false) throws -> String {
+    static func run(
+        sourceFiles: [String], program: String, linkNodexCore: Bool = false, bridgingHeader: String? = nil
+    ) throws -> String {
         let tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
@@ -109,6 +124,9 @@ struct SourceHarness {
         if linkNodexCore {
             let coreDirectory = try nodexCoreBuild.get()
             linkArguments = ["-I", coreDirectory.path, "-L", coreDirectory.path, "-lNodexCore"]
+        }
+        if let bridgingHeader {
+            linkArguments += ["-import-objc-header", repoFile(bridgingHeader).path]
         }
         let (compileStatus, compileOutput) = try runCompiler(
             linkArguments

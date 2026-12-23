@@ -22,7 +22,8 @@ public struct SensorReading: Equatable, Sendable {
 
 /// Parses `sensors -j` JSON or the plain-text `sensors` format (the probe tries -j first, then plain).
 public enum SensorsOutputParser {
-    // A real host stays far below both; without them a hostile one decides how long the parse takes.
+    // A real host stays far below these; without them a hostile one decides how long the parse takes.
+    private static let maxJSONBytes = 262_144
     private static let maxLineBytes = 512
     private static let maxReadings = 1_024
 
@@ -37,7 +38,7 @@ public enum SensorsOutputParser {
     /// chip -> { "Adapter": String, feature -> { "tempN_input": Double, "tempN_max": Double, "tempN_crit": Double } }.
     /// Only `tempN_input` features become readings; fans, voltages, power and non-finite values are skipped.
     private static func parseJSON(_ raw: String) -> [SensorReading] {
-        guard let data = raw.data(using: .utf8),
+        guard raw.utf8.count <= maxJSONBytes, let data = raw.data(using: .utf8),
             let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return [] }
 

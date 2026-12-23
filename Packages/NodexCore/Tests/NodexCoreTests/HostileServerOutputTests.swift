@@ -58,6 +58,11 @@ struct HostileServerOutputTests {
         #expect(health(#""Status":"Up 2 hours (healthy)""#) == .healthy)
         #expect(health(#""Status":"Up 2 seconds (health: starting)""#) == .starting)
         #expect(health(#""Status":"Up 2 hours""#) == nil)
+        // Podman's JSON has the bare word, or nothing without a health check.
+        #expect(health(#""Status":"unhealthy""#) == .unhealthy)
+        #expect(health(#""Status":"healthy""#) == .healthy)
+        #expect(health(#""Status":"starting""#) == .starting)
+        #expect(health(#""Status":"""#) == nil)
     }
 
     @Test func groupHealthFollowsTheHealthChecks() throws {

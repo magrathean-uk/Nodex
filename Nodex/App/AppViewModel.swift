@@ -303,7 +303,7 @@ final class AppViewModel {
         return CapabilityGuidancePolicy.guidance(
             facts: facts,
             isChecking: capabilitiesCheckInFlight,
-            failure: capabilityDetectionError,
+            failure: capabilitiesReady ? nil : capabilityDetectionError,
             privilegedAccessConfigured: hasSudoAccess || hostConfig.username.lowercased() == "root",
             tmuxEnabled: hostConfig.tmuxEnabled)
     }
