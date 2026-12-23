@@ -441,11 +441,10 @@ struct FeatureExpansionSourceTests {
     func servicesCanOpenPendingShortcutRoute() throws {
         let services = try SourceHarness.text("Nodex/UI/Screens/Services/ServicesView.swift")
 
-        #expect(services.contains("selectedServiceID"))
         #expect(services.contains("consumePendingServiceRoute"))
         #expect(services.contains("viewModel.pendingServiceRoute"))
         #expect(services.contains("$0.name == pending.serviceID"))
-        #expect(services.contains("selectedServiceID = service.id"))
+        #expect(services.contains("openedRoute = ServiceDetailRoute(serverID: pending.serverID, service: service)"))
         #expect(services.contains("pending.actionIdentifier"))
         #expect(services.contains("armPendingShortcutActionIfNeeded"))
         #expect(services.contains("shortcutActionConfirmation"))

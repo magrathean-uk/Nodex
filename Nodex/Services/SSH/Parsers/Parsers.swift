@@ -396,6 +396,25 @@ internal enum Parsers {
         parseServices(allRaw: raw, failedRaw: nil)
     }
 
+    /// Adds the services that are installed but not in memory, so a stopped service stays in the list and can be
+    /// started again.
+    static func addingInstalledServices(to loaded: [ServiceInfo], unitFiles: String, links: String) -> [ServiceInfo] {
+        let unlisted = InstalledServicesPolicy.unlisted(
+            unitFiles: unitFiles, links: links, listed: Set(loaded.map(\.name))
+        ).map { unit in
+            ServiceInfo(
+                id: unit.name,
+                name: unit.name,
+                description: "Installed, not loaded",
+                loadState: unit.isMasked ? "masked" : InstalledServiceUnit.loadState,
+                activeState: "inactive",
+                subState: "dead",
+                state: unit.isMasked ? .other("masked") : .stopped
+            )
+        }
+        return unlisted.isEmpty ? loaded : (loaded + unlisted).sorted { $0.name < $1.name }
+    }
+
     static func parsePublicIP(_ raw: String) -> PublicIPInfo {
         let ipv4Pattern =
             #"(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)"#
@@ -594,6 +613,7 @@ internal enum Parsers {
             let load = String(parts[1])
             let active = String(parts[2])
             let sub = String(parts[3])
+            guard !SystemdServiceStatePolicy.isNotInstalled(load: load, active: active) else { continue }
             let desc = parts.count > 4 ? parts[4...].joined(separator: " ") : ""
             results.append(
                 ServiceInfo(
@@ -629,6 +649,7 @@ internal enum Parsers {
             let load = unit.load_state ?? unit.load ?? ""
             let active = unit.active_state ?? unit.active ?? ""
             let sub = unit.sub_state ?? unit.sub ?? unit.state ?? ""
+            guard !SystemdServiceStatePolicy.isNotInstalled(load: load, active: active) else { return nil }
             return ServiceInfo(
                 id: name,
                 name: name,

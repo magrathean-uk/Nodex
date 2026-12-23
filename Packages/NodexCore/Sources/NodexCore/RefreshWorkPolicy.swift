@@ -68,6 +68,8 @@ public struct ServiceListDerivation<Item> {
 public enum ServiceListFilter: Equatable, Sendable { case all, running, failed }
 
 public enum ServiceListPolicy {
+    /// A search covers every item, whatever the filter: someone who looks up a stopped service must not read
+    /// that it does not exist.
     public static func derive<Item>(
         _ items: [Item], filter: ServiceListFilter, search: String,
         isRunning: (Item) -> Bool, isFailed: (Item) -> Bool, matches: (Item, String) -> Bool
@@ -80,13 +82,17 @@ public enum ServiceListPolicy {
             let itemFailed = isFailed(item)
             if itemRunning { running += 1 }
             if itemFailed { failed += 1 }
-            let inFilter: Bool
-            switch filter {
-            case .all: inFilter = true
-            case .running: inFilter = itemRunning
-            case .failed: inFilter = itemFailed
+            let isShown: Bool
+            if search.isEmpty {
+                switch filter {
+                case .all: isShown = true
+                case .running: isShown = itemRunning
+                case .failed: isShown = itemFailed
+                }
+            } else {
+                isShown = matches(item, search)
             }
-            if inFilter, search.isEmpty || matches(item, search) { rows.append(item) }
+            if isShown { rows.append(item) }
         }
         return ServiceListDerivation(rows: rows, total: items.count, running: running, failed: failed)
     }

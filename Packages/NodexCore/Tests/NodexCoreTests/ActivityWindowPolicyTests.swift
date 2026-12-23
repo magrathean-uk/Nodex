@@ -19,7 +19,7 @@ struct ActivityWindowPolicyTests {
         let window = selection.window(now: now)
         let early = action("service.restart", at: now.addingTimeInterval(-5400))
         let late = action("service.stop", at: now.addingTimeInterval(-60))
-        let merged = ServiceIncidentTimelinePolicy.merge(journalLines: "", actionTranscripts: [early, late], window: window)
+        let merged = ServiceIncidentTimelinePolicy.merge(journalLines: "", actionTranscripts: [early, late], window: window).entries
         #expect(merged.count == 1)
         #expect(merged.first?.timestamp == early.timestamp)
     }
@@ -61,8 +61,8 @@ struct ActivityWindowPolicyTests {
         let stamp = "2026-05-31T12:00:00+0000"
         let line = "\(stamp) unit[1]: Started demo."
         let wide = ActivityWindow(start: .distantPast, end: .distantFuture)
-        let first = ServiceIncidentTimelinePolicy.merge(journalLines: "\(line)\n\(line)\n\(line)", actionTranscripts: [], window: wide)
-        let second = ServiceIncidentTimelinePolicy.merge(journalLines: "\(line)\n\(line)\n\(line)", actionTranscripts: [], window: wide)
+        let first = ServiceIncidentTimelinePolicy.merge(journalLines: "\(line)\n\(line)\n\(line)", actionTranscripts: [], window: wide).entries
+        let second = ServiceIncidentTimelinePolicy.merge(journalLines: "\(line)\n\(line)\n\(line)", actionTranscripts: [], window: wide).entries
         #expect(Set(first.map(\.id)).count == 3)
         #expect(first.map(\.id) == second.map(\.id))
     }
@@ -72,7 +72,7 @@ struct ActivityWindowPolicyTests {
         let window = ActivitySelection(minutes: 30).window(now: now)
         let inside = ContainerIncidentEvent(timestamp: now.addingTimeInterval(-60), action: "die", actorName: "demo", detail: "")
         let outside = ContainerIncidentEvent(timestamp: now.addingTimeInterval(-4000), action: "start", actorName: "demo", detail: "")
-        let merged = ContainerIncidentTimelinePolicy.merge(events: [inside, outside], logText: "", actionTranscripts: [], window: window)
+        let merged = ContainerIncidentTimelinePolicy.merge(events: [inside, outside], logText: "", actionTranscripts: [], window: window).entries
         #expect(merged.count == 1)
     }
 
@@ -84,8 +84,8 @@ struct ActivityWindowPolicyTests {
         let r1 = model.begin(window: w1)
         let r2 = model.begin(window: w2)
         let entry = ContainerActivityTimelineEntry(id: "a", kind: .log, title: "t", detail: "d", timestamp: now)
-        let appliedNewer = model.finish(r2, outcome: .loaded([entry]), now: now)
-        let appliedOlder = model.finish(r1, outcome: .loaded([]), now: now)
+        let appliedNewer = model.finish(r2, outcome: .loaded(ActivityTimelineContent(entries: [entry])), now: now)
+        let appliedOlder = model.finish(r1, outcome: .loaded(ActivityTimelineContent(entries: [])), now: now)
         #expect(appliedNewer)
         #expect(!appliedOlder)
         let shown = model.presentation
@@ -98,12 +98,12 @@ struct ActivityWindowPolicyTests {
         var model = ActivityTimelineModel()
         let w1 = ActivitySelection().window(now: now)
         let r1 = model.begin(window: w1)
-        model.finish(r1, outcome: .loaded([]), now: now)
+        model.finish(r1, outcome: .loaded(ActivityTimelineContent(entries: [])), now: now)
         #expect(model.presentation.status == .empty)
 
         let entry = ContainerActivityTimelineEntry(id: "a", kind: .log, title: "t", detail: "d", timestamp: now)
         let r2 = model.begin(window: w1)
-        model.finish(r2, outcome: .loaded([entry]), now: now)
+        model.finish(r2, outcome: .loaded(ActivityTimelineContent(entries: [entry])), now: now)
         let w2 = ActivitySelection(minutes: 60).older(now: now).window(now: now)
         let r3 = model.begin(window: w2)
         #expect(model.presentation.status == .loading)

@@ -155,9 +155,14 @@ actor MonitoringService {
                 userInfo: [NSLocalizedDescriptionKey: "systemctl could not list the services on this server."]
             )
         }
-        return Parsers.parseServices(
+        let loaded = Parsers.parseServices(
             allRaw: sections["SERVICES"] ?? raw,
             failedRaw: sections["SERVICES_FAILED"]
+        )
+        return Parsers.addingInstalledServices(
+            to: loaded,
+            unitFiles: sections["SERVICES_INSTALLED"] ?? "",
+            links: sections["SERVICES_LINKS"] ?? ""
         )
     }
 

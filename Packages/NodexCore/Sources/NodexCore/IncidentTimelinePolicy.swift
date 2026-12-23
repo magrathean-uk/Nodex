@@ -42,8 +42,29 @@ public struct ContainerActivityTimelineEntry: Identifiable, Equatable, Sendable 
     }
 }
 
-/// Gives repeats a stable identity in source order, sorts newest first and then applies the limit.
-private func limited(_ entries: [ContainerActivityTimelineEntry], maxEntries: Int) -> [ContainerActivityTimelineEntry] {
+/// The merged entries of one interval, newest first, and what a reader must know about them.
+public struct ActivityTimelineContent: Equatable, Sendable {
+    public static let cutNotice = "Not every entry is shown: older log lines are left out first."
+
+    public var entries: [ContainerActivityTimelineEntry]
+    /// Entries were left out to keep the list short.
+    public var isCut: Bool
+    /// The log answered with text that holds no entry, such as the notice that an account may not read the
+    /// system journal. The interval is then unknown, not quiet.
+    public var logWasUnreadable: Bool
+
+    public init(entries: [ContainerActivityTimelineEntry], isCut: Bool = false, logWasUnreadable: Bool = false) {
+        self.entries = entries
+        self.isCut = isCut
+        self.logWasUnreadable = logWasUnreadable
+    }
+}
+
+/// Gives repeats a stable identity in source order, applies the limit and sorts newest first. Actions and then
+/// events keep their places, because a busy log would otherwise push out the restart or crash a reader looks for.
+private func limited(
+    _ entries: [ContainerActivityTimelineEntry], maxEntries: Int, logWasUnreadable: Bool = false
+) -> ActivityTimelineContent {
     let ids = ActivityIdentity.disambiguate(entries.map(\.id))
     var unique = entries
     for index in unique.indices { unique[index].id = ids[index] }
@@ -53,7 +74,17 @@ private func limited(_ entries: [ContainerActivityTimelineEntry], maxEntries: In
             ? lhs.element.timestamp > rhs.element.timestamp
             : lhs.offset < rhs.offset
     }
-    return Array(ordered.map(\.element).prefix(max(1, maxEntries)))
+    .map(\.element)
+    let limit = max(1, maxEntries)
+    guard ordered.count > limit else {
+        return ActivityTimelineContent(entries: ordered, logWasUnreadable: logWasUnreadable)
+    }
+    let byImportance = [ContainerActivityTimelineKind.action, .event, .log].flatMap { kind in
+        ordered.filter { $0.kind == kind }
+    }
+    let kept = Set(byImportance.prefix(limit).map(\.id))
+    return ActivityTimelineContent(
+        entries: ordered.filter { kept.contains($0.id) }, isCut: true, logWasUnreadable: logWasUnreadable)
 }
 
 public enum ContainerIncidentTimelinePolicy {
@@ -63,7 +94,7 @@ public enum ContainerIncidentTimelinePolicy {
         actionTranscripts: [ActionTranscriptEntry],
         window: ActivityWindow? = nil,
         maxEntries: Int = 40
-    ) -> [ContainerActivityTimelineEntry] {
+    ) -> ActivityTimelineContent {
         let eventEntries = events.filter { window?.contains($0.timestamp) ?? true }.map { event in
             ContainerActivityTimelineEntry(
                 id: "event|\(event.timestamp.timeIntervalSince1970)|\(event.action)|\(event.actorName)",
@@ -142,8 +173,9 @@ public enum ServiceIncidentTimelinePolicy {
         actionTranscripts: [ActionTranscriptEntry],
         window: ActivityWindow? = nil,
         maxEntries: Int = 40
-    ) -> [ContainerActivityTimelineEntry] {
-        let logs = parseJournalLines(journalLines).filter { window?.contains($0.timestamp) ?? true }
+    ) -> ActivityTimelineContent {
+        let parsed = parseJournalLines(journalLines)
+        let logs = parsed.filter { window?.contains($0.timestamp) ?? true }
         let actions = actionTranscripts
             .filter { $0.feature.hasPrefix("service.") && (window?.contains($0.timestamp) ?? true) }
             .map { entry in
@@ -156,7 +188,16 @@ public enum ServiceIncidentTimelinePolicy {
                 )
             }
 
-        return limited(actions + logs, maxEntries: maxEntries)
+        return limited(
+            actions + logs, maxEntries: maxEntries, logWasUnreadable: parsed.isEmpty && holdsNotice(journalLines))
+    }
+
+    /// Whether the text has a line that is neither empty nor one of journalctl's own marks (`-- No entries --`).
+    private static func holdsNotice(_ raw: String) -> Bool {
+        raw.split(whereSeparator: \.isNewline).contains { line in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && !trimmed.hasPrefix("--")
+        }
     }
 
     private static func parseJournalLines(_ raw: String) -> [ContainerActivityTimelineEntry] {

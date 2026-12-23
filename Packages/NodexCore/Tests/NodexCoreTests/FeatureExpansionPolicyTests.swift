@@ -667,7 +667,7 @@ struct FeatureExpansionPolicyTests {
                 )
             ],
             maxEntries: 4
-        )
+        ).entries
 
         #expect(entries.count == 4)
         #expect(entries[0].kind == .action)
@@ -698,7 +698,7 @@ struct FeatureExpansionPolicyTests {
                 )
             ],
             maxEntries: 3
-        )
+        ).entries
 
         #expect(entries.count == 3)
         #expect(entries[0].kind == .action)

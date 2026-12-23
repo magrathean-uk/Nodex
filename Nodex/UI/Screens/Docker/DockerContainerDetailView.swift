@@ -304,7 +304,11 @@ struct DockerContainerDetailView: View {
 
     private var activityTimelineCard: some View {
         let shown = activityModel.presentation
-        return Card(title: "Activity Timeline", footer: activitySummary(shown.shownWindow ?? shown.requestedWindow)) {
+        let summary = activitySummary(shown.shownWindow ?? shown.requestedWindow)
+        return Card(
+            title: "Activity Timeline",
+            footer: shown.isCut ? "\(summary). \(ActivityTimelineContent.cutNotice)" : summary
+        ) {
             switch shown.status {
             case .loading where shown.entries.isEmpty:
                 LabeledContent("Loading activity…") { ProgressView() }
