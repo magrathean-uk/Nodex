@@ -48,4 +48,12 @@ struct CodeShapeTests {
         #expect(SourceScan.forbiddenShapes(in: source).isEmpty)
         #expect(SourceScan.stripCommentsAndStrings("#Index<Foo>([\\.a])").contains("#Index<Foo>"))
     }
+
+    @Test
+    func commentStripperKeepsStringsAndRefusesHalfReadSources() throws {
+        let code = try SourceScan.stripComments("let a = \"https://example.com\" // b\n/* c */ let d = #\"/* e */\"#")
+        #expect(code == "let a = \"https://example.com\"     \n        let d = #\"/* e */\"#")
+        #expect(throws: SourceScanError.self) { try SourceScan.stripComments("let a = 1 /* never closed") }
+        #expect(throws: SourceScanError.self) { try SourceScan.stripComments("let a = \"never closed") }
+    }
 }

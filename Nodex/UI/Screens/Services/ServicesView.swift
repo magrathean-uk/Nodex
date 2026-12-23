@@ -232,6 +232,7 @@ struct ServicesView: View {
                     NavigationLink(value: ServiceDetailRoute(serverID: viewModel.hostConfig.id, service: service)) {
                         ServiceRow(service: service)
                     }
+                    .accessibilityIdentifier("services.row")
                 }
             }
         }
