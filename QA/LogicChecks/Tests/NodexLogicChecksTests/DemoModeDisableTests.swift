@@ -64,13 +64,14 @@ struct DemoModeDisableTests {
         let helpers = try Self.source("Nodex/App/AppViewModel+Helpers.swift")
         let load = Self.functionBody(helpers, from: "func setModelContext(", to: "func saveAutoConnect(")
         #expect(Self.controlFlowLines(load) == [
+            "guard !serversLoadFailed else { return }",
             "if isDemoMode && serverStore.server(for: Self.demoServerConfig.id) != Self.demoServerConfig {",
             "if !isDemoMode,",
             "if selectedServerID == Self.demoServerConfig.id {",
             "if selectedServerID == nil {",
         ])
         #expect(load.contains("serverStore.removeUntouchedFixture(Self.demoServerConfig, metricsStore: metricsStore)"))
-        #expect(Self.ordered(load, ["loadServers()", "if isDemoMode &&", "if !isDemoMode,", "serverStore.removeUntouchedFixture"]))
+        #expect(Self.ordered(load, ["loadServers()", "guard !serversLoadFailed", "if isDemoMode &&", "if !isDemoMode,", "serverStore.removeUntouchedFixture"]))
     }
 
     /// Finding 6, and Exit's exact-fixture rule: in demo mode, changes to the demo server stay in

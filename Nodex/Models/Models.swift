@@ -694,8 +694,12 @@ struct DockerContainer: Identifiable, Sendable, Equatable {
     let podName: String?
     let createdAt: String
     let command: String
+    /// Nil when the container has no health check.
+    var health: ContainerHealthCheck? = nil
 
     var isRunning: Bool { status.isRunning }
+    /// A container that fails its health check still has the state "running".
+    var isUnhealthy: Bool { isRunning && health == .unhealthy }
 }
 
 struct DockerContainerStats: Identifiable, Sendable {
@@ -848,6 +852,10 @@ struct LogEvent: Identifiable, Equatable, Sendable {
     var severity: AlertSeverity
     var message: String
     var sourceService: String?
+    /// The journal's own priority, 0 (emergency) to 7 (debug); nil when the entry carried none.
+    var priority: Int? = nil
+    /// The program that logged it. `sourceService` holds the unit it ran in, which many programs can share.
+    var program: String? = nil
     var raw: String? = nil
 }
 

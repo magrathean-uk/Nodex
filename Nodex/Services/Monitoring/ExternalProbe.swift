@@ -10,6 +10,7 @@
 
 import Foundation
 import Network
+import NodexCore
 import os
 
 enum ExternalProbe {
@@ -35,35 +36,57 @@ enum ExternalProbe {
         return available
     }
 
+    /// Maps the error a waiting or failed connection carries.
+    static func dialOutcome(for error: NWError) -> BackgroundDialOutcome {
+        switch error {
+        case .dns:
+            return .nameNotResolved
+        case .posix(let code):
+            return BackgroundDialOutcome(posixError: code.rawValue)
+        default:
+            return .timedOut
+        }
+    }
+
     /// TCP-dials the server's SSH endpoint. A refused or unanswered connection
     /// both count as unreachable: either way the monitored service entry point
-    /// is down from this vantage.
-    static func tcpReachable(host: String, port: Int, timeout: TimeInterval) async -> Bool {
+    /// is down from this vantage. See `BackgroundDialOutcome.judgesServer` for the rest.
+    static func tcpProbe(host: String, port: Int, timeout: TimeInterval) async -> BackgroundDialOutcome {
         guard port > 0, port <= 65_535, let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
-            return false
+            return .timedOut
         }
         let connection = NWConnection(
             host: NWEndpoint.Host(host),
             port: nwPort,
             using: .tcp
         )
+        let waitingReason = OSAllocatedUnfairLock<BackgroundDialOutcome?>(initialState: nil)
 
-        return await withTaskGroup(of: Bool.self) { group in
+        return await withTaskGroup(of: BackgroundDialOutcome.self) { group in
             group.addTask {
-                await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                await withCheckedContinuation { (continuation: CheckedContinuation<BackgroundDialOutcome, Never>) in
                     let resumed = OSAllocatedUnfairLock(initialState: false)
                     connection.stateUpdateHandler = { state in
-                        let outcome: Bool?
+                        let outcome: BackgroundDialOutcome?
                         switch state {
                         case .ready:
-                            outcome = true
-                        case .failed, .cancelled:
-                            outcome = false
-                        case .waiting:
-                            // No viable route or connection refused; NW would
-                            // keep retrying past our window — treat as down.
-                            outcome = false
-                        case .setup, .preparing:
+                            outcome = .connected
+                        case .cancelled:
+                            outcome = .cancelled
+                        case .failed(let error):
+                            outcome = ExternalProbe.dialOutcome(for: error)
+                        case .waiting(let error):
+                            // A refusal is the host's answer. Anything else (no route
+                            // yet, DNS not ready) may clear while the network settles:
+                            // NW retries, and the timeout below reports the last reason.
+                            let reason = ExternalProbe.dialOutcome(for: error)
+                            waitingReason.withLock { $0 = reason }
+                            outcome = reason == .refused ? reason : nil
+                        case .preparing:
+                            // Trying again: an earlier reason no longer explains a timeout.
+                            waitingReason.withLock { $0 = nil }
+                            outcome = nil
+                        case .setup:
                             outcome = nil
                         @unknown default:
                             outcome = nil
@@ -82,10 +105,12 @@ enum ExternalProbe {
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
-                return false
+                // A cancelled sleep ends early: that is not a timeout.
+                if Task.isCancelled { return .cancelled }
+                return waitingReason.withLock { $0 } ?? .timedOut
             }
 
-            let first = await group.next() ?? false
+            let first = await group.next() ?? .cancelled
             // Cancelling resolves the pending state-handler continuation (via
             // .cancelled) so the implicit drain below cannot hang.
             connection.cancel()

@@ -162,9 +162,10 @@ struct SudoSession {
 
     func prime(password: String, channel: SSHClient.CommandChannel, timeout: TimeInterval = 10) async throws {
         if server.username.lowercased() == "root" { return }
+        // No terminal input: sudo could otherwise read the shell lines typed behind it.
         let check = try await client.executeWithStatus(
             on: server,
-            rawCommand: "sudo -n true",
+            rawCommand: "sudo -n true </dev/null",
             timeout: 5,
             channel: channel,
             readOnly: true

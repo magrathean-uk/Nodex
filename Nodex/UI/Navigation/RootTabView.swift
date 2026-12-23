@@ -5,6 +5,9 @@ struct RootTabView: View {
     @Environment(AppViewModel.self) private var viewModel
     @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appLock) private var appLock
+    @State private var didRunInitialTask = false
+    @State private var isActivationHeld = false  // Became active under the App Lock cover; runs once it clears.
     @State private var showInitialSync = false
     @State private var initialSyncStart = Date.distantPast
     /// Identifies the current first-connection attempt; a completion from an older one is ignored.
@@ -57,7 +60,7 @@ struct RootTabView: View {
         .preferredColorScheme(colorSchemeOverride)
         .sensoryFeedback(viewModel.hapticEvent.sensoryFeedback, trigger: viewModel.hapticTrigger)
         .hostKeyPromptPresentation()
-        .task { handleInitialTask(); consumePendingIntentRoute() }
+        .task(id: appLock.isCovered) { if !appLock.isCovered { resumeAfterCover() } }
         .onChange(of: isToolbarRefreshing) { _, busy in
             if !busy { consumePendingIntentRoute() }
         }
@@ -90,9 +93,8 @@ struct RootTabView: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
-                if showInitialSync { beginInitialSync() }
-                viewModel.sceneDidBecomeActive()
-                consumePendingIntentRoute()
+                viewModel.cancelBackgroundDisconnect()
+                if appLock.isCovered { isActivationHeld = true } else { handleActivation() }
             case .background:
                 viewModel.sceneDidEnterBackground()
             case .inactive:
@@ -104,6 +106,16 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             consumePendingIntentRoute()
         }
+    }
+    private func resumeAfterCover() {
+        if !didRunInitialTask { didRunInitialTask = true; handleInitialTask() }
+        if isActivationHeld { handleActivation() } else { consumePendingIntentRoute() }
+    }
+    private func handleActivation() {
+        isActivationHeld = false
+        if showInitialSync { beginInitialSync() }
+        viewModel.sceneDidBecomeActive()
+        consumePendingIntentRoute()
     }
     private func handleInitialTask() {
         if viewModel.shouldNavigateToSettings {
@@ -168,13 +180,17 @@ struct RootTabView: View {
         }
     }
     private func consumePendingIntentRoute() {
-        // A busy refresh leaves the route queued, so it is not lost before the switch (issue #35).
-        // `onChange(of: isToolbarRefreshing)` consumes it once the refresh ends.
-        guard !isToolbarRefreshing, NodexIntentRouteStore.hasPending else { return }
+        // A busy refresh leaves the route queued, so it is not lost before the switch (issue #35), and so does the
+        // App Lock cover. `onChange(of: isToolbarRefreshing)` or `resumeAfterCover` consumes it afterwards.
+        guard !appLock.isCovered, !isToolbarRefreshing, NodexIntentRouteStore.hasPending else { return }
         guard let route = NodexIntentRouteStore.consume() else { return }
         let targetTab = RootTab.fromIntentIdentifier(route.tabIdentifier)
         selectedTab = targetTab
         updateActiveTabSideEffects(for: targetTab)
+        // An opened alert is explained before the connection starts: its server is often the one that is down.
+        if let alertFindingID = route.alertFindingID {
+            viewModel.presentAlertOpen(route, findingID: alertFindingID)
+        }
         guard viewModel.hasAnyServers else {
             finishIntentRoute(route)
             return
@@ -197,15 +213,13 @@ struct RootTabView: View {
     /// Arms the route's tool, service and container destinations only for the server selected after the switch,
     /// or tells the user why nothing ran. Nothing falls back to the previous selection (issues #26 item 33, #35).
     private func finishIntentRoute(_ route: NodexIntentRoute) {
+        // An opened alert was already explained and arms nothing.
+        guard route.alertFindingID == nil else { return }
         let outcome = IntentRouteOutcome.resolve(
             requested: route.serverID,
             selected: viewModel.selectedServerID,
             available: Set(viewModel.servers.map(\.id))
         )
-        if let alertFindingID = route.alertFindingID {
-            presentAlertOpen(route, findingID: alertFindingID)
-            return
-        }
         guard case .armed(let serverID) = outcome else {
             let hasDestination =
                 route.settingsToolIdentifier != nil || route.serviceID != nil || route.containerID != nil
@@ -230,13 +244,5 @@ struct RootTabView: View {
             viewModel.pendingContainerRoute = .init(
                 serverID: serverID, containerID: containerID, actionIdentifier: route.containerActionIdentifier)
         }
-    }
-
-    /// Names the server and finding behind an opened alert, or explains that it is gone.
-    private func presentAlertOpen(_ route: NodexIntentRoute, findingID: String) {
-        let server = route.serverID.flatMap { id in viewModel.servers.first { $0.id == id } }
-        let firing = route.serverID.flatMap { BackgroundAlertStore.loadState().firing[$0]?[findingID] }
-        let outcome = AlertOpenOutcome.resolve(serverName: server?.displayName, firingTitle: firing?.title)
-        viewModel.intentRouteNotice = .init(title: outcome.title, message: outcome.message)
     }
 }

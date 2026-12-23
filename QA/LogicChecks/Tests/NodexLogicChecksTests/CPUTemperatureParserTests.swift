@@ -13,7 +13,8 @@ struct CPUTemperatureParserTests {
         let parsers = "Nodex/Services/SSH/Parsers/Parsers.swift"
         var members = try [
             "static func splitSections(", "static func parseThermalZones(", "static func parseRawThermalTemp(",
-            "static func parseSensorsOutput(", "static func parseTemperatures(",
+            "static func parseSensorsOutput(", "static func parseTemperatures(", "static func isCPUZoneName(",
+            "static func cpuZoneReading(",
         ].map { try decl($0, in: parsers) }
         // Helpers that identify a CPU hwmon device; absent before the fix.
         members += ["static func isCPUSensorName(", "static func parseHwmonCPUTemperature(", "static func isGPUReading("].compactMap {
@@ -65,6 +66,9 @@ struct CPUTemperatureParserTests {
     // The first thermal zone is not a CPU reading unless it is named like one.
     show("zone-first-unnamed", "[THERMAL_ZONES]\nacpitz:30000\niwlwifi_1:40000\n")
     show("zone-cpu-named", "[THERMAL_ZONES]\niwlwifi_1:40000\nx86_pkg_temp:52000\n")
+    // Rockchip's whole-chip zone is the CPU reading only when no zone is named closer.
+    show("zone-soc", "[THERMAL_ZONES]\ngpu-thermal:50000\nsoc-thermal:47000\n")
+    show("zone-soc-then-core", "[THERMAL_ZONES]\nsoc-thermal:47000\nbigcore0-thermal:53000\n")
     """#
 
     @Test(.timeLimit(.minutes(5)))
@@ -75,6 +79,7 @@ struct CPUTemperatureParserTests {
             "hwmon-nvme-then-coretemp=61.0", "hwmon-nvme-alone=none", "hwmon-gpu-alone=none",
             "hwmon-k10temp=45.5", "sensors-nvme-only=none",
             "sensors-gpu-chip-core=55.0", "sensors-gpu-label-core=56.0", "zone-first-unnamed=none", "zone-cpu-named=52.0",
+            "zone-soc=47.0", "zone-soc-then-core=53.0",
         ] {
             #expect(lines.contains(expected), "missing \(expected) in \(lines)")
         }

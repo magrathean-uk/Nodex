@@ -1,23 +1,22 @@
 # Nodex Release Smoke Checklist
 
-Run this checklist before TestFlight or App Store submission. Record the revision, build configuration, device or simulator, results, and skipped checks with blockers in the release record.
+Run this checklist before App Store submission. Record the revision, build configuration, device or simulator, results, and skipped checks with blockers in the release record.
 
-The current release candidate is **6.1.1 (3)**. Validate the matching
-[`marketing/app-store/6.1.1/metadata`](../marketing/app-store/6.1.1/metadata) and keep
-the earlier v5 release metadata unchanged.
+`<version>` below is the `MARKETING_VERSION` in `Nodex.xcodeproj`. Validate the matching
+directory under [`marketing/app-store`](../marketing/app-store) and keep the metadata of
+earlier releases unchanged.
 
 ## Release proof interface
 
 Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and all three SwiftPM suites):
 
-- Use the routed development shell on the maintainer's machine. Admit SwiftPM and Xcode commands through `hostload run --pool xcode --strict --wait 2400 -- <command>` and use four compiler jobs.
-- Check `${NODEX_BUILD_ENV:-../build-env.sh}`; source it when present. See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for commands and cache requirements.
+- See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for the build commands, and use four compiler jobs.
 - Run `swift test --package-path Packages/NodexCore`.
 - Run `swift test --package-path QA/LogicChecks`.
 - Run `swift test --package-path QA/SSHRuntimeChecks`.
 - Build the `Nodex Dev` scheme; the shared schemes have no StoreKit configuration.
 - Keep `DerivedData`, `.build`, runtime logs, keys, provisioning profiles, and local plist overrides untracked.
-- If the env helper is missing, use explicit build, package-cache, scratch, result-bundle, and archive paths on the approved development drive.
+- Keep result bundles and archives outside the repository.
 
 ## Local build and fast checks
 
@@ -65,10 +64,11 @@ Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and
 
 - Refresh screenshots only when UI or store-facing flows changed.
 - `MarketingScreenshotTests` saves nine named PNG attachments in the test result
-  bundle. Export them to the approved artifact drive with
+  bundle. Export them to a folder outside the repository with
   `xcrun xcresulttool export attachments --path <run.xcresult> --output-path <screenshots-directory> --filter '*.png'`.
+- Track only the final App Store set, under `artifacts/`; other captures stay outside the repository.
 - Re-check deployment target and release metadata before archiving.
-- Run `asc metadata validate --dir marketing/app-store/6.1.1/metadata`. Check the description, “What's New,” and support, marketing, and privacy URLs before applying metadata in ASC.
+- Run `asc metadata validate --dir marketing/app-store/<version>/metadata`. Check the description, “What's New,” and support, marketing, and privacy URLs before applying metadata in ASC.
 - Build and export a signed Release archive before upload. Upload the verified build to App Store Connect, then confirm its version, build number, and processing state there. Upload does not imply submission for review.
 
 ## Regression guards
@@ -119,3 +119,20 @@ failure as a blocker.
 - Confirm phone-side probes and unavailable on-host facts produce the expected findings without weakening Keychain access.
 - Check new findings, severity escalation, snooze, acknowledgement, recovery, and the per-server last-check display.
 - Record real-device scheduling observations separately from policy tests. Background refresh has no guaranteed interval.
+
+## Widgets
+
+- Check that the signed app and the signed widget extension both have the App Group `group.com.magrathean.nodexApp.health` (`codesign -d --entitlements - <path>` on the `.app` and on the `.appex` in its `PlugIns` folder).
+- Add each size: small, medium, inline, circular, and rectangular.
+- On a clean install the widget says "No health data". Turn background alerts on for one server and it says "Not checked yet"; turn them off again and it says "No servers checked".
+- After a background check, the result and the check time match what the app shows for that server.
+- When every check is more than an hour old, the widget says "Out of date", never "All clear".
+- When some servers are unchecked, out of date, or only partly checked, a clear result says "Clear, incomplete".
+- Turn alerts off for a server, and the widget no longer counts it. Delete another that has alerts on: its result goes at once, and after the next background check the widget no longer counts it as unchecked.
+
+## Telemetry
+
+- Install a build of the release commit on a simulator and crash it without a debugger attached: `SIMCTL_CHILD_MAGRATHEAN_TELEMETRY_TEST=crash xcrun simctl launch booted <bundle ID>`. Launch it again without the variable and confirm that the crash report arrives with the right version and build.
+- Open some tabs, then open the app again the next day and confirm that the usage events arrive. They become due at a random time one to seven hours after midnight UTC and go out when the app next comes to the foreground.
+- Read both on the server: they hold no server name, address, user name, service name, or command output, and match the list in [SECURITY.md](../.github/SECURITY.md#telemetry).
+- With the owner's approval, close the remote switch for Nodex, bring the app to the foreground, and confirm that no new event or crash report arrives. Open the switch again and record both times.

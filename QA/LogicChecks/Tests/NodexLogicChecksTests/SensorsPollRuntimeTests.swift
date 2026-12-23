@@ -80,6 +80,13 @@ struct SensorsPollRuntimeTests {
             var capabilities: Int?
             var capabilitiesReady = false
             var capabilityDetectionError: String?
+            var storedTemperatures: [Double] = []
+            func persistSlowReadings(
+                rootUsed: Int64?, rootTotal: Int64?, temperature: Double?, now: Date = Date(), serverID: UUID
+            ) {
+                guard selectedServerID == serverID, rootUsed == nil, rootTotal == nil, let temperature else { return }
+                storedTemperatures.append(temperature)
+            }
         }
         """#
     }
@@ -121,6 +128,7 @@ struct SensorsPollRuntimeTests {
             model.monitoringService.outcome = { sensors(cpu: 64) }
             await model.fetchSensorsTemperatureIfNeeded(for: host)
             print("only-after-empty calls=\(model.monitoringService.calls) cpu=\(model.temperatures.cpu?.currentCelsius ?? -1)")
+            print("only-stored=\(model.storedTemperatures)")
         }
         // 2. an empty result (no sensors, NO_SENSORS) or an error is asked once per connection.
         do {
@@ -162,6 +170,7 @@ struct SensorsPollRuntimeTests {
             // The static poll stays the source: no further sensors fetch.
             await model.fetchSensorsTemperatureIfNeeded(for: host)
             print("raced-calls=\(model.monitoringService.calls)")
+            print("raced-stored=\(model.storedTemperatures)")
         }
         // 5. a result with no CPU reading (GPU or other sensors only) is merged once, never becomes the CPU
         // source and never clears a CPU reading; it settles the fallback.
@@ -188,6 +197,7 @@ struct SensorsPollRuntimeTests {
             model.monitoringService.outcome = { sensors(cpu: 62) }
             await model.fetchSensorsTemperatureIfNeeded(for: host)
             print("gpuonly-recovered cpu=\(model.temperatures.cpu?.currentCelsius ?? -1) calls=\(model.monitoringService.calls)")
+            print("gpuonly-stored=\(model.storedTemperatures)")
         }
         // 4. a result for a server that is no longer selected is dropped and does not settle the next one.
         do {
@@ -205,6 +215,16 @@ struct SensorsPollRuntimeTests {
     func sensorsOnlyHostShowsItsCPUTemperature() throws {
         let lines = try Self.output.get()
         for expected in ["only-cpu=61.0", "only-overview=61.0", "only-all=2", "only-calls=2 refreshed=63.0", "only-after-empty calls=4 cpu=64.0"] {
+            #expect(lines.contains(expected), "missing \(expected) in \(lines)")
+        }
+    }
+
+    /// Only a CPU reading that sensors supplied just now reaches History: not one kept from an earlier poll
+    /// (an empty or GPU-only answer) and not the static poll's, which that poll stores itself.
+    @Test(.timeLimit(.minutes(5)))
+    func everyFreshSensorsReadingIsStoredOnce() throws {
+        let lines = try Self.output.get()
+        for expected in ["only-stored=[61.0, 63.0, 64.0]", "gpuonly-stored=[61.0, 62.0]", "raced-stored=[]"] {
             #expect(lines.contains(expected), "missing \(expected) in \(lines)")
         }
     }

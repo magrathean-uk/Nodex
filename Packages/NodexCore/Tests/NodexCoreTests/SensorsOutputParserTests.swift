@@ -90,6 +90,13 @@ struct SensorsOutputParserTests {
         #expect(SensorsOutputParser.parse("{}").isEmpty)
     }
 
+    /// Sorting the names of a host that sends thousands of chips would hold up every poll.
+    @Test
+    func oversizedJSONIsNotRead() {
+        let chips = (0..<8_000).map { #""chip-\#($0)":{"x":{"temp1_input":40}}"# }.joined(separator: ",")
+        #expect(SensorsOutputParser.parse("{\(chips)}").isEmpty)
+    }
+
     @Test
     func leadingWhitespaceBeforeJSONStillDetected() {
         #expect(SensorsOutputParser.parse("\n  " + Self.json).count == 5)

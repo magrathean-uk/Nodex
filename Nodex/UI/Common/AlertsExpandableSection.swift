@@ -10,7 +10,8 @@ struct AlertsExpandableSection: View {
     @State private var isExpanded: Bool = false
     @State private var expandedAlertID: UUID? = nil
 
-    private static let owner = "overviewAlertsDisclosure"
+    /// One per view: with two windows, closing one must not stop the poll of the other.
+    @State private var pollOwner = UUID().uuidString
 
     private var alerts: [AlertItem] { viewModel.alerts }
     private var counts: AlertsDisclosurePolicy.Counts {
@@ -49,18 +50,18 @@ struct AlertsExpandableSection: View {
         }
         .onChange(of: isExpanded) { _, expanded in
             if expanded {
-                viewModel.requestAlertsPolling(owner: Self.owner)
+                viewModel.requestAlertsPolling(owner: pollOwner)
                 Task { await viewModel.refreshAlertsNow() }
             } else {
-                viewModel.releaseAlertsPolling(owner: Self.owner)
+                viewModel.releaseAlertsPolling(owner: pollOwner)
             }
         }
         .onDisappear {
-            if isExpanded { viewModel.releaseAlertsPolling(owner: Self.owner) }
+            if isExpanded { viewModel.releaseAlertsPolling(owner: pollOwner) }
         }
         .onAppear {
             if isExpanded {
-                viewModel.requestAlertsPolling(owner: Self.owner)
+                viewModel.requestAlertsPolling(owner: pollOwner)
                 Task { await viewModel.refreshAlertsNow() }
             }
         }
@@ -132,19 +133,22 @@ struct AlertsExpandableSection: View {
             .foregroundStyle(DS.textSecondary)
             alertRows
         }
+        // Always reachable: snooze, acknowledge, journal access and service journals live there.
+        NavigationLink {
+            AlertsView()
+        } label: {
+            Label(
+                AlertsDisclosurePolicy.needsSeeAll(total: alerts.count)
+                    ? "See all \(alerts.count) alerts" : "Alerts and journal",
+                systemImage: "list.bullet"
+            )
+        }
     }
 
     @ViewBuilder
     private var alertRows: some View {
         ForEach(alerts.prefix(AlertsDisclosurePolicy.inlineLimit)) { alert in
             alertRow(alert: alert)
-        }
-        if AlertsDisclosurePolicy.needsSeeAll(total: alerts.count) {
-            NavigationLink {
-                AlertsView()
-            } label: {
-                Label("See all \(alerts.count) alerts", systemImage: "list.bullet")
-            }
         }
     }
 

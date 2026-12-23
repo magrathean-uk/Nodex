@@ -73,7 +73,8 @@ struct SettingsView: View {
         .alert("Reset App?", isPresented: $showResetConfirmation) {
             Button("Reset", role: .destructive) {
                 settings.resetAppData()
-                hasCompletedOnboarding = false
+                // Servers that could not be deleted stay listed, so the reset can be run again.
+                hasCompletedOnboarding = !settings.servers.isEmpty
                 showingOnboarding = false
             }
             Button("Cancel", role: .cancel) {}

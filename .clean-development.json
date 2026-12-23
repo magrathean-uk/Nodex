@@ -9,22 +9,22 @@
     "guards": {
       "host": "linux",
       "cmd": "QA/fast-checks.sh --guards-only",
-      "reason": "POSIX sh grep and git guards; verify on Hostman"
+      "reason": "POSIX sh, grep and git only"
     },
     "nodexcore-tests": {
       "host": "linux",
       "cmd": "swift test -j 4 --package-path Packages/NodexCore",
-      "reason": "Foundation-only SwiftPM package; verify on Hostman"
+      "reason": "Pure Swift package with only Foundation; builds and passes on Linux"
     },
     "logic-checks": {
-      "host": "linux",
+      "host": "mac",
       "cmd": "swift test -j 4 --package-path QA/LogicChecks",
-      "reason": "Swift Testing on NodexCore; SwiftData tests guarded by canImport; verify on Hostman"
+      "reason": "Compiles app sources that need Apple modules, and runs /bin/zsh"
     },
     "ssh-runtime-checks": {
-      "host": "linux",
+      "host": "mac",
       "cmd": "swift test -j 4 --package-path QA/SSHRuntimeChecks",
-      "reason": "swift-nio-ssh and swift-crypto only; verify on Hostman"
+      "reason": "Compiles app files that import CommonCrypto, CryptoKit and os"
     },
     "ios-sim-build": {
       "host": "mac",

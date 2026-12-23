@@ -19,11 +19,17 @@ The planner treats private address ranges, loopback, link-local addresses, local
 
 ## Wake cycle
 
-`AppViewModel.runBackgroundHealthCheck()` re-arms the next request, skips when there is no network path, and processes opted-in servers sequentially. The loop checks a 22-second run budget before starting another server; this is not a per-server budget or a hard deadline for an operation already running.
+`AppViewModel.runBackgroundHealthCheck()` re-arms the next request, skips when there is no network path, and processes opted-in servers one after another. Servers never checked come first, then those checked least recently, so a short run does not always skip the same ones. Leading a run counts as a turn even when iOS ends it early, so one slow server cannot hold the first place. The loop checks a 22-second run budget before starting another server; this is not a per-server budget or a hard deadline for an operation already running.
 
-For each server, it probes SSH reachability with an 8-second timeout and one retry after 2 seconds. When reachable, it runs planned public HTTP probes concurrently and attempts on-host facts through the existing SSH transport. An unsuccessful facts fetch supplies no on-host facts for that cycle. It does not prompt for credentials or use sudo.
+For each server, it probes SSH reachability with an 8-second timeout and one retry after 2 seconds. A refused connection ends the wait early; any other failure may clear while the network settles, so it waits for the timeout. A failed name lookup or a phone without a route says nothing about the server: it counts as not checked, raises no alert and keeps its old state, widget row and check time, and it goes to the back of the order. When reachable, it runs planned public HTTP probes concurrently and attempts on-host facts through the existing SSH transport, for at most 10 seconds. An unsuccessful or late facts fetch supplies no on-host facts for that cycle. It does not prompt for credentials or use sudo.
 
 The evaluator suppresses findings for unavailable facts. An unreachable SSH endpoint produces the reachability finding instead of a cascade of port and HTTP failures. Delivery decisions and per-server check times are persisted through `BackgroundAlertStore`.
+
+## Widget data
+
+Each completed check also writes one row for its server to the health file that the widget reads: server ID, check time, worst status and whether the check was partial. The row is written before notifications are delivered. A server that the run did not finish keeps its old row and time, and the widget treats a row as out of date after an hour. Turning alerts off for a server or deleting it removes its row, and so does a change of its connection details.
+
+`HealthWidgetCacheWriter` in the app is the only writer. The file is in the App Group `group.com.magrathean.nodexApp.health`, which both the app and the widget extension need in their entitlements; without it the widget has no data. `BackgroundAlertStore` does not use the App Group: it keeps its state in the app's standard defaults.
 
 ## Notifications
 
@@ -44,6 +50,7 @@ Phone-side probes do not require SSH secrets. On-host checks depend on available
 - `Packages/NodexCore/Sources/NodexCore/BackgroundAlertingPolicy.swift`: planning, fact parsing, evaluation and delivery decisions.
 - `Nodex/Services/Monitoring/ExternalProbe.swift`: credential-free phone-side probes.
 - `Nodex/App/AppViewModel+BackgroundAlerts.swift`: scheduling and the wake cycle.
+- `Nodex/App/HealthWidgetCacheWriter.swift` and `Nodex/Shared/HealthWidgetCache.swift`: writer and reader of the widget file.
 - `Nodex/App/BackgroundAlertStore.swift` and `NotificationService.swift`: local state and delivery.
 - `Nodex/App/NodexApp.swift` and `Info.plist`: background task registration.
 - `QA/LogicChecks/Tests/NodexLogicChecksTests/BackgroundAlertingPolicyTests.swift` and `BackgroundAlertingChecksTests.swift`: policy and source-contract checks.

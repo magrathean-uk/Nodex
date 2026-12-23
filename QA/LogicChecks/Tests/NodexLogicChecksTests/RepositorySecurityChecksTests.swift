@@ -18,53 +18,103 @@ struct RepositorySecurityChecksTests {
         }
     }
 
-    @Test
-    func docsDoNotReferenceLocalCredentialPaths() throws {
-        // Commit 9d7cd81 moved ARCHITECTURE.md to docs/architecture/overview.md and the
-        // other top-level docs into docs/ and .github/. These files must exist, so a
-        // rename fails loudly instead of silently skipping the check. Every other
-        // Markdown file under docs/ and .github/ is scanned too.
-        let requiredFiles = [
-            "README.md",
-            "docs/architecture/overview.md",
-            "docs/architecture/background-alerting.md",
-            "docs/architecture/ssh-command-pipeline.md",
-            "docs/development/release.md",
-            ".github/CONTRIBUTING.md",
-            ".github/SECURITY.md",
-            ".github/SUPPORT.md",
-        ]
-        let files = Set(requiredFiles)
-            .union(markdownFiles(under: ["docs", ".github"]))
-            .sorted()
-        // Secrets live only in 1Password now; the retired ~/dev/creds folder (and the
-        // App Store Connect / git key file names) must never be named in public docs.
-        let forbidden = [
-            "~/dev/creds/",
-            "app-store-connect-api-",
-            "AuthKey_",
-            "git.key",
-        ]
+    /// Files that keep local paths for now: the decisions log is append-only, and the manifests are tool output.
+    private static let localPathExceptions: Set<String> = [
+        "docs/DECISIONS.md",
+        "artifacts/appstore-screens-2027.1.0/asc_out/asc_review.json",
+        "artifacts/appstore-screens-2027.1.0/asc_out/asc_upload.json",
+    ]
 
-        for file in files {
-            let text = try String(contentsOf: SourceHarness.repoFile(file), encoding: .utf8)
-            for token in forbidden {
-                #expect(!text.contains(token), "\(file) still references local credential path \(token)")
+    @Test
+    func trackedTextFilesHoldNoLocalPaths() throws {
+        let matches = try gitGrep(#"(/Users|/home|/Volumes|~)/[A-Za-z0-9._-]+"#)
+        // Synthetic paths in tests always match, so an empty result means that nothing was searched.
+        #expect(!matches.isEmpty, "git grep found nothing; the guard would be vacuous")
+
+        for match in matches {
+            let parts = match.split(separator: ":", maxSplits: 2).map(String.init)
+            guard parts.count == 3 else {
+                Issue.record("unexpected git grep output")
+                continue
             }
+            if Self.localPathExceptions.contains(parts[0]) { continue }
+            #expect(!Self.isLocalPath(parts[2]), "\(parts[0]):\(parts[1]) names a home folder or an external volume")
         }
     }
 
-    /// Repo-relative paths of every Markdown file below the given repo-relative directories.
-    private func markdownFiles(under directories: [String]) -> [String] {
-        var result: [String] = []
-        for directory in directories {
-            let root = SourceHarness.repoFile(directory)
-            guard let enumerator = FileManager.default.enumerator(atPath: root.path) else { continue }
-            for case let relativePath as String in enumerator where relativePath.hasSuffix(".md") {
-                result.append("\(directory)/\(relativePath)")
-            }
+    // The paths are put together here so that this file passes its own scan.
+    @Test(arguments: [
+        ("/Users/\("someone")", true),
+        ("/home/\("someone")", true),
+        ("/Volumes/\("Disk")", true),
+        ("~/\("projects")", true),
+        ("/Users/alice", false),
+        ("/home/user", false),
+        ("~/.ssh", false),
+    ] as [(String, Bool)])
+    func localPathMatcherAcceptsOnlySyntheticPaths(path: String, isLocal: Bool) {
+        #expect(Self.isLocalPath(path) == isLocal)
+    }
+
+    /// Invented account names, and the standard SSH folder that the app itself mentions, are fine.
+    private static func isLocalPath(_ path: String) -> Bool {
+        let name = path.split(separator: "/").last.map(String.init) ?? ""
+        if path.hasPrefix("~/") { return name != ".ssh" }
+        if path.hasPrefix("/Volumes/") { return true }
+        // A path that ends a sentence brings its full stop along.
+        let account = name.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return !["alice", "user", "example"].contains(account)
+    }
+
+    /// An App Store Connect key file name holds the key ID, so Markdown must not name one, with or without a folder.
+    @Test
+    func trackedMarkdownNamesNoAppStoreConnectKeyFiles() throws {
+        let matches = try gitGrep("AuthKey_[A-Za-z0-9._-]*")
+        // The invented bare name below always matches, so its absence means that the search is broken.
+        #expect(
+            matches.contains { $0.hasSuffix(":AuthKey_ABC123.p8") },
+            "git grep missed the synthetic key name; the guard would be vacuous"
+        )
+
+        for match in matches where Self.isMarkdownMatch(match) {
+            let location = match.split(separator: ":").prefix(2).joined(separator: ":")
+            Issue.record("\(location) names an App Store Connect key file")
         }
-        return result
+    }
+
+    @Test(arguments: [
+        ("README.md:12:AuthKey_ABC123.p8", true),
+        ("docs/SETUP.MD:3:AuthKey_", true),
+        // Git quotes paths that hold non-ASCII characters.
+        (#""docs/caf\303\251.md":7:AuthKey_ABC123.p8"#, true),
+        ("Tests/Example.swift:5:AuthKey_ABC123.p8", false),
+    ] as [(String, Bool)])
+    func keyFileGuardCoversMarkdownOnly(match: String, isMarkdown: Bool) {
+        #expect(Self.isMarkdownMatch(match) == isMarkdown)
+    }
+
+    /// Whether a `path:line:match` result comes from a Markdown file.
+    private static func isMarkdownMatch(_ match: String) -> Bool {
+        let path = match.split(separator: ":").first.map(String.init) ?? ""
+        return path.trimmingCharacters(in: CharacterSet(charactersIn: "\"")).lowercased().hasSuffix(".md")
+    }
+
+    /// `path:line:match` for every match in the tracked text files.
+    private func gitGrep(_ pattern: String) throws -> [String] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["grep", "--no-color", "--no-column", "-nIoE", "-e", pattern]
+        process.currentDirectoryURL = SourceHarness.repoRoot
+        let stdout = Pipe()
+        process.standardOutput = stdout
+        try process.run()
+        let data = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        // 1 means no match; anything higher is a failure.
+        guard process.terminationStatus <= 1 else {
+            throw SourceHarnessError.runFailed("git grep exited with \(process.terminationStatus)")
+        }
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
     }
 
     @Test

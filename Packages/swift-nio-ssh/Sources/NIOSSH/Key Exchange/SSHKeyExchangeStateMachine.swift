@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: needs no common MAC when the negotiated cipher is an AEAD scheme.
 
 import Crypto
 import NIOCore
@@ -339,7 +340,9 @@ struct SSHKeyExchangeStateMachine {
         }
 
         // Ok, now we need to find the right transport protection scheme. This can technically fail.
-        guard let scheme = self.transportProtectionSchemes.first(where: { $0.cipherName == clientEncryption && ($0.macNames.isEmpty || $0.macNames.contains(String(clientMAC))) }) else {
+        guard let scheme = self.transportProtectionSchemes.first(where: { scheme in
+            scheme.cipherName == clientEncryption && (scheme.macNames.isEmpty || clientMAC.map { scheme.macNames.contains(String($0)) } ?? false)
+        }) else {
             throw NIOSSHError.keyExchangeNegotiationFailure
         }
 
@@ -413,7 +416,7 @@ struct SSHKeyExchangeStateMachine {
         throw NIOSSHError.keyExchangeNegotiationFailure
     }
 
-    private func negotiatedTransportProtection(peerEncryptionAlgorithms: [Substring], peerMacAlgorithms: [Substring]) throws -> (encryption: Substring, mac: Substring) {
+    private func negotiatedTransportProtection(peerEncryptionAlgorithms: [Substring], peerMacAlgorithms: [Substring]) throws -> (encryption: Substring, mac: Substring?) {
         // Ok, rephrase as client and server instead of us and them.
         let clientEncryptionAlgorithms: [Substring]
         let serverEncryptionAlgorithms: [Substring]
@@ -437,6 +440,12 @@ struct SSHKeyExchangeStateMachine {
         // is in the server's list as well.
         guard let encryption = clientEncryptionAlgorithms.first(where: { serverEncryptionAlgorithms.contains($0) }) else {
             throw NIOSSHError.keyExchangeNegotiationFailure
+        }
+
+        // An AEAD cipher authenticates its own packets, so the MAC lists do not matter for it. Like OpenSSH, we
+        // don't ask for a common MAC then: a server may only offer MACs that we don't have.
+        if let scheme = self.transportProtectionSchemes.first(where: { $0.cipherName == encryption }), scheme.macNames.isEmpty {
+            return (encryption, nil)
         }
 
         // Ok great, now work out what we negotiated as a MAC.

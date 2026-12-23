@@ -5,6 +5,8 @@
 - [SSH command pipeline](architecture/ssh-command-pipeline.md)
 - [Background alerting](architecture/background-alerting.md)
 - [Release workflow](development/release.md)
+- [Decisions](DECISIONS.md): what was decided and why
+- [Passover](PASSOVER.md): current state and open items
 - [Trademarks](legal/trademarks.md)
 - [Third-party notices](legal/third-party-notices.md) — the dependency inventory behind
   [NOTICE](../NOTICE)

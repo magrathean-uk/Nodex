@@ -35,6 +35,9 @@ struct SSHDiagnostic: Sendable {
         if let e = error as? ChannelError {
             return fromChannel(e)
         }
+        if let e = error as? IOError {
+            return fromPOSIX(NSError(domain: NSPOSIXErrorDomain, code: Int(e.errnoCode)))
+        }
         let nsError = error as NSError
         if nsError.domain == NSPOSIXErrorDomain {
             return fromPOSIX(nsError)
@@ -59,7 +62,7 @@ struct SSHDiagnostic: Sendable {
 
     /// User-facing error string combining summary + suggestion.
     var userMessage: String {
-        "\(summary) \(suggestion)"
+        suggestion.isEmpty ? summary : "\(summary) \(suggestion)"
     }
 
     // MARK: - Nodex SSHError
@@ -107,7 +110,8 @@ struct SSHDiagnostic: Sendable {
             return .init(
                 title: "Connection Failed",
                 summary: msg,
-                suggestion: "Check your server settings and try again.",
+                // A message from SSHConnectionErrorMapper ends with its own advice, after a dash.
+                suggestion: msg.contains(" — ") ? "" : "Check your server settings and try again.",
                 rawMessage: msg
             )
         case .authenticationFailed(let msg):
@@ -221,7 +225,7 @@ struct SSHDiagnostic: Sendable {
             return .init(
                 title: "Connection Closed",
                 summary: "The server closed the connection.",
-                suggestion: "Try reconnecting. Check /var/log/auth.log on the server for clues.",
+                suggestion: "Try reconnecting. Check the SSH service's log on the server for clues.",
                 rawMessage: desc
             )
         }
@@ -250,7 +254,7 @@ struct SSHDiagnostic: Sendable {
             return .init(
                 title: "Connection Closed",
                 summary: "The server closed the connection.",
-                suggestion: "Try reconnecting. Check /var/log/auth.log on the server for clues.",
+                suggestion: "Try reconnecting. Check the SSH service's log on the server for clues.",
                 rawMessage: "ChannelError.eof"
             )
         case .ioOnClosedChannel, .alreadyClosed:

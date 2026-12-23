@@ -1,0 +1,190 @@
+import Foundation
+import Testing
+
+@testable import NodexLogicChecks
+
+/// Stored data against the real stores: Reset App leaves no row of any model behind, a failed load is not
+/// an empty server list, and thinning keeps every reading when core and slow rows alternate.
+/// One at a time: the programs share one settings domain, where the favourites live.
+@Suite(.serialized)
+struct StoredDataSafetyTests {
+    private static let storeSources = ServerPersistenceOrderTests.sourceFiles + ["Nodex/Models/Data/DataContainer.swift"]
+
+    private static let prelude = """
+    import Darwin
+    import Foundation
+    import NodexCore
+    import SwiftData
+
+    struct Boom: Error {}
+
+    final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
+        private var items: [String: Data] = [:]
+        func save(id: String, data: Data) throws { items[id] = data }
+        func read(id: String) -> Data? { items[id] }
+        func presence(id: String) -> SecureItemPresence { items[id] == nil ? .absent : .present }
+        func delete(id: String) { items.removeValue(forKey: id) }
+        func deleteAll() { items.removeAll() }
+    }
+
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("nodex-stored-data-\\(UUID().uuidString)", isDirectory: true)
+    try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+    @MainActor func makeStore(_ container: ModelContainer) -> ServerPersistenceStore {
+        let store = ServerPersistenceStore(credentialVault: CredentialStore(secureStore: MemorySecureStore()))
+        store.setModelContext(container.mainContext)
+        return store
+    }
+    @MainActor func server(_ name: String, _ host: String) -> HostConfig {
+        HostConfig(id: UUID(), displayName: name, hostname: host, port: 22, username: "admin",
+                   pollIntervalSeconds: 5, alertLookbackMinutes: 60)
+    }
+
+    """
+
+    private static func run(_ sources: [String], _ body: String) throws -> [String] {
+        let program = prelude + """
+        Task { @MainActor in
+            do {
+        \(body)
+                try? FileManager.default.removeItem(at: directory)
+                exit(0)
+            } catch {
+                print(error)
+                exit(1)
+            }
+        }
+        dispatchMain()
+        """
+        return try SourceHarness.run(sourceFiles: sources, program: program, linkNodexCore: true)
+            .split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// The schema's own model list is counted, so a model added later fails here until the reset clears it.
+    @Test(.timeLimit(.minutes(5)))
+    func resetClearsEveryModelAndTheServersStayGone() throws {
+        let lines = try Self.run(Self.storeSources, """
+                let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Reset.store"))
+                KnownHostsStore.shared.configure(context: container.mainContext)
+                MetricsStore.shared.setModelContext(container.mainContext)
+                @MainActor func count<Model: PersistentModel>(_: Model.Type) throws -> Int {
+                    try ModelContext(container).fetchCount(FetchDescriptor<Model>())
+                }
+                @MainActor func counts() throws -> [Int] {
+                    var result: [Int] = []
+                    for model in NodexSchemaV1.models { result.append(try count(model)) }
+                    return result
+                }
+
+                let store = makeStore(container)
+                store.load()
+                let first = server("First", "192.0.2.10")
+                store.add(first)
+                store.add(server("Second", "192.0.2.11"))
+                store.toggleFavorite(first.id)
+                try KnownHostsStore.shared.upsert(
+                    host: "192.0.2.10", port: 22, username: "admin",
+                    info: HostKeyInfo(keyType: "ssh-ed25519", fingerprint: "SHA256:abc", publicKey: "ssh-ed25519 AAAA"))
+                let seed = ModelContext(container)
+                seed.insert(SSHKeyRecord(name: "Key", fingerprint: "SHA256:key", keychainID: "key", keyType: "ed25519"))
+                seed.insert(MetricRecordData(serverId: first.id, timestamp: Date(), cpuUsage: 1, memoryUsage: 1, diskUsage: 1))
+                try seed.save()
+                let before = try counts()
+                print("seeded=\\(!before.contains(0))")
+
+                let refused = store.reset(save: { _ in throw Boom() })
+                print("refused=\\(refused) unchanged=\\(try counts() == before) listed=\\(store.servers.count) favourite=\\(store.isFavorite(first.id))")
+
+                let history = MetricsStore.shared.resetAll()
+                let done = store.reset()
+                print("done=\\(done && history) left=\\(try counts().reduce(0, +)) listed=\\(store.servers.count) favourite=\\(store.isFavorite(first.id))")
+
+                // What brought the servers back: a later save of the store's own list.
+                store.save()
+                let relaunched = makeStore(container)
+                relaunched.load()
+                print("relaunched=\\(relaunched.servers.count) again=\\(store.reset())")
+        """)
+        #expect(lines == [
+            "seeded=true",
+            "refused=false unchanged=true listed=2 favourite=true",
+            "done=true left=0 listed=0 favourite=false",
+            "relaunched=0 again=true",
+        ])
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aFailedLoadNeitherDeletesServersNorPrunesFavourites() throws {
+        let lines = try Self.run(Self.storeSources, """
+                let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Load.store"))
+                KnownHostsStore.shared.configure(context: container.mainContext)
+                @MainActor func rows() throws -> Int {
+                    try ModelContext(container).fetchCount(FetchDescriptor<ServerConfigRecord>())
+                }
+                let original = makeStore(container)
+                original.load()
+                let first = server("First", "192.0.2.10")
+                original.add(first)
+                original.add(server("Second", "192.0.2.11"))
+                original.toggleFavorite(first.id)
+
+                let store = makeStore(container)
+                store.load(fetch: { _ in throw Boom() })
+                let saved = store.save()
+                store.toggleFavorite(UUID())
+                print("failed=\\(store.loadFailed) saved=\\(saved) rows=\\(try rows())")
+
+                // Adding a server reads the rows again first, so it joins the others instead of replacing them.
+                store.add(server("Third", "192.0.2.12"))
+                print("failed=\\(store.loadFailed) listed=\\(store.servers.count) rows=\\(try rows()) favourite=\\(store.isFavorite(first.id))")
+        """)
+        #expect(lines == [
+            "failed=true saved=false rows=2",
+            "failed=false listed=3 rows=3 favourite=true",
+        ])
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func thinningKeepsCoreAndSlowReadingsInMemoryAndOnDisk() throws {
+        let lines = try Self.run(Self.storeSources, """
+                let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Thin.store"))
+                let id = UUID()
+                let now = Date()
+                // Two whole windows two days ago: a core row every 10 s, a slow row a second after each sixth one.
+                let base = (now.addingTimeInterval(-2 * 86_400).timeIntervalSince1970 / 300).rounded(.down) * 300
+                var records: [MetricRecord] = []
+                for index in 0..<60 {
+                    let at = Date(timeIntervalSince1970: base + Double(index) * 10)
+                    records.append(MetricRecord(serverId: id, timestamp: at, cpuUsage: 10, memoryUsage: 20, diskUsage: nil,
+                                                networkRxBytes: 1, networkTxBytes: 1))
+                    guard index.isMultiple(of: 6) else { continue }
+                    records.append(MetricRecord(serverId: id, timestamp: at.addingTimeInterval(1), cpuUsage: nil, memoryUsage: nil,
+                                                diskUsage: 30, cpuTemperature: 40, networkRxBytes: nil, networkTxBytes: nil))
+                }
+                func summary(_ rows: [MetricRecord]) -> String {
+                    "rows=\\(rows.count) cpu=\\(rows.compactMap(\\.cpuUsage).count) disk=\\(rows.compactMap(\\.diskUsage).count) temperature=\\(rows.compactMap(\\.cpuTemperature).count)"
+                }
+                let kept = MetricsRetention.apply(records, now: now)
+                print("memory \\(summary(kept)) stable=\\(MetricsRetention.apply(kept, now: now).map(\\.id) == kept.map(\\.id))")
+
+                let seed = ModelContext(container)
+                for record in records { seed.insert(MetricRecordData(from: record)) }
+                try seed.save()
+                // The second pass starts like a relaunch, so it thins what the first one left.
+                for pass in 1...2 {
+                    MetricsStore.shared.setModelContext(container.mainContext)
+                    MetricsStore.shared.addRecord(serverId: id, cpu: 1, memory: 1, disk: nil)
+                    MetricsStore.shared.flush()
+                    let old = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>())
+                        .map { $0.toMetricRecord() }.filter { $0.timestamp < now.addingTimeInterval(-86_400) }
+                    print("disk\\(pass) \\(summary(old)) same=\\(Set(old.map(\\.id)) == Set(kept.map(\\.id)))")
+                }
+        """)
+        #expect(lines == [
+            "memory rows=4 cpu=2 disk=2 temperature=2 stable=true",
+            "disk1 rows=4 cpu=2 disk=2 temperature=2 same=true",
+            "disk2 rows=4 cpu=2 disk=2 temperature=2 same=true",
+        ])
+    }
+}

@@ -58,6 +58,8 @@ public struct FleetLatestReadings: Equatable, Sendable {
 
 public enum FleetCoverageState: Equatable, Sendable {
     case fresh, delayed, stale, unavailable, neverObserved
+    /// The app is not polling this server, so old or missing readings say nothing about its health.
+    case notConnected
 }
 
 public struct FleetCoverage: Equatable, Sendable {
@@ -66,10 +68,13 @@ public struct FleetCoverage: Equatable, Sendable {
     public var stale = 0
     public var unavailable = 0
     public var neverObserved = 0
-    public var total: Int { fresh + delayed + stale + unavailable + neverObserved }
+    public var notConnected = 0
+    public var total: Int { fresh + delayed + stale + unavailable + neverObserved + notConnected }
     /// Servers whose latest evidence is current enough to describe now.
     public var current: Int { fresh + delayed }
     public var hasFullCurrentCoverage: Bool { total > 0 && fresh == total }
+    /// A server the app is polling has no fresh reading.
+    public var isMissingPolledReading: Bool { delayed + stale + unavailable + neverObserved > 0 }
     /// Newest sample age of the oldest reporting server, so historical evidence keeps its age.
     public var oldestSampleAt: Date?
 
@@ -82,6 +87,7 @@ public struct FleetCoverage: Equatable, Sendable {
         case .stale: stale += 1
         case .unavailable: unavailable += 1
         case .neverObserved: neverObserved += 1
+        case .notConnected: notConnected += 1
         }
     }
 
@@ -91,6 +97,7 @@ public struct FleetCoverage: Equatable, Sendable {
         stale += other.stale
         unavailable += other.unavailable
         neverObserved += other.neverObserved
+        notConnected += other.notConnected
         if let theirs = other.oldestSampleAt, oldestSampleAt.map({ theirs < $0 }) ?? true {
             oldestSampleAt = theirs
         }
@@ -140,6 +147,13 @@ public struct FleetException: Equatable, Identifiable, Sendable {
     public var id: String { "\(serverID.uuidString)-\(kind.rawValue)" }
 }
 
+/// A server the app is not polling, with the age of what it last read there.
+public struct FleetUnpolledServer: Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var lastSampleAt: Date?
+}
+
 public struct FleetSummary: Equatable, Sendable {
     public var serverCount = 0
     public var coverage = FleetCoverage()
@@ -148,6 +162,8 @@ public struct FleetSummary: Equatable, Sendable {
     public var disk = FleetAverage()
     /// Confirmed exceptions, most urgent first.
     public var exceptions: [FleetException] = []
+    /// Servers the app is not polling, in member order. Neutral, never an exception.
+    public var notConnected: [FleetUnpolledServer] = []
     public init() {}
 }
 
@@ -221,8 +237,11 @@ public enum FleetSummaryPolicy {
         }
     }
 
+    /// `polledServerIDs` are the servers the app is trying to poll; `nil` means all of them. Only
+    /// those can be "not reporting": nobody asked the others.
     public static func summarise(
-        _ members: [FleetMember], readings: [UUID: FleetLatestReadings], now: Date, pollInterval: TimeInterval
+        _ members: [FleetMember], readings: [UUID: FleetLatestReadings], now: Date, pollInterval: TimeInterval,
+        polledServerIDs: Set<UUID>? = nil
     ) -> FleetSummary {
         var summary = FleetSummary()
         summary.serverCount = members.count
@@ -232,8 +251,14 @@ public enum FleetSummaryPolicy {
         }
         for member in members {
             let latest = readings[member.id]
-            let state = coverageState(latest, now: now, pollInterval: pollInterval)
+            let isPolled = polledServerIDs?.contains(member.id) ?? true
+            let state = isPolled
+                ? coverageState(latest, now: now, pollInterval: pollInterval) : FleetCoverageState.notConnected
             summary.coverage.add(state)
+            if !isPolled {
+                summary.notConnected.append(
+                    FleetUnpolledServer(id: member.id, name: member.name, lastSampleAt: latest?.lastSampleAt))
+            }
             if let sampleAt = latest?.lastSampleAt,
                summary.coverage.oldestSampleAt.map({ sampleAt < $0 }) ?? true {
                 summary.coverage.oldestSampleAt = sampleAt
@@ -303,6 +328,7 @@ public final class FleetSummaryIndex {
     private var readings: [UUID: FleetLatestReadings] = [:]
     private var cache: [CacheKey: CacheEntry] = [:]
     private var cachedPollInterval: TimeInterval = 0
+    private var cachedPolledServerIDs: Set<UUID>?
 
     public init(members: [FleetMember] = []) {
         updateMembers(members)
@@ -333,9 +359,12 @@ public final class FleetSummaryIndex {
         cache = cache.filter { !$0.value.memberIDs.contains(id) }
     }
 
-    public func board(filter: FleetFilter, now: Date, pollInterval: TimeInterval) -> FleetBoard {
-        if pollInterval != cachedPollInterval {
+    public func board(
+        filter: FleetFilter, now: Date, pollInterval: TimeInterval, polledServerIDs: Set<UUID>? = nil
+    ) -> FleetBoard {
+        if pollInterval != cachedPollInterval || polledServerIDs != cachedPolledServerIDs {
             cachedPollInterval = pollInterval
+            cachedPolledServerIDs = polledServerIDs
             cache.removeAll()
         }
         let bucket = Int(now.timeIntervalSinceReferenceDate / 15)
@@ -353,7 +382,8 @@ public final class FleetSummaryIndex {
                 group = FleetGroupSummary(
                     id: id,
                     summary: FleetSummaryPolicy.summarise(
-                        scoped, readings: readings, now: now, pollInterval: pollInterval))
+                        scoped, readings: readings, now: now, pollInterval: pollInterval,
+                        polledServerIDs: polledServerIDs))
                 cache[key] = CacheEntry(summary: group, memberIDs: Set(scoped.map(\.id)), bucket: bucket)
             }
             groups.append(group)
@@ -363,6 +393,7 @@ public final class FleetSummaryIndex {
             total.memory.merge(group.summary.memory)
             total.disk.merge(group.summary.disk)
             total.exceptions += group.summary.exceptions
+            total.notConnected += group.summary.notConnected
         }
         total.exceptions.sort(by: FleetSummaryPolicy.ranked)
         return FleetBoard(total: total, groups: groups)

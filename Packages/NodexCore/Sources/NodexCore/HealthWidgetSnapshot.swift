@@ -68,38 +68,69 @@ public struct HealthWidgetRow: Codable, Equatable, Sendable {
     public var status: HealthWidgetStatus
     /// Some rules were skipped or facts were missing, so "clear" is not a full answer.
     public var partial: Bool
+    /// The worst known status among the rules this check skipped: a fault that was firing and has
+    /// not been measured since. `nil` when none is known, and in files written before it was kept.
+    public var notRechecked: HealthWidgetStatus?
+    /// When the `notRechecked` fault was last measured; `nil` when that is not known.
+    public var notRecheckedSince: Date?
 
-    public init(serverID: UUID, checkedAt: Date, status: HealthWidgetStatus, partial: Bool) {
+    public init(
+        serverID: UUID, checkedAt: Date, status: HealthWidgetStatus, partial: Bool,
+        notRechecked: HealthWidgetStatus? = nil, notRecheckedSince: Date? = nil
+    ) {
         self.serverID = serverID
         self.checkedAt = checkedAt
         self.status = status
         self.partial = partial
+        self.notRechecked = notRechecked
+        self.notRecheckedSince = notRecheckedSince
     }
 
     /// Maps one completed background evaluation (`BackgroundCheckEvaluator.evaluate`
     /// output plus the probe outcome) to a row. Unreachable outranks every finding;
     /// otherwise the worst finding severity wins and no findings means clear.
-    /// Skipped rules make the row partial; known failures still count.
+    /// Skipped rules make the row partial; known failures still count. `firing` is the alert state
+    /// after this check: a skipped rule that is still firing there is kept as `notRechecked`.
     public static func make(
         serverID: UUID,
         checkedAt: Date,
         outcome: BackgroundProbeOutcome,
         findings: [HealthFinding],
-        skippedRuleIDs: Set<UUID>
+        skippedRuleIDs: Set<UUID>,
+        firing: [String: FiringAlert] = [:]
     ) -> HealthWidgetRow {
-        var status = HealthWidgetStatus.clear
-        for finding in findings {
-            let candidate: HealthWidgetStatus
-            switch finding.severity {
-            case .info: candidate = .info
-            case .warning: candidate = .warning
-            case .critical: candidate = .critical
-            }
-            status = max(status, candidate)
-        }
+        var status = findings.map { Self.status(for: $0.severity) }.max() ?? .clear
         if !outcome.sshReachable { status = .unreachable }
+        let notRechecked = firing.values
+            .filter { skippedRuleIDs.contains($0.ruleID) }
+            .map { Self.status(for: $0.severity) }.max()
         return HealthWidgetRow(
-            serverID: serverID, checkedAt: checkedAt, status: status, partial: !skippedRuleIDs.isEmpty)
+            serverID: serverID, checkedAt: checkedAt, status: status, partial: !skippedRuleIDs.isEmpty,
+            notRechecked: notRechecked)
+    }
+
+    private static func status(for severity: HealthRuleSeverity) -> HealthWidgetStatus {
+        switch severity {
+        case .info: return .info
+        case .warning: return .warning
+        case .critical: return .critical
+        }
+    }
+
+    /// Dates `notRechecked` from the row this one replaces: the time that row already carried for a
+    /// fault this severe, or its own check when it carried only milder ones, so that check measured
+    /// the fault. Otherwise the time stays unknown: a worse fault's time says nothing about this one,
+    /// and an unreachable check measured no rule (the alert state can be raised in the foreground since).
+    public func keepingMeasuredTime(from previous: HealthWidgetRow) -> HealthWidgetRow {
+        guard let notRechecked else { return self }
+        var row = self
+        if previous.notRechecked == notRechecked {
+            row.notRecheckedSince = previous.notRecheckedSince
+        } else if previous.status != .unreachable, (previous.notRechecked ?? .clear) < notRechecked,
+            previous.status >= notRechecked {
+            row.notRecheckedSince = previous.checkedAt
+        }
+        return row
     }
 }
 
@@ -185,6 +216,13 @@ public struct HealthWidgetSummary: Equatable, Sendable {
     /// The newest `checkedAt` among the rows, for a "last checked" age.
     public let latestCheckedAt: Date?
     public let worstFreshStatus: HealthWidgetStatus?
+    /// The worst fault that is known but not confirmed by a fresh check: kept by a check that skipped
+    /// its rule, or found by a check that is now stale. Never `.clear`.
+    public let worstUnconfirmedStatus: HealthWidgetStatus?
+    /// Servers whose worst unconfirmed fault is `worstUnconfirmedStatus`.
+    public let unconfirmedCount: Int
+    /// When the oldest of those was last measured; `nil` when any of the times is unknown.
+    public let unconfirmedSince: Date?
     private let freshCounts: [HealthWidgetStatus: Int]
     private let snapshot: HealthWidgetSnapshot?
     private let staleAfter: TimeInterval
@@ -197,6 +235,16 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         now >= row.checkedAt.addingTimeInterval(staleAfter)
     }
 
+    private static func unconfirmed(
+        _ row: HealthWidgetRow, isStale: Bool
+    ) -> (status: HealthWidgetStatus, since: Date?)? {
+        if isStale, row.status != .clear, row.status >= (row.notRechecked ?? .clear) {
+            return (row.status, row.checkedAt)
+        }
+        guard let status = row.notRechecked, status != .clear else { return nil }
+        return (status, row.notRecheckedSince)
+    }
+
     public init(snapshot: HealthWidgetSnapshot?, now: Date, staleAfter: TimeInterval = defaultStaleAfter) {
         self.snapshot = snapshot
         self.staleAfter = staleAfter
@@ -204,9 +252,12 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         var counts: [HealthWidgetStatus: Int] = [:]
         var stale = 0
         var partial = 0
+        var unconfirmed: [(status: HealthWidgetStatus, since: Date?)] = []
         for row in rows {
             if row.partial { partial += 1 }
-            if Self.isStale(row, now: now, staleAfter: staleAfter) {
+            let isStale = Self.isStale(row, now: now, staleAfter: staleAfter)
+            if let fault = Self.unconfirmed(row, isStale: isStale) { unconfirmed.append(fault) }
+            if isStale {
                 stale += 1
             } else {
                 counts[row.status, default: 0] += 1
@@ -221,6 +272,11 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         staleCount = stale
         partialCount = partial
         worstFreshStatus = worst
+        let worstUnconfirmed = unconfirmed.map { $0.status }.max()
+        let since = unconfirmed.filter { $0.status == worstUnconfirmed }.map { $0.since }
+        worstUnconfirmedStatus = worstUnconfirmed
+        unconfirmedCount = since.count
+        unconfirmedSince = since.contains(nil) ? nil : since.compactMap { $0 }.min()
 
         guard snapshot != nil else {
             display = .unavailable

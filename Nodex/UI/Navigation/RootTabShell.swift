@@ -53,6 +53,7 @@ struct RootTabShell: View {
 /// Refresh and the server switcher share one glass group at the trailing end of every tab's navigation bar.
 private struct RootTabToolbar: ToolbarContent {
     @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.appLock) private var appLock
     private let ungroupedTitle = "Ungrouped"
     let tab: RootTab
     @Binding var refreshes: ScopedBusyTracker<AppViewModel.RefreshScope>
@@ -99,7 +100,7 @@ private struct RootTabToolbar: ToolbarContent {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
         }
-        .disabled(isRefreshing)
+        .disabled(isRefreshing || appLock.isLocked)
         .accessibilityLabel("Refresh")
         // Command-R refreshes the visible destination only; there is no keyboard route to destructive actions.
         .keyboardShortcut("r", modifiers: .command)
@@ -140,9 +141,15 @@ private struct RootTabToolbar: ToolbarContent {
                 }
             }
         } label: {
-            Label("Switch Server", systemImage: "server.rack")
+            ServerSwitcherLabel(serverName: selectedServerTitle)
         }
         .accessibilityLabel("Switch Server")
+        .accessibilityValue(selectedServerTitle)
+    }
+
+    /// The server the tabs are reading, told apart from others that share its name.
+    private var selectedServerTitle: String {
+        viewModel.chooserTitle(for: viewModel.hostConfig)
     }
 
     private func serverSwitchButton(_ server: HostConfig) -> some View {

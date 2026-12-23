@@ -134,6 +134,46 @@ public enum BackgroundProbePlanner {
 
 // MARK: - Evaluation
 
+/// Why a TCP dial of a server's SSH endpoint ended the way it did.
+public enum BackgroundDialOutcome: Equatable, Sendable {
+    case connected
+    case refused
+    case timedOut
+    case nameNotResolved
+    case noRoute
+    case cancelled
+
+    /// Only a phone without a network or an address for this kind of route counts as `noRoute`. A host or
+    /// router that says the server cannot be reached (EHOSTDOWN, EHOSTUNREACH) is an outage like silence:
+    /// treating it as the phone's fault would hide a server that is down.
+    public init(posixError code: Int32) {
+        switch code {
+        case ECONNREFUSED: self = .refused
+        case ENETDOWN, ENETUNREACH, EADDRNOTAVAIL: self = .noRoute
+        case ECANCELED: self = .cancelled
+        default: self = .timedOut
+        }
+    }
+
+    /// False when the dial failed on the phone's side (name lookup, routing) or was cancelled: that says
+    /// nothing about the server, so it was not checked.
+    public var judgesServer: Bool {
+        switch self {
+        case .connected, .refused, .timedOut: return true
+        case .nameNotResolved, .noRoute, .cancelled: return false
+        }
+    }
+
+    /// Alert text for an outcome that counts as unreachable, else nil.
+    public func failureMessage(serverName: String) -> String? {
+        switch self {
+        case .refused: return "\(serverName): the SSH port refused the connection."
+        case .timedOut: return "\(serverName): no answer from this device on the SSH endpoint."
+        case .connected, .nameNotResolved, .noRoute, .cancelled: return nil
+        }
+    }
+}
+
 /// What the phone-side probes observed for one server during a wake cycle.
 public struct BackgroundProbeOutcome: Equatable, Sendable {
     /// Whether the server's SSH endpoint accepted a TCP connection.
@@ -697,13 +737,19 @@ public enum BackgroundHostFactsPolicy {
             for check in httpChecks {
                 // 'unavailable' (no HTTP client) is parsed as "unknown", not a
                 // failure, so httpCheck never false-fires on a host without
-                // curl/wget.
+                // curl/wget. curl's error text is dropped: in the PTY it would land
+                // between the name and the word 'fail', and the line would not parse.
+                // No certificate can be valid for a loopback address, so certificate
+                // checks are off there only (the traffic never leaves the host).
+                let isLoopback = isLoopbackHTTPS(check.url)
+                let curlFlags = isLoopback ? "-kfsS" : "-fsS"
+                let wgetFlags = "-q --timeout=5 --spider" + (isLoopback ? " --no-check-certificate" : "")
                 command += """
                 printf '%s\\t' \(try ShellArgument.quote(check.name))
                 if command -v curl >/dev/null 2>&1; then
-                  curl -fsS --connect-timeout 3 --max-time 5 \(try ShellArgument.quote(check.url)) >/dev/null && printf 'ok\\n' || printf 'fail\\n'
+                  curl \(curlFlags) --connect-timeout 3 --max-time 5 \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
                 elif command -v wget >/dev/null 2>&1; then
-                  wget -q --timeout=5 --spider \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
+                  wget \(wgetFlags) \(try ShellArgument.quote(check.url)) >/dev/null 2>&1 && printf 'ok\\n' || printf 'fail\\n'
                 else
                   printf 'unavailable\\n'
                 fi
@@ -722,6 +768,13 @@ public enum BackgroundHostFactsPolicy {
         }
 
         return command
+    }
+
+    private static func isLoopbackHTTPS(_ urlString: String) -> Bool {
+        guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)),
+            url.scheme?.lowercased() == "https", let host = url.host?.lowercased()
+        else { return false }
+        return ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
     }
 
     public static func parse(_ raw: String) -> (facts: HealthFacts, coverage: BackgroundFactCoverage) {

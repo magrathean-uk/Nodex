@@ -17,18 +17,19 @@ enum SSHConnectionErrorMapper {
             }
         }
 
-        let diagLog = SSHDiagnosticLog.shared.dump(for: server)
+        // The message never carries the diagnostic log: callers pick their wording from it, and the log names
+        // the sign-in method. Screens that show the log read it from SSHDiagnosticLog.
         if let reason = authTracker?.failureReason {
             let msg = SSHAuthenticationCoordinator.failureMessage(for: authTracker, reason: reason)
-            return .authenticationFailed("\(msg)\n\n--- SSH Log ---\n\(diagLog)")
+            return .authenticationFailed(msg)
         }
 
         let diag = SSHDiagnostic.from(error)
         let detail = diag.detail.isEmpty ? diag.summary : diag.detail
         let message = "\(diag.title): \(detail) — \(diag.suggestion)"
         if diag.title.lowercased().contains("auth") {
-            return .authenticationFailed("\(message)\n\n--- SSH Log ---\n\(diagLog)")
+            return .authenticationFailed(message)
         }
-        return .connectionFailed("\(message)\n\n--- SSH Log ---\n\(diagLog)")
+        return .connectionFailed(message)
     }
 }

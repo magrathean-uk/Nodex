@@ -254,6 +254,11 @@ struct HistoryView: View {
             if let oldest = dataset.oldest {
                 LabeledContent("Since", value: oldest.formatted(date: .abbreviated, time: .shortened))
             }
+            if selectedPeriod == .week {
+                Text("Readings older than 24 hours are kept as one sample every 5 minutes, so short peaks may be missing.")
+                    .font(.footnote)
+                    .foregroundStyle(DS.textSecondary)
+            }
         }
     }
     

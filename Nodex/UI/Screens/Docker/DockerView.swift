@@ -10,6 +10,19 @@ struct DockerView: View {
     @State private var selectedContainer: DockerContainer? = nil
     @State private var searchText = ""
     @State private var filter: DockerContainerFilter = .all
+    @State private var dismissedActionFailures: Set<UUID> = []
+
+    /// The newest failed container action on this server, until it is dismissed or a later action on the same
+    /// container replaces it. Read from the view model's record, so closing the detail early does not lose it.
+    private var listedActionFailure: ActionTranscriptEntry? {
+        var seenTargets: Set<String> = []
+        for entry in viewModel.actionTranscripts.reversed()
+        where entry.serverID == viewModel.hostConfig.id && entry.feature.hasPrefix("docker.") {
+            guard seenTargets.insert(entry.target).inserted else { continue }
+            if entry.outcome == .failure, !dismissedActionFailures.contains(entry.id) { return entry }
+        }
+        return nil
+    }
 
     private var runtimeName: String {
         ContainerScreenStatePolicy.runtimeName(
@@ -66,7 +79,8 @@ struct DockerView: View {
                     composeProject: $0.composeProject,
                     composeService: $0.composeService,
                     podName: $0.podName,
-                    isRunning: $0.isRunning
+                    isRunning: $0.isRunning,
+                    health: $0.health
                 )
             },
             visibleIDs: Set(filteredContainers.map(\.id))
@@ -79,15 +93,9 @@ struct DockerView: View {
             case .checking:
                 checkingView
             case .runtimeAbsent:
-                EmptyStateCard(
-                    icon: "shippingbox",
-                    title: "\(runtimeName) not found",
-                    subtitle: "Neither Docker nor Podman was found on this server.")
+                runtimeAbsentView
             case .permissionUnavailable:
-                EmptyStateCard(
-                    icon: "lock",
-                    title: "Permission needed",
-                    subtitle: "\(runtimeName) on this server needs sudo to list containers. Enable sudo access for this server to see them.")
+                permissionView
             default:
                 contentView
             }
@@ -114,7 +122,7 @@ struct DockerView: View {
             consumePendingContainerRoute()
         }
         .hapticRefreshable {
-            await viewModel.refreshDockerNow()
+            await viewModel.refreshNow(scope: .docker)
         }
         .sheet(item: $selectedContainer) { container in
             DockerContainerDetailView(container: container, serverID: viewModel.hostConfig.id)
@@ -155,18 +163,61 @@ struct DockerView: View {
         }
     }
 
+    // The states without a container list are lists too, so pull to refresh works in them.
+
     private var checkingView: some View {
-        EmptyStateCard(
-            icon: "shippingbox",
-            title: "Checking for a container runtime",
-            subtitle: viewModel.capabilityDetectionError
-                ?? "Looking for Docker or Podman on this server.")
+        ScreenScaffold {
+            EmptyStateCard(
+                icon: "shippingbox",
+                title: "Checking for a container runtime",
+                subtitle: viewModel.capabilityDetectionError
+                    ?? "Looking for Docker or Podman on this server.")
+        }
+    }
+
+    private var runtimeAbsentView: some View {
+        ScreenScaffold {
+            EmptyStateCard(
+                icon: "shippingbox",
+                title: "\(runtimeName) not found",
+                subtitle: viewModel.capabilityDetectionError.map { "The latest check failed: \($0)" }
+                    ?? "Neither Docker nor Podman was found on this server.")
+            Button {
+                Task { await viewModel.refreshNow(scope: .docker) }
+            } label: {
+                LabeledContent {
+                    if viewModel.capabilitiesCheckInFlight {
+                        ProgressView()
+                    }
+                } label: {
+                    Label("Check Again", systemImage: "arrow.clockwise")
+                }
+            }
+            .disabled(viewModel.capabilitiesCheckInFlight || viewModel.connectionState != .connected)
+        }
+    }
+
+    private var permissionView: some View {
+        ScreenScaffold {
+            EmptyStateCard(
+                icon: "lock",
+                title: "Permission needed",
+                subtitle: "\(runtimeName) on this server needs sudo to list containers. Enable sudo access for this server to see them.")
+            Button {
+                viewModel.openSelectedServerSettings()
+            } label: {
+                Label("Server settings", systemImage: "gearshape")
+            }
+        }
     }
 
     private var contentView: some View {
         List {
             if !viewModel.dockerContainers.isEmpty {
                 filterSection
+            }
+            if let failure = listedActionFailure {
+                actionFailureBanner(failure)
             }
             if let error = viewModel.dockerError {
                 errorBanner(error)
@@ -200,7 +251,7 @@ struct DockerView: View {
     }
 
     private var containerSections: some View {
-        let containersByID = Dictionary(uniqueKeysWithValues: viewModel.dockerContainers.map { ($0.id, $0) })
+        let containersByID = Dictionary(viewModel.dockerContainers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         return ForEach(containerGroups) { group in
             let containers = group.visibleMemberIDs.compactMap { containersByID[$0] }
@@ -265,10 +316,11 @@ struct DockerView: View {
                             .contentTransition(.numericText())
                             .animation(DS.valueChange, value: stats.cpuPercent)
                     }
-                    Text(container.status.displayName)
+                    Text(container.isUnhealthy ? "Unhealthy" : container.status.displayName)
                         .font(.footnote)
-                        .foregroundStyle(statusColor(container.status))
+                        .foregroundStyle(container.isUnhealthy ? DS.warning : statusColor(container.status))
                         .animation(DS.microFade, value: container.status)
+                        .animation(DS.microFade, value: container.isUnhealthy)
                 }
             } label: {
                 Label {
@@ -281,7 +333,8 @@ struct DockerView: View {
                             .lineLimit(1)
                     }
                 } icon: {
-                    StatusPulseDot(isRunning: container.isRunning, status: container.status)
+                    StatusPulseDot(
+                        isRunning: container.isRunning, status: container.status, isUnhealthy: container.isUnhealthy)
                 }
             }
         }
@@ -330,6 +383,8 @@ struct DockerView: View {
         switch health {
         case .healthy:
             return "Healthy"
+        case .running:
+            return "Running"
         case .partial:
             return "Attention"
         case .stopped:
@@ -341,6 +396,8 @@ struct DockerView: View {
         switch health {
         case .healthy:
             return "checkmark.circle"
+        case .running:
+            return "play.circle"
         case .partial:
             return "exclamationmark.triangle"
         case .stopped:
@@ -350,7 +407,7 @@ struct DockerView: View {
 
     private func groupHealthStyle(_ health: ContainerGroupHealth) -> DSChipStyle {
         switch health {
-        case .healthy:
+        case .healthy, .running:
             return .statusSuccess
         case .partial:
             return .statusWarning
@@ -361,7 +418,7 @@ struct DockerView: View {
 
     private func groupHealthColor(_ health: ContainerGroupHealth) -> Color {
         switch health {
-        case .healthy:
+        case .healthy, .running:
             return DS.success
         case .partial:
             return DS.warning
@@ -383,6 +440,23 @@ struct DockerView: View {
                 subtitle: subtitle,
                 leadingIcon: "shippingbox",
                 leadingIconColor: DS.textSecondary
+            )
+        }
+    }
+
+    private func actionFailureBanner(_ failure: ActionTranscriptEntry) -> some View {
+        let name = viewModel.dockerContainers.first { $0.id == failure.target }?.name
+            ?? String(failure.target.prefix(12))
+        return Card {
+            CardRow(
+                title: "Container action failed",
+                subtitle: "\(name): \(failure.summary)",
+                leadingIcon: "exclamationmark.triangle",
+                leadingIconColor: DS.destructive,
+                accessory: {
+                    Button("Dismiss") { dismissedActionFailures.insert(failure.id) }
+                        .buttonStyle(.borderless)
+                }
             )
         }
     }
@@ -434,8 +508,10 @@ private enum DockerContainerFilter: CaseIterable, Hashable {
 struct StatusPulseDot: View {
     let isRunning: Bool
     let status: DockerContainerStatus
+    let isUnhealthy: Bool
 
     var dotColor: Color {
+        if isUnhealthy { return DS.warning }
         switch status {
         case .running: return DS.success
         case .paused: return DS.warning
@@ -588,8 +664,12 @@ struct DockerContainerDetailView: View {
                 title: "State",
                 value: container.status.displayName,
                 leadingIcon: "circle.fill",
-                leadingIconColor: container.isRunning ? DS.success : DS.textSecondary
+                leadingIconColor: container.isUnhealthy
+                    ? DS.warning : (container.isRunning ? DS.success : DS.textSecondary)
             )
+            if container.isRunning, let health = container.health {
+                CardRow(title: "Health check", value: healthText(health))
+            }
             CardRow(title: "Image", subtitle: container.image)
             CardRow(title: "Uptime", subtitle: container.statusString)
             CardRow(title: "ID", value: container.shortID)
@@ -602,6 +682,17 @@ struct DockerContainerDetailView: View {
             if let pod = normalizedContainerLabel(container.podName) {
                 CardRow(title: "Pod", subtitle: pod)
             }
+        }
+    }
+
+    private func healthText(_ health: ContainerHealthCheck) -> String {
+        switch health {
+        case .starting:
+            return "Starting"
+        case .healthy:
+            return "Healthy"
+        case .unhealthy:
+            return "Unhealthy"
         }
     }
 
@@ -852,6 +943,14 @@ struct DockerContainerDetailView: View {
         actionFailure = nil
         lastSucceededAction = nil
         let result = await viewModel.performDockerAction(action, containerID: containerID, expectedServerID: serverID)
+        // The result shows now; the activity read below can take up to a minute on a slow host.
+        actionInProgress = nil
+        switch result {
+        case .success:
+            if action == .removeForce { dismiss() }
+        case .failure(let message):
+            actionFailure = message
+        }
         if case .success = result, action != .removeForce {
             // Show the refreshed state; if the list still lags, say so and look once more.
             lastSucceededAction = action
@@ -861,13 +960,6 @@ struct DockerContainerDetailView: View {
             }
         }
         await loadActivity()
-        actionInProgress = nil
-        switch result {
-        case .success:
-            if action == .removeForce { dismiss() }
-        case .failure(let message):
-            actionFailure = message
-        }
     }
 
     private var shortcutActionConfirmationTitle: String {
@@ -1013,10 +1105,33 @@ private struct DestructiveDockerAction: Identifiable {
 
 // MARK: - Logs View
 
+/// The window and search one log was read with. A log is labelled with these, never with controls changed since.
+struct LogReadScope: Equatable {
+    let minutes: Int
+    let end: Date
+    let search: String?
+
+    var window: String {
+        let start = end.addingTimeInterval(-Double(minutes * 60))
+        return "\(Self.time(start)) to \(Self.time(end))"
+    }
+
+    var summary: String {
+        guard let search else { return window }
+        return "\(window), matching “\(search)”"
+    }
+
+    private static func time(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+}
+
 struct DockerLogsView: View {
     @Environment(AppViewModel.self) private var viewModel
     let container: DockerContainer
     @State private var logs: String = ""
+    /// What the newest load asked for: the log shown, or the one being fetched in its place.
+    @State private var readScope: LogReadScope?
     @State private var search = ""
     @State private var windowMinutes = 180
     @State private var windowEnd: Date?
@@ -1033,7 +1148,7 @@ struct DockerLogsView: View {
                     Card {
                         CardRow(
                             title: "Fetching logs…",
-                            subtitle: logWindowSummary,
+                            subtitle: readScope?.summary,
                             leadingIcon: "arrow.triangle.2.circlepath",
                             leadingIconColor: DS.textSecondary,
                             accessory: { ProgressView() }
@@ -1058,7 +1173,20 @@ struct DockerLogsView: View {
             .task {
                 await loadLogs()
             }
+            // A stepped window loads once the stepping stops, unless another load has already covered it.
+            .task(id: windowMinutes) {
+                guard isWindowUnread else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled, isWindowUnread else { return }
+                // Its own task, so a further step never cancels a load that has started.
+                Task { await loadLogs() }
+            }
         }
+    }
+
+    private var isWindowUnread: Bool {
+        guard let readScope else { return false }
+        return readScope.minutes != windowMinutes
     }
 
     private func loadLogs() async {
@@ -1066,11 +1194,13 @@ struct DockerLogsView: View {
         loadGeneration += 1
         let generation = loadGeneration
         isLoading = true
+        let scope = LogReadScope(minutes: windowMinutes, end: effectiveWindowEnd, search: trimmedSearch)
+        readScope = scope
         let loaded = await viewModel.fetchDockerLogExplorer(
             containerID: container.id,
             lines: 1_000,
-            sinceMinutes: windowMinutes,
-            search: trimmedSearch,
+            sinceMinutes: scope.minutes,
+            search: scope.search,
             windowEnd: windowEnd
         )
         guard generation == loadGeneration else { return }
@@ -1083,11 +1213,13 @@ struct DockerLogsView: View {
     }
 
     private var controlsCard: some View {
-        Card(footer: logWindowSummary) {
+        Card {
             TextField("Search", text: $search)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .dsInputField()
+                .submitLabel(.search)
+                .onSubmit { Task { await loadLogs() } }
 
             Stepper("Window \(windowMinutes) minutes", value: $windowMinutes, in: 30...720, step: 30)
                 .contentTransition(.numericText())
@@ -1161,7 +1293,7 @@ struct DockerLogsView: View {
     }
 
     private var logsCard: some View {
-        Card {
+        Card(title: readScope?.summary) {
             if logs.isEmpty {
                 CardRow(
                     title: "No logs",
@@ -1176,6 +1308,8 @@ struct DockerLogsView: View {
                     .textSelection(.enabled)
             }
         }
+        // The header names the search as it was typed.
+        .textCase(nil)
     }
 
     private var trimmedSearch: String? {
@@ -1185,16 +1319,6 @@ struct DockerLogsView: View {
 
     private var effectiveWindowEnd: Date {
         windowEnd ?? Date()
-    }
-
-    private var logWindowSummary: String {
-        let end = effectiveWindowEnd
-        let start = end.addingTimeInterval(-Double(windowMinutes * 60))
-        return "\(logTime(start)) to \(logTime(end))"
-    }
-
-    private func logTime(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
     }
 
     private func shiftOlder() {

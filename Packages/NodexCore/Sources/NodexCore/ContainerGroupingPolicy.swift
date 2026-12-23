@@ -6,8 +6,18 @@ public enum ContainerGroupKind: String, Codable, Equatable, Sendable {
     case standalone
 }
 
-public enum ContainerGroupHealth: String, Codable, Equatable, Sendable {
+/// What the runtime's own health check says about a container.
+public enum ContainerHealthCheck: String, Codable, Equatable, Sendable {
+    case starting
     case healthy
+    case unhealthy
+}
+
+public enum ContainerGroupHealth: String, Codable, Equatable, Sendable {
+    /// Every member runs and passes its health check.
+    case healthy
+    /// Every member runs, but not all of them have a health check that has passed.
+    case running
     case partial
     case stopped
 }
@@ -20,6 +30,7 @@ public struct ContainerGroupMember: Equatable, Sendable {
     public var composeService: String?
     public var podName: String?
     public var isRunning: Bool
+    public var health: ContainerHealthCheck?
 
     public init(
         id: String,
@@ -28,7 +39,8 @@ public struct ContainerGroupMember: Equatable, Sendable {
         composeProject: String? = nil,
         composeService: String? = nil,
         podName: String? = nil,
-        isRunning: Bool
+        isRunning: Bool,
+        health: ContainerHealthCheck? = nil
     ) {
         self.id = id
         self.name = name
@@ -37,6 +49,7 @@ public struct ContainerGroupMember: Equatable, Sendable {
         self.composeService = composeService
         self.podName = podName
         self.isRunning = isRunning
+        self.health = health
     }
 }
 
@@ -161,11 +174,11 @@ public enum ContainerGroupingPolicy {
         let sortedMembers = members.sorted(by: memberSort)
         let images = Set(sortedMembers.map(\.image).filter { !$0.isEmpty })
         let runningCount = sortedMembers.filter(\.isRunning).count
-        let attentionCount = max(0, sortedMembers.count - runningCount)
+        let attentionCount = sortedMembers.filter { !$0.isRunning || $0.health == .unhealthy }.count
         return ContainerGroupSummary(
             id: id,
             kind: kind,
-            health: health(runningCount: runningCount, totalCount: sortedMembers.count),
+            health: health(of: sortedMembers),
             title: title,
             subtitle: subtitle,
             memberIDs: sortedMembers.map(\.id),
@@ -199,11 +212,11 @@ public enum ContainerGroupingPolicy {
         return trimmed
     }
 
-    private static func health(runningCount: Int, totalCount: Int) -> ContainerGroupHealth {
-        guard totalCount > 0 else { return .stopped }
-        if runningCount == totalCount { return .healthy }
-        if runningCount == 0 { return .stopped }
-        return .partial
+    private static func health(of members: [ContainerGroupMember]) -> ContainerGroupHealth {
+        let running = members.filter(\.isRunning)
+        if running.isEmpty { return .stopped }
+        if running.count < members.count || running.contains(where: { $0.health == .unhealthy }) { return .partial }
+        return running.allSatisfy { $0.health == .healthy } ? .healthy : .running
     }
 
     private static func memberSort(_ lhs: ContainerGroupMember, _ rhs: ContainerGroupMember) -> Bool {

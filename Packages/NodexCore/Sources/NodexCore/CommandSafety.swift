@@ -25,11 +25,24 @@ public enum CommandSafetyError: Error, Equatable, LocalizedError, Sendable {
 
 public enum ShellArgument: Sendable {
     public static func quote(_ raw: String, field: String = "value") throws -> String {
-        guard !raw.isEmpty else { return "''" }
         guard !raw.unicodeScalars.contains(where: { $0.value == 0 }) else {
             throw CommandSafetyError.containsNUL(field)
         }
-        return "'" + raw.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+        return quoteScalars(raw)
+    }
+
+    /// Scalar by scalar: a quote followed by a combining mark or joiner is one Character with it, so a
+    /// character-wise replace leaves that quote open. Does not reject NUL; `quote` does.
+    static func quoteScalars(_ raw: String) -> String {
+        var quoted = "'"
+        for scalar in raw.unicodeScalars {
+            if scalar == "'" {
+                quoted += "'\"'\"'"
+            } else {
+                quoted.unicodeScalars.append(scalar)
+            }
+        }
+        return quoted + "'"
     }
 }
 
@@ -79,11 +92,15 @@ public struct BoundedRemoteInt: Equatable, Sendable {
     }
 }
 
+/// systemd unit and container names are ASCII on the server; CharacterSet.alphanumerics also holds combining marks.
+private let asciiAlphanumerics = CharacterSet(
+    charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+
 public struct SystemdUnitName: Equatable, Hashable, Sendable, CustomStringConvertible {
     public let rawValue: String
     public var description: String { rawValue }
 
-    private static let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.@:\\"))
+    private static let allowed = asciiAlphanumerics.union(CharacterSet(charactersIn: "-_.@:\\"))
     private static let allowedSuffixes: Set<String> = [
         ".service", ".socket", ".timer", ".target", ".path", ".mount", ".automount", ".slice",
         ".scope", ".device", ".swap",
@@ -117,7 +134,7 @@ public struct DockerObjectReference: Equatable, Hashable, Sendable, CustomString
     public let rawValue: String
     public var description: String { rawValue }
 
-    private static let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+    private static let allowed = asciiAlphanumerics.union(CharacterSet(charactersIn: "-_."))
 
     public init(_ raw: String) throws {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -191,6 +208,10 @@ public struct TmuxSessionName: Equatable, Hashable, Sendable, CustomStringConver
 }
 
 public enum HardenedCommandBuilder {
+    /// The shell is a colour terminal, where journalctl colours even its JSON. Set on the command itself, because
+    /// sudo resets the environment; a pipe to `cat` would hide journalctl's exit status.
+    public static let journalctl = "SYSTEMD_COLORS=0 journalctl"
+
     private static let journalDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -213,7 +234,7 @@ public enum HardenedCommandBuilder {
     public static func recentJournal(minutesBack: Int, lines: Int, useRoot: Bool) throws -> String {
         let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
         let count = try BoundedRemoteInt.recentJournalLines(lines).value
-        let base = "journalctl --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
+        let base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
@@ -230,9 +251,9 @@ public enum HardenedCommandBuilder {
         if let windowEnd {
             let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
             base =
-                "journalctl --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=json --no-pager --lines=\(count)"
+                "\(journalctl) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=json --no-pager --lines=\(count)"
         } else {
-            base = "journalctl --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
+            base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
         }
 
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
@@ -241,7 +262,7 @@ public enum HardenedCommandBuilder {
     public static func serviceJournal(unit: String, lines: Int, useRoot: Bool) throws -> String {
         let validated = try SystemdUnitName(unit, requireService: true)
         let count = try BoundedRemoteInt.serviceLogLines(lines).value
-        let base = "journalctl -xeu \(try ShellArgument.quote(validated.rawValue)) --no-pager --lines=\(count)"
+        let base = "\(journalctl) -xeu \(try ShellArgument.quote(validated.rawValue)) --no-pager --lines=\(count)"
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
@@ -260,10 +281,10 @@ public enum HardenedCommandBuilder {
         if let windowEnd {
             let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
             base =
-                "journalctl -u \(try ShellArgument.quote(validated.rawValue)) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --no-pager --lines=\(count)"
+                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --no-pager --lines=\(count)"
         } else {
             base =
-                "journalctl -u \(try ShellArgument.quote(validated.rawValue)) --since='-\(lookback) minutes' --no-pager --lines=\(count)"
+                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since='-\(lookback) minutes' --no-pager --lines=\(count)"
         }
 
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base

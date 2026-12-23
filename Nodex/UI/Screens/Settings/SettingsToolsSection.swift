@@ -1,6 +1,7 @@
 import Foundation
 import NodexCore
 import SwiftUI
+import UIKit
 
 // MARK: - Tools Section (history + security combined)
 
@@ -125,7 +126,7 @@ extension SettingsView {
                 } label: {
                     CardRow(
                         title: "Health Rules",
-                        subtitle: "Thresholds for CPU, disk, services, ports, HTTP, and GPU.",
+                        subtitle: "Thresholds for CPU, disk, services, ports, and GPU.",
                         leadingIcon: "heart.text.square",
                         leadingIconColor: DS.textSecondary
                     )
@@ -218,6 +219,8 @@ private struct TmuxWorkspaceView: View {
     @State private var statusMessage: String?
     @State private var isWorking = false
     @State private var showKillConfirmation = false
+    @State private var killServerID: UUID?
+    @State private var serverGeneration = 0
 
     private var selectedServer: HostConfig? {
         guard let id = settings.selectedServerID else { return nil }
@@ -250,9 +253,24 @@ private struct TmuxWorkspaceView: View {
                 await refreshCapture()
             }
         }
+        .onChange(of: settings.selectedServerID) { _, _ in
+            // One server's scrollback, status or open Kill alert must not stay on screen for another.
+            serverGeneration += 1
+            output = ""
+            outputAt = nil
+            latestAttemptFailed = false
+            statusMessage = nil
+            isWorking = false
+            showKillConfirmation = false
+            captureIfNothingShown()
+        }
+        .onChange(of: settings.connectionState) { _, _ in
+            captureIfNothingShown()
+        }
         .alert("Kill tmux session?", isPresented: $showKillConfirmation) {
             Button("Kill", role: .destructive) {
-                Task { await runAction { await settings.killTmuxWorkspace() } }
+                guard let serverID = killServerID, serverID == settings.selectedServerID else { return }
+                Task { await runAction { await settings.killTmuxWorkspace(expectedServerID: serverID) } }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -298,13 +316,15 @@ private struct TmuxWorkspaceView: View {
 
             HStack {
                 Button("Send") {
-                    Task { await sendCommand() }
+                    guard let serverID = settings.selectedServerID else { return }
+                    Task { await sendCommand(to: serverID) }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isWorking || selectedServer?.tmuxEnabled != true || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 Button("Interrupt") {
-                    Task { await runAction { await settings.interruptTmuxWorkspace() } }
+                    guard let serverID = settings.selectedServerID else { return }
+                    Task { await runAction { await settings.interruptTmuxWorkspace(expectedServerID: serverID) } }
                 }
                 .buttonStyle(.bordered)
                 .disabled(isWorking || selectedServer?.tmuxEnabled != true)
@@ -312,6 +332,7 @@ private struct TmuxWorkspaceView: View {
                 Spacer()
 
                 Button("Kill", role: .destructive) {
+                    killServerID = settings.selectedServerID
                     showKillConfirmation = true
                 }
                 .buttonStyle(.bordered)
@@ -351,20 +372,31 @@ private struct TmuxWorkspaceView: View {
         }
     }
 
+    /// A new server is usually still connecting when it is selected, so this also runs when that changes.
+    private func captureIfNothingShown() {
+        guard output.isEmpty, !isWorking, selectedServer?.tmuxEnabled == true,
+              settings.isDemoMode || settings.connectionState == .connected
+        else { return }
+        Task { await refreshCapture() }
+    }
+
     private func toggleWorkspace(enabled: Bool) async {
+        let serverID = settings.selectedServerID
         await runAction {
             await settings.setTmuxWorkspaceEnabled(enabled)
         }
-        if enabled, selectedServer?.tmuxEnabled == true {
+        if enabled, settings.selectedServerID == serverID, selectedServer?.tmuxEnabled == true {
             await refreshCapture()
         }
     }
 
-    private func sendCommand() async {
+    private func sendCommand(to serverID: UUID) async {
         let command = commandText
-        await runAction { await settings.sendToTmuxWorkspace(command) }
-        commandText = ""
+        await runAction { await settings.sendToTmuxWorkspace(command, expectedServerID: serverID) }
+        // Text typed while this was being sent, possibly for another server, is not the sent command.
+        if commandText == command { commandText = "" }
         try? await Task.sleep(nanoseconds: 300_000_000)
+        guard settings.selectedServerID == serverID else { return }
         await refreshCapture()
     }
 
@@ -373,9 +405,14 @@ private struct TmuxWorkspaceView: View {
     }
 
     private func runAction(_ action: () async -> QuickActionResult) async {
+        let serverID = settings.selectedServerID
+        let generation = serverGeneration
         isWorking = true
-        defer { isWorking = false }
-        switch await action() {
+        let result = await action()
+        // A result that arrives after a switch belongs to the previous server.
+        guard generation == serverGeneration, serverID == settings.selectedServerID else { return }
+        isWorking = false
+        switch result {
         case .success(let message):
             statusMessage = message.isEmpty ? "Ready." : message
             if message.contains("\n") || message.hasPrefix("$") || message.count > 80 {
@@ -400,7 +437,7 @@ private struct DiagnosticsToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "Diagnostics",
-            subtitle: "Local-only report. No external telemetry."
+            subtitle: "The report stays on this device unless you share it. The app itself sends anonymous usage events and crash reports, never server data."
         ) {
             Card {
                 CardRow(
@@ -429,16 +466,28 @@ private struct DiagnosticsToolView: View {
                 ToolOutputCard(title: "Report", output: report, completedAt: reportAt)
             }
         }
+        .onChange(of: settings.selectedServerID) { _, _ in
+            // A report describes the server it was generated for.
+            clearReport()
+            isWorking = false
+        }
     }
 
-    private func generate() async {
-        isWorking = true
-        defer { isWorking = false }
-        // The previous report goes first, so it cannot stand in for this run.
+    private func clearReport() {
         report = ""
         reportAt = nil
         reportURL = nil
+    }
+
+    private func generate() async {
+        let serverID = settings.selectedServerID
+        isWorking = true
+        // The previous report goes first, so it cannot stand in for this run.
+        clearReport()
         let output = await settings.localDiagnosticsReport()
+        // Another server was selected meanwhile: this report is not about the one on screen.
+        guard serverID == settings.selectedServerID else { return }
+        isWorking = false
         report = output
         reportAt = Date()
         do {
@@ -542,9 +591,12 @@ private struct HealthRulesToolView: View {
     @State private var showingApplyDialog = false
     @State private var backgroundAlertsEnabled = false
     @State private var backgroundAlertsNote: BackgroundAlertsNote = .none
+    /// Set while iOS allows no background check, whatever the switch says.
+    @State private var backgroundRefreshProblem: String?
 
     private enum BackgroundAlertsNote: Equatable {
         case none
+        case notScheduled
         case authorizationDenied
         case unsupportedServer
     }
@@ -566,7 +618,7 @@ private struct HealthRulesToolView: View {
             Card {
                 CardRow(
                     title: "Evaluate Now",
-                    subtitle: "Checks current metrics, failed services, ports, HTTP, and GPU when connected.",
+                    subtitle: "Checks current metrics, failed services, ports, and GPU when connected.",
                     leadingIcon: "play.circle",
                     leadingIconColor: DS.textSecondary,
                     action: { Task { await evaluate() } },
@@ -574,7 +626,7 @@ private struct HealthRulesToolView: View {
                 )
                 CardRow(
                     title: "Add Probe Defaults",
-                    subtitle: "Adds HTTPS port, HTTP health, and GPU rules.",
+                    subtitle: "Adds HTTPS port and GPU rules.",
                     leadingIcon: "plus.circle",
                     leadingIconColor: DS.textSecondary,
                     action: addProbeDefaults
@@ -647,6 +699,11 @@ private struct HealthRulesToolView: View {
             outcome = nil
             isEvaluating = false
             reloadRules()
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)
+        ) { _ in
+            backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
         }
         .confirmationDialog(
             pendingPack.map { "Apply \($0.title)" } ?? "Apply Pack",
@@ -828,6 +885,7 @@ private struct HealthRulesToolView: View {
         outcome = nil
         backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: settings.selectedServerID)
         backgroundAlertsNote = .none
+        backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
     }
 
     private var backgroundAlertsBinding: Binding<Bool> {
@@ -841,12 +899,16 @@ private struct HealthRulesToolView: View {
                 // so the switch never sticks ON for a server that isn't armed.
                 backgroundAlertsEnabled = newValue
                 backgroundAlertsNote = .none
+                backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
                 let serverID = settings.selectedServerID
                 Task {
                     let result = await settings.setBackgroundAlerts(enabled: newValue, for: serverID)
+                    // After a server switch the switch and note belong to the new server (reloadRules).
+                    guard settings.selectedServerID == serverID else { return }
                     backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: serverID)
                     switch result {
                     case .applied: backgroundAlertsNote = .none
+                    case .notScheduled: backgroundAlertsNote = .notScheduled
                     case .authorizationDenied: backgroundAlertsNote = .authorizationDenied
                     case .unsupportedServer: backgroundAlertsNote = .unsupportedServer
                     }
@@ -861,7 +923,7 @@ private struct HealthRulesToolView: View {
             return "Notifications are off. Allow them for Nodex in iOS Settings."
         case .unsupportedServer:
             return "Background alerts aren't available for the demo server."
-        case .none:
+        case .none, .notScheduled:
             break
         }
         let serverName = selectedServer?.displayName
@@ -870,6 +932,10 @@ private struct HealthRulesToolView: View {
                 return "Notify when checks fail on \(serverName), even with Nodex closed."
             }
             return "Notify when checks fail, even with Nodex closed."
+        }
+        if let backgroundRefreshProblem { return backgroundRefreshProblem }
+        if backgroundAlertsNote == .notScheduled {
+            return "iOS did not schedule a check when alerts were turned on. Nodex asks again each time you leave the app."
         }
         let scope = serverName.map { "For \($0). " } ?? ""
         if let lastCheck = settings.backgroundAlertsLastCheck(for: settings.selectedServerID) {
@@ -928,11 +994,8 @@ private struct HealthRulesToolView: View {
 // Internal (not private): the background health-check cycle in
 // AppViewModel+BackgroundAlerts reads each opted-in server's rules through
 // this same storage, so foreground and background always evaluate one source
-// of truth.
+// of truth. HealthRuleStore (NodexCore) saves them under com.nodex.healthRulesByServer.
 enum HealthRuleStorage {
-    private static let key = "com.nodex.healthRulesByServer"
-    private static let legacyKey = "com.nodex.healthRules"
-
     static func defaultRules() -> [HealthRule] {
         HealthRulePackPolicy.pack(id: .baseline).rules
     }
@@ -940,21 +1003,13 @@ enum HealthRuleStorage {
     static func probeDefaults() -> [HealthRule] {
         [
             .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true),
-            .httpCheck(id: UUID(), name: "HTTPS health", url: "https://127.0.0.1/", severity: .critical, enabled: true),
             .gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)
         ]
     }
 
     static func load(for serverID: UUID?) -> [HealthRule] {
         guard let serverID else { return defaultRules() }
-        if let scoped = loadAll()[serverID], !scoped.isEmpty {
-            return scoped
-        }
-        guard let data = UserDefaults.standard.data(forKey: legacyKey),
-              let decoded = try? JSONDecoder().decode([HealthRule].self, from: data),
-              !decoded.isEmpty
-        else { return defaultRules() }
-        return decoded
+        return HealthRuleStore.load(for: serverID)
     }
 
     static func save(_ rules: [HealthRule], for serverID: UUID?) {
@@ -963,28 +1018,14 @@ enum HealthRuleStorage {
     }
 
     static func save(_ rules: [HealthRule], for serverIDs: [UUID]) {
-        let targetIDs = Array(Set(serverIDs))
-        guard !targetIDs.isEmpty else { return }
-
-        var all = loadAll()
-        for serverID in targetIDs {
-            all[serverID] = rules
-        }
-        if let data = try? JSONEncoder().encode(all) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
-    }
-
-    private static func loadAll() -> [UUID: [HealthRule]] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([UUID: [HealthRule]].self, from: data)
-        else { return [:] }
-        return decoded
+        HealthRuleStore.save(rules, for: serverIDs)
     }
 }
 
 private struct AppLockSettingsToolView: View {
     @AppStorage("com.nodex.appLock.enabled") private var enabled = false
+    @State private var isAuthenticating = false
+    @State private var turnOnError: String?
 
     var body: some View {
         ScreenScaffold(
@@ -998,12 +1039,40 @@ private struct AppLockSettingsToolView: View {
                     leadingIcon: "lock.shield",
                     leadingIconColor: enabled ? DS.success : DS.textSecondary,
                     accessory: {
-                        Toggle("", isOn: $enabled)
+                        Toggle("", isOn: Binding(get: { enabled }, set: { setAppLock($0) }))
                             .labelsHidden()
                             .accessibilityLabel(AppLockCopy.toggleTitle)
+                            .disabled(isAuthenticating)
                     }
                 )
+                if let turnOnError {
+                    Text(turnOnError)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.destructive)
+                }
             }
+        }
+    }
+
+    /// Stores true only after the device authenticated the user once. Without that, App Lock could cover the
+    /// app, and this switch with it, on a device that cannot authenticate at all.
+    private func setAppLock(_ newValue: Bool) {
+        turnOnError = nil
+        guard newValue else {
+            enabled = false
+            return
+        }
+        guard !isAuthenticating else { return }
+        isAuthenticating = true
+        DeviceOwnerCheck.request(reason: "Turn on App Lock") { failure in
+            isAuthenticating = false
+            guard let failure else {
+                enabled = true
+                return
+            }
+            turnOnError = failure.isPasscodeMissing
+                ? "App Lock stays off because this device has no passcode. Set a passcode in the Settings app, then turn App Lock on."
+                : "App Lock stays off. \(failure.message)"
         }
     }
 }
@@ -1344,7 +1413,11 @@ private struct MonitorToolView: View {
     let initialAutoRun: Bool
     @State private var output = ""
     @State private var outputAt: Date?
+    @State private var outputServerName: String?
+    @State private var requests = ShareRequestTracker()
     @State private var isWorking = false
+    /// What the newest log run asked for: the log shown, or the one being fetched in its place.
+    @State private var logScope: LogReadScope?
     @State private var service = ""
     @State private var search = ""
     @State private var logWindowMinutes = 120.0
@@ -1368,13 +1441,30 @@ private struct MonitorToolView: View {
                 savedSearchesSection
             }
             if !output.isEmpty, let outputAt {
-                ToolOutputCard(title: "Result", output: output, completedAt: outputAt)
+                ToolOutputCard(
+                    title: resultTitle, output: output, completedAt: outputAt)
             }
         }
         .task {
             guard initialAutoRun, !didAutoRun else { return }
             didAutoRun = true
             await run()
+        }
+        .onChange(of: settings.selectedServerID) { _, serverID in
+            // A result, shown or still on its way, belongs to the server it was read from.
+            _ = requests.begin(serverID: serverID)
+            output = ""
+            outputAt = nil
+            logScope = nil
+            isWorking = false
+        }
+        // A stepped window reads the log again once the stepping stops; the first run stays on demand.
+        .task(id: logWindowMinutes) {
+            guard isLogWindowUnread else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, isLogWindowUnread else { return }
+            // Its own task, so a further step never cancels a run that has started.
+            Task { await readLog() }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -1406,6 +1496,8 @@ private struct MonitorToolView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .dsInputField()
+                    .submitLabel(.search)
+                    .onSubmit { Task { await readLog() } }
                 AppSegmentedControl(
                     selection: $logSeverity,
                     options: LogSeverityFilter.allCases
@@ -1440,7 +1532,7 @@ private struct MonitorToolView: View {
 
                     Spacer()
 
-                    Text(logWindowSummary)
+                    Text((logScope ?? selectedLogScope).window)
                         .font(DS.captionWeakFont)
                         .foregroundStyle(DS.textTertiary)
                 }
@@ -1473,6 +1565,8 @@ private struct MonitorToolView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .dsInputField()
+                    .submitLabel(.search)
+                    .onSubmit { Task { await readLog() } }
                 Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: logWindowMinutes)
@@ -1491,6 +1585,11 @@ private struct MonitorToolView: View {
                 )
             }
         }
+    }
+
+    /// Names the server the result was read from, and for a log its window and search.
+    private var resultTitle: String {
+        "Result" + (outputServerName.map { " for \($0)" } ?? "") + (logScope.map { ", \($0.summary)" } ?? "")
     }
 
     private var showsSavedSearches: Bool {
@@ -1554,50 +1653,64 @@ private struct MonitorToolView: View {
         .disabled(isWorking)
     }
 
+    /// Reads the log for a submitted search or a settled window; a container log needs its container first.
+    private func readLog() async {
+        guard canSaveCurrentSearch else { return }
+        await run()
+    }
+
     private func run() async {
+        // A submitted search or a settled window may start while a run is in flight: only the newest run shows.
+        let token = requests.begin(serverID: settings.selectedServerID)
         isWorking = true
-        defer {
-            isWorking = false
-            outputAt = Date()
-        }
         // An earlier result is cleared while the next one runs, so it cannot pass for a fresh success.
         output = ""
+        let scope = selectedLogScope
+        logScope = showsSavedSearches ? scope : nil
+        let result: String
         switch kind {
         case .logs:
-            output = await settings.fetchLogExplorer(
+            result = await settings.fetchLogExplorer(
                 LogExplorerRequest(
-                    minutesBack: Int(logWindowMinutes),
+                    minutesBack: scope.minutes,
                     lines: 1_000,
                     severity: logSeverity.requestSeverity,
                     service: service.isEmpty ? nil : service,
-                    search: search.isEmpty ? nil : search,
+                    search: scope.search,
                     windowEnd: logWindowEnd
                 )
             )
         case .processes:
-            output = await settings.fetchProcessInspector(sort: processSort, limit: Int(limit))
+            result = await settings.fetchProcessInspector(sort: processSort, limit: Int(limit))
         case .storage:
-            output = await settings.fetchStorageHealth()
+            result = await settings.fetchStorageHealth()
         case .security:
-            output = await settings.fetchSecurityUpdateReport()
+            result = await settings.fetchSecurityUpdateReport()
         case .discovery:
-            output = await settings.fetchAutoDiscoveryReport()
+            result = await settings.fetchAutoDiscoveryReport()
         case .anomalies:
-            output = settings.anomalyReport()
+            result = settings.anomalyReport()
         case .uptime:
-            output = await settings.runUptimeChecks(defaultUptimeChecks())
+            result = await settings.runUptimeChecks(defaultUptimeChecks())
         case .dockerLogs:
-            output = await settings.fetchDockerLogExplorer(
+            result = await settings.fetchDockerLogExplorer(
                 containerID: containerID,
                 lines: 1_000,
-                sinceMinutes: Int(logWindowMinutes),
-                search: search.isEmpty ? nil : search
+                sinceMinutes: scope.minutes,
+                search: scope.search
             )
         case .integrations:
-            output = await settings.fetchIntegrationMetrics()
+            result = await settings.fetchIntegrationMetrics()
         case .shortcuts:
-            output = settings.shortcutCatalogReport()
+            result = settings.shortcutCatalogReport()
         }
+        guard requests.isCurrent(token), token.serverID == settings.selectedServerID else { return }
+        isWorking = false
+        output = result
+        outputAt = Date()
+        // The shortcut catalogue covers every server; any other result is about this one.
+        outputServerName = kind == .shortcuts
+            ? nil : settings.servers.first { $0.id == token.serverID }?.displayName
     }
 
     private func defaultUptimeChecks() -> [UptimeCheck] {
@@ -1613,14 +1726,15 @@ private struct MonitorToolView: View {
         logWindowEnd ?? Date()
     }
 
-    private var logWindowSummary: String {
-        let end = effectiveLogWindowEnd
-        let start = end.addingTimeInterval(-Double(Int(logWindowMinutes) * 60))
-        return "\(logTime(start)) to \(logTime(end))"
+    /// The window and search the controls ask for now; the shown log keeps the `logScope` it was read with.
+    private var selectedLogScope: LogReadScope {
+        LogReadScope(
+            minutes: Int(logWindowMinutes), end: effectiveLogWindowEnd, search: search.isEmpty ? nil : search)
     }
 
-    private func logTime(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
+    private var isLogWindowUnread: Bool {
+        guard let logScope else { return false }
+        return logScope.minutes != Int(logWindowMinutes)
     }
 
     private func shiftLogWindowOlder() {

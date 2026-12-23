@@ -14,12 +14,17 @@ private let logger = Logger.lifecycle
 extension AppViewModel {
     private static let backgroundGraceSeconds: TimeInterval = 45
 
-    func sceneDidBecomeActive() {
-        isSceneActive = true
-        featurePollCoordinator.isPaused = false
+    /// The app is in front again, under the App Lock cover or not: the session it left open is kept.
+    func cancelBackgroundDisconnect() {
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         BackgroundSessionKeeper.shared.end()
+    }
+
+    func sceneDidBecomeActive() {
+        isSceneActive = true
+        featurePollCoordinator.isPaused = false
+        cancelBackgroundDisconnect()
         reconcileBackgroundAlertsWhenConnected()
 
         guard !isManuallyDisconnected, !servers.isEmpty else { return }
@@ -86,7 +91,14 @@ extension AppViewModel {
             return
         }
         serverStore.add(server)
+        // Adding after a failed load reads the saved rows and favourites again.
+        serversLoadFailed = serverStore.loadFailed
         servers = serverStore.servers
+        favoriteServerIDs = serverStore.favoriteServerIDs
+        guard servers.contains(where: { $0.id == server.id }) else {
+            triggerHaptic(.warning)
+            return
+        }
         selectServer(server.id)
         updateSystemSurfaceCatalog()
     }
@@ -222,6 +234,7 @@ extension AppViewModel {
         alertHistoryByServerID.removeValue(forKey: id)
         alertOverridesByServerID.removeValue(forKey: id)
         saveAlertOverrides()
+        HealthRuleStore.remove(id)
 
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
@@ -243,9 +256,17 @@ extension AppViewModel {
 
     func loadServers() {
         serverStore.load()
+        serversLoadFailed = serverStore.loadFailed
+        guard !serversLoadFailed else { return }
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
         updateSystemSurfaceCatalog()
+    }
+
+    /// Retry on the screen that says the saved servers could not be read.
+    func retryServerLoad() {
+        guard let modelContext else { return }
+        setModelContext(modelContext)
     }
 
     /// Called from the app entry point to inject the SwiftData context
@@ -253,6 +274,7 @@ extension AppViewModel {
         self.modelContext = context
         serverStore.setModelContext(context)
         loadServers()
+        guard !serversLoadFailed else { return }
         // Demo mode continues only while the saved demo row is exactly the fixture.
         if isDemoMode && serverStore.server(for: Self.demoServerConfig.id) != Self.demoServerConfig {
             isDemoMode = false
@@ -436,8 +458,8 @@ extension AppViewModel {
             freshTemperature: freshTemperature
         )
         let hasNetwork = !fullSnapshot.interfaces.isEmpty
-        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { $0 + $1.rxTotalBytes }
-        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { $0 + $1.txTotalBytes }
+        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.rxTotalBytes) }
+        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.txTotalBytes) }
 
         // The change test compares like with like: a field this poll did not measure keeps its earlier
         // value instead of counting as a drop to zero.
@@ -801,12 +823,8 @@ extension AppViewModel {
         guard connectionState == .connected else { return "Connect first." }
         do {
             let report = try await monitoringService.fetchSecurityUpdateReport(host: hostConfig)
-            var lines = [
-                "Updates: \(report.pendingUpdates)",
-                "Open ports: \(report.openPorts.map(String.init).joined(separator: ", "))",
-                "Failed SSH logins: \(report.failedLoginCount)",
-                "Reboot required: \(report.rebootRequired ? "yes" : "no")"
-            ]
+            // A reading the server could not give says "not checked", never 0 or "no".
+            var lines = report.summaryLines
             let findings = formatFindings(report.findings, empty: "No security findings.")
             lines.append("")
             lines.append(findings)
@@ -1093,6 +1111,10 @@ extension AppViewModel {
         lastPingLatency = nil
         lastServicesUpdated = nil
         lastServicesListed = nil
+        // A failed listing belongs to its server: the next one may never fetch (no credentials, or held).
+        servicesError = nil
+        // The next connection may be to another server, whose distribution was not read yet.
+        distroDetectionAttempted = false
         clearPublicIP()
         lastMetricPersistedAt = nil
         lastMetricPersistenceSnapshot = nil
@@ -1297,8 +1319,11 @@ extension AppViewModel {
     /// Sends run strictly one at a time (D61): each waits for the previous send to finish before it writes, so one
     /// send's literal text and its Enter are never split by another send's text. The active server is captured on
     /// entry (D62): a send that waited in the queue writes nothing if another server is active when its turn comes.
-    func sendToTmuxWorkspace(_ text: String, submit: Bool = true) async -> QuickActionResult {
-        let queuedFor = hostConfig.id
+    /// `expectedServerID` is the server on screen when the user tapped; the call itself can start after a switch.
+    func sendToTmuxWorkspace(
+        _ text: String, submit: Bool = true, expectedServerID: UUID? = nil
+    ) async -> QuickActionResult {
+        let queuedFor = expectedServerID ?? hostConfig.id
         let previous = tmuxSendTail
         let send = Task { @MainActor in
             await previous?.value
@@ -1343,7 +1368,10 @@ extension AppViewModel {
         }
     }
 
-    func interruptTmuxWorkspace() async -> QuickActionResult {
+    func interruptTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            return .failure(PowerExecutionGuard.refusal)
+        }
         let server = hostConfig
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         if isDemoMode { return .success("Interrupted demo workspace.") }
@@ -1360,7 +1388,10 @@ extension AppViewModel {
         }
     }
 
-    func killTmuxWorkspace() async -> QuickActionResult {
+    func killTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            return .failure(PowerExecutionGuard.refusal)
+        }
         let server = hostConfig
         guard server.tmuxEnabled else { return .failure("tmux workspace is disabled.") }
         if isDemoMode { return .success("Killed demo workspace.") }
@@ -1411,7 +1442,7 @@ extension AppViewModel {
             rootUsedBytes: rootVolume?.usedBytes ?? 0,
             rootTotalBytes: rootVolume?.totalBytes ?? 0,
             volumes: volumes,
-            uptimeSeconds: Int64(snapshot.cpu.uptimeSeconds),
+            uptimeSeconds: SaturatingArithmetic.int64(snapshot.cpu.uptimeSeconds),
             cpuIsWaiting: cpuIsWaiting,
             rootObservedAt: rootVolume == nil ? nil : Date()
         )

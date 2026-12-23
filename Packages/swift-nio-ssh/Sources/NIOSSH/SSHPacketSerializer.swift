@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: writes the packet header placeholder instead of moving the writer index past the capacity.
 
 import NIOCore
 
@@ -61,7 +62,9 @@ struct SSHPacketSerializer {
             ///   byte[m]   mac (Message Authentication Code - MAC); m = mac_length
 
             /// payload
-            buffer.moveWriterIndex(forwardBy: 5)
+            // Placeholders for packet_length and padding_length. Writing them grows a full buffer.
+            buffer.writeInteger(UInt32(0))
+            buffer.writeInteger(UInt8(0))
             let messageLength = buffer.writeSSHMessage(message)
 
             /// RFC 4253 § 6:

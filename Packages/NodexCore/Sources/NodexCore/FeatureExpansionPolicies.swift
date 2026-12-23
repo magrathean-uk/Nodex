@@ -442,15 +442,30 @@ public enum HealthRulePackPolicy {
         return merged
     }
 
+    /// Fixed identities: the baseline is rebuilt on every load while nothing is saved, and stored alerts,
+    /// snoozes and acknowledgements are matched by rule ID.
+    private static func baselineRuleID(_ index: UInt8) -> UUID {
+        UUID(uuid: (0xB6, 0xAC, 0x4E, 0x55, 0x00, 0x00, 0x40, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, index))
+    }
+
+    /// Drops the "HTTPS health" default that earlier versions saved: a certificate is issued for a domain, so
+    /// a request to the loopback address fails on a healthy web server.
+    public static func withoutRetiredDefaults(_ rules: [HealthRule]) -> [HealthRule] {
+        rules.filter { rule in
+            guard case .httpCheck(_, let name, let url, _, _) = rule else { return true }
+            return !(name == "HTTPS health" && url == "https://127.0.0.1/")
+        }
+    }
+
     private static func baselinePack() -> HealthRulePack {
         HealthRulePack(
             id: .baseline,
             title: "Baseline",
             subtitle: "CPU, memory, and disk thresholds for every box.",
             rules: [
-                .threshold(id: UUID(), metric: .cpu, warning: 80, critical: 95, enabled: true),
-                .threshold(id: UUID(), metric: .memory, warning: 85, critical: 95, enabled: true),
-                .threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+                .threshold(id: baselineRuleID(1), metric: .cpu, warning: 80, critical: 95, enabled: true),
+                .threshold(id: baselineRuleID(2), metric: .memory, warning: 85, critical: 95, enabled: true),
+                .threshold(id: baselineRuleID(3), metric: .disk, warning: 80, critical: 95, enabled: true)
             ]
         )
     }
@@ -459,12 +474,11 @@ public enum HealthRulePackPolicy {
         HealthRulePack(
             id: .webStack,
             title: "Web Stack",
-            subtitle: "HTTPS reachability and common reverse-proxy service failures.",
+            subtitle: "HTTPS port and common reverse-proxy service failures.",
             rules: [
                 .serviceFailed(id: UUID(), serviceName: "nginx.service", severity: .critical, enabled: true),
                 .serviceFailed(id: UUID(), serviceName: "caddy.service", severity: .critical, enabled: true),
-                .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true),
-                .httpCheck(id: UUID(), name: "HTTPS health", url: "https://127.0.0.1/", severity: .critical, enabled: true)
+                .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)
             ]
         )
     }
@@ -507,6 +521,74 @@ public enum HealthRulePackPolicy {
         case .gpuThreshold(_, let warning, let critical, let enabled):
             return "gpu|\(warning)|\(critical)|\(enabled)"
         }
+    }
+}
+
+/// The health rules saved per server. Snoozes, acknowledgements and firing alerts are keyed by rule ID; the default
+/// rules have fixed IDs, so a server whose rules were never edited gets the same ones at every load.
+public enum HealthRuleStore {
+    public static let key = "com.nodex.healthRulesByServer"
+    private static let legacyKey = "com.nodex.healthRules"
+
+    /// Never writes: rules that cannot be read stay as stored.
+    public static func load(for serverID: UUID, defaults: UserDefaults = .standard) -> [HealthRule] {
+        if let saved = entries(defaults)[serverID].flatMap(rules) {
+            let scoped = HealthRulePackPolicy.withoutRetiredDefaults(saved)
+            if !scoped.isEmpty { return scoped }
+        }
+        if let data = defaults.data(forKey: legacyKey),
+            let decoded = try? JSONDecoder().decode([HealthRule].self, from: data)
+        {
+            let legacy = HealthRulePackPolicy.withoutRetiredDefaults(decoded)
+            if !legacy.isEmpty { return legacy }
+        }
+        return HealthRulePackPolicy.pack(id: .baseline).rules
+    }
+
+    public static func save(_ rules: [HealthRule], for serverIDs: [UUID], defaults: UserDefaults = .standard) {
+        guard !serverIDs.isEmpty, let data = try? JSONEncoder().encode(rules),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [Any]
+        else { return }
+        var all = entries(defaults)
+        for serverID in serverIDs {
+            all[serverID] = json
+        }
+        write(all, to: defaults)
+    }
+
+    /// A deleted server's rules go with it.
+    public static func remove(_ serverID: UUID, defaults: UserDefaults = .standard) {
+        var all = entries(defaults)
+        guard all.removeValue(forKey: serverID) != nil else { return }
+        write(all, to: defaults)
+    }
+
+    /// The saved rules of each server, still as JSON: one rule this version cannot decode, such as a kind from a
+    /// later version, must not cost the other servers theirs at the next save. The format is what `JSONEncoder`
+    /// writes for a dictionary with UUID keys: one array of key, value, key, value.
+    private static func entries(_ defaults: UserDefaults) -> [UUID: [Any]] {
+        guard let data = defaults.data(forKey: key),
+            let flat = try? JSONSerialization.jsonObject(with: data) as? [Any]
+        else { return [:] }
+        var all: [UUID: [Any]] = [:]
+        for index in stride(from: 0, to: flat.count - 1, by: 2) {
+            guard let text = flat[index] as? String, let id = UUID(uuidString: text),
+                let json = flat[index + 1] as? [Any]
+            else { continue }
+            all[id] = json
+        }
+        return all
+    }
+
+    private static func rules(_ json: [Any]) -> [HealthRule]? {
+        guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode([HealthRule].self, from: data)
+    }
+
+    private static func write(_ all: [UUID: [Any]], to defaults: UserDefaults) {
+        let flat = all.flatMap { id, json in [id.uuidString as Any, json as Any] }
+        guard let data = try? JSONSerialization.data(withJSONObject: flat) else { return }
+        defaults.set(data, forKey: key)
     }
 }
 
@@ -608,7 +690,10 @@ public enum SupportBundleCommandBuilder {
               """
             : "true"
 
+        // A subshell keeps `set -eu` and the EXIT trap out of the long-lived shell this is typed into, and
+        // removes the temporary folder as soon as the bundle is done.
         return """
+        (
         set -eu
         d="$(mktemp -d)"
         trap 'rm -rf "$d"' EXIT
@@ -626,6 +711,7 @@ public enum SupportBundleCommandBuilder {
         \(dockerBlock)
         tar -czf "$d/nodex-support.tgz" -C "$d" .
         base64 < "$d/nodex-support.tgz"
+        )
         """
     }
 }
@@ -1415,7 +1501,7 @@ public enum LogExplorerPolicy {
         }
         if let search = request.search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
             guard search.count <= 120 else { throw CommandSafetyError.tooLong("log search", max: 120) }
-            command += " | grep -i -- \(try ShellArgument.quote(search, field: "log search")) || true"
+            command += " | grep -iF -- \(try ShellArgument.quote(search, field: "log search")) || true"
         }
         return command
     }
@@ -1498,55 +1584,217 @@ public struct StorageHealthReport: Equatable, Sendable {
 
 public enum StorageHealthPolicy {
     public static var command: String {
+        // Every source says when it could not be read (see ProbeState). The disks come from a listing, not a
+        // glob, because zsh drops the whole loop when one pattern matches nothing.
         """
         set +e
+        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
         printf '[DF]\\n'; df -B1 -PT 2>/dev/null || true
-        printf '\\n[INODES]\\n'; df -Pi 2>/dev/null || true
+        printf '\\n[INODES]\\n'; df -PTi 2>/dev/null || true
         printf '\\n[SMART]\\n'
-        for d in /dev/sd? /dev/nvme?n?; do
-          [ -e "$d" ] || continue
-          if command -v smartctl >/dev/null 2>&1; then smartctl -H "$d" 2>/dev/null | sed "s#^#$d: #"; fi
-          if command -v nvme >/dev/null 2>&1 && printf '%s' "$d" | grep -q nvme; then nvme smart-log "$d" 2>/dev/null | sed "s#^#$d: #"; fi
+        command -v smartctl >/dev/null 2>&1 || command -v nvme >/dev/null 2>&1 || printf 'NODEX:no-tool\\n'
+        for d in $(command ls /dev 2>/dev/null | grep -E '^(sd[a-z]+|nvme[0-9]+n[0-9]+)$'); do
+          d="/dev/$d"
+          printf 'DISK %s\\n' "$d"
+          if command -v smartctl >/dev/null 2>&1; then LC_ALL=C smartctl -H "$d" 2>&1 | sed "s#^#$d: #"; fi
+          if command -v nvme >/dev/null 2>&1 && printf '%s' "$d" | grep -q nvme; then LC_ALL=C nvme smart-log "$d" 2>&1 | sed "s#^#$d: #"; fi
         done
-        printf '\\n[RAID]\\n'; cat /proc/mdstat 2>/dev/null || true
-        printf '\\n[FILESYSTEM]\\n'; dmesg 2>/dev/null | grep -Ei 'ext4|xfs|btrfs|zfs|i/o error|filesystem error' | tail -n 60 || true
+        printf '\\n[RAID]\\n'; if [ -e /proc/mdstat ]; then cat /proc/mdstat 2>/dev/null; else printf 'NODEX:absent\\n'; fi
+        printf '\\n[ZFS]\\n'
+        if command -v zpool >/dev/null 2>&1; then LC_ALL=C timeout 10 zpool status -x 2>&1
+        elif grep -qw zfs /proc/filesystems 2>/dev/null; then printf 'NODEX:no-tool\\n'
+        else printf 'NODEX:absent\\n'; fi
+        printf '\\n[BTRFS]\\n'
+        _nx_out=$(awk '$3 == "btrfs" && seen[$1]++ == 0 {print $2}' /proc/mounts 2>/dev/null)
+        if [ -z "$_nx_out" ]; then printf 'NODEX:absent\\n'
+        elif command -v btrfs >/dev/null 2>&1; then
+          printf '%s\\n' "$_nx_out" | while IFS= read -r m; do
+            printf 'FS %s\\n' "$m"; LC_ALL=C timeout 10 btrfs device stats "$m" 2>&1 </dev/null
+          done
+        else printf 'NODEX:no-tool\\n'; fi
+        printf '\\n[FILESYSTEM]\\n'
+        if dmesg >/dev/null 2>&1; then
+          dmesg 2>/dev/null | grep -Ei 'ext4|xfs|btrfs|zfs|i/o error|filesystem error' | tail -n 60; printf 'NODEX:ok\\n'
+        elif [ -n "$(journalctl -k -q -n 1 --no-pager 2>/dev/null)" ]; then
+          journalctl -k -q --no-pager 2>/dev/null | grep -Ei 'ext4|xfs|btrfs|zfs|i/o error|filesystem error' | tail -n 60; printf 'NODEX:ok\\n'
+        else printf 'NODEX:denied\\n'; fi
         """
     }
+
+    /// The overview's list (Parsers.isPseudoFilesystem) plus read-only images, which are always 100% full.
+    private static let ignoredFilesystems: Set<String> = [
+        "tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs",
+        "cgroup", "cgroup2", "pstore", "debugfs", "tracefs", "securityfs",
+        "configfs", "ramfs", "hugetlbfs", "autofs", "binfmt_misc", "mqueue",
+        "devpts", "fusectl", "iso9660", "udf", "fuse.snapfuse", "efivarfs",
+    ]
 
     public static func parse(_ raw: String) -> StorageHealthReport {
         let sections = splitSections(raw)
         var findings: [LinuxMonitorFinding] = []
 
-        for line in (sections["DF"] ?? "").split(separator: "\n").dropFirst() {
-            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard parts.count >= 7, let percent = percentValue(parts[5]), percent >= 90 else { continue }
-            findings.append(.init(title: "Low disk space", message: "\(parts[6]) is \(percent)% full.", severity: percent >= 97 ? .critical : .warning))
+        let space = usageRows(sections["DF"])
+        for row in space.rows where row.percent >= 90 {
+            findings.append(.init(title: "Low disk space", message: "\(row.mount) is \(row.percent)% full.", severity: row.percent >= 97 ? .critical : .warning))
         }
+        if !space.wasRead { findings.append(notChecked("Disk space", "df gave no result.")) }
 
-        for line in (sections["INODES"] ?? "").split(separator: "\n").dropFirst() {
-            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard parts.count >= 6, let percent = percentValue(parts[4]), percent >= 90 else { continue }
-            findings.append(.init(title: "Low inode headroom", message: "\(parts[5]) uses \(percent)% of inodes.", severity: percent >= 97 ? .critical : .warning))
+        let inodes = usageRows(sections["INODES"])
+        for row in inodes.rows where row.percent >= 90 {
+            findings.append(.init(title: "Low inode headroom", message: "\(row.mount) uses \(row.percent)% of inodes.", severity: row.percent >= 97 ? .critical : .warning))
         }
+        if !inodes.wasRead { findings.append(notChecked("Inodes", "df gave no result.")) }
 
-        for line in (sections["SMART"] ?? "").split(separator: "\n") {
-            let lower = line.lowercased()
-            if lower.contains("failed") || lower.contains("critical warning") && !lower.contains(": 0") {
-                findings.append(.init(title: "SMART failure", message: String(line), severity: .critical))
-            }
-        }
+        findings += smartFindings(sections["SMART"] ?? "")
 
         let raid = sections["RAID"] ?? ""
-        if raid.contains("[U_]") || raid.contains("[_U]") || raid.lowercased().contains("recovery") {
+        if raid.range(of: #"\[[U_]*_[U_]*\]"#, options: .regularExpression) != nil || raid.lowercased().contains("recovery") {
             findings.append(.init(title: "RAID degraded", message: "RAID state needs attention.", severity: .critical))
+        } else if isBlank(raid) {
+            findings.append(notChecked("RAID", "/proc/mdstat could not be read."))
         }
 
-        if (sections["FILESYSTEM"] ?? "").localizedCaseInsensitiveContains("error") {
+        findings += zfsFindings(sections["ZFS"] ?? "")
+        findings += btrfsFindings(sections["BTRFS"] ?? "")
+
+        let kernelLog = sections["FILESYSTEM"] ?? ""
+        // A normal ext4 mount line carries the option "errors=remount-ro".
+        if kernelLog.lowercased().replacingOccurrences(of: "errors=", with: "").contains("error") {
             findings.append(.init(title: "Filesystem errors", message: "Kernel log contains filesystem errors.", severity: .warning))
+        } else if probeState(kernelLog) != .ok {
+            findings.append(notChecked("Kernel log", "this login may not read it."))
         }
 
         return StorageHealthReport(findings: findings)
     }
+
+    private static func usageRows(_ section: String?) -> (rows: [(mount: String, percent: Int)], wasRead: Bool) {
+        var rows: [(mount: String, percent: Int)] = []
+        var wasRead = false
+        for line in (section ?? "").split(separator: "\n").dropFirst() {
+            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard parts.count >= 7 else { continue }
+            wasRead = true
+            guard !ignoredFilesystems.contains(parts[1].lowercased()), let percent = percentValue(parts[5]) else { continue }
+            rows.append((mount: parts[6], percent: percent))
+        }
+        return (rows, wasRead)
+    }
+
+    /// Only a verdict line counts: smartctl also writes "failed" when it could not open the disk.
+    private static func smartFindings(_ section: String) -> [LinuxMonitorFinding] {
+        if probeState(section) == .noTool {
+            return [notChecked("SMART", "smartctl and nvme are not installed.")]
+        }
+        var findings: [LinuxMonitorFinding] = []
+        var disks: [String] = []
+        var checked: Set<String> = []
+        var denied: Set<String> = []
+        for line in section.split(separator: "\n") {
+            if line.hasPrefix("DISK ") {
+                disks.append(String(line.dropFirst(5)))
+                continue
+            }
+            guard let separator = line.range(of: ": ") else { continue }
+            let disk = String(line[..<separator.lowerBound])
+            let text = line[separator.upperBound...].lowercased()
+            let failed: Bool
+            if let verdict = value(in: text, after: "self-assessment test result") ?? value(in: text, after: "smart health status") {
+                guard !verdict.isEmpty, !verdict.hasPrefix("unknown") else { continue }
+                failed = !verdict.hasPrefix("passed") && !verdict.hasPrefix("ok")
+            } else if let warning = value(in: text, after: "critical_warning") ?? value(in: text, after: "critical warning") {
+                guard let bits = warning.hasPrefix("0x") ? Int(warning.dropFirst(2), radix: 16) : Int(warning) else { continue }
+                failed = bits != 0
+            } else {
+                if text.contains("permission denied") { denied.insert(disk) }
+                continue
+            }
+            checked.insert(disk)
+            if failed {
+                findings.append(.init(title: "SMART failure", message: String(line), severity: .critical))
+            }
+        }
+        for disk in disks where !checked.contains(disk) {
+            findings.append(notChecked("SMART", "\(disk): " + (denied.contains(disk) ? "this login may not open the disk." : "the disk gave no SMART verdict.")))
+        }
+        if disks.isEmpty, findings.isEmpty {
+            findings.append(notChecked("SMART", "no SATA, SAS or NVMe disk was found."))
+        }
+        return findings
+    }
+
+    /// The text after "label :" on a line, trimmed; nil when the label is not there.
+    private static func value(in text: String, after label: String) -> String? {
+        guard let labelRange = text.range(of: label),
+              let colon = text[labelRange.upperBound...].firstIndex(of: ":")
+        else { return nil }
+        return text[text.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func zfsFindings(_ section: String) -> [LinuxMonitorFinding] {
+        switch probeState(section) {
+        case .absent: return []
+        case .noTool: return [notChecked("ZFS pools", "zpool is not installed.")]
+        default: break
+        }
+        let lower = section.lowercased()
+        if lower.contains("all pools are healthy") || lower.contains("no pools available") { return [] }
+
+        var findings: [LinuxMonitorFinding] = []
+        var pool: String?
+        for line in section.split(separator: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if text.hasPrefix("pool:") {
+                pool = text.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            } else if text.hasPrefix("state:"), let name = pool {
+                let state = text.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                findings.append(.init(title: "ZFS pool needs attention", message: "\(name) is \(state).", severity: state == "ONLINE" ? .warning : .critical))
+                pool = nil
+            }
+        }
+        if findings.isEmpty {
+            findings.append(notChecked("ZFS pools", lower.contains("permission denied") ? "this login may not read them." : "zpool gave no usable result."))
+        }
+        return findings
+    }
+
+    private static func btrfsFindings(_ section: String) -> [LinuxMonitorFinding] {
+        switch probeState(section) {
+        case .absent: return []
+        case .noTool: return [notChecked("Btrfs devices", "the btrfs tool is not installed.")]
+        default: break
+        }
+        var findings: [LinuxMonitorFinding] = []
+        var filesystems: [String] = []
+        var checked: Set<String> = []
+        for line in section.split(separator: "\n") {
+            if line.hasPrefix("FS ") {
+                filesystems.append(String(line.dropFirst(3)))
+                continue
+            }
+            // "[/dev/sda1].write_io_errs    0"
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard let mount = filesystems.last, line.hasPrefix("["), line.contains("]."),
+                  let last = parts.last, let count = Int(last)
+            else { continue }
+            checked.insert(mount)
+            if count > 0 {
+                findings.append(.init(title: "Btrfs device errors", message: "\(mount): \(parts.dropLast().joined(separator: " ")) is \(count).", severity: .warning))
+            }
+        }
+        for mount in filesystems where !checked.contains(mount) {
+            findings.append(notChecked("Btrfs devices", "\(mount): the error counters could not be read."))
+        }
+        if filesystems.isEmpty { findings.append(notChecked("Btrfs devices", "the server gave no result.")) }
+        return findings
+    }
+}
+
+public enum SecurityUpdateProbe: String, CaseIterable, Sendable {
+    case updates
+    case openPorts
+    case failedLogins
+    case reboot
 }
 
 public struct SecurityUpdateReport: Equatable, Sendable {
@@ -1555,41 +1803,108 @@ public struct SecurityUpdateReport: Equatable, Sendable {
     public var openPorts: [Int]
     public var failedLoginCount: Int
     public var findings: [LinuxMonitorFinding]
+    /// Why a value could not be measured. The field of a probe listed here is a placeholder, not a reading.
+    public var notChecked: [SecurityUpdateProbe: String] = [:]
+
+    /// The four readings as text, with "not checked" and the reason in place of a placeholder.
+    public var summaryLines: [String] {
+        func line(_ label: String, _ probe: SecurityUpdateProbe, _ value: String) -> String {
+            "\(label): " + (notChecked[probe].map { "not checked (\($0))" } ?? value)
+        }
+        return [
+            line("Updates", .updates, "\(pendingUpdates)"),
+            line("Open ports", .openPorts, openPorts.isEmpty ? "none" : openPorts.map(String.init).joined(separator: ", ")),
+            line("Failed SSH logins", .failedLogins, "\(failedLoginCount)"),
+            line("Reboot required", .reboot, rebootRequired ? "yes" : "no")
+        ]
+    }
 }
 
 public enum SecurityUpdatePolicy {
     public static var command: String {
+        // Each section ends in its ProbeState. check-update exits 100 when updates exist and 1 on an error;
+        // checkupdates exits 2 when there are none. `</dev/null` keeps a prompt from reading the next lines.
         """
         set +e
-        printf '[UPDATES]\\n'
-        if command -v apt >/dev/null 2>&1; then apt list --upgradable 2>/dev/null | tail -n +2
-        elif command -v dnf >/dev/null 2>&1; then dnf check-update 2>/dev/null || true
-        elif command -v zypper >/dev/null 2>&1; then zypper list-updates 2>/dev/null || true
-        elif command -v pacman >/dev/null 2>&1; then pacman -Qu 2>/dev/null || true
+        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+        printf '[UPDATES]\\n'; _nx_st=no-tool; _nx_out=
+        if command -v apt >/dev/null 2>&1; then
+          _nx_out=$(LC_ALL=C apt list --upgradable 2>/dev/null </dev/null) && _nx_st=ok || _nx_st=failed
+          _nx_out=$(printf '%s\\n' "$_nx_out" | grep 'upgradable from')
+        elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+          _nx_pm=yum; command -v dnf >/dev/null 2>&1 && _nx_pm=dnf
+          _nx_out=$(LC_ALL=C timeout 25 "$_nx_pm" -q check-update 2>/dev/null </dev/null); _nx_rc=$?
+          _nx_out=$(printf '%s\\n' "$_nx_out" | awk '/^Obsoleting/ {exit} /^[^ ]+\\.[A-Za-z0-9_]+( |$)/ {print $1}')
+          case "$_nx_rc:$_nx_out" in 0:*|100:?*) _nx_st=ok ;; *) _nx_st=failed ;; esac
+        elif command -v zypper >/dev/null 2>&1; then
+          _nx_out=$(LC_ALL=C timeout 25 zypper --non-interactive list-updates 2>/dev/null </dev/null) && _nx_st=ok || _nx_st=failed
+          _nx_out=$(printf '%s\\n' "$_nx_out" | grep '^v ')
+        elif command -v checkupdates >/dev/null 2>&1; then
+          _nx_out=$(timeout 25 checkupdates 2>/dev/null </dev/null)
+          case $? in 0|2) _nx_st=ok ;; *) _nx_st=failed ;; esac
+        elif command -v pacman >/dev/null 2>&1; then
+          _nx_out=$(pacman -Qu 2>/dev/null </dev/null)
+          [ -n "$_nx_out" ] && _nx_st=ok || _nx_st=stale
         fi
-        printf '\\n[PORTS]\\n'
-        if command -v ss >/dev/null 2>&1; then ss -H -ltn 2>/dev/null; else netstat -ltn 2>/dev/null || true; fi
-        printf '\\n[SSH_FAILURES]\\n'; journalctl -u ssh -u sshd --since='-24 hours' --no-pager 2>/dev/null | grep -Ei 'failed password|invalid user' | tail -n 100 || true
-        printf '\\n[REBOOT]\\n'; [ -f /var/run/reboot-required ] && printf 'required\\n' || true
+        [ -n "$_nx_out" ] && printf '%s\\n' "$_nx_out"
+        printf 'NODEX:%s\\n' "$_nx_st"
+        printf '\\n[PORTS]\\n'; _nx_st=no-tool
+        if command -v ss >/dev/null 2>&1; then ss -H -ltn 2>/dev/null && _nx_st=ok || _nx_st=failed
+        elif command -v netstat >/dev/null 2>&1; then netstat -ltn 2>/dev/null && _nx_st=ok || _nx_st=failed; fi
+        printf 'NODEX:%s\\n' "$_nx_st"
+        printf '\\n[SSH_FAILURES]\\n'
+        if ! command -v journalctl >/dev/null 2>&1; then printf 'NODEX:no-tool\\n'
+        elif [ -z "$(journalctl -u ssh -u sshd --since='-24 hours' -q -n 1 --no-pager 2>/dev/null)" ]; then printf 'NODEX:denied\\n'
+        else
+          journalctl -u ssh -u sshd --since='-24 hours' -q --no-pager 2>/dev/null | grep -Ei 'failed password|invalid user' | tail -n 100
+          printf 'NODEX:ok\\n'
+        fi
+        printf '\\n[REBOOT]\\n'; _nx_st=no-tool
+        if [ -f /var/run/reboot-required ] || [ -f /run/reboot-needed ]; then printf 'required\\n'; _nx_st=ok
+        elif command -v apt >/dev/null 2>&1; then
+          if [ -e /etc/kernel/postinst.d/unattended-upgrades ] || [ -e /usr/share/update-notifier/notify-reboot-required ]; then _nx_st=ok; fi
+        elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+          if command -v needs-restarting >/dev/null 2>&1; then _nx_out=$(LC_ALL=C timeout 10 needs-restarting -r 2>/dev/null </dev/null); _nx_rc=$?
+          else _nx_out=$(LC_ALL=C timeout 10 dnf needs-restarting -r 2>/dev/null </dev/null); _nx_rc=$?; fi
+          case "$_nx_rc:$_nx_out" in 0:*) _nx_st=ok ;; 1:*'Reboot is required'*) printf 'required\\n'; _nx_st=ok ;; esac
+        elif command -v zypper >/dev/null 2>&1; then
+          timeout 10 zypper --non-interactive needs-rebooting >/dev/null 2>&1 </dev/null
+          case $? in 0) _nx_st=ok ;; 102) printf 'required\\n'; _nx_st=ok ;; esac
+        elif command -v pacman >/dev/null 2>&1 && [ -n "$(command ls /usr/lib/modules 2>/dev/null)" ]; then
+          [ -d "/usr/lib/modules/$(uname -r)" ] || printf 'required\\n'
+          _nx_st=ok
+        fi
+        printf 'NODEX:%s\\n' "$_nx_st"
         """
     }
 
     public static func parse(_ raw: String) -> SecurityUpdateReport {
         let sections = splitSections(raw)
-        let pending = (sections["UPDATES"] ?? "")
-            .split(separator: "\n")
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .count
-        let ports = Set(
-            (sections["PORTS"] ?? "")
-                .split(separator: "\n")
-                .compactMap { listeningPort(String($0)) }
-        )
-        let failedLogins = (sections["SSH_FAILURES"] ?? "")
-            .split(separator: "\n")
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .count
-        let reboot = (sections["REBOOT"] ?? "").localizedCaseInsensitiveContains("required")
+        var unread: [SecurityUpdateProbe: String] = [:]
+
+        /// The section's lines when its probe succeeded; otherwise none, with the reason recorded.
+        func lines(_ name: String, _ probe: SecurityUpdateProbe, noTool: String, denied: String = "") -> [String] {
+            let section = sections[name] ?? ""
+            switch probeState(section) {
+            case .ok:
+                return section.split(separator: "\n").map(String.init)
+                    .filter { !$0.hasPrefix(ProbeState.prefix) && !isBlank($0) }
+            case .noTool: unread[probe] = noTool
+            case .denied: unread[probe] = denied
+            case .stale: unread[probe] = "the package list may be old; checkupdates from pacman-contrib is not installed"
+            default: unread[probe] = "the check failed on the server"
+            }
+            return []
+        }
+
+        let pending = lines("UPDATES", .updates, noTool: "no supported package manager").count
+        let ports = Set(lines("PORTS", .openPorts, noTool: "ss and netstat are not installed").compactMap(listeningPort))
+        let failedLogins = lines(
+            "SSH_FAILURES", .failedLogins, noTool: "the server has no systemd journal",
+            denied: "this login cannot read the SSH server's journal, or it has no entries for the last day"
+        ).count
+        let reboot = lines("REBOOT", .reboot, noTool: "the server has no tool that reports it").contains("required")
+
         var findings: [LinuxMonitorFinding] = []
         if pending > 0 {
             findings.append(.init(title: "Pending updates", message: "\(pending) package update\(pending == 1 ? "" : "s") available.", severity: pending >= 20 ? .critical : .warning))
@@ -1600,12 +1915,19 @@ public enum SecurityUpdatePolicy {
         if failedLogins > 0 {
             findings.append(.init(title: "SSH login failures", message: "\(failedLogins) failed SSH login event\(failedLogins == 1 ? "" : "s") in the last day.", severity: failedLogins >= 10 ? .critical : .warning))
         }
+        for (probe, title) in [
+            (SecurityUpdateProbe.updates, "Updates"), (.openPorts, "Open ports"),
+            (.failedLogins, "Failed SSH logins"), (.reboot, "Reboot status")
+        ] {
+            if let reason = unread[probe] { findings.append(notChecked(title, "\(reason).")) }
+        }
         return SecurityUpdateReport(
             pendingUpdates: pending,
             rebootRequired: reboot,
             openPorts: ports.sorted(),
             failedLoginCount: failedLogins,
-            findings: findings
+            findings: findings,
+            notChecked: unread
         )
     }
 }
@@ -1764,9 +2086,15 @@ public enum UptimeCheckPolicy {
 
                 """
             case .dns(_, let name, let host, let resolver, _):
-                let resolverPart = resolver?.isEmpty == false ? " @\(resolver!)" : ""
+                let resolverPart = resolver.map { $0.isEmpty ? "" : " \(shellQuoteLossy("@\($0)"))" } ?? ""
+                // dig prints its failures (";; connection timed out") on standard output, so its exit status
+                // decides, and only a line that is not a comment is an answer.
                 dns += """
-                (dig +short +time=3 +tries=1 \(shellQuoteLossy(host))\(resolverPart) 2>/dev/null | grep -q . || getent hosts \(shellQuoteLossy(host)) >/dev/null 2>&1) && state=ok || state=fail
+                if command -v dig >/dev/null 2>&1; then
+                  answer=$(dig +short +time=3 +tries=1 \(shellQuoteLossy(host))\(resolverPart) 2>/dev/null) && printf '%s\\n' "$answer" | grep -q '^[^;]' && state=ok || state=fail
+                else
+                  timeout 5 getent hosts \(shellQuoteLossy(host)) >/dev/null 2>&1 && state=ok || state=fail
+                fi
                 printf '%s\\t%s\\n' \(shellQuoteLossy(name)) "$state"
 
                 """
@@ -1879,7 +2207,7 @@ public enum DockerLogExplorerPolicy {
         command += " \(try ShellArgument.quote(ref.rawValue)) 2>&1"
         if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
             guard search.count <= 120 else { throw CommandSafetyError.tooLong("Docker log search", max: 120) }
-            command += " | grep -i -- \(try ShellArgument.quote(search, field: "Docker log search")) || true"
+            command += " | grep -iF -- \(try ShellArgument.quote(search, field: "Docker log search")) || true"
         }
         return command
     }
@@ -1917,14 +2245,42 @@ private func splitSections(_ raw: String) -> [String: String] {
     SectionedOutputParser.split(raw)
 }
 
+/// How a probe ended, printed by its command on a line of its own as "NODEX:<state>". A section without this
+/// line was cut short or never ran, so it is no result either.
+private enum ProbeState: String {
+    static let prefix = "NODEX:"
+
+    case ok
+    case absent
+    case noTool = "no-tool"
+    case denied
+    case failed
+    case stale
+}
+
+private func probeState(_ section: String) -> ProbeState? {
+    section.split(separator: "\n")
+        .last { $0.hasPrefix(ProbeState.prefix) }
+        .flatMap { ProbeState(rawValue: String($0.dropFirst(ProbeState.prefix.count))) }
+}
+
+private func isBlank(_ text: String) -> Bool {
+    text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
+private func notChecked(_ subject: String, _ reason: String) -> LinuxMonitorFinding {
+    LinuxMonitorFinding(title: "\(subject) not checked", message: reason, severity: .info)
+}
+
 private func percentValue(_ raw: String) -> Int? {
     Int(raw.replacingOccurrences(of: "%", with: ""))
 }
 
+/// The local address is the first column with a colon in ss and netstat lines; the last one is the peer.
 private func listeningPort(_ line: String) -> Int? {
     guard let portPart = line.split(whereSeparator: \.isWhitespace)
         .map(String.init)
-        .last(where: { $0.contains(":") })?
+        .first(where: { $0.contains(":") })?
         .split(separator: ":")
         .last
     else { return nil }
@@ -1954,5 +2310,6 @@ private func formatMonitorNumber(_ value: Double) -> String {
 }
 
 private func shellQuoteLossy(_ raw: String) -> String {
-    "'" + raw.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+    // A NUL cannot be passed in a shell argument; everything else is quoted as ShellArgument does.
+    (try? ShellArgument.quote(raw.replacingOccurrences(of: "\0", with: ""))) ?? "''"
 }

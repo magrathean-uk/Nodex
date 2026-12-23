@@ -477,8 +477,8 @@ extension AppViewModel {
             capabilityDetectionError = nil
         } catch {
             guard mayApplyResult(for: config.id) else { return }
-            // A failed check is not a finished one: the guidance shows the failure and a retry, no list.
-            capabilitiesReady = false
+            // A failed check is not a finished one: the guidance shows the failure and a retry, no list. An
+            // earlier finished check on this connection stays valid.
             capabilityDetectionError = error.localizedDescription
         }
     }
@@ -575,6 +575,11 @@ extension AppViewModel {
             await refreshAlertsNow()
             await refreshServices()
         case .docker:
+            // No known runtime: look again first, so one installed since the last check is found. A check
+            // already running answers this refresh too.
+            if !isDemoMode, hostConfig.capabilities?.hasDocker != true, !capabilitiesCheckInFlight {
+                await refreshCapabilities()
+            }
             await refreshDockerNow()
         case .all:
             await refreshMetricsNow()
@@ -625,8 +630,11 @@ extension AppViewModel {
         if !sensorsIsSource, let cpu = temperatures.cpu {
             merged.cpu = cpu  // the static poll's reading arrived meanwhile: it stays the source
             pollingService.sensorsFallbackSettledServerID = config.id
-        } else if merged.cpu != nil {
+        } else if let cpu = merged.cpu {
             pollingService.sensorsSourceServerID = config.id
+            // Read just now and the source, so it belongs in History; a reading kept from before does not.
+            persistSlowReadings(
+                rootUsed: nil, rootTotal: nil, temperature: cpu.currentCelsius, serverID: config.id)
         } else {
             // No CPU reading in this result (GPU or other sensors only): merged once, it never clears a CPU
             // reading or becomes the source; a first such result settles the fallback.

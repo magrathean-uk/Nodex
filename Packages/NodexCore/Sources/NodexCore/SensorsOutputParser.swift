@@ -22,6 +22,11 @@ public struct SensorReading: Equatable, Sendable {
 
 /// Parses `sensors -j` JSON or the plain-text `sensors` format (the probe tries -j first, then plain).
 public enum SensorsOutputParser {
+    // A real host stays far below these; without them a hostile one decides how long the parse takes.
+    private static let maxJSONBytes = 262_144
+    private static let maxLineBytes = 512
+    private static let maxReadings = 1_024
+
     public static func parse(_ raw: String) -> [SensorReading] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("{") { return parseJSON(trimmed) }
@@ -33,7 +38,7 @@ public enum SensorsOutputParser {
     /// chip -> { "Adapter": String, feature -> { "tempN_input": Double, "tempN_max": Double, "tempN_crit": Double } }.
     /// Only `tempN_input` features become readings; fans, voltages, power and non-finite values are skipped.
     private static func parseJSON(_ raw: String) -> [SensorReading] {
-        guard let data = raw.data(using: .utf8),
+        guard raw.utf8.count <= maxJSONBytes, let data = raw.data(using: .utf8),
             let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return [] }
 
@@ -56,8 +61,9 @@ public enum SensorsOutputParser {
             }
             found.sort { $0.index != $1.index ? $0.index < $1.index : naturalOrder($0.label, $1.label) }
             readings += found.map(\.reading)
+            if readings.count >= maxReadings { break }
         }
-        return readings
+        return Array(readings.prefix(maxReadings))
     }
 
     private static func naturalOrder(_ a: String, _ b: String) -> Bool {
@@ -70,7 +76,13 @@ public enum SensorsOutputParser {
     }
 
     private static func finite(_ value: Any?) -> Double? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        guard let number = value as? NSNumber else { return nil }
+        #if canImport(Darwin)
+            guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        #else
+            // `is Bool` can also accept a bridged 0 or 1 here; JSON booleans are the two shared objects.
+            guard number !== NSNumber(value: true), number !== NSNumber(value: false) else { return nil }
+        #endif
         let double = number.doubleValue
         return double.isFinite ? double : nil
     }
@@ -83,7 +95,14 @@ public enum SensorsOutputParser {
 
         let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
 
+        // Parse patterns like "+45.0°C" or "45.0°C" or "(high = +85.0°C, crit = +100.0°C)". A match never
+        // starts inside a number, so a long run of digits is read once, not once from every digit.
+        let tempPattern = #"(?<![\d.])([+-]?\d+(?:\.\d+)?)\s*°?C"#
+        guard let regex = try? NSRegularExpression(pattern: tempPattern) else { return [] }
+
         for line in lines {
+            guard line.utf8.count <= maxLineBytes else { continue }
+            guard readings.count < maxReadings else { break }
             let lineStr = String(line)
 
             // New sensor block (line without leading whitespace that's not empty)
@@ -110,22 +129,19 @@ public enum SensorsOutputParser {
             var high: Double?
             var critical: Double?
 
-            // Parse patterns like "+45.0°C" or "45.0°C" or "(high = +85.0°C, crit = +100.0°C)"
-            let tempPattern = #"([+-]?\d+\.?\d*)\s*°?C"#
-            if let regex = try? NSRegularExpression(pattern: tempPattern) {
-                let nsRange = NSRange(valuePart.startIndex..., in: valuePart)
-                let matches = regex.matches(in: valuePart, range: nsRange)
+            let nsRange = NSRange(valuePart.startIndex..., in: valuePart)
+            let matches = regex.matches(in: valuePart, range: nsRange)
 
-                for (index, match) in matches.enumerated() {
-                    if let range = Range(match.range(at: 1), in: valuePart) {
-                        let tempValue = Double(valuePart[range])
-                        if index == 0 {
-                            current = tempValue
-                        } else if valuePart.lowercased().contains("high") && index == 1 {
-                            high = tempValue
-                        } else if valuePart.lowercased().contains("crit") {
-                            critical = tempValue
-                        }
+            for (index, match) in matches.enumerated() {
+                if let range = Range(match.range(at: 1), in: valuePart) {
+                    // A few hundred digits read as infinity, which is no temperature; the JSON path skips it too.
+                    let tempValue = Double(valuePart[range]).flatMap { $0.isFinite ? $0 : nil }
+                    if index == 0 {
+                        current = tempValue
+                    } else if valuePart.lowercased().contains("high") && index == 1 {
+                        high = tempValue
+                    } else if valuePart.lowercased().contains("crit") {
+                        critical = tempValue
                     }
                 }
             }

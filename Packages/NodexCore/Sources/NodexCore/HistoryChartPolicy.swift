@@ -83,6 +83,38 @@ public enum ChartSeriesPolicy {
     }
 }
 
+/// Averages for unevenly spaced samples: rows are written more often while values move, and older history is
+/// thinned, so a plain mean would over-weight busy minutes and the newest day.
+public enum HistoryAveraging {
+    /// Each sample covers half the gap to each neighbour, each half capped so a polling gap does not stretch
+    /// one sample over hours.
+    public static let maxHalfGap: TimeInterval = 10 * 60
+
+    /// Time-weighted mean of the finite values; nil when there are none.
+    public static func timeWeightedMean(_ samples: [ChartSample]) -> Double? {
+        // Ties on the timestamp are ordered by value so the mean does not depend on the input order.
+        let finite = samples.filter { $0.value.isFinite }.sorted {
+            $0.date == $1.date ? $0.value < $1.value : $0.date < $1.date
+        }
+        guard !finite.isEmpty else { return nil }
+        var weightedSum = 0.0
+        var totalWeight = 0.0
+        for (index, sample) in finite.enumerated() {
+            var weight = 0.0
+            if index > 0 {
+                weight += min(sample.date.timeIntervalSince(finite[index - 1].date) / 2, maxHalfGap)
+            }
+            if index + 1 < finite.count {
+                weight += min(finite[index + 1].date.timeIntervalSince(sample.date) / 2, maxHalfGap)
+            }
+            weightedSum += sample.value * weight
+            totalWeight += weight
+        }
+        if totalWeight > 0 { return weightedSum / totalWeight }
+        return finite.map(\.value).reduce(0, +) / Double(finite.count)
+    }
+}
+
 /// Compact numbers shown for a populated series.
 public struct HistorySeriesSummary: Equatable, Sendable {
     public let latest: ChartSample
@@ -92,9 +124,9 @@ public struct HistorySeriesSummary: Equatable, Sendable {
 
     public init?(_ samples: [ChartSample]) {
         let finite = ChartSeriesPolicy.ordered(samples.filter { $0.value.isFinite })
-        guard let last = finite.last else { return nil }
+        guard let last = finite.last, let mean = HistoryAveraging.timeWeightedMean(finite) else { return nil }
         latest = last
-        average = finite.map(\.value).reduce(0, +) / Double(finite.count)
+        average = mean
         peak = finite.map(\.value).max() ?? last.value
         count = finite.count
     }

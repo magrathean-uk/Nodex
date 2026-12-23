@@ -8,6 +8,8 @@ import SwiftUI
 
 struct ServicesView: View {
     @Environment(AppViewModel.self) private var viewModel
+    /// One per view: with two windows, closing one must not stop the poll of the other.
+    @State private var pollOwner = UUID().uuidString
     @State private var filter: Filter = .running
     /// Set once the person picks a filter, or once failures have opened the failed filter, so polls never override it.
     @State private var filterIsSettled = false
@@ -78,8 +80,8 @@ struct ServicesView: View {
             openFailedFilterIfNeeded()
             consumePendingServiceRoute()
         }
-        .onAppear { viewModel.startServicesPolling() }
-        .onDisappear { viewModel.stopServicesPolling() }
+        .onAppear { viewModel.requestServicesPolling(owner: pollOwner) }
+        .onDisappear { viewModel.releaseServicesPolling(owner: pollOwner) }
         .onChange(of: viewModel.services) { _, _ in
             consumePendingServiceRoute()
             openFailedFilterIfNeeded()
@@ -99,7 +101,9 @@ struct ServicesView: View {
             )
         ) {
             if let service = selectedService {
+                // A Shortcut can point an open detail at another unit, which must not inherit this one's reads.
                 ServiceDetailView(service: service)
+                    .id(service.id)
             }
         }
         .hapticRefreshable { await refresh() }
@@ -153,11 +157,14 @@ struct ServicesView: View {
                 .animation(DS.valueChange, value: runningCount)
                 .animation(DS.valueChange, value: failedCount)
             } label: {
-                DSChip(
-                    text: serviceStatusChipText,
-                    style: serviceStatusChipStyle,
-                    icon: serviceStatusChipIcon
-                )
+                // The clock ages the chip even when no new listing arrives to redraw it.
+                TimelineView(.periodic(from: .now, by: 5)) { context in
+                    DSChip(
+                        text: serviceStatusChipText(now: context.date),
+                        style: serviceStatusChipStyle(now: context.date),
+                        icon: serviceStatusChipIcon(now: context.date)
+                    )
+                }
             }
         }
     }
@@ -329,10 +336,10 @@ struct ServicesView: View {
         derived.failed
     }
 
-    private var serviceStatusChipText: String {
+    private func serviceStatusChipText(now: Date) -> String {
         switch viewModel.connectionState {
         case .connected:
-            let freshness = viewModel.servicesFreshnessPresentation()
+            let freshness = viewModel.servicesFreshnessPresentation(now: now)
             switch freshness.state {
             case .unavailable:
                 return "Syncing"
@@ -350,10 +357,10 @@ struct ServicesView: View {
         }
     }
 
-    private var serviceStatusChipStyle: DSChipStyle {
+    private func serviceStatusChipStyle(now: Date) -> DSChipStyle {
         switch viewModel.connectionState {
         case .connected:
-            let freshness = viewModel.servicesFreshnessPresentation()
+            let freshness = viewModel.servicesFreshnessPresentation(now: now)
             switch freshness.state {
             case .unavailable:
                 return .statusWarning
@@ -371,10 +378,10 @@ struct ServicesView: View {
         }
     }
 
-    private var serviceStatusChipIcon: String? {
+    private func serviceStatusChipIcon(now: Date) -> String? {
         switch viewModel.connectionState {
         case .connected:
-            let freshness = viewModel.servicesFreshnessPresentation()
+            let freshness = viewModel.servicesFreshnessPresentation(now: now)
             switch freshness.state {
             case .unavailable:
                 return "clock.badge.questionmark"
@@ -500,11 +507,18 @@ private struct PendingServiceConfirmation {
 
 private struct ServiceDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.scenePhase) private var scenePhase
     let service: ServiceInfo
 
     @State private var details: SystemdServiceDetails?
+    /// When `details` were read. A failed reload keeps both, so the age shown stays true.
+    @State private var detailsReadAt: Date?
     @State private var detailsError: String?
     @State private var isLoadingDetails = false
+    /// The newest details read; an older one that finishes later is dropped.
+    @State private var detailsRequest = 0
+    /// One owner per open detail, so closing one never stops the services poll of another.
+    @State private var servicesPollOwner = "serviceDetail-\(UUID().uuidString)"
     @State private var showPasswordPrompt = false
     @State private var sudoPassword = ""
     @State private var selectedAction: ServiceAction?
@@ -522,15 +536,28 @@ private struct ServiceDetailView: View {
     var body: some View {
         ScreenScaffold {
             statusSection
-            detailFactsSection
-            activityTimelineSection
+            // Actions come before the facts and the timeline, whose length grows with a failing service.
             quickActionsSection
             commandOutputSection
+            detailFactsSection
+            activityTimelineSection
         }
         .navigationTitle(service.name)
-        .task(id: service.id) {
+        // The list releases the services poll once this screen covers it, so the detail holds the poll itself.
+        .onAppear { viewModel.requestServicesPolling(owner: servicesPollOwner) }
+        .onDisappear { viewModel.releaseServicesPolling(owner: servicesPollOwner) }
+        // Reads again when the app returns or the server reconnects, then on the services cadence.
+        .task(id: detailRefreshKey) {
+            guard scenePhase == .active else { return }
+            // Offline there is nothing to read: what was read before stays, with its age.
+            guard details == nil || viewModel.connectionState == .connected else { return }
             await loadDetails()
             armPendingShortcutActionIfNeeded()
+            await reloadDetailsOnCadence()
+        }
+        .hapticRefreshable {
+            await viewModel.refreshServices()
+            await loadDetails()
         }
         // Every selection change (including a repeat refresh) reads its own frozen interval; the newest wins.
         .task(id: TimelineLoadKey(serviceID: service.id, selection: timelineSelection)) {
@@ -596,6 +623,13 @@ private struct ServiceDetailView: View {
         }
     }
 
+    private var detailRefreshKey: DetailRefreshKey {
+        DetailRefreshKey(
+            serviceID: service.id,
+            isSceneActive: scenePhase == .active,
+            isConnected: viewModel.connectionState == .connected)
+    }
+
     private var statusSection: some View {
         Card(title: "Status") {
             CardRow(title: "Name", value: service.name)
@@ -608,6 +642,13 @@ private struct ServiceDetailView: View {
             CardRow(title: "Sub", accessory: {
                 DSChip(text: effectiveDetails?.subState ?? service.subState, style: stateChipStyle(effectiveDetails?.subState ?? service.subState))
             })
+            if let stateReadAt {
+                CardRow(title: "Read at", accessory: {
+                    Text("\(stateReadAt.formatted(date: .omitted, time: .standard)), \(stateReadAt, style: .relative) ago")
+                        .font(DS.captionWeakFont)
+                        .foregroundStyle(DS.textTertiary)
+                })
+            }
             CardRow(
                 title: "Description",
                 subtitle: effectiveDescription
@@ -622,6 +663,14 @@ private struct ServiceDetailView: View {
                     ProgressView()
                 }
             } else if let details {
+                if let detailsError, let detailsReadAt {
+                    CardRow(
+                        title: "Showing an earlier read",
+                        subtitle: "These facts are from \(detailsReadAt.formatted(date: .abbreviated, time: .standard)). The latest read failed: \(detailsError)",
+                        leadingIcon: "exclamationmark.triangle",
+                        leadingIconColor: DS.warning
+                    )
+                }
                 if detailIsPendingVerification {
                     CardRow(title: "Pending verification", subtitle: "The list shows \(service.activeState) (\(service.subState)); this detail was read earlier.")
                 }
@@ -980,13 +1029,22 @@ private struct ServiceDetailView: View {
         return "Shortcut opened Nodex. Run \(action.displayName.lowercased()) on \(service.name) now?"
     }
 
+    /// The detail read while it is the newest one. Once a later listing is newer (a reload failed or is still
+    /// due), this is nil and the status chips show the list row instead.
     private var effectiveDetails: SystemdServiceDetails? {
-        details
+        guard let detailsReadAt else { return nil }
+        if let listed = viewModel.lastServicesListed, listed > detailsReadAt { return nil }
+        return details
     }
 
-    /// True while the detail facts and the list row disagree after an action, until a read catches up.
+    /// When the state in the status chips was read.
+    private var stateReadAt: Date? {
+        effectiveDetails == nil ? viewModel.lastServicesListed : detailsReadAt
+    }
+
+    /// True while a newer listing disagrees with the detail facts, until a read catches up.
     private var detailIsPendingVerification: Bool {
-        guard let details else { return false }
+        guard let details, effectiveDetails == nil else { return false }
         return !ServicesListingPolicy.detailAgreesWithRow(
             rowActiveState: service.activeState, rowSubState: service.subState,
             detailActiveState: details.activeState, detailSubState: details.subState
@@ -994,7 +1052,7 @@ private struct ServiceDetailView: View {
     }
 
     private var effectiveDescription: String {
-        let text = effectiveDetails?.description ?? service.description
+        let text = details?.description ?? service.description
         return text.isEmpty ? "—" : text
     }
 
@@ -1022,15 +1080,33 @@ private struct ServiceDetailView: View {
 
     @MainActor
     private func loadDetails() async {
+        detailsRequest += 1
+        let request = detailsRequest
         isLoadingDetails = true
-        detailsError = nil
+        defer { if request == detailsRequest { isLoadingDetails = false } }
         do {
-            details = try await viewModel.fetchServiceDetails(serviceName: service.name)
+            let read = try await viewModel.fetchServiceDetails(serviceName: service.name)
+            guard request == detailsRequest else { return }
+            details = read
+            detailsReadAt = Date()
+            detailsError = nil
         } catch {
-            details = nil
+            // A read cut short because the screen left or the app went inactive is not a failed one.
+            guard request == detailsRequest, !Task.isCancelled else { return }
             detailsError = error.localizedDescription
         }
-        isLoadingDetails = false
+    }
+
+    /// Reads the detail again at the services cadence until the screen leaves or the connection ends.
+    @MainActor
+    private func reloadDetailsOnCadence() async {
+        while !Task.isCancelled {
+            let interval = ServicesListingPolicy.expectedInterval(
+                serverPollInterval: viewModel.hostConfig.pollIntervalSeconds)
+            try? await Task.sleep(for: .seconds(interval))
+            guard !Task.isCancelled, viewModel.connectionState == .connected else { return }
+            await loadDetails()
+        }
     }
 
     private func timelineSummary(_ window: ActivityWindow?) -> String {
@@ -1137,6 +1213,13 @@ private struct ServiceDetailView: View {
             || lower.contains("password")
             || lower.contains("authentication")
     }
+}
+
+/// Restarts the detail reads when the app returns to the foreground or the server reconnects.
+private struct DetailRefreshKey: Hashable {
+    let serviceID: String
+    let isSceneActive: Bool
+    let isConnected: Bool
 }
 
 /// Identifies one timeline read so the view's task restarts on any selection change.

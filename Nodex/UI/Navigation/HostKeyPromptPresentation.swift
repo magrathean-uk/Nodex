@@ -3,6 +3,8 @@ import NodexCore
 
 private struct HostKeyPromptPresentation: ViewModifier {
     @Environment(HostKeyPromptCenter.self) private var hostKeyPromptCenter
+    /// While locked nothing about a host key is shown, and closing a prompt for the lock is no answer to it.
+    @Environment(\.appLock) private var appLock
     /// Set when removing a saved host key fails, so it never looks like it worked.
     @State private var removalFailure: String?
     /// The mismatch whose removal failed, kept so Try Again acts on the same server and user.
@@ -26,9 +28,9 @@ private struct HostKeyPromptPresentation: ViewModifier {
             }
             .sheet(
                 item: Binding(
-                    get: { hostKeyPromptCenter.activePrompt },
+                    get: { appLock.isLocked ? nil : hostKeyPromptCenter.activePrompt },
                     set: { newValue in
-                        if newValue == nil, let current = hostKeyPromptCenter.activePrompt {
+                        if !appLock.isLocked, newValue == nil, let current = hostKeyPromptCenter.activePrompt {
                             hostKeyPromptCenter.respondToPrompt(id: current.id, trust: false)
                         }
                     }
@@ -38,8 +40,8 @@ private struct HostKeyPromptPresentation: ViewModifier {
             }
             .alert(
                 item: Binding(
-                    get: { hostKeyPromptCenter.activeMismatch },
-                    set: { _ in hostKeyPromptCenter.clearMismatch() }
+                    get: { appLock.isLocked ? nil : hostKeyPromptCenter.activeMismatch },
+                    set: { _ in if !appLock.isLocked { hostKeyPromptCenter.clearMismatch() } }
                 )
             ) { alert in
                 Alert(

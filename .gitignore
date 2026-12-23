@@ -25,19 +25,6 @@ xcuserdata/
 
 # SPM
 .build/
-Packages/
-!Packages/
-Packages/*
-!Packages/SSHHybridKEX/
-!Packages/SSHHybridKEX/**
-!Packages/NodexCore/
-!Packages/NodexCore/**
-!Packages/swift-nio-ssh/
-!Packages/swift-nio-ssh/**
-!Packages/magrathean-telemetry/
-!Packages/magrathean-telemetry/**
-!Packages/magrathean-stats/
-!Packages/magrathean-stats/**
 .swiftpm/
 
 # Signing and build artefacts
