@@ -141,9 +141,15 @@ private struct RootTabToolbar: ToolbarContent {
                 }
             }
         } label: {
-            Label("Switch Server", systemImage: "server.rack")
+            ServerSwitcherLabel(serverName: selectedServerTitle)
         }
         .accessibilityLabel("Switch Server")
+        .accessibilityValue(selectedServerTitle)
+    }
+
+    /// The server the tabs are reading, told apart from others that share its name.
+    private var selectedServerTitle: String {
+        viewModel.chooserTitle(for: viewModel.hostConfig)
     }
 
     private func serverSwitchButton(_ server: HostConfig) -> some View {

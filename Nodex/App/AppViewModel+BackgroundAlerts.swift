@@ -300,6 +300,9 @@ extension AppViewModel {
     /// acknowledgements expire. A fault first seen here is not recorded as
     /// notified, so the next background check still posts it.
     func reconcileBackgroundAlertsWhenConnected() {
+        // Every activation, launch included, records the opted-in count. Zero counts too: no background check is
+        // ever scheduled then, so nothing else would create the file the widget reads.
+        Task { await syncWidgetExpectedCount() }
         let serverID = hostConfig.id
         guard !isDemoMode, BackgroundAlertStore.isEnabled(serverID: serverID) else { return }
         Task { [weak self] in

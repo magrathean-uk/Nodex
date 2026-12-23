@@ -52,15 +52,31 @@ struct ScreenTitleModifier: ViewModifier {
 }
 
 /// A monitoring screen's title with the selected server and the age of its last reading as the subtitle (#38).
+/// At regular width the tab bar takes the title's place in the bar, so the same line sits above the content instead.
 /// A local clock moves the age at each visible change; it adds no remote polling.
 struct MonitoringTitleModifier: ViewModifier {
     @Environment(AppViewModel.self) private var viewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let title: String
     @State private var now = Date()
 
     func body(content: Content) -> some View {
+        let context = viewModel.monitoringSubtitle(now: now)
+        let isRegular = sizeClass == .regular
         content
-            .screenTitle(title, subtitle: viewModel.monitoringSubtitle(now: now))
+            // Empty rather than nil: the view keeps one structure, so resizing never resets the content.
+            .screenTitle(title, subtitle: isRegular ? "" : context)
+            .safeAreaBar(edge: .top, spacing: 0) {
+                if isRegular {
+                    Text(context)
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(DS.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .scenePadding(.horizontal)
+                        .padding(.vertical, AppSpacing.xs)
+                }
+            }
             .task(id: viewModel.lastUpdated) { await advanceClock() }
             .onChange(of: viewModel.selectedServerID) { _, _ in now = Date() }
             .onChange(of: viewModel.connectionState) { _, _ in now = Date() }
@@ -72,6 +88,22 @@ struct MonitoringTitleModifier: ViewModifier {
             let age = viewModel.lastUpdated.map { max(0, Date().timeIntervalSince($0)) }
             guard let wait = MonitoringContextPolicy.secondsUntilAgeLabelChange(lastUpdatedAge: age) else { return }
             try? await Task.sleep(for: .seconds(wait))
+        }
+    }
+}
+
+/// The server switcher's toolbar label: the selected server's name where there is room, else only the icon.
+struct ServerSwitcherLabel: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let serverName: String
+
+    var body: some View {
+        if sizeClass == .regular {
+            Label(serverName, systemImage: "server.rack")
+                .labelStyle(.titleAndIcon)
+                .lineLimit(1)
+        } else {
+            Label("Switch Server", systemImage: "server.rack")
         }
     }
 }

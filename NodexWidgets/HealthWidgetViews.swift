@@ -61,7 +61,7 @@ private struct Presentation {
         case .unavailable:
             self = Self(
                 symbol: "questionmark.circle", tint: .secondary, title: "No health data",
-                detail: "Waiting for a background check. \(schedule)", compact: "No data",
+                detail: "Open Nodex and turn on background alerts for a server.", compact: "No data",
                 inlineText: "No health data")
         case .empty:
             self = Self(
