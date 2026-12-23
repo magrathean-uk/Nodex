@@ -168,7 +168,7 @@ struct NetworkStreamGateRuntimeTests {
             "enum SSHError: Error, LocalizedError, Sendable {", in: "Nodex/Services/SSH/Client/SSHAbstractions.swift")
         let output = try SourceHarness.run(
             sourceFiles: ["Nodex/App/ServerMonitorSession.swift", "Nodex/App/FeaturePollScheduler.swift"],
-            program: prelude + "\n" + error + "\n" + monitor + "\n" + sample + "\n\nextension AppViewModel {\n"
+            program: prelude + SourceHarness.waitUntil + error + "\n" + monitor + "\n" + sample + "\n\nextension AppViewModel {\n"
                 + viewModel.joined(separator: "\n\n") + "\n}\n" + scenarios,
             linkNodexCore: true
         )
@@ -217,9 +217,7 @@ struct NetworkStreamGateRuntimeTests {
         let vm = AppViewModel(sshClient: HostKeyGatedSSHClient(base: base), hostConfig: HostConfig())
         vm.startNetworkStreaming()
         let monitor = vm.networkMonitor
-        while await monitor.subscriber == nil {
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
+        await waitUntil("the stream asks for updates") { await monitor.subscriber != nil }
         await vm.stopNetworkStreaming()
         await monitor.releaseSubscriber()
         try await Task.sleep(nanoseconds: 300_000_000)

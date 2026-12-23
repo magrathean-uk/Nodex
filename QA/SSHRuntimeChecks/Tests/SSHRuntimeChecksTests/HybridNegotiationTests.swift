@@ -1,5 +1,6 @@
 #if canImport(CryptoKit) && compiler(>=6.2)
 import Crypto
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOEmbedded
 @preconcurrency import NIOSSH
@@ -8,6 +9,16 @@ import Testing
 struct DenyHybridAuth: NIOSSHServerUserAuthenticationDelegate {
     var supportedAuthenticationMethods: NIOSSHAvailableUserAuthenticationMethods { .all }
     func requestReceived(request: NIOSSHUserAuthenticationRequest, responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>) { responsePromise.succeed(.failure) }
+}
+
+/// Accepts every sign-in and remembers that one was asked for.
+struct AcceptAndRecordHybridAuth: NIOSSHServerUserAuthenticationDelegate {
+    let wasAsked = NIOLockedValueBox(false)
+    var supportedAuthenticationMethods: NIOSSHAvailableUserAuthenticationMethods { .all }
+    func requestReceived(request: NIOSSHUserAuthenticationRequest, responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>) {
+        wasAsked.withLockedValue { $0 = true }
+        responsePromise.succeed(.success)
+    }
 }
 
 struct HybridNegotiationTests {
@@ -31,11 +42,14 @@ struct HybridNegotiationTests {
         #expect(clientResult.keys.inboundMACKey == serverResult.keys.outboundMACKey)
         #expect(clientResult.keys.inboundMACKey.bitCount == 512)
     }
+    /// Runs on until the server reads the client's sign-in request. That request is encrypted, so both sides have
+    /// exchanged NEWKEYS and derived the same keys; the two exchange messages alone would not show it.
     @Test func explicitHybridNegotiatesThroughHandlers() throws {
         guard #available(macOS 26, iOS 26, tvOS 26, watchOS 26, *) else { return }
         var cc = SSHClientConfiguration(userAuthDelegate: SimplePasswordDelegate(username: "test", password: "test"), serverAuthDelegate: AcceptAnyHostKey())
         let host = NIOSSHPrivateKey(ed25519Key: .init())
-        var sc = SSHServerConfiguration(hostKeys: [host], userAuthDelegate: DenyHybridAuth())
+        let signIn = AcceptAndRecordHybridAuth()
+        var sc = SSHServerConfiguration(hostKeys: [host], userAuthDelegate: signIn)
         cc.keyExchangeAlgorithms = [NIOSSHMLKEM768X25519.self]
         sc.keyExchangeAlgorithms = [NIOSSHMLKEM768X25519.self]
         let client = EmbeddedChannel()
@@ -59,9 +73,10 @@ struct HybridNegotiationTests {
                 if packet.getInteger(at: packet.readerIndex + 5, as: UInt8.self) == 31 { sawHybridReply = true }
                 _ = try client.writeInbound(packet)
             }
-            if sawHybridInit && sawHybridReply { break }
+            if signIn.wasAsked.withLockedValue({ $0 }) { break }
         }
         #expect(sawHybridInit && sawHybridReply)
+        #expect(signIn.wasAsked.withLockedValue { $0 }, "no encrypted sign-in request reached the server")
         _ = try? client.finish()
         _ = try? server.finish()
     }

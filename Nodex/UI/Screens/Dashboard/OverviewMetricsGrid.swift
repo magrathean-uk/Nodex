@@ -27,6 +27,7 @@ extension OverviewView {
             } label: {
                 metricRow("CPU", systemImage: "cpu", reading: viewModel.agedCoreReading(cpuReading, now: now))
             }
+            .accessibilityIdentifier("overview.reading.cpu")
             NavigationLink {
                 MemoryDetailView(snapshot: viewModel.overview)
                     .onAppear { NodexTelemetry.recordMetricView("memory") }
@@ -34,12 +35,14 @@ extension OverviewView {
                 metricRow(
                     "Memory", systemImage: "memorychip", reading: viewModel.agedCoreReading(memoryReading, now: now))
             }
+            .accessibilityIdentifier("overview.reading.memory")
             NavigationLink {
                 DiskDetailView(snapshot: viewModel.overview)
                     .onAppear { NodexTelemetry.recordMetricView("disk") }
             } label: {
                 metricRow("Disk", systemImage: "internaldrive", reading: diskReading)
             }
+            .accessibilityIdentifier("overview.reading.disk")
             metricRow(
                 "Swap", systemImage: "arrow.left.arrow.right", reading: viewModel.agedCoreReading(swapReading, now: now))
         }

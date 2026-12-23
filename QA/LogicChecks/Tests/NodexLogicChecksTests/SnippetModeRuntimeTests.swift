@@ -107,7 +107,7 @@ struct SnippetModeRuntimeTests {
         let members = ([send, sendNow, interrupt, kill, session] + rest).joined(separator: "\n\n")
         let types = [prelude, unknown, policy].joined(separator: "\n")
         let program =
-            types + "\n\nextension AppViewModel {\n" + members + "\n}\n\nextension SettingsState {\n"
+            types + SourceHarness.waitUntil + "\n\nextension AppViewModel {\n" + members + "\n}\n\nextension SettingsState {\n"
             + snippet + "\n}\n" + scenarios
         let output = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
         return output.split(whereSeparator: \.isNewline).map(String.init)
@@ -165,11 +165,11 @@ struct SnippetModeRuntimeTests {
         let server = await vm.hostConfig
         await vm.sshClient.holdNextLiteralWrite()
         let first = Task { @MainActor in await state.runSnippet(date, confirmedFor: server.id) }
-        while !(await vm.sshClient.literalHeld) { try? await Task.sleep(nanoseconds: 5_000_000) }
+        await waitUntil("the first text is in flight") { await vm.sshClient.literalHeld }
         let tailBefore = await vm.tmuxSendTail
         let second = Task { @MainActor in await state.runSnippet(uptime) }
-        // The second send has joined the queue once it replaced the tail (no timing involved).
-        while await vm.tmuxSendTail == tailBefore { await Task.yield() }
+        // The second send has joined the queue once it replaced the tail.
+        await waitUntil("the second send has joined the queue") { vm.tmuxSendTail != tailBefore }
         await vm.sshClient.releaseHeld()
         _ = await first.value
         _ = await second.value
@@ -192,10 +192,10 @@ struct SnippetModeRuntimeTests {
         let serverA = await vm.hostConfig
         await vm.sshClient.holdNextLiteralWrite()
         let first = Task { @MainActor in await state.runSnippet(date, confirmedFor: serverA.id) }
-        while !(await vm.sshClient.literalHeld) { try? await Task.sleep(nanoseconds: 5_000_000) }
+        await waitUntil("the first text is in flight") { await vm.sshClient.literalHeld }
         let tailBefore = await vm.tmuxSendTail
         let second = Task { @MainActor in await state.runSnippet(uptime, confirmedFor: serverA.id) }
-        while await vm.tmuxSendTail == tailBefore { await Task.yield() }
+        await waitUntil("the second send has joined the queue") { vm.tmuxSendTail != tailBefore }
         await MainActor.run { vm.hostConfig = HostConfig() }
         await vm.sshClient.releaseHeld()
         _ = await first.value

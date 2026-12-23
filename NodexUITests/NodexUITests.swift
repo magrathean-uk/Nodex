@@ -221,6 +221,33 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(settingsTab.exists)
         let selectedValue = settingsTab.value as? String
         XCTAssertTrue(settingsTab.isSelected || selectedValue?.localizedCaseInsensitiveContains("selected") == true)
+        assertLaterServerIsSaved(in: app)
+
+        // What the first launch showed must also have reached the store.
+        app.terminate()
+        app.launchArguments = UITestLaunchConfiguration(directKeyImport: false, resetsState: false).arguments
+        app.launch()
+        openRootTab("Settings", in: app)
+        assertLaterServerIsSaved(in: app)
+    }
+
+    /// Settings lists the server with the address that was typed, and its form holds the same.
+    @MainActor
+    private func assertLaterServerIsSaved(in app: XCUIApplication) {
+        XCTAssertTrue(element(containing: "Later Server", in: app).waitForExistence(timeout: 10))
+        let address = element(containing: "example.invalid:40022", in: app)
+        XCTAssertTrue(address.waitForExistence(timeout: 5), "Settings does not list the server with its address")
+        scrollIntoViewIfNeeded(address, in: app)
+        tap(address)
+        for value in ["example.invalid", "40022"] {
+            let field = app.textFields.matching(NSPredicate(format: "value == %@", value)).firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "The saved server does not show \(value)")
+        }
+    }
+
+    @MainActor
+    private func element(containing text: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
     @MainActor
@@ -273,14 +300,17 @@ final class NodexUITests: XCTestCase {
                 || app.buttons["Switch Server"].waitForExistence(timeout: 5)
                 || app.buttons["Refresh"].waitForExistence(timeout: 5)
         )
+        assertOverviewShowsLiveReadings(in: app)
 
         openRootTab("Network", in: app)
         XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Switch Server"].waitForExistence(timeout: 5))
+        assertRowAppears("network.interface", in: app, timeout: 30)
 
         openRootTab("Services", in: app)
         XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Switch Server"].waitForExistence(timeout: 5))
+        assertRowAppears("services.row", in: app, timeout: 45)
 
         openRootTab("Containers", in: app)
         XCTAssertTrue(app.buttons["Refresh"].waitForExistence(timeout: 5))
@@ -295,12 +325,65 @@ final class NodexUITests: XCTestCase {
         )
     }
 
-    /// Connects to the live host via SSH key through the real onboarding flow,
-    /// then captures a screenshot of every primary screen so the rendered live
-    /// data can be verified visually (most data screens have no a11y IDs to
-    /// assert against).
+    /// The checks of the live run against simulated data: they must be able to pass, and find the rows they look for.
+    @MainActor
+    func testDemoModeShowsReadings() throws {
+        let app = configuredApp(directImport: false)
+        launchIntoDemoMode(app)
+        assertOverviewShowsLiveReadings(in: app)
+        openRootTab("Network", in: app)
+        assertRowAppears("network.interface", in: app, timeout: 10)
+        openRootTab("Services", in: app)
+        assertRowAppears("services.row", in: app, timeout: 15)
+    }
+
+    /// The state and the readings that Overview shows once the server has answered. The buttons of the screens
+    /// are there without any reading, so they say nothing about the commands or the parsers.
+    @MainActor
+    private func assertOverviewShowsLiveReadings(in app: XCUIApplication) {
+        let live = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Live' OR label CONTAINS 'Live · '"))
+            .firstMatch
+        XCTAssertTrue(live.waitForExistence(timeout: 30), "Overview never became live")
+        for (identifier, title) in [
+            ("overview.reading.cpu", "CPU"), ("overview.reading.memory", "Memory"), ("overview.reading.disk", "Disk"),
+        ] {
+            _ = scrollToElement(in: app, identifier: identifier, fallbackLabel: title, timeout: 10)
+            XCTAssertTrue(waitForPercentage(identifier, in: app, timeout: 30), "\(title) shows no measured value")
+        }
+    }
+
+    /// Whether the row shows a number, and not that it is waiting or has nothing to show.
+    @MainActor
+    private func waitForPercentage(_ identifier: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let rows = app.descendants(matching: .any).matching(identifier: identifier)
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            for row in rows.allElementsBoundByIndex where row.exists {
+                var texts = [row.label, row.value as? String ?? ""]
+                for text in row.staticTexts.allElementsBoundByIndex where text.exists { texts.append(text.label) }
+                if texts.contains(where: { $0.range(of: "[0-9]+%", options: .regularExpression) != nil }) { return true }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        } while Date() < deadline
+        return false
+    }
+
+    /// Waits for a row that a poll brings, looks for it further down the list, and fails without one.
+    @MainActor
+    private func assertRowAppears(_ identifier: String, in app: XCUIApplication, timeout: TimeInterval) {
+        let row = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        if row.waitForExistence(timeout: timeout) { return }
+        _ = scrollToElement(in: app, identifier: identifier, fallbackLabel: identifier, timeout: 10)
+    }
+
+    /// A picture tool, not a check: it connects to the live host and captures every primary screen for a person to
+    /// look at. It runs only when asked for, so that a live run does not count it among the passed tests.
     @MainActor
     func testLiveConnectedScreenshotTour() throws {
+        guard runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_TOUR") == "1" else {
+            throw XCTSkip("Set NODEX_UI_TEST_LIVE_TOUR=1 to capture the live screens. This proves nothing by itself.")
+        }
         let live = try requireLiveSSHConfiguration(
             "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live screenshot tour."
         )
@@ -346,7 +429,8 @@ final class NodexUITests: XCTestCase {
     @MainActor
     func testLiveConnectWithPasswordAuth() throws {
         let live = try requireLiveSSHConfiguration(
-            "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live password test."
+            "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live password test.",
+            requiresKey: false
         )
         guard let password = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_PASSWORD") else {
             throw XCTSkip("Set NODEX_UI_TEST_LIVE_PASSWORD to run the live password test.")
@@ -371,6 +455,7 @@ final class NodexUITests: XCTestCase {
         tap(waitForPrimaryButton(in: app, title: "Test Connection", timeout: 5))
         tap(waitForConnectedPrimaryButton(in: app, timeout: 50))
         XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 30).exists)
+        assertOverviewShowsLiveReadings(in: app)
         liveSaveScreenshot("password-01-overview")
     }
 
@@ -538,8 +623,15 @@ final class NodexUITests: XCTestCase {
         return app
     }
 
-    private func requireLiveSSHConfiguration(_ message: String) throws -> LiveSSHTestConfiguration {
-        guard let configuration = LiveSSHTestConfiguration.load(read: runtimeConfigurationValue(forKey:)) else {
+    /// Skips without a live setting, and fails when a live run was asked for but cannot start.
+    private func requireLiveSSHConfiguration(
+        _ message: String, requiresKey: Bool = true
+    ) throws -> LiveSSHTestConfiguration {
+        if let problem = runtimeConfiguration.problem { throw problem }
+        guard
+            let configuration = try LiveSSHTestConfiguration.load(
+                requiresKey: requiresKey, read: runtimeConfigurationValue(forKey:))
+        else {
             throw XCTSkip(message)
         }
         return configuration
@@ -582,7 +674,8 @@ final class NodexUITests: XCTestCase {
     }
 
     private func keyFixture() -> UITestKeyFixture? {
-        UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
+        // A setting that cannot be read fails the live tests, which need the key.
+        try? UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
     }
 
     @MainActor

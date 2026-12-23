@@ -17,8 +17,13 @@ struct ReleaseProofTests {
     func localFastChecksScriptExposesReleaseProofSteps() throws {
         let script = try SourceHarness.text("QA/fast-checks.sh")
 
-        #expect(script.contains("swift test -j 4 --package-path Packages/NodexCore"))
-        #expect(script.contains("swift test -j 4 --package-path QA/LogicChecks"))
+        let lines = script.components(separatedBy: "\n")
+        for package in [
+            "Packages/NodexCore", "QA/LogicChecks", "QA/SSHRuntimeChecks", "Packages/SSHHybridKEX",
+            "Packages/swift-nio-ssh", "Packages/magrathean-stats", "Packages/magrathean-telemetry",
+        ] {
+            #expect(lines.contains("swift test -j 4 --package-path \(package)"), "\(package) is not in the gate")
+        }
         #expect(script.contains("Removed commerce references guard"))
         #expect(script.contains("Generated state and secret guard"))
     }
@@ -54,6 +59,10 @@ struct ReleaseProofTests {
         "cert.p12",
         "key.pem",
         "id.key",
+        "id_ed25519",
+        "keys/id_rsa",
+        "keys/ID_ECDSA.pub",
+        "NodexUITests/id_ed25519_work",
         ".env",
         ".env.production",
         "app/.env.local",
@@ -69,6 +78,7 @@ struct ReleaseProofTests {
         "QA/fast-checks.sh",
         ".gitignore",
         "docs/environment.md",
+        "Nodex/Models/void_rsa.swift",
         "Packages/swift-nio-ssh/Sources/Foo.swift",
     ])
     func trackedPathMatcherAcceptsOrdinaryPaths(path: String) {
@@ -80,21 +90,8 @@ struct ReleaseProofTests {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = arguments
         process.currentDirectoryURL = SourceHarness.repoRoot
-
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-
-        try process.run()
-        process.waitUntilExit()
-
-        let output = String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        if process.terminationStatus != 0 {
-            let error = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            throw SourceHarnessError.runFailed(error)
-        }
-
+        let (status, output, _) = try SourceHarness.finish(process, within: 60)
+        guard status == 0 else { throw SourceHarnessError.runFailed(output) }
         return output
     }
 }
