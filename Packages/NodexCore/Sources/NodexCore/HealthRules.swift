@@ -86,15 +86,15 @@ public struct HealthFinding: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// The health rules saved per server. Snoozes, acknowledgements and firing alerts are keyed by rule ID, so the
-/// first load saves the default rules: every later load then returns the same IDs.
+/// The health rules saved per server. Snoozes, acknowledgements and firing alerts are keyed by rule ID; the default
+/// rules have fixed IDs, so a server whose rules were never edited gets the same ones at every load.
 public enum HealthRuleStore {
     public static let key = "com.nodex.healthRulesByServer"
     private static let legacyKey = "com.nodex.healthRules"
 
+    /// Never writes: rules that cannot be read stay as stored.
     public static func load(for serverID: UUID, defaults: UserDefaults = .standard) -> [HealthRule] {
-        let stored = loadAll(defaults)
-        if let saved = stored?[serverID] {
+        if let saved = loadAll(defaults)?[serverID] {
             let scoped = HealthRulePackPolicy.withoutRetiredDefaults(saved)
             if !scoped.isEmpty { return scoped }
         }
@@ -104,10 +104,7 @@ public enum HealthRuleStore {
             let legacy = HealthRulePackPolicy.withoutRetiredDefaults(decoded)
             if !legacy.isEmpty { return legacy }
         }
-        let rules = HealthRulePackPolicy.pack(id: .baseline).rules
-        // Rules that could not be read stay as stored: a load never replaces them with defaults.
-        if stored != nil { save(rules, for: [serverID], defaults: defaults) }
-        return rules
+        return HealthRulePackPolicy.pack(id: .baseline).rules
     }
 
     public static func save(_ rules: [HealthRule], for serverIDs: [UUID], defaults: UserDefaults = .standard) {

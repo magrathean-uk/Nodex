@@ -121,7 +121,13 @@ struct AlertCoverageRuntimeTests {
         let list = try #require(body.range(of: "switch await refreshServices()"))
         let journal = try #require(body.range(of: "fetchRecentLogs("))
         #expect(list.lowerBound < journal.lowerBound)
-        #expect(body[..<journal.lowerBound].contains("alertsCheck.failure = listingFailure"))
+        // Without a list the journal is still read, no service is judged, and the check stays a failed one.
+        #expect(!body[list.lowerBound..<journal.lowerBound].contains("return .failure"))
+        #expect(body.contains(".filter { hasListing || $0.serviceName == nil }"))
+        #expect(body.contains("if hasListing { alert.currentServiceState = serviceState(for: serviceName) }"))
+        let failed = try #require(body.range(of: "return .failure(listingFailure)"))
+        let checked = try #require(body.range(of: "alertsCheck.failure = nil"))
+        #expect(journal.lowerBound < failed.lowerBound && failed.lowerBound < checked.lowerBound)
     }
 
     /// The journal sudo password goes only to the server its prompt was opened for.

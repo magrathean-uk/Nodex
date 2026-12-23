@@ -95,7 +95,7 @@ struct ContentGate: View {
         .onChange(of: appLockEnabled) { _, enabled in
             appLock.setEnabled(enabled)
             if enabled {
-                // The settings screen stores true only after the user authenticated, so do not ask again.
+                // The settings screen stores true only after the user authenticated, so do not lock and ask again.
                 appLock.unlock(at: .now)
             } else {
                 appLockError = nil
@@ -358,9 +358,9 @@ private final class AppLockWindowAnchor: UIView {
 /// too, the user can confirm moving the unreadable store aside for a new, empty one.
 struct StoreUnavailableView: View {
     let message: String
-    let offersNewStore: Bool
+    var offersNewStore = false
     let onRetry: () -> Void
-    let onStartNewStore: () -> Void
+    var onStartNewStore: () -> Void = {}
     @State private var isConfirmingNewStore = false
 
     var body: some View {

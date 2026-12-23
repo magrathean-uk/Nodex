@@ -891,7 +891,19 @@ struct HealthRuleStoreTests {
         }
     }
 
-    /// A load saves the defaults only when nothing was saved, never over rules it could not read.
+    /// The "HTTPS health" default of earlier versions fails on every healthy web server.
+    @Test func retiredDefaultsAreDroppedFromSavedRules() throws {
+        try withDefaults { defaults in
+            let server = UUID()
+            let retired = HealthRule.httpCheck(
+                id: UUID(), name: "HTTPS health", url: "https://127.0.0.1/", severity: .critical, enabled: true)
+            let own = HealthRule.portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)
+            HealthRuleStore.save([retired, own], for: [server], defaults: defaults)
+            #expect(HealthRuleStore.load(for: server, defaults: defaults) == [own])
+        }
+    }
+
+    /// A load never writes over rules it could not read.
     @Test func loadingNeverOverwritesRulesItCannotRead() throws {
         try withDefaults { defaults in
             let unreadable = Data("not rules".utf8)
@@ -899,6 +911,79 @@ struct HealthRuleStoreTests {
             #expect(!HealthRuleStore.load(for: UUID(), defaults: defaults).isEmpty)
             #expect(defaults.data(forKey: HealthRuleStore.key) == unreadable)
         }
+    }
+}
+
+/// F-065: rows deleted through the context leave the store's own list behind, so it must be loaded again; saving
+/// it wrote every deleted server back.
+struct ResetAppServerListTests {
+    /// The real store against an on-disk container: rows deleted, list loaded again, then an add and a relaunch.
+    @Test(.timeLimit(.minutes(5)))
+    func deletedServersStayGoneAfterAnAddAndARelaunch() throws {
+        let program = DemoModeDisableTests.prelude + DemoModeDisableTests.actions + #"""
+
+            let storeURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nodex-reset-\(UUID().uuidString).store")
+
+            @MainActor
+            func server(_ name: String) -> HostConfig {
+                HostConfig(
+                    id: UUID(), displayName: name, hostname: "\(name).example", port: 22, username: "root",
+                    pollIntervalSeconds: 5, alertLookbackMinutes: 60
+                )
+            }
+
+            @MainActor
+            func launch() throws -> (ServerPersistenceStore, ModelContext, ModelContainer) {
+                let schema = Schema([
+                    ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
+                ])
+                let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: storeURL)])
+                let context = ModelContext(container)
+                let store = makeStore(MemorySecureStore())
+                store.setModelContext(context)
+                store.load()
+                return (store, context, container)
+            }
+
+            Task { @MainActor in
+                do {
+                    let (store, context, container) = try launch()
+                    store.add(server("old"))
+                    for record in try context.fetch(FetchDescriptor<ServerConfigRecord>()) { context.delete(record) }
+                    try context.save()
+                    store.load()
+                    print("reset:listed=\(store.servers.count)")
+                    store.add(server("new"))
+                    let (relaunched, _, relaunchedContainer) = try launch()
+                    let names = relaunched.servers.map { $0.displayName }.joined(separator: "+")
+                    print("reset:relaunched=\(names)")
+                    _ = (container, relaunchedContainer)
+                    exit(0)
+                } catch {
+                    print(error)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """#
+        let output = try SourceHarness.run(
+            sourceFiles: [
+                "Nodex/Models/Stores/ServerPersistenceStore.swift",
+                "Nodex/Models/Stores/HostKeyTrustStore.swift",
+                "Nodex/Models/Stores/MetricsStore.swift",
+                "Nodex/Models/Stores/CredentialStore.swift",
+                "Nodex/Models/Data/PersistentModels.swift",
+                "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Models/Models.swift",
+                "Nodex/Core/Utils/Logging.swift",
+            ],
+            program: program,
+            linkNodexCore: true
+        )
+        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
+        #expect(lines.contains("reset:listed=0"), "\(lines)")
+        #expect(lines.contains("reset:relaunched=new"), "\(lines)")
     }
 }
 
@@ -916,6 +1001,12 @@ struct ServerBoundStateWiringTests {
         let earlier = try #require(text.range(of: first), "missing \(first)")
         let later = try #require(text.range(of: second), "missing \(second)")
         return earlier.lowerBound < later.lowerBound
+    }
+
+    @Test func resetAppReloadsTheServerListAndNeverSavesTheOldOne() throws {
+        let reset = try code("func resetAppData()", in: "Nodex/App/AppViewModel+Demo.swift")
+        #expect(try isOrdered("serverStore.reset()", "servers = serverStore.servers", in: reset))
+        #expect(!reset.contains("saveServers()"))
     }
 
     /// A switch disconnects first, and that clears the previous server's Services error and lets the next
