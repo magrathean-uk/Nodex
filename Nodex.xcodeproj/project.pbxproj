@@ -96,12 +96,15 @@
 		B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500112F92000000000001 /* SettingsMonitoringSection.swift */; };
 		B1C500192F92000000000001 /* SettingsToolsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C500122F92000000000001 /* SettingsToolsSection.swift */; };
 		4DE913396270AFEE32EE1B65 /* ToolOutputCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF875F914C0036FB1499AC55 /* ToolOutputCard.swift */; };
+		96BD552F4C3E87A83C4DDEAB /* UptimeCheckEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C0EAE93EEA8422231D16E8 /* UptimeCheckEditor.swift */; };
 		2DAF078AF0D879370BAFD00D /* KnownHostsAuditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A98965A404552DCD10FC196C /* KnownHostsAuditView.swift */; };
 		287B52AD03193ACACC52E19F /* MonitorToolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D9D5C7FDE682D28EA3F1BD7 /* MonitorToolView.swift */; };
 		E2236A6BB45E0C4CB66DD717 /* SnippetsToolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D8121DE71F2EDFEE9E857A /* SnippetsToolView.swift */; };
 		39540594A14397706FB7B820 /* SupportBundleToolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6785BD049BA5714770149246 /* SupportBundleToolView.swift */; };
 		B649B14036AC6ABDEC3C3D9F /* AppLockSettingsToolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C87A70DB94211D89778BC43C /* AppLockSettingsToolView.swift */; };
 		434DE91E483B05A568D9AEB6 /* HealthRulesToolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19F02A744E8A7CFBC76703D6 /* HealthRulesToolView.swift */; };
+		D73D47A159B4E0719DC9B71B /* HealthRuleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44ED6D22BF6659FD9BC8D06 /* HealthRuleEditorView.swift */; };
+		2E6B3A320BE3FE7227104C3F /* BackgroundChecksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 702D3F8E34F8DCBDB5A6E0DC /* BackgroundChecksView.swift */; };
 		5B50EA5556614480490A7BAA /* SSHConfigImportToolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5638E3CFC39FC064718F036 /* SSHConfigImportToolView.swift */; };
 		24F4B372FF94E40D4E720CCD /* DiagnosticsToolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AF2763F0660E65D5011EE89 /* DiagnosticsToolView.swift */; };
 		F21B3D053FC7B28DF6CFAF44 /* TmuxWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F36230BF9A16712564A0057 /* TmuxWorkspaceView.swift */; };
@@ -117,12 +120,16 @@
 		D0A000122F60000000000001 /* DataContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000022F60000000000001 /* DataContainer.swift */; };
 		D0A000132F60000000000001 /* DataMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A000032F60000000000001 /* DataMigration.swift */; };
 		E0A000022FA0000000000001 /* SSHKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A000012FA0000000000001 /* SSHKeyStore.swift */; };
+		0A57BF0400B1DCF423097401 /* KeychainHousekeeping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7069AFE6EAC0A9D79877DB35 /* KeychainHousekeeping.swift */; };
 		E0B000022FA0000000000001 /* SSHKeyLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0B000012FA0000000000001 /* SSHKeyLibraryView.swift */; };
+		C7B0A93DE6A297774BFCAB22 /* SSHKeyImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67D37146FB3F10B81E73CD3A /* SSHKeyImporter.swift */; };
 		F024426AE1E141A1A9F701E7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E74AC99E51824B46AD14A35E /* PrivacyInfo.xcprivacy */; };
 		F0D000022FB0000000000001 /* DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D000012FB0000000000001 /* DockerView.swift */; };
 		C47738CFB2644B642E1E70B8 /* DockerLogsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82F80489F1AC9EC9A6C31E00 /* DockerLogsView.swift */; };
 		D7CD634BE41488AB6969230F /* DockerContainerDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5842313429642F0B37C4075 /* DockerContainerDetailView.swift */; };
 		F0D000042FB0000000000001 /* AlertsExpandableSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0D000032FB0000000000001 /* AlertsExpandableSection.swift */; };
+		11F9851A8AA63C9988AC77F2 /* AlertRuleToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 563DA4A0A8AEBEED7C857881 /* AlertRuleToggle.swift */; };
+		0FE5F0ECF4407C4FBECF30B4 /* BackgroundAlertsToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D098E3CE0BE7522F85C5E7E0 /* BackgroundAlertsToggle.swift */; };
 		F0D07C4BBF767811AC6C330E /* OverviewStorageSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DCF8CEA650BDE7281B45AE0 /* OverviewStorageSection.swift */; };
 		F2B000010000000000000001 /* SSHDiagnosticLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000010000000000000001 /* SSHDiagnosticLog.swift */; };
 		F2B000020000000000000001 /* SSHRuntimeTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000020000000000000001 /* SSHRuntimeTypes.swift */; };
@@ -134,6 +141,7 @@
 		F2B000080000000000000001 /* SSHDirectCommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000080000000000000001 /* SSHDirectCommandRunner.swift */; };
 		F2B000090000000000000001 /* SSHStreamSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000090000000000000001 /* SSHStreamSession.swift */; };
 		F2B0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift */; };
+		BFE26322A0FDC68BD825F5BA /* PrivateSSHSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B9AB4B04A6276F1D1F0EE6 /* PrivateSSHSession.swift */; };
 		F2B000200000000000000611 /* RealSSHExecutor+ShellSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000200000000000000611 /* RealSSHExecutor+ShellSession.swift */; };
 		F2B0000A0000000000000001 /* SSHTimeout.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000A0000000000000001 /* SSHTimeout.swift */; };
 		F2B0000B0000000000000001 /* RootTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C0000B0000000000000001 /* RootTab.swift */; };
@@ -280,12 +288,15 @@
 		B1C500112F92000000000001 /* SettingsMonitoringSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsMonitoringSection.swift; sourceTree = SOURCE_ROOT; };
 		B1C500122F92000000000001 /* SettingsToolsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SettingsToolsSection.swift; sourceTree = SOURCE_ROOT; };
 		BF875F914C0036FB1499AC55 /* ToolOutputCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/ToolOutputCard.swift; sourceTree = SOURCE_ROOT; };
+		64C0EAE93EEA8422231D16E8 /* UptimeCheckEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/UptimeCheckEditor.swift; sourceTree = SOURCE_ROOT; };
 		A98965A404552DCD10FC196C /* KnownHostsAuditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/KnownHostsAuditView.swift; sourceTree = SOURCE_ROOT; };
 		8D9D5C7FDE682D28EA3F1BD7 /* MonitorToolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/MonitorToolView.swift; sourceTree = SOURCE_ROOT; };
 		34D8121DE71F2EDFEE9E857A /* SnippetsToolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/SnippetsToolView.swift; sourceTree = SOURCE_ROOT; };
 		6785BD049BA5714770149246 /* SupportBundleToolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/SupportBundleToolView.swift; sourceTree = SOURCE_ROOT; };
 		C87A70DB94211D89778BC43C /* AppLockSettingsToolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/AppLockSettingsToolView.swift; sourceTree = SOURCE_ROOT; };
 		19F02A744E8A7CFBC76703D6 /* HealthRulesToolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/HealthRulesToolView.swift; sourceTree = SOURCE_ROOT; };
+		A44ED6D22BF6659FD9BC8D06 /* HealthRuleEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/HealthRuleEditorView.swift; sourceTree = SOURCE_ROOT; };
+		702D3F8E34F8DCBDB5A6E0DC /* BackgroundChecksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/BackgroundChecksView.swift; sourceTree = SOURCE_ROOT; };
 		F5638E3CFC39FC064718F036 /* SSHConfigImportToolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/SSHConfigImportToolView.swift; sourceTree = SOURCE_ROOT; };
 		9AF2763F0660E65D5011EE89 /* DiagnosticsToolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/DiagnosticsToolView.swift; sourceTree = SOURCE_ROOT; };
 		4F36230BF9A16712564A0057 /* TmuxWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/Tools/TmuxWorkspaceView.swift; sourceTree = SOURCE_ROOT; };
@@ -301,12 +312,16 @@
 		D0A000022F60000000000001 /* DataContainer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataContainer.swift; sourceTree = SOURCE_ROOT; };
 		D0A000032F60000000000001 /* DataMigration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Data/DataMigration.swift; sourceTree = SOURCE_ROOT; };
 		E0A000012FA0000000000001 /* SSHKeyStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/SSHKeyStore.swift; sourceTree = SOURCE_ROOT; };
+		7069AFE6EAC0A9D79877DB35 /* KeychainHousekeeping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Models/Stores/KeychainHousekeeping.swift; sourceTree = SOURCE_ROOT; };
 		E0B000012FA0000000000001 /* SSHKeyLibraryView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SSHKeyLibraryView.swift; sourceTree = SOURCE_ROOT; };
+		67D37146FB3F10B81E73CD3A /* SSHKeyImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Settings/SSHKeyImporter.swift; sourceTree = SOURCE_ROOT; };
 		E74AC99E51824B46AD14A35E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = file.xcprivacy; path = Nodex/App/Resources/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
 		F0D000012FB0000000000001 /* DockerView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Docker/DockerView.swift; sourceTree = SOURCE_ROOT; };
 		82F80489F1AC9EC9A6C31E00 /* DockerLogsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Docker/DockerLogsView.swift; sourceTree = SOURCE_ROOT; };
 		A5842313429642F0B37C4075 /* DockerContainerDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Screens/Docker/DockerContainerDetailView.swift; sourceTree = SOURCE_ROOT; };
 		F0D000032FB0000000000001 /* AlertsExpandableSection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/AlertsExpandableSection.swift; sourceTree = SOURCE_ROOT; };
+		563DA4A0A8AEBEED7C857881 /* AlertRuleToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/AlertRuleToggle.swift; sourceTree = SOURCE_ROOT; };
+		D098E3CE0BE7522F85C5E7E0 /* BackgroundAlertsToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Common/BackgroundAlertsToggle.swift; sourceTree = SOURCE_ROOT; };
 		F10000010000000000000002 /* NodexUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NodexUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2C000010000000000000001 /* SSHDiagnosticLog.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHDiagnosticLog.swift; sourceTree = SOURCE_ROOT; };
 		F2C000020000000000000001 /* SSHRuntimeTypes.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHRuntimeTypes.swift; sourceTree = SOURCE_ROOT; };
@@ -318,6 +333,7 @@
 		F2C000080000000000000001 /* SSHDirectCommandRunner.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift; sourceTree = SOURCE_ROOT; };
 		F2C000090000000000000001 /* SSHStreamSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHStreamSession.swift; sourceTree = SOURCE_ROOT; };
 		F2C0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Nodex/Services/SSH/Client/RealSSHExecutor+PrivateConnection.swift"; sourceTree = SOURCE_ROOT; };
+		11B9AB4B04A6276F1D1F0EE6 /* PrivateSSHSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/PrivateSSHSession.swift; sourceTree = SOURCE_ROOT; };
 		F2C000200000000000000611 /* RealSSHExecutor+ShellSession.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "Nodex/Services/SSH/Client/RealSSHExecutor+ShellSession.swift"; sourceTree = SOURCE_ROOT; };
 		F2C0000A0000000000000001 /* SSHTimeout.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/Services/SSH/Client/SSHTimeout.swift; sourceTree = SOURCE_ROOT; };
 		F2C0000B0000000000000001 /* RootTab.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Nodex/UI/Navigation/RootTab.swift; sourceTree = SOURCE_ROOT; };
@@ -454,6 +470,7 @@
 				70C000012F70000000000001 /* HostKeyTrustStore.swift */,
 				50A500012F40000000000001 /* SettingsState.swift */,
 				E0A000012FA0000000000001 /* SSHKeyStore.swift */,
+				7069AFE6EAC0A9D79877DB35 /* KeychainHousekeeping.swift */,
 			);
 			path = Stores;
 			sourceTree = "<group>";
@@ -624,6 +641,8 @@
 				5D763B163DCA6F585CE4FAF6 /* ServiceJournalView.swift */,
 				70B0000E2F30000000000001 /* SudoSuggestionBanner.swift */,
 				F0D000032FB0000000000001 /* AlertsExpandableSection.swift */,
+				563DA4A0A8AEBEED7C857881 /* AlertRuleToggle.swift */,
+				D098E3CE0BE7522F85C5E7E0 /* BackgroundAlertsToggle.swift */,
 			);
 			path = Common;
 			sourceTree = "<group>";
@@ -715,17 +734,21 @@
 				B1C500112F92000000000001 /* SettingsMonitoringSection.swift */,
 				B1C500122F92000000000001 /* SettingsToolsSection.swift */,
 				BF875F914C0036FB1499AC55 /* ToolOutputCard.swift */,
+				64C0EAE93EEA8422231D16E8 /* UptimeCheckEditor.swift */,
 				A98965A404552DCD10FC196C /* KnownHostsAuditView.swift */,
 				8D9D5C7FDE682D28EA3F1BD7 /* MonitorToolView.swift */,
 				34D8121DE71F2EDFEE9E857A /* SnippetsToolView.swift */,
 				6785BD049BA5714770149246 /* SupportBundleToolView.swift */,
 				C87A70DB94211D89778BC43C /* AppLockSettingsToolView.swift */,
 				19F02A744E8A7CFBC76703D6 /* HealthRulesToolView.swift */,
+				A44ED6D22BF6659FD9BC8D06 /* HealthRuleEditorView.swift */,
+				702D3F8E34F8DCBDB5A6E0DC /* BackgroundChecksView.swift */,
 				F5638E3CFC39FC064718F036 /* SSHConfigImportToolView.swift */,
 				9AF2763F0660E65D5011EE89 /* DiagnosticsToolView.swift */,
 				4F36230BF9A16712564A0057 /* TmuxWorkspaceView.swift */,
 				70C000032F70000000000001 /* HostKeyTrustPromptView.swift */,
 				E0B000012FA0000000000001 /* SSHKeyLibraryView.swift */,
+				67D37146FB3F10B81E73CD3A /* SSHKeyImporter.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -746,6 +769,7 @@
 				F2C000080000000000000001 /* SSHDirectCommandRunner.swift */,
 				F2C000090000000000000001 /* SSHStreamSession.swift */,
 				F2C0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift */,
+				11B9AB4B04A6276F1D1F0EE6 /* PrivateSSHSession.swift */,
 				F2C000200000000000000611 /* RealSSHExecutor+ShellSession.swift */,
 				F2C0000A0000000000000001 /* SSHTimeout.swift */,
 				50A0000E2F00000000000001 /* RealSSHExecutor.swift */,
@@ -1070,12 +1094,15 @@
 				B1C500182F92000000000001 /* SettingsMonitoringSection.swift in Sources */,
 				B1C500192F92000000000001 /* SettingsToolsSection.swift in Sources */,
 				4DE913396270AFEE32EE1B65 /* ToolOutputCard.swift in Sources */,
+				96BD552F4C3E87A83C4DDEAB /* UptimeCheckEditor.swift in Sources */,
 				2DAF078AF0D879370BAFD00D /* KnownHostsAuditView.swift in Sources */,
 				287B52AD03193ACACC52E19F /* MonitorToolView.swift in Sources */,
 				E2236A6BB45E0C4CB66DD717 /* SnippetsToolView.swift in Sources */,
 				39540594A14397706FB7B820 /* SupportBundleToolView.swift in Sources */,
 				B649B14036AC6ABDEC3C3D9F /* AppLockSettingsToolView.swift in Sources */,
 				434DE91E483B05A568D9AEB6 /* HealthRulesToolView.swift in Sources */,
+				D73D47A159B4E0719DC9B71B /* HealthRuleEditorView.swift in Sources */,
+				2E6B3A320BE3FE7227104C3F /* BackgroundChecksView.swift in Sources */,
 				5B50EA5556614480490A7BAA /* SSHConfigImportToolView.swift in Sources */,
 				24F4B372FF94E40D4E720CCD /* DiagnosticsToolView.swift in Sources */,
 				F21B3D053FC7B28DF6CFAF44 /* TmuxWorkspaceView.swift in Sources */,
@@ -1086,11 +1113,15 @@
 				A1B200012F80000000000001 /* HistoryView.swift in Sources */,
 				A1B200052F80000000000002 /* Logging.swift in Sources */,
 				E0A000022FA0000000000001 /* SSHKeyStore.swift in Sources */,
+				0A57BF0400B1DCF423097401 /* KeychainHousekeeping.swift in Sources */,
 				E0B000022FA0000000000001 /* SSHKeyLibraryView.swift in Sources */,
+				C7B0A93DE6A297774BFCAB22 /* SSHKeyImporter.swift in Sources */,
 				F0D000022FB0000000000001 /* DockerView.swift in Sources */,
 				C47738CFB2644B642E1E70B8 /* DockerLogsView.swift in Sources */,
 				D7CD634BE41488AB6969230F /* DockerContainerDetailView.swift in Sources */,
 				F0D000042FB0000000000001 /* AlertsExpandableSection.swift in Sources */,
+				11F9851A8AA63C9988AC77F2 /* AlertRuleToggle.swift in Sources */,
+				0FE5F0ECF4407C4FBECF30B4 /* BackgroundAlertsToggle.swift in Sources */,
 				F2B000010000000000000001 /* SSHDiagnosticLog.swift in Sources */,
 				F2B000020000000000000001 /* SSHRuntimeTypes.swift in Sources */,
 				F2B000030000000000000001 /* SSHRuntimePolicy.swift in Sources */,
@@ -1102,6 +1133,7 @@
 				F2B000080000000000000001 /* SSHDirectCommandRunner.swift in Sources */,
 				F2B000090000000000000001 /* SSHStreamSession.swift in Sources */,
 				F2B0001F0000000000000611 /* RealSSHExecutor+PrivateConnection.swift in Sources */,
+				BFE26322A0FDC68BD825F5BA /* PrivateSSHSession.swift in Sources */,
 				F2B000200000000000000611 /* RealSSHExecutor+ShellSession.swift in Sources */,
 				F2B0000A0000000000000001 /* SSHTimeout.swift in Sources */,
 				F2B0000B0000000000000001 /* RootTab.swift in Sources */,
