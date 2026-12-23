@@ -6,6 +6,8 @@ struct SupportBundleToolView: View {
     let settings: SettingsState
     let initialAutoRun: Bool
     @State private var includeDocker: Bool
+    /// Off until the user asks for it: the journal says who signed in and what they ran.
+    @State private var includeJournal = false
     @State private var bundleURL: URL?
     @State private var statusMessage: String?
     @State private var isWorking = false
@@ -24,8 +26,10 @@ struct SupportBundleToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "Support Bundle",
-            subtitle: "Bounded remote archive plus local diagnostics and action evidence."
+            subtitle: "Server facts, local diagnostics and recent actions in one folder. It stays on this device until you share it."
         ) {
+            contentsCard
+
             Card {
                 CardRow(
                     title: "Include Docker or Podman",
@@ -39,8 +43,19 @@ struct SupportBundleToolView: View {
                     }
                 )
                 CardRow(
+                    title: "Include Server Journal",
+                    subtitle: "Adds the newest 800 lines. They can hold login names, client addresses, service output and commands run with sudo.",
+                    leadingIcon: "text.alignleft",
+                    leadingIconColor: DS.textSecondary,
+                    accessory: {
+                        Toggle("", isOn: $includeJournal)
+                            .labelsHidden()
+                            .accessibilityLabel("Include Server Journal")
+                    }
+                )
+                CardRow(
                     title: "Create Bundle",
-                    subtitle: "Downloads a compressed archive over the existing SSH session.",
+                    subtitle: "Collects the files over the existing SSH session.",
                     leadingIcon: "arrow.down.doc",
                     leadingIconColor: DS.textSecondary,
                     action: { Task { await createBundle() } },
@@ -70,6 +85,26 @@ struct SupportBundleToolView: View {
         }
     }
 
+    private var contentsCard: some View {
+        Card(
+            title: "What the bundle holds",
+            footer: "Nodex masks passwords, tokens and keys that it recognises in the diagnostics, actions and journal. It cannot recognise every secret, and the server archive is not masked. Read the files before you send them."
+        ) {
+            CardRow(
+                title: "Server archive",
+                subtitle: "Host name, kernel, uptime, memory, disks and mounts, failed services, and containers if included."
+            )
+            CardRow(
+                title: "Local diagnostics",
+                subtitle: "App and iOS version, server name and address, recent command timings and the connection log."
+            )
+            CardRow(
+                title: "Recent actions",
+                subtitle: "Commands Nodex ran for you on this server, with their results."
+            )
+        }
+    }
+
     private func createBundle() async {
         // A new attempt retires any earlier share, and only this attempt may publish a result.
         let token = requests.begin(serverID: settings.selectedServerID)
@@ -79,7 +114,8 @@ struct SupportBundleToolView: View {
         isWorking = true
         defer { if requests.isCurrent(token) { isWorking = false } }
         do {
-            let url = try await settings.createSupportBundle(includeDocker: includeDocker)
+            let url = try await settings.createSupportBundle(
+                includeDocker: includeDocker, includeJournal: includeJournal)
             guard requests.isCurrent(token) else { return }
             bundleURL = url
             statusMessage = "Bundle ready for \(serverName)."

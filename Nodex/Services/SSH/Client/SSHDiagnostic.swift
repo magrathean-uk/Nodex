@@ -159,7 +159,7 @@ struct SSHDiagnostic: Sendable {
                 title: "Parse Error",
                 summary: "Could not read the server response.",
                 detail: msg,
-                suggestion: "This may be a compatibility issue with your Linux distribution. Please report it.",
+                suggestion: "This may be a compatibility issue with your Linux distribution. Please report it: Contact Support is on the connection test and in Settings, About.",
                 rawMessage: msg
             )
         case .notImplemented:

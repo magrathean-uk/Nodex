@@ -933,6 +933,7 @@ struct ServerBoundStateWiringTests {
     @Test func deletingAServerRemovesItsHealthRulesOnceTheRowIsGone() throws {
         let delete = try code("func deleteServer(", in: Self.helpers)
         #expect(try isOrdered("guard serverStore.delete(", "HealthRuleStore.remove(id)", in: delete))
+        #expect(try isOrdered("guard serverStore.delete(", "ExportFolder.temporary.remove(serverID: id)", in: delete))
     }
 
     /// One server's tool output is cleared on a switch, and a result still on its way is dropped.

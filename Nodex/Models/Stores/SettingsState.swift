@@ -225,8 +225,8 @@ final class SettingsState {
         viewModel.backgroundAlertsLastCheck(for: serverID)
     }
 
-    func createSupportBundle(includeDocker: Bool) async throws -> URL {
-        try await viewModel.createSupportBundle(includeDocker: includeDocker)
+    func createSupportBundle(includeDocker: Bool, includeJournal: Bool) async throws -> URL {
+        try await viewModel.createSupportBundle(includeDocker: includeDocker, includeJournal: includeJournal)
     }
 
     func localDiagnosticsReport() async -> String {

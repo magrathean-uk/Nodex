@@ -31,6 +31,12 @@ struct SourceRedactionChecksTests {
 
         #expect(diagnosticLog.contains("redactedSSHLogMessage("))
         #expect(diagnostic.contains("redactedSSHLogMessage("))
+        // The report and the system log both get the connect line: no login name in it, and nothing about a
+        // server in the system log as public text.
+        let connect = try ConnectionLifecycleRuntimeTests.declaration(
+            "func performConnect(", in: "Nodex/Services/SSH/Client/RealSSHExecutor.swift")
+        #expect(!connect.contains("server.username"))
+        #expect(!diagnosticLog.contains("privacy: .public"))
     }
 
     @Test

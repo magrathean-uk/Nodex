@@ -124,7 +124,7 @@ actor SSHClient {
         do {
             let output = try await runner.run(command: rawCommand, timeout: timeout)
             recordCommandMetric(
-                label: "shell.\(channel.metricLabel)",
+                for: server, label: "shell.\(channel.metricLabel)",
                 started: started,
                 output: output,
                 error: nil,
@@ -134,7 +134,7 @@ actor SSHClient {
         } catch {
             if let authError = authFailureError(for: server) {
                 recordCommandMetric(
-                    label: "shell.\(channel.metricLabel)",
+                    for: server, label: "shell.\(channel.metricLabel)",
                     started: started,
                     output: nil,
                     error: authError,
@@ -148,7 +148,7 @@ actor SSHClient {
                 do {
                     let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
                     recordCommandMetric(
-                        label: "shell.\(channel.metricLabel)",
+                        for: server, label: "shell.\(channel.metricLabel)",
                         started: started,
                         output: output,
                         error: nil,
@@ -157,7 +157,7 @@ actor SSHClient {
                     return output
                 } catch {
                     recordCommandMetric(
-                        label: "shell.\(channel.metricLabel)",
+                        for: server, label: "shell.\(channel.metricLabel)",
                         started: started,
                         output: nil,
                         error: error,
@@ -170,7 +170,7 @@ actor SSHClient {
                 await resetRunner(for: server, channel: channel)
             }
             recordCommandMetric(
-                label: "shell.\(channel.metricLabel)",
+                for: server, label: "shell.\(channel.metricLabel)",
                 started: started,
                 output: nil,
                 error: error,
@@ -237,7 +237,7 @@ actor SSHClient {
         do {
             let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
             recordCommandMetric(
-                label: "direct",
+                for: server, label: "direct",
                 started: started,
                 output: output,
                 error: nil,
@@ -246,7 +246,7 @@ actor SSHClient {
             return output
         } catch {
             recordCommandMetric(
-                label: "direct",
+                for: server, label: "direct",
                 started: started,
                 output: nil,
                 error: error,
@@ -554,7 +554,7 @@ actor SSHClient {
     }
 
     private func recordCommandMetric(
-        label: String,
+        for server: HostConfig, label: String,
         started: Date,
         output: String?,
         error: Error?,
@@ -568,7 +568,7 @@ actor SSHClient {
         }
         commandMetricsRecorder.record(
             CommandMetricSample(
-                label: label,
+                serverID: server.id, label: label,
                 duration: Date().timeIntervalSince(started),
                 outputBytes: output?.utf8.count ?? 0,
                 timedOut: timedOut,
@@ -595,7 +595,7 @@ actor SSHClient {
     ) async throws -> Channel {
         // This server's lines only: another server's connect keeps its own (D74).
         let diagnostics = SSHDiagnosticLog.shared.begin(for: server)
-        diagnostics.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
+        diagnostics.log("performConnect: \(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authAttempts = SSHAuthPromiseBox()
         let timing = SSHConnectTimingRecorder()
         // Stops the auth timeout during host-key checks (the trust prompt); cancels a pending one on exit (D74).

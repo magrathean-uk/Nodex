@@ -144,7 +144,7 @@ struct ActionOutcomeRuntimeTests {
                 if !directFailures.isEmpty { throw directFailures.removeFirst() }
                 return PTYCommandResult(output: "direct-ok", exitCode: 0)
             }
-            func recordCommandMetric(label: String, started: Date, output: String?, error: Error?, fallbackUsed: Bool) {}
+            func recordCommandMetric(for server: HostConfig, label: String, started: Date, output: String?, error: Error?, fallbackUsed: Bool) {}
             func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws -> String {
                 directSends.append(rawCommand)
                 return "direct-ok"

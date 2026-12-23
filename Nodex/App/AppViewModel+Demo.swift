@@ -86,6 +86,7 @@ extension AppViewModel {
         selectedServerID = nil
 
         KeychainHelper.deleteAll()
+        ExportFolder.temporary.removeAll()
         let historyDeleted = MetricsStore.shared.resetAll()
 
         let rowsDeleted = serverStore.reset()
