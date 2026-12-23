@@ -7,16 +7,20 @@ struct FleetCheckPolicyTests {
 
     @Test func returningSoonDoesNotSignInAgainButARefreshDoes() {
         var tracker = FleetCheckTracker()
-        #expect(tracker.begin(at: t0, userAsked: false))
-        #expect(!tracker.begin(at: t0, userAsked: true), "one check at a time")
+        // `#expect` cannot call a mutating member itself.
+        func begins(_ seconds: TimeInterval, userAsked: Bool) -> Bool {
+            tracker.begin(at: t0.addingTimeInterval(seconds), userAsked: userAsked)
+        }
+        #expect(begins(0, userAsked: false))
+        #expect(!begins(0, userAsked: true), "one check at a time")
         tracker.finish(at: t0, completed: true)
-        #expect(!tracker.begin(at: t0.addingTimeInterval(60), userAsked: false))
-        #expect(tracker.begin(at: t0.addingTimeInterval(60), userAsked: true))
+        #expect(!begins(60, userAsked: false))
+        #expect(begins(60, userAsked: true))
         tracker.finish(at: t0.addingTimeInterval(60), completed: true)
-        #expect(tracker.begin(at: t0.addingTimeInterval(180), userAsked: false))
+        #expect(begins(180, userAsked: false))
         // Leaving the screen ends a check early; the next visit starts over.
         tracker.finish(at: t0.addingTimeInterval(181), completed: false)
-        #expect(tracker.begin(at: t0.addingTimeInterval(190), userAsked: false))
+        #expect(begins(190, userAsked: false))
     }
 
     @Test func aFailureStandsUntilANewerReading() {

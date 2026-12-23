@@ -23,18 +23,23 @@ struct ReconnectPolicyTests {
         #expect(ReconnectPolicy.message(hasConnected: true, reason: "", waitsLong: false) == "Connection lost.")
     }
 
+    /// `#expect` cannot call a mutating member itself.
+    private func observe(_ detector: inout NetworkReturnDetector, _ isUsable: Bool) -> Bool {
+        detector.observe(isUsable: isUsable)
+    }
+
     @Test func onlyANetworkThatComesBackEndsTheWait() {
         var stable = NetworkReturnDetector()
-        #expect(!stable.observe(isUsable: true))
+        #expect(observe(&stable, true) == false)
 
         var returning = NetworkReturnDetector()
-        #expect(!returning.observe(isUsable: false))
-        #expect(!returning.observe(isUsable: false))
-        #expect(returning.observe(isUsable: true))
+        #expect(observe(&returning, false) == false)
+        #expect(observe(&returning, false) == false)
+        #expect(observe(&returning, true) == true)
 
         var changed = NetworkReturnDetector()
-        #expect(!changed.observe(isUsable: true))
-        #expect(changed.observe(isUsable: true))
+        #expect(observe(&changed, true) == false)
+        #expect(observe(&changed, true) == true)
     }
 
     @Test func countersFromBeforeAnAbsenceAreNoBaseline() {
