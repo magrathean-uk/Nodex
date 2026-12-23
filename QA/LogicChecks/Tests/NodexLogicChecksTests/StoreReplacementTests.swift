@@ -72,12 +72,17 @@ struct StoreReplacementTests {
                 let rows = try relaunched.load()?.mainContext.fetchCount(FetchDescriptor<KnownHostKeyRecord>())
                 print("rows=\\(rows ?? -1) folders=\\(setAside().count)")
         """)
-        #expect(lines == [
+        // CoreData writes the damaged-store refusal to stderr; SourceHarness appends that after stdout.
+        // The sibling availability tests already look for their own result lines among that output.
+        let results = lines.filter {
+            $0.hasPrefix("launch=") || $0.hasPrefix("retry=") || $0.hasPrefix("opened=") || $0.hasPrefix("rows=")
+        }
+        #expect(results == [
             "launch=true early=true moved=0",
             "retry=true moved=0 untouched=true",
             "opened=true folders=1 kept=true",
             "rows=1 folders=1",
-        ])
+        ], "\(lines.joined(separator: "\n"))")
     }
 
     @Test(.timeLimit(.minutes(5)))
