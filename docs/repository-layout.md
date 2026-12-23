@@ -2,29 +2,29 @@
 
 ## Layout
 
-- `Nodex/App/`: app entry, polling, background alerts, and resources
-- `Nodex/Models/`: persisted server state, credentials, known-host trust, and metric stores
-- `Nodex/Services/SSH/`: SSH transport, authentication, host-key verification, PTY sessions, commands, and parsers
-- `Nodex/UI/`: onboarding, navigation, dashboards, services, Docker, history, and settings
-- `Packages/NodexCore/`: pure Swift policies and logic
-- `QA/LogicChecks/`: SwiftPM logic checks for app behavior and source invariants
-- `NodexUITests/`: UI flow and marketing screenshot tests
-- `Packages/swift-nio-ssh/`: modified copy of SwiftNIO SSH (Apache-2.0; see `docs/legal/third-party-notices.md`); change it only for explicit dependency work
+The folder map is in [AGENTS.md](../AGENTS.md#layout), and the
+[architecture overview](architecture/overview.md#ownership) divides the app code further.
+`Packages/magrathean-stats` and `Packages/magrathean-telemetry` are generated copies: do not
+edit them here. These folders are not in the map:
+
+- `scripts/`: upload of crash-report symbols for a release
+- `marketing/app-store/`: App Store listing text and "What's New" for each version
+- `artifacts/`: App Store screenshot sets
 
 ## Fast checks
 
-Run from the repository root:
+Run from the repository root. `QA/fast-checks.sh` runs the repository guards and all three
+suites; each suite also runs on its own:
 
 ```sh
-swift test --package-path Packages/NodexCore
-swift test --package-path QA/LogicChecks
+swift test --package-path Packages/NodexCore      # policies and parsers
+swift test --package-path QA/LogicChecks          # app logic and source invariants
+swift test --package-path QA/SSHRuntimeChecks     # key parser, sign-in, host keys, SSH errors
 ```
 
-For local build setup, the simulator build command, and UI tests, see
-[.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md). App Store listing and "What's New"
-copy are under [`marketing/app-store/`](../marketing/app-store), and the
-[release workflow](development/release.md) identifies the matching build and verification
-evidence.
+For the simulator build and UI tests, see
+[.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md). The
+[release workflow](development/release.md) covers the release build and its checks.
 
 ## Remote host requirements
 

@@ -1,7 +1,7 @@
 # Nodex fuzzing
 
 Coverage-guided libFuzzer harnesses for the Nodex parsers. Built with the swift.org Linux toolchain
-(`-sanitize=fuzzer,address`) on the Linux build box; nothing here is needed by the app build. No product code was
+(`-sanitize=fuzzer,address`) on a Linux build machine; nothing here is needed by the app build. No product code was
 changed.
 
 ## Targets
@@ -30,13 +30,16 @@ The sources under test are symlinked, not copied, so the harnesses always compil
 - `hostman-build.sh` installs or reuses the Swift toolchain (`/work/fuzz-swift-toolchain`), builds in release mode and
   copies binaries to `$FZ/bin/<target>` (`FZ` defaults to `/work/fuzz-nodex`). It is idempotent. `FUZZ_TARGETS`
   selects a subset.
-- `stage.sh <dir>` builds the small git repo that `hostman-run --src` ships to the box.
+- `stage.sh <dir>` copies only what the fuzz build needs into a small Git repository, for a build machine without a
+  full checkout.
 - Architecture neutral: nothing is x86 specific, the same script runs in a `swift:6.4-noble` container on aarch64.
 
+Run on a Linux machine with Swift 6.4, from the repository root or from a stage folder. Set `FZ` to a writable output
+folder if `/work` does not exist:
+
 ```sh
-fuzz/stage.sh /path/to/stage
-hostman-run fuzz-nodex --src /path/to/stage -- bash fuzz/hostman-build.sh
-hostman-run fuzz-nodex --src /path/to/stage -- bash fuzz/smoke.sh     # 60 s per target, CPUs 2-3
+bash fuzz/hostman-build.sh
+bash fuzz/smoke.sh     # 60 s per target, CPUs 2-3
 ```
 
 ## Campaign
@@ -100,7 +103,7 @@ All reproduce with the committed files. Replace `$FZ` with `/work/fuzz-nodex`.
 Harness-side issues found during smoke: unguarded big numbers (see the flag above) and the leak report in
 `nodex-core-input` (see the flag above).
 
-## Smoke results (60 s, `taskset -c 2-3`, seeds and dictionary, hm-build-2)
+## Smoke results (60 s, `taskset -c 2-3`, seeds and dictionary, on a Linux build machine)
 
 After a clean build (build, bin and cache dirs removed first). Peak RSS about 500 MB per target.
 
@@ -135,9 +138,9 @@ default. `FUZZ_STRICT=1` switches all guards off to reproduce them (the older `F
 | Huge numbers: `Int64` overflow in `parseMemory`, `parseMounts` | `nodex-parsers` | inputs with 16+ digit numbers or exponents skipped | not skipped | `crashes-smoke/nodex-parsers/{meminfo-overflow,lsblk-size-overflow}` |
 | Negative sizes: `bytes(fromSizeString:)` accepts `-2`, `--2`, `-978508` and returns a negative size | `nodex-parsers` | the `bytes >= 0` assertion is off | fatal | `crashes-smoke/nodex-parsers/arm64-crash-{212b91a,b8a2645,b37526b}*` |
 | Quote plus combining mark: `ShellArgument.quote` and the unit-name command builders do not escape `'` followed by a combining mark | `nodex-core-input` (every selector) | texts where a quote is hidden in a grapheme are skipped | not skipped | `crashes-smoke/nodex-core-input/{quote-combining-mark,arm64-crash-201b40*}` |
-| Unit-suffix overflow: a number of 7+ digits with a `K/M/G/T` unit (`9000000T`) overflows `Int64` in `bytes(fromSizeString:)` (found by the AIRR smoke) | `nodex-parsers` | such inputs skipped | not skipped | `crashes-smoke/nodex-parsers/lsblk-size-overflow` and the AIRR smoke artefacts |
+| Unit-suffix overflow: a number of 7+ digits with a `K/M/G/T` unit (`9000000T`) overflows `Int64` in `bytes(fromSizeString:)` (found by an aarch64 smoke run) | `nodex-parsers` | such inputs skipped | not skipped | `crashes-smoke/nodex-parsers/lsblk-size-overflow` and the aarch64 smoke artefacts |
 | Foundation (linux, swift 6.4.3, x86 and arm64): `localizedCaseInsensitiveCompare` / `localizedStandardCompare` free a stack buffer (ASan bad-free in `_CFCompareStringsWithLocale`) when strings hold long runs of collation-ignorable characters, not only NUL/BEL: DEL (U+007F) does it too (KNOWN-CRASHES #15, widened as #21). Callers: `ServerMetadataPolicy.parseTags`, `SensorsOutputParser` | `nodex-core-input` (tags), `nodex-core-output` (sensors) | only when one compared string (a tag piece in `parseTags`, a decoded JSON chip or label in `SensorsOutputParser`; JSON escapes are decoded first) holds 32 or more UTF-16 units of control (except TAB, LF, VT, FF, CR, NEL), format, mark, default-ignorable or U+07FA, U+0640, U+180A, U+1CD3, U+FE73 scalars (`collationHeavy`; smallest crash seen about 174 units); a heavy tag text still reaches `parseTags` with those scalars removed, a heavy JSON skips only that parse | called | `crashes-smoke/nodex-core-input/{arm64-nul-parsetags-badfree,del-run-parsetags-badfree}`, `crashes-smoke/nodex-core-output/sensors-del-run-badfree` |
 | `CommandStatusParser` body prefix oracle compared Characters; the marker can start inside a grapheme cluster (U+0600 + `_`), so the Character prefix check failed (oracle bug, no product impact, #22) | `nodex-core-output` | prefix compared on UTF-8 bytes | Character `hasPrefix` | `crashes-smoke/nodex-core-output/status-body-prepend-char{,-0602}` |
 
-Also in `/Users/bolyki/dev/records/fuzzing/KNOWN-CRASHES.md`. The campaign runs `SWIFT_BACKTRACE=enable=no` (the Swift crash
+The campaign runs `SWIFT_BACKTRACE=enable=no` (the Swift crash
 backtracer confuses ASan and buries the fatal error; the kit sets it for every build and worker).

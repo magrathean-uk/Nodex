@@ -10,12 +10,12 @@ Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and
 
 ## Fast checks
 
-There is no hosted CI. Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards and the commands below. On the maintainer's machine use the routed development shell and admit builds with `hostload run --pool xcode --strict --wait 2400 -- <command>`. Use `-j 4` and an explicit `--scratch-path` under `$CLEAN_DEV_BUILDS` when running SwiftPM in the source checkout.
+There is no hosted CI. Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards and the commands below. The suites need a Mac.
 
 ```sh
-swift test --package-path Packages/NodexCore
-swift test --package-path QA/LogicChecks
-swift test --package-path QA/SSHRuntimeChecks
+swift test --package-path Packages/NodexCore      # policies and parsers
+swift test --package-path QA/LogicChecks          # app logic and source invariants
+swift test --package-path QA/SSHRuntimeChecks     # key parser, sign-in, host keys, SSH errors
 ```
 
 For example, focus the SSH runtime policy checks:
@@ -28,33 +28,14 @@ swift test --package-path QA/LogicChecks --filter 'SSHRuntimePolicyLogicTests'
 
 ## Simulator build
 
-For the maintainer's shared environment, set `NODEX_BUILD_ENV` to a local helper or use the sibling `../build-env.sh`. Source that helper before a local Xcode build when it exists. It must supply `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` for this command:
-
 ```sh
-source "${NODEX_BUILD_ENV:-../build-env.sh}"
-: "${XCODE_DERIVED_DATA_PATH:?Set in the local build environment}"
-: "${SWIFTPM_SHARED_CACHE:?Set in the local build environment}"
-hostload run --pool xcode --strict --wait 2400 -- \
-  xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' \
-    -jobs 4 \
-    -destination 'generic/platform=iOS Simulator' \
-    -derivedDataPath "$XCODE_DERIVED_DATA_PATH" \
-    -clonedSourcePackagesDirPath "$SWIFTPM_SHARED_CACHE/Nodex" \
-    CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' -jobs 4 \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-If the helper is missing, set `XCODE_DERIVED_DATA_PATH` and `SWIFTPM_SHARED_CACHE` to explicit, writable locations on the approved development drive. Supply `-resultBundlePath` for tests and `-archivePath`/`-exportPath` for release work on that drive too.
-
-Keep Nodex's package checkouts in the `Nodex` subdirectory of the routed
-`SWIFTPM_SHARED_CACHE`; leave the environment variable intact. Different apps can
-resolve different versions of the same package, so sharing the checkout directory
-itself can replace source files during another app's build. Resolve and build with
-the same checkout path and preserve the versions in `Package.resolved`.
+To keep build output elsewhere, add `-derivedDataPath`, and `-resultBundlePath` for tests. If you set `-clonedSourcePackagesDirPath`, give Nodex a folder of its own: another app can resolve different versions of the same package, and its build would replace the source files. Resolve and build with the same folder and preserve the versions in `Package.resolved`.
 
 Use the `Nodex Dev` scheme for UI tests. Keep dependency compiler flags intact; replacing `SWIFT_ACTIVE_COMPILATION_CONDITIONS` globally also replaces Swift package defines.
-
-
-The maintainer's [Clean Development](https://github.com/magrathean-uk/clean-development) shell provides routed paths. Pass `-derivedDataPath`, `-clonedSourcePackagesDirPath`, and SwiftPM's `--scratch-path` explicitly when running from the source checkout.
 
 ## UI and release checks
 

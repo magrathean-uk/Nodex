@@ -211,7 +211,7 @@ final class NodexUITests: XCTestCase {
 
         tap(waitForPrimaryButton(in: app, title: "Continue", timeout: 5))
 
-        fillAuthenticationDetails(in: app, username: "bolyki")
+        fillAuthenticationDetails(in: app, username: "alice")
 
         tap(waitForChoiceButton(in: app, title: "Later", timeout: 5))
 
