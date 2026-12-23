@@ -551,6 +551,8 @@ struct ConnectionLifecycleRuntimeTests {
     func returnShowsConnectingAndKeepsARunningHandshake() throws {
         try Self.expectLines([
             "return-state=connecting",
+            // An attempt in the background gets the grace time of an open session, not an unlimited one.
+            "return-left-again grace=true attempt=connecting", "return-back grace=false",
             "return-after-second-activation=connected attempts=1",
         ])
     }
@@ -1036,6 +1038,7 @@ struct ConnectionLifecycleRuntimeTests {
             try? await Task.sleep(nanoseconds: UInt64((networkReturnsAfter ?? delay) * 1_000_000_000))
             return networkReturnsAfter != nil
         }
+        func stopWatchingNetwork() {}
         func resetLiveData() {}
         func clearPublicIP() { publicIP = nil }
         func recordPublicIPResult(_ ip: String?, at date: Date) { publicIP = ip ?? publicIP }
@@ -1902,6 +1905,10 @@ struct ConnectionLifecycleRuntimeTests {
         model.sceneDidBecomeActive()
         await waitFor(2) { await model.sshClient.base.isHoldingCommand }
         print("return-state=\(state(model))")
+        model.sceneDidEnterBackground()  // to approve the sign-in in another app
+        print("return-left-again grace=\(model.backgroundDisconnectTask != nil) attempt=\(state(model))")
+        model.sceneDidBecomeActive()
+        print("return-back grace=\(model.backgroundDisconnectTask != nil)")
         model.sceneDidBecomeInactive()  // Control Center
         model.sceneDidBecomeActive()
         await pause()

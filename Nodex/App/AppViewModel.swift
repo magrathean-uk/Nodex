@@ -194,6 +194,7 @@ final class AppViewModel {
     var heartbeatTask: Task<Void, Never>?
     var reconnectTask: Task<Void, Never>?
     var reconnectTaskToken = UUID()
+    var networkReturnWatch: NetworkReturnWatch?
     var connectionAttemptToken = UUID()
     /// The connect attempt running now and its server: Retry is not offered for it meanwhile (D37).
     var connectAttemptInFlight: (token: UUID, serverID: UUID)?

@@ -62,9 +62,11 @@ extension AppViewModel {
     func sceneDidEnterBackground() {
         isSceneActive = false
         scheduleBackgroundHealthCheck()
-        guard !isManuallyDisconnected, connectionState == .connected else { return }
+        guard !isManuallyDisconnected, hasSessionWork else { return }
 
-        cancelAllTasks()
+        // An attempt goes on for the time an open session gets, because the user may be approving the sign-in in
+        // another app. What it opens ends with the grace time like any other session.
+        if connectionState == .connected { cancelAllTasks() }
 
         backgroundDisconnectTask?.cancel()
         BackgroundSessionKeeper.shared.begin { [weak self] in

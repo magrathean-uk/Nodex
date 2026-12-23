@@ -711,6 +711,16 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         self.assertCompatibleProtection(client: clientProtection, server: serverProtection)
     }
 
+    /// The server picks cipher and MAC from two lists of their own, so every offered pair needs a scheme.
+    func testEveryOfferedCipherAndMACPairHasAScheme() {
+        let schemes = SSHConnectionStateMachine.bundledTransportProtectionSchemes.filter { !$0.macNames.isEmpty }
+        for cipher in Set(schemes.map { $0.cipherName }) {
+            for mac in Set(schemes.flatMap { $0.macNames }) {
+                XCTAssertTrue(schemes.contains { $0.cipherName == cipher && $0.macNames.contains(mac) }, "\(cipher) \(mac)")
+            }
+        }
+    }
+
     func testCipherWithoutItsOwnAuthenticationNeedsACommonMAC() throws {
         let role = SSHConnectionRole.client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate()))
         var client = SSHKeyExchangeStateMachine(

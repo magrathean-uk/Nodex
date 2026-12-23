@@ -26,6 +26,7 @@ struct ReconnectPolicyTests {
     /// `#expect` cannot call a mutating member itself.
     private func observe(_ detector: inout NetworkReturnDetector, _ isUsable: Bool) -> Bool {
         detector.observe(isUsable: isUsable)
+        return detector.hasNews
     }
 
     @Test func onlyANetworkThatComesBackEndsTheWait() {
@@ -40,6 +41,18 @@ struct ReconnectPolicyTests {
         var changed = NetworkReturnDetector()
         #expect(observe(&changed, true) == false)
         #expect(observe(&changed, true) == true)
+    }
+
+    /// A network that came back during an attempt still ends the wait after it, once; one that went away again does not.
+    @Test func aReturnIsKeptUntilItIsActedOn() {
+        var detector = NetworkReturnDetector()
+        for isUsable in [false, true] { detector.observe(isUsable: isUsable) }
+        let first = detector.takeNews()
+        let second = detector.takeNews()
+        #expect(first && !second)
+
+        for isUsable in [false, true, false] { detector.observe(isUsable: isUsable) }
+        #expect(!detector.hasNews)
     }
 
     @Test func countersFromBeforeAnAbsenceAreNoBaseline() {

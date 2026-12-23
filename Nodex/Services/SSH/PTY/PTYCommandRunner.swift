@@ -312,8 +312,9 @@ actor PTYCommandRunner {
     private func handleSessionClosed(_ closedSession: PTYShellSession) async {
         guard let session, session === closedSession else { return }
         let written = active.map { $0.id == writtenID } ?? false
+        let closed = closedSession.wasEndedByNodex ? SSHRuntimePolicyLogic.localResetMessage : "Shell session closed"
         finishActive(result: .failure(SSHError.connectionFailed(
-            written ? "Shell session closed" : SSHRuntimePolicyLogic.writeUnconfirmedMessage)))
+            written ? closed : SSHRuntimePolicyLogic.writeUnconfirmedMessage)))
         for pending in queue {
             pending.continuation?.resume(throwing: Self.notSent)
         }

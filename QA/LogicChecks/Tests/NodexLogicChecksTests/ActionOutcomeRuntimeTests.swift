@@ -32,6 +32,7 @@ struct ActionOutcomeRuntimeTests {
             case exit(Int, String)
             case silent
             case drop
+            case fault
             /// Output arrives, but the command never ends (sudo printing "Sorry, try again." and reading on).
             case partial(String)
             /// The command succeeds, but its answer arrives a moment later (a window for the user to switch server).
@@ -72,6 +73,11 @@ struct ActionOutcomeRuntimeTests {
                         try? await Task.sleep(nanoseconds: 200_000_000)
                         session.drop()
                     }
+                case .fault:
+                    Task {
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        session.fault()
+                    }
                 }
             }
 
@@ -104,6 +110,9 @@ struct ActionOutcomeRuntimeTests {
             }
             func emit(_ text: String) { continuation.yield(Array(text.utf8)) }
             func drop() { continuation.finish() }
+            /// Nodex itself ends the connection, after a packet that does not belong there.
+            func fault() { wasEndedByNodex = true; continuation.finish() }
+            private(set) var wasEndedByNodex = false
             func close() async { continuation.finish() }
         }
 
@@ -388,6 +397,7 @@ struct ActionOutcomeRuntimeTests {
 
         async let dropped = power("reboot-dropped", .reboot, probe: 1, command: .drop)
         async let poweroffDropped = power("poweroff-dropped", .poweroff, probe: 0, command: .drop)
+        async let faulted = power("reboot-fault", .reboot, probe: 0, command: .fault)
         async let rejected = power("reboot-sudo-rejected", .reboot, probe: 1, prime: 1, command: .drop)
         async let timedOut = power("shutdown-timeout", .shutdown, probe: 0, command: .silent)
         async let returned = power("reboot-returned", .reboot, probe: 0, command: .exit(0, ""))
@@ -397,7 +407,7 @@ struct ActionOutcomeRuntimeTests {
         async let otherServer = power("reboot-other-server", .reboot, probe: 0, command: .exit(0, ""), expectOther: true)
         async let switchedReturn = power("reboot-returned-after-switch", .reboot, probe: 0, command: .exitLater(0, ""), switchWhileRunning: true)
         async let switchedDrop = power("reboot-dropped-after-switch", .reboot, probe: 0, command: .drop, switchWhileRunning: true)
-        for line in await [dropped, poweroffDropped, rejected, timedOut, returned, poweroffReturned, writePending, localReset, otherServer, switchedReturn, switchedDrop] { print(line) }
+        for line in await [dropped, poweroffDropped, faulted, rejected, timedOut, returned, poweroffReturned, writePending, localReset, otherServer, switchedReturn, switchedDrop] { print(line) }
         """#
 
     /// D46 blocker 4, D48 blocker 1: a power action shows "initiated" when its command's write completed and the
@@ -415,6 +425,8 @@ struct ActionOutcomeRuntimeTests {
         Self.expect(try Self.run(extra: extra, scenarios: Self.powerScenarios), [
             "reboot-dropped sent=1 shown=tick:Reboot initiated (disconnected) transcript=success disconnected=true",
             "poweroff-dropped sent=1 shown=tick:Power Off initiated (disconnected) transcript=success disconnected=true",
+            // Nodex hung up after a protocol error, which says nothing about the server.
+            "reboot-fault sent=1 shown=outcome-unknown transcript=unknown disconnected=false",
             "reboot-sudo-rejected sent=0 shown=wrong-sudo-password transcript=failure disconnected=false",
             "shutdown-timeout sent=1 shown=outcome-unknown transcript=unknown disconnected=false",
             "reboot-returned sent=1 shown=tick:Reboot initiated transcript=success disconnected=true",

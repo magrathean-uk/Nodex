@@ -29,14 +29,22 @@ public enum ReconnectPolicy {
 /// Finds the moment at which waiting for a retry is pointless, because the device got a network back.
 public struct NetworkReturnDetector: Sendable {
     private var hasSeenPath = false
+    /// A network came back and nobody has acted on it yet.
+    public private(set) var hasNews = false
 
     public init() {}
 
     /// Call for each report of the system's path monitor. The first one only describes the network as it is, so
     /// a usable one there is no news; any later usable path (Wi-Fi again, a VPN that came up) is.
-    public mutating func observe(isUsable: Bool) -> Bool {
-        defer { hasSeenPath = true }
-        return hasSeenPath && isUsable
+    public mutating func observe(isUsable: Bool) {
+        if hasSeenPath { hasNews = isUsable }
+        hasSeenPath = true
+    }
+
+    /// Reports the news once.
+    public mutating func takeNews() -> Bool {
+        defer { hasNews = false }
+        return hasNews
     }
 }
 
