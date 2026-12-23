@@ -151,22 +151,32 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.occurrences(view, "performPowerAction(confirmed,") == 2)
         #expect(Self.matches(view, #"onChange\(of: settings\.powerTargetID\)[\s\S]*?if let open = selectedPowerAction, !open\.pending\.isCurrent\(shownServerID: activeID\)\s*\{[^}]*showPowerActionAlert = false[^}]*selectedPowerAction = nil"#))
         // A sudo retry prompt never reopens for a server that is no longer active.
-        #expect(Self.matches(perform, #"shouldPromptForSudo\(error\)\s*&&\s*confirmed\.pending\.isCurrent\(shownServerID:"#))
+        #expect(Self.matches(perform, #"if asksForPassword\s*&&\s*confirmed\.pending\.isCurrent\(shownServerID:"#))
+        // Only sudo's own reason opens it, never words in an error text.
+        #expect(Self.matches(perform, #"asksForPassword = allowPromptOnFailure && SudoPasswordPolicy\.passwordCanHelp\(failure\)"#))
 
-        let services = try Self.code("Nodex/App/AppViewModel+Services.swift")
-        let body = Self.functionBody(services, "serverPowerAction")
-        let guardCall = "PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id)"
-        #expect(Self.occurrences(body, guardCall) == 2)
-        let first = body.range(of: guardCall)
-        let send = body.range(of: "sshClient.execute(")
-        let second = first.flatMap { body.range(of: guardCall, range: $0.upperBound..<body.endIndex) }
-        let demo = body.range(of: "if isDemoMode")
-        if let first, let second, let send, let demo {
-            #expect(first.lowerBound < demo.lowerBound)
-            #expect(second.lowerBound < send.lowerBound)
-        } else {
-            Issue.record("serverPowerAction must guard before its demo path and again before sshClient.execute")
+        Self.expectOneServer(
+            for: "serverPowerAction", in: try Self.code("Nodex/App/AppViewModel+Services.swift"))
+    }
+
+    /// The function reads the active server once, checks it before anything else happens and sends to that same one,
+    /// so no suspension in between can redirect the command.
+    private static func expectOneServer(for name: String, in code: String) {
+        let body = functionBody(code, name)
+        let guardCall = "PowerExecutionGuard.allows(expected: expectedServerID, active: host.id)"
+        #expect(occurrences(body, "let host = hostConfig") == 1, "\(name)")
+        #expect(occurrences(body, guardCall) == 1, "\(name)")
+        guard let read = body.range(of: "let host = hostConfig"), let check = body.range(of: guardCall),
+            let demo = body.range(of: "if isDemoMode"), let send = body.range(of: "sshClient.execute(")
+        else {
+            Issue.record("\(name) must read the server, check it, and only then reach its demo path or its send")
+            return
         }
+        #expect(read.lowerBound < check.lowerBound && check.lowerBound < demo.lowerBound, "\(name)")
+        #expect(demo.lowerBound < send.lowerBound, "\(name)")
+        #expect(!body[..<check.lowerBound].contains("await"), "\(name)")
+        #expect(matches(String(body[send.lowerBound...].prefix(80)), #"execute\(\s*on: host,"#), "\(name)")
+        #expect(!body[check.lowerBound..<send.lowerBound].contains("hostConfig"), "\(name)")
     }
 
     /// Issue #26 item 33 (D87): a confirmed service action runs only on the server captured when the confirmation was
@@ -186,22 +196,13 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(view.contains("beginAction(pending.action, serverID: pending.serverID)"))
         #expect(Self.matches(view, #"let action = selectedAction, let serverID = passwordPromptServerID\s*\{\s*performAction\(action, expectedServerID: serverID,"#))
         #expect(Self.occurrences(view, ".manageService(") == 1)
-        #expect(Self.functionBody(view, "performAction").contains("expectedServerID: expectedServerID,"))
+        let perform = Self.functionBody(view, "performAction")
+        #expect(perform.contains("expectedServerID: expectedServerID,"))
+        #expect(perform.contains("SudoPasswordPolicy.passwordCanHelp(failure)"))
+        #expect(perform.contains("if asksForPassword, isOnSelectedServer {"))
 
         let services = try Self.code("Nodex/App/AppViewModel+Services.swift")
-        let guardCall = "PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id)"
-        let body = Self.functionBody(services, "manageService")
-        #expect(Self.occurrences(body, guardCall) == 2)
-        let first = body.range(of: guardCall)
-        let send = body.range(of: "sshClient.execute(")
-        let second = first.flatMap { body.range(of: guardCall, range: $0.upperBound..<body.endIndex) }
-        let demo = body.range(of: "if isDemoMode")
-        if let first, let second, let send, let demo {
-            #expect(first.lowerBound < demo.lowerBound)
-            #expect(second.lowerBound < send.lowerBound)
-        } else {
-            Issue.record("manageService must guard before its demo path and again before sshClient.execute")
-        }
+        Self.expectOneServer(for: "manageService", in: services)
     }
 
     /// Issue #26 item 33 (D80): a Shortcut route for a container or service is armed only after the switch to its
@@ -325,10 +326,11 @@ struct DestructiveActionConfirmationSourceTests {
         // 25: the result of performDockerAction decides the failure alert and the dismissal after a remove.
         let run = Self.functionBody(code, "runAction")
         #expect(Self.matches(run, #"let result = await viewModel\.performDockerAction\("#))
-        #expect(Self.matches(run, #"case \.failure\(let message\):\s*actionFailure = message"#))
+        #expect(Self.matches(run, #"case \.failure\(let message\), \.sudoRefused\(_, let message\):\s*actionFailure = ActionFailure\("#))
+        #expect(Self.matches(run, #"case \.unknown\(let message\):\s*actionFailure = ActionFailure\("#))
         #expect(Self.matches(run, #"case \.success:\s*if action == \.remove \{ dismiss\(\) \}"#))
         #expect(Self.occurrences(run, "dismiss()") == 1)
-        #expect(Self.matches(code, #"\.alert\(\s*"[^"]*"\s*,\s*isPresented: Binding\(\s*get: \{ actionFailure != nil \}"#))
+        #expect(Self.matches(code, #"\.alert\(\s*actionFailureTitle,\s*isPresented: Binding\(\s*get: \{ actionFailure != nil \}"#))
         // 32: only the newest load assigns logs and clears loading; refresh is disabled while loading.
         let load = Self.functionBody(code, "loadLogs")
         #expect(Self.matches(load, #"loadGeneration \+= 1\s*let generation = loadGeneration"#))

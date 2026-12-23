@@ -5,6 +5,7 @@ struct RepositorySecurityChecksTests {
     /// The files that hold private key markers on purpose, with an invented body or none, and the throwaway seeds of
     /// the parser fuzzers. The same list as in `QA/fast-checks.sh`.
     private static let keyMarkerFiles = "^(" + [
+        #"\.gitleaks\.toml"#,
         #"Nodex/Services/SSH/Encryption/OpenSSHKeyParser\.swift"#,
         #"QA/LogicChecks/Tests/NodexLogicChecksTests/(RedactionPropertyTests|SourceRedactionChecksTests)\.swift"#,
         #"QA/SSHRuntimeChecks/Tests/SSHRuntimeChecksTests/OpenSSHKeyHeaderBoundsTests\.swift"#,

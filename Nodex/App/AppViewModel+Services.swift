@@ -83,16 +83,21 @@ extension AppViewModel {
                 userInfo: [NSLocalizedDescriptionKey: "Not connected to the server."]
             )
         }
+        let host = hostConfig
+        let useRoot = journalUseRoot
         return try await monitoringService.fetchServiceDetails(
-            host: hostConfig,
+            host: host,
             serviceName: serviceName,
-            useRoot: journalUseRoot
+            useRoot: useRoot,
+            sudoPassword: await journalSudoPassword(on: host)
         )
     }
 
     /// Reads one frozen interval. A failed or skipped read is `.interrupted`, never an empty period.
     func fetchServiceTimeline(serviceName: String, window: ActivityWindow) async -> ActivityReadOutcome {
-        let originServerID = hostConfig.id
+        let host = hostConfig
+        let originServerID = host.id
+        let useRoot = journalUseRoot
         let journalText: String
         if isDemoMode {
             journalText = """
@@ -104,7 +109,7 @@ extension AppViewModel {
         } else {
             do {
                 journalText = try await monitoringService.fetchLogExplorer(
-                    host: hostConfig,
+                    host: host,
                     request: LogExplorerRequest(
                         minutesBack: Int((window.end.timeIntervalSince(window.start) / 60).rounded()),
                         lines: 120,
@@ -113,7 +118,8 @@ extension AppViewModel {
                         search: nil,
                         windowEnd: window.end
                     ),
-                    useRoot: journalUseRoot
+                    useRoot: useRoot,
+                    sudoPassword: await journalSudoPassword(on: host)
                 )
             } catch {
                 return .interrupted

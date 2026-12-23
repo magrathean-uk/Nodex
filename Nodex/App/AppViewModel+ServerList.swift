@@ -104,6 +104,7 @@ extension AppViewModel {
             // The session's copy would go on answering for the password that was cleared or replaced.
             Task { await self.sshClient.clearCachedSudoPassword(for: previous) }
         }
+        savedCredentialsDidChange()
         didSaveServer(from: previous, secretChanged: secretChanged)
         return true
     }

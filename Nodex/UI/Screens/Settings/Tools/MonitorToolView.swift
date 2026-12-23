@@ -376,7 +376,7 @@ struct MonitorToolView: View {
         switch result {
         case .success(let text):
             output = text.contains { !$0.isWhitespace } ? text : emptyResult(for: scope)
-        case .failure(let message):
+        case .failure(let message), .unknown(let message), .sudoRefused(_, let message):
             failure = message
         }
         outputAt = Date()

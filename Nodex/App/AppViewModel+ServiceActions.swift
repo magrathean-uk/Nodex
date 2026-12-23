@@ -3,20 +3,74 @@ import NodexCore
 import SwiftUI
 
 extension AppViewModel {
-    /// Get cached sudo password for the current session, or load from Keychain if saved
+    // MARK: - Sudo password
+
+    /// The password for the selected server: empty when it needs none, nil when the user has to enter it.
     func getSudoPassword() async -> String? {
         if isDemoMode { return "demo" }
-        if hostConfig.passwordlessSudo { return "" }
-        // First check session cache
-        if let cached = await sshClient.getCachedSudoPassword(for: hostConfig) {
-            return cached
-        }
-        // Try loading from Keychain if saved during onboarding
-        if let keychainID = hostConfig.sudoKeychainID {
-            return AppCredentialStore.live.readString(id: keychainID)
-        }
-        return nil
+        return await sudoPassword(for: hostConfig)
     }
+
+    /// The password sudo accepted in this session, or else the saved one unless sudo has already rejected it:
+    /// repeating that one could lock the account.
+    private func sudoPassword(for host: HostConfig) async -> String? {
+        if let accepted = await sshClient.getCachedSudoPassword(for: host) { return accepted }
+        guard SudoPasswordPolicy.needsPassword(username: host.username, passwordlessSudo: host.passwordlessSudo)
+        else { return "" }
+        guard let keychainID = host.sudoKeychainID, let saved = AppCredentialStore.live.readString(id: keychainID),
+            !(await sshClient.sudoRejected(saved, for: host))
+        else { return nil }
+        return saved
+    }
+
+    /// The password for a root journal read. Nil when the read needs none, and when none is known: sudo may still
+    /// hold a ticket, and if not, it says that it needs the password.
+    func journalSudoPassword(on host: HostConfig) async -> String? {
+        guard journalUseRoot, let password = await sudoPassword(for: host), !password.isEmpty else { return nil }
+        return password
+    }
+
+    /// Why a password sheet opens although the user expects that Nodex has the password; nil when nothing was saved.
+    /// `afterRejection`: sudo has just rejected the password Nodex used.
+    func sudoPromptNotice(afterRejection: Bool = false) async -> String? {
+        let host = hostConfig
+        if host.passwordlessSudo {
+            return afterRejection ? SudoPasswordPolicy.promptNotice(.notPasswordless) : nil
+        }
+        if let keychainID = host.sudoKeychainID {
+            if let saved = AppCredentialStore.live.readString(id: keychainID) {
+                if await sshClient.sudoRejected(saved, for: host) {
+                    return SudoPasswordPolicy.promptNotice(.savedPasswordRejected)
+                }
+            } else if savedSudoPasswordPresence() == .absent {
+                return SudoPasswordPolicy.promptNotice(.savedPasswordMissing)
+            }
+        }
+        return afterRejection ? SudoPasswordPolicy.promptNotice(.enteredPasswordRejected) : nil
+    }
+
+    /// Whether the selected server's saved sudo password is in the Keychain; nil when none was saved. The answer is
+    /// kept, except that of a locked device, which cannot tell.
+    func savedSudoPasswordPresence() -> SecureItemPresence? {
+        _ = savedCredentialsRevision
+        guard let keychainID = hostConfig.sudoKeychainID else { return nil }
+        if let known = sudoPasswordPresence[keychainID] { return known }
+        let presence = AppCredentialStore.live.secureStore.presence(id: keychainID)
+        if case .unknown = presence { return presence }
+        sudoPasswordPresence[keychainID] = presence
+        return presence
+    }
+
+    var isSavedSudoPasswordMissing: Bool {
+        !hostConfig.passwordlessSudo && savedSudoPasswordPresence() == .absent
+    }
+
+    func savedCredentialsDidChange() {
+        sudoPasswordPresence = [:]
+        savedCredentialsRevision += 1
+    }
+
+    // MARK: - Demo
 
     /// Demo listings have no server to re-read, so an action moves the simulated row itself.
     private func applySimulatedServiceState(_ serviceName: String, action: ServiceAction) {
@@ -32,12 +86,13 @@ extension AppViewModel {
 
     // MARK: - Actions (Service, Process, Power)
 
-    /// Runs only on the server the confirmation named: `expectedServerID` is checked on entry and again right before
-    /// the command is sent, so a server switch during the sudo lookup or any await sends nothing (issue #26 item 33).
+    /// Runs only on the server the confirmation named. The active server is read once, checked against
+    /// `expectedServerID` and then used for the send, so a switch at any later moment cannot redirect the command.
     func manageService(_ serviceName: String, action: ServiceAction, expectedServerID: UUID, sudoPassword: String?) async
         -> QuickActionResult
     {
-        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+        let host = hostConfig
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: host.id) else {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
         }
@@ -68,18 +123,15 @@ extension AppViewModel {
             )
             return .success("simulated success")
         }
-        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
-            triggerHaptic(.warning)
-            return .failure(PowerExecutionGuard.refusal)
-        }
         let startedAt = Date()
-        let shouldUseSudo = action.requiresSudo && (hostConfig.passwordlessSudo || sudoPassword?.isEmpty == false)
+        let shouldUseSudo = action.requiresSudo && SudoPasswordPolicy.canRunPrivileged(
+            username: host.username, passwordlessSudo: host.passwordlessSudo, password: sudoPassword)
         do {
             let res = try await sshClient.execute(
-                on: hostConfig,
+                on: host,
                 plan: RemoteCommandPlan.shell(
                     command,
-                    timeout: 30,
+                    timeout: ActionTimeoutPolicy.service(action: action.rawValue),
                     privilege: shouldUseSudo ? .sudo : .user,
                     readOnly: action == .status
                 ),
@@ -109,7 +161,8 @@ extension AppViewModel {
             )
             return .success(trimmed.isEmpty ? "Done" : trimmed)
         } catch {
-            triggerHaptic(.error)
+            let result = QuickActionResult(after: error)
+            triggerHaptic(result.transcriptOutcome == .unknown ? .warning : .error)
             appendActionTranscript(
                 ActionTranscriptEntry(
                     serverID: expectedServerID,
@@ -119,21 +172,21 @@ extension AppViewModel {
                     privilege: shouldUseSudo ? "sudo" : "user",
                     summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
                     evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
-                    outcome: .failure,
+                    outcome: result.transcriptOutcome,
                     timestamp: startedAt,
                     duration: Date().timeIntervalSince(startedAt)
                 )
             )
-            return .failure(error.localizedDescription)
+            return result
         }
     }
 
-    /// Runs only on the server the confirmation named: `expectedServerID` is checked when the target is resolved
-    /// and again immediately before the command is sent (D55), so a server switch during any await sends nothing.
+    /// Same binding as `manageService` (D55): the command goes only to the server the confirmation named.
     func serverPowerAction(_ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String) async
         -> QuickActionResult
     {
-        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+        let host = hostConfig
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: host.id) else {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
         }
@@ -144,7 +197,7 @@ extension AppViewModel {
                 ActionTranscriptEntry(
                     serverID: expectedServerID,
                     feature: "server.\(action.rawValue)",
-                    target: hostConfig.displayName,
+                    target: host.displayName,
                     command: action.command,
                     privilege: "sudo",
                     summary: "Simulated \(action.displayName)",
@@ -156,14 +209,10 @@ extension AppViewModel {
             )
             return .success("\(action.displayName) initiated")
         }
-        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
-            triggerHaptic(.warning)
-            return .failure(PowerExecutionGuard.refusal)
-        }
+        let startedAt = Date()
         do {
-            let startedAt = Date()
             _ = try await sshClient.execute(
-                on: hostConfig,
+                on: host,
                 plan: RemoteCommandPlan.shell(action.command, timeout: 15, privilege: .sudo),
                 sudoPassword: sudoPassword
             )
@@ -172,7 +221,7 @@ extension AppViewModel {
                 ActionTranscriptEntry(
                     serverID: expectedServerID,
                     feature: "server.\(action.rawValue)",
-                    target: hostConfig.displayName,
+                    target: host.displayName,
                     command: action.command,
                     privilege: "sudo",
                     summary: "\(action.displayName) initiated",
@@ -192,35 +241,56 @@ extension AppViewModel {
                 ActionTranscriptEntry(
                     serverID: expectedServerID,
                     feature: "server.\(action.rawValue)",
-                    target: hostConfig.displayName,
+                    target: host.displayName,
                     command: action.command,
                     privilege: "sudo",
                     summary: "\(action.displayName) initiated (disconnect expected)",
                     evidence: ActionTranscriptFormatter.sanitize(lost.localizedDescription),
                     outcome: .success,
-                    timestamp: Date(),
-                    duration: 0
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
                 )
             )
             if hostConfig.id == expectedServerID { disconnect() }
             return .success("\(action.displayName) initiated (disconnected)")
         } catch {
-            triggerHaptic(.error)
+            let result = QuickActionResult(after: error)
+            triggerHaptic(result.transcriptOutcome == .unknown ? .warning : .error)
             appendActionTranscript(
                 ActionTranscriptEntry(
                     serverID: expectedServerID,
                     feature: "server.\(action.rawValue)",
-                    target: hostConfig.displayName,
+                    target: host.displayName,
                     command: action.command,
                     privilege: "sudo",
                     summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
                     evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
-                    outcome: .failure,
-                    timestamp: Date(),
-                    duration: 0
+                    outcome: result.transcriptOutcome,
+                    timestamp: startedAt,
+                    duration: Date().timeIntervalSince(startedAt)
                 )
             )
-            return .failure(error.localizedDescription)
+            return result
+        }
+    }
+}
+
+extension QuickActionResult {
+    init(after error: Error) {
+        if let refusal = error as? SudoRefusal {
+            self = .sudoRefused(refusal.failure, refusal.localizedDescription)
+        } else if error is RemoteCommandOutcomeUnknown {
+            self = .unknown(error.localizedDescription)
+        } else {
+            self = .failure(error.localizedDescription)
+        }
+    }
+
+    var transcriptOutcome: ActionTranscriptOutcome {
+        switch self {
+        case .success: return .success
+        case .unknown: return .unknown
+        case .failure, .sudoRefused: return .failure
         }
     }
 }

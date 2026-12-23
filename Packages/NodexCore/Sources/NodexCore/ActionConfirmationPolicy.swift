@@ -13,7 +13,7 @@ public struct ActionConfirmation: Equatable, Sendable {
     }
 }
 
-/// Which destructive actions must be confirmed before they run, and the wording of the dialog.
+/// Which disruptive actions must be confirmed before they run, and the wording of the dialog.
 /// Every view asks here, so coverage and wording live in one place. A `nil` result means the
 /// action stays one tap. Actions are passed by their raw value (the app's own enums); an action
 /// this policy does not know confirms, never runs silently.
@@ -50,21 +50,84 @@ public enum ActionConfirmationPolicy {
         }
     }
 
-    /// Stop and disable confirm; start, enable, restart and status stay one tap.
+    /// What a service carries for the user's own access to the server.
+    private enum AccessRole {
+        /// The SSH service, or a tunnel that many servers are reached through.
+        case login
+        case network
+
+        /// By unit name, with or without its suffix. A template instance (`sshd@22`) counts as its template.
+        init?(service: String) {
+            let unit = service.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let base = String(unit.split(separator: "@").first ?? "")
+            let name = [".service", ".socket"].first { base.hasSuffix($0) }.map { String(base.dropLast($0.count)) } ?? base
+            switch name {
+            case "ssh", "sshd", "openssh-server", "dropbear", "tailscaled", "wg-quick":
+                self = .login
+            case "networkmanager", "systemd-networkd", "networking", "network", "netctl", "wicked", "wickedd", "connman",
+                "dhcpcd", "wpa_supplicant", "iwd":
+                self = .network
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// An open session usually survives a stopped SSH service, so the action reports success and the lock-out only
+    /// shows at the next login. The prompt has to say it before.
+    private static func lockOutWarning(stopping service: String, server: String) -> String? {
+        switch AccessRole(service: service) {
+        case .login:
+            return "Nodex and every other SSH login can lose access to \(server). Starting it again then needs the server's console."
+        case .network:
+            return "\(server) can lose its network, and with it Nodex and every other SSH login. Starting it again then needs the server's console."
+        case nil:
+            return nil
+        }
+    }
+
+    private static func lockOutWarning(disabling service: String, server: String) -> String? {
+        AccessRole(service: service).map { _ in
+            "After the next boot Nodex and every other SSH login can lose access to \(server). Enabling it again then needs the server's console."
+        }
+    }
+
+    private static func lockOutWarning(restarting service: String) -> String? {
+        AccessRole(service: service).map { _ in
+            "If it does not start again, Nodex and every other SSH login lose access, and only the server's console helps."
+        }
+    }
+
+    private static func message(_ parts: String?...) -> String {
+        parts.compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// Stop, restart and disable confirm; start, enable and status stay one tap.
     public static func service(action: String, service: String, server: String) -> ActionConfirmation? {
         let server = serverName(server)
         switch action {
-        case "start", "enable", "restart", "status":
+        case "start", "enable", "status":
             return nil
         case "stop":
             return ActionConfirmation(
                 title: "Stop \(service) on \(server)?",
-                message: "This stops \(service) on \(server). Anything that depends on it stops working until it is started again.",
+                message: message(
+                    "This stops \(service) on \(server). Anything that depends on it stops working until it is started again.",
+                    lockOutWarning(stopping: service, server: server)),
                 confirmLabel: "Stop")
+        case "restart":
+            return ActionConfirmation(
+                title: "Restart \(service) on \(server)?",
+                message: message(
+                    "This restarts \(service) on \(server) and interrupts what it is serving.",
+                    lockOutWarning(restarting: service)),
+                confirmLabel: "Restart")
         case "disable":
             return ActionConfirmation(
                 title: "Disable \(service) on \(server)?",
-                message: "This disables \(service) on \(server), so it no longer starts at boot.",
+                message: message(
+                    "This disables \(service) on \(server), so it no longer starts at boot.",
+                    lockOutWarning(disabling: service, server: server)),
                 confirmLabel: "Disable")
         default:
             return ActionConfirmation(
@@ -117,6 +180,17 @@ public enum ActionConfirmationPolicy {
 
     public static func containerRoute(action: DockerCommandAction, container: String, server: String) -> Route {
         return self.container(action: action, container: container, server: server).map(Route.confirm) ?? .run
+    }
+
+    /// For an action that a tap runs at once. A Shortcut may have just switched servers, so its dialog names the
+    /// server as well. `action` is the action's name on its button.
+    public static func shortcut(action: String, target: String, server: String) -> ActionConfirmation {
+        let server = serverName(server)
+        let question = action == "Status" ? "Check the status of" : action
+        return ActionConfirmation(
+            title: "\(question) \(target) on \(server)?",
+            message: "A Shortcut asked for this on \(server). Nothing has been sent yet.",
+            confirmLabel: action == "Status" ? "Check" : action)
     }
 
     public static func clearHistory(server: String) -> ActionConfirmation {
@@ -201,10 +275,9 @@ public struct PendingPowerAction: Equatable, Sendable {
     }
 }
 
-/// The execution-layer rule for a confirmed power action: it runs only on the server whose ID the
-/// confirmation captured. `serverPowerAction` asks here when it resolves its target and again just
-/// before it sends the command, so no path (direct confirm, saved password, password sheet) can reach
-/// another server, whatever happened during an await in between.
+/// The execution-layer rule for a confirmed action: it runs only on the server whose ID the confirmation captured.
+/// The function that sends the command reads the active server once, asks here, and sends to the server it asked
+/// about, so no path (direct confirm, saved password, password sheet) can reach another one.
 public enum PowerExecutionGuard {
     public static let refusal = "The active server changed. Nothing was sent."
 

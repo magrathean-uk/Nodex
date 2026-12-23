@@ -174,7 +174,7 @@ struct SnippetsToolView: View {
         switch await send() {
         case .success(let message):
             status = .success(message)
-        case .failure(let message):
+        case .failure(let message), .unknown(let message), .sudoRefused(_, let message):
             status = .failure(message)
         }
     }

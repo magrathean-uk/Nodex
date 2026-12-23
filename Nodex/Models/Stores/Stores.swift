@@ -190,66 +190,65 @@ actor MonitoringService {
         )
         return try await sshClient.execute(
             on: host,
-            plan: cmd.plan(timeout: 20, privilege: access.privilege),
+            plan: cmd.plan(timeout: ActionTimeoutPolicy.container(action: action), privilege: access.privilege),
             sudoPassword: access.sudoPassword
         )
     }
 
+    /// How a journal read is sent. A root read is a sudo plan, so that the password unlocks sudo on the terminal that
+    /// then runs the command: sudo keeps its ticket per terminal. A sudo plan is never sent twice (D46).
+    private func journalPlan(
+        _ command: String, timeout: TimeInterval, channel: RemoteCommandChannel = .ops, useRoot: Bool
+    ) -> RemoteCommandPlan {
+        RemoteCommandPlan.shell(
+            command, timeout: timeout, channel: channel, privilege: useRoot ? .sudo : .user, readOnly: !useRoot)
+    }
+
     func fetchRecentLogs(
-        host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool, windowEnd: Date? = nil,
-        failedUnits: [String] = []
+        host: HostConfig, minutesBack: Int, lines: Int = 400, useRoot: Bool, sudoPassword: String? = nil,
+        windowEnd: Date? = nil, failedUnits: [String] = []
     ) async throws -> JournalReading {
         let baseCommand = try HardenedCommandBuilder.recentJournalWindow(
             minutesBack: minutesBack,
             lines: lines,
-            useRoot: useRoot,
+            useRoot: false,
             windowEnd: windowEnd,
             failedUnits: failedUnits
         )
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(
-                baseCommand,
-                timeout: 30,
-                privilege: .user,
-                readOnly: !useRoot  // sudo in the command text is never re-sent (D46)
-            )
+            plan: journalPlan(baseCommand, timeout: 30, useRoot: useRoot),
+            sudoPassword: sudoPassword
         )
         return try Parsers.parseJournal(from: raw)
     }
 
-    func fetchServiceJournal(host: HostConfig, serviceName: String, lines: Int, minutesBack: Int = 120, windowEnd: Date? = nil, useRoot: Bool)
+    func fetchServiceJournal(host: HostConfig, serviceName: String, lines: Int, minutesBack: Int = 120, windowEnd: Date? = nil, useRoot: Bool, sudoPassword: String? = nil)
         async throws -> ServiceJournalPage
     {
         let baseCommand = try HardenedCommandBuilder.serviceJournalWindow(
             unit: serviceName,
             minutesBack: minutesBack,
             lines: lines,
-            useRoot: useRoot,
+            useRoot: false,
             windowEnd: windowEnd
         )
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(
-                baseCommand,
-                timeout: 30,
-                privilege: .user,
-                readOnly: !useRoot
-            )
+            plan: journalPlan(baseCommand, timeout: 30, useRoot: useRoot),
+            sudoPassword: sudoPassword
         )
         return ServiceJournalPage(raw: LogText.withoutTerminalCodes(raw), limit: lines)
     }
 
-    func fetchServiceDetails(host: HostConfig, serviceName: String, useRoot: Bool) async throws -> SystemdServiceDetails {
-        let command = try HardenedCommandBuilder.serviceDetails(unit: serviceName, useRoot: useRoot)
+    func fetchServiceDetails(host: HostConfig, serviceName: String, useRoot: Bool, sudoPassword: String? = nil)
+        async throws -> SystemdServiceDetails
+    {
+        let command = try HardenedCommandBuilder.serviceDetails(unit: serviceName, useRoot: false)
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(
-                command,
-                timeout: 20,
-                privilege: .user,
-                readOnly: !useRoot
-            )
+            plan: journalPlan(command, timeout: 20, useRoot: useRoot),
+            sudoPassword: sudoPassword
         )
         guard let details = SystemdServiceDetailsPolicy.parse(raw) else {
             throw NSError(
@@ -284,14 +283,14 @@ actor MonitoringService {
         )
     }
 
-    func fetchLogExplorer(host: HostConfig, request: LogExplorerRequest, useRoot: Bool) async throws -> String {
-        var command = try LogExplorerPolicy.command(for: request)
-        if useRoot {
-            command = "sudo -n sh -c \(try ShellArgument.quote(command))"
-        }
+    func fetchLogExplorer(
+        host: HostConfig, request: LogExplorerRequest, useRoot: Bool, sudoPassword: String? = nil
+    ) async throws -> String {
+        let command = try LogExplorerPolicy.command(for: request)
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 30, channel: .logs, privilege: .user, readOnly: !useRoot)
+            plan: journalPlan(command, timeout: 30, channel: .logs, useRoot: useRoot),
+            sudoPassword: sudoPassword
         )
         return LogText.withoutTerminalCodes(raw)
     }
