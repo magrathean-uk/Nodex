@@ -44,6 +44,7 @@ struct MetricPresentationPolicyTests {
         #expect(fields?.mountPoint == "/mnt/My Backup Disk")
         #expect(fields?.totalBytes == 1000)
         #expect(fields?.usedBytes == 400)
+        #expect(fields?.usedPercent == 40)
         #expect(DFLineParser.parse("/dev/sda1 ext4 1 2 3 4%") == nil)
     }
 }

@@ -1,14 +1,15 @@
 // Fuzz target: Nodex Parsers.swift (Nodex/Services/SSH/Parsers), the parsers for what a remote host prints for the
-// poll commands: /proc/stat, /proc/meminfo, df, lsblk, /proc/diskstats, /proc/net/dev, ip addr/route, ps, systemctl
+// poll commands: /proc/stat, /proc/meminfo, df, /proc/net/dev, ip addr/route, ps, systemctl
 // (text and JSON), journalctl JSON lines, thermal zones, hwmon, lm-sensors, docker ps/stats/events, capability probe.
 // All of it is attacker-controlled text (a compromised or hostile server).
 //
 // Input: byte 0 selects the parser; the rest is UTF-8 text (invalid bytes become U+FFFD) split at 0x1E into up to
-// four arguments for parsers that take several (CPU: stat, loadavg, uptime, previous-sample text; diskstats: current,
-// previous; interfaces: net/dev, ip addr, net speed, previous net/dev). Selector >= 40 runs every single-argument
+// four arguments for parsers that take several (CPU: stat, loadavg, uptime, previous-sample text;
+// interfaces: net/dev, ip addr, net speed, previous net/dev). Selectors 4, 19, 20 and 28 are unused: their
+// parsers are gone, and the others keep their number for the corpus. Selector >= 40 runs every single-argument
 // parser on the whole text, which gives the corpus a shared starting point. Input cap 8 KiB.
-// Oracles beyond crashes: CPU usage figures are finite and within 0...100; byte counts parsed from sizes are not
-// negative; calling a parser twice on the same text returns the same value (no hidden state).
+// Oracles beyond crashes: CPU usage figures are finite and within 0...100; calling a parser twice on the same text
+// returns the same value (no hidden state).
 import Foundation
 import NodexCore
 @testable import NodexParsersLib
@@ -20,8 +21,8 @@ private func parts(_ text: String) -> [String] {
 }
 
 private func checkCPU(_ summary: CPUSummary) {
-    guard summary.totalUsage.isFinite, (0...100).contains(summary.totalUsage) else {
-        fatalError("CPU total usage out of range: \(summary.totalUsage)")
+    if let total = summary.totalUsage, !(total.isFinite && (0...100).contains(total)) {
+        fatalError("CPU total usage out of range: \(total)")
     }
     for core in summary.perCore where !(core.totalUsage.isFinite && (0...100).contains(core.totalUsage)) {
         fatalError("CPU core usage out of range: \(core.totalUsage)")
@@ -36,7 +37,6 @@ private func single(_ index: Int, _ text: String) {
     case 1: _ = Parsers.parseStaticPollSections(raw: text)
     case 2: _ = Parsers.parseMemory(from: text)
     case 3: _ = Parsers.parseMounts(dfRaw: text)
-    case 4: _ = Parsers.parseLsblk(lsblkRaw: text)
     case 5: _ = Parsers.parseNetworkSpeeds(from: text)
     case 6: _ = Parsers.parseDefaultRoute(from: text)
     case 7: _ = Parsers.parseTopProcesses(psRaw: text)
@@ -51,14 +51,11 @@ private func single(_ index: Int, _ text: String) {
     case 16: _ = Parsers.parseDockerContainers(raw: text)
     case 17: _ = Parsers.parseDockerStats(raw: text)
     case 18: _ = Parsers.parseDockerEvents(raw: text)
-    case 19:
-        if let bytes = Parsers.bytes(fromSizeString: text), bytes < 0 { fatalError("negative size \(bytes)") }
-    case 20: _ = Parsers.tokenizeKeyValueLine(text)
     case 21: _ = Parsers.parseNetDevCounters(text)
     case 22: _ = Parsers.parseIpAddrMap(text)
     case 23: _ = Parsers.parseServiceLines(from: text, preferredState: nil)
     case 24: _ = Parsers.parseServicesJSON(text)
-    case 25: _ = Parsers.isPseudoFilesystem(text); _ = Parsers.isVirtualDisk(text); _ = Parsers.isCPUSensorName(text)
+    case 25: _ = Parsers.isPseudoFilesystem(text); _ = Parsers.isCPUSensorName(text)
     case 26: _ = Parsers.severity(from: text); _ = Parsers.category(from: text, source: text); _ = Parsers.timestamp(from: text)
     default: break
     }
@@ -78,10 +75,6 @@ public func fuzzOneInput(_ data: UnsafePointer<UInt8>?, _ size: Int) -> CInt {
         let previous = Parsers.parseCPU(from: p[3], loadRaw: "", uptimeRaw: "", previous: nil)
         checkCPU(Parsers.parseCPU(from: p[0], loadRaw: p[1], uptimeRaw: p[2], previous: previous))
         checkCPU(Parsers.parseCPU(from: p[0], loadRaw: p[1], uptimeRaw: p[2], previous: first))
-    case 28:
-        let p = parts(text)
-        _ = Parsers.parseDiskstats(currentRaw: p[0], previousRaw: p[1].isEmpty ? nil : p[1], intervalSeconds: 5)
-        _ = Parsers.parseDiskstats(currentRaw: p[0], previousRaw: p[0], intervalSeconds: 1)
     case 29:
         let p = parts(text)
         _ = Parsers.parseInterfaces(

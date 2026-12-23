@@ -11,6 +11,8 @@ struct OverviewView: View {
     @State var overviewRefreshInProgress = false
     @State var showInstructions = false
     @State var metricsStore = MetricsStore.shared
+    /// Decides which readings are old; `readingClock` moves it.
+    @State var readingNow = Date()
 
     var body: some View {
         List {
@@ -42,6 +44,7 @@ struct OverviewView: View {
                 updatedBefore: before, updatedAfter: viewModel.lastUpdated)
         }
         .monitoringTitle(viewModel.hostConfig.displayName)
+        .readingClock($readingNow)
         .task {
             await refreshOverviewIfNeeded()
             await refreshCapabilitiesIfNeeded()

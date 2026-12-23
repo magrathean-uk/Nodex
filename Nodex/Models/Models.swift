@@ -744,6 +744,8 @@ struct TemperatureReading: Identifiable, Equatable, Sendable {
     let currentCelsius: Double
     let highCelsius: Double?
     let criticalCelsius: Double?
+    /// When it was read, which is when it is made. A reading kept over later polls keeps its time.
+    var observedAt = Date()
 
     var temperatureStatus: TemperatureStatus {
         if let critical = criticalCelsius, currentCelsius >= critical {
@@ -787,12 +789,13 @@ struct OverviewMetrics: Equatable, Sendable {
     var timestamp: Date
 
     // CPU
-    var cpuUsagePercent: Double
+    /// Nil without a reading; `cpuIsWaiting` says whether one is on its way.
+    var cpuUsagePercent: Double?
     var cpuCores: [CpuCoreLoad]
     var cpuTemperature: TemperatureReading?
-    var load1: Double
-    var load5: Double
-    var load15: Double
+    var load1: Double?
+    var load5: Double?
+    var load15: Double?
 
     // Memory
     var memUsedBytes: Int64
@@ -806,21 +809,19 @@ struct OverviewMetrics: Equatable, Sendable {
     var swapUsedBytes: Int64
     var swapTotalBytes: Int64
 
-    // Root filesystem
-    var rootUsedBytes: Int64
-    var rootTotalBytes: Int64
-
-    // Other filesystems
+    // Filesystems, the root volume included
     var volumes: [DiskVolume]
 
     // Uptime
     var uptimeSeconds: Int64
 
     // Availability (#32). Defaults keep every existing initialiser valid.
-    /// True until a second counter sample exists; `cpuUsagePercent` is then not a reading.
+    /// True until a second counter sample exists, so there is no usage yet.
     var cpuIsWaiting: Bool = false
-    /// When `rootUsedBytes` and `rootTotalBytes` were measured; nil when never. Core polls leave it alone.
-    var rootObservedAt: Date?
+    /// When `volumes` were measured; nil when never. Core polls leave it alone.
+    var volumesObservedAt: Date?
+
+    var rootVolume: DiskVolume? { volumes.first { $0.mountPoint == "/" } }
 }
 
 struct CpuCoreLoad: Identifiable, Equatable, Sendable {
@@ -934,10 +935,15 @@ struct DiskVolume: Identifiable, Equatable, Sendable {
     var totalBytes: Int64
     var usedBytes: Int64
     var fsType: String?
+    /// df's capacity figure, as the health rules use it; nil when df gave none.
+    var usagePercent: Double?
+}
 
-    var usagePercent: Double {
-        guard totalBytes > 0 else { return 0 }
-        return (Double(usedBytes) / Double(totalBytes)) * 100
+extension DiskVolume {
+    init(mount: DiskMount) {
+        self.init(
+            mountPoint: mount.mountPoint, totalBytes: mount.totalBytes, usedBytes: mount.usedBytes,
+            fsType: mount.fsType, usagePercent: mount.usagePercent)
     }
 }
 
@@ -945,40 +951,22 @@ struct DiskVolume: Identifiable, Equatable, Sendable {
 
 struct CPUCoreSample: Identifiable, Equatable, Sendable {
     let id: Int
-    let user: Double
-    let system: Double
-    let idle: Double
-    let iowait: Double
     let totalUsage: Double
 }
 
 struct CPUSummary: Equatable, Sendable {
-    let totalUsage: Double
+    /// Nil when the counters were not readable or there is no earlier sample to compare them with.
+    let totalUsage: Double?
     let perCore: [CPUCoreSample]
-    let load1: Double
-    let load5: Double
-    let load15: Double
+    /// Nil when the server did not report its load.
+    let load1: Double?
+    let load5: Double?
+    let load15: Double?
     let uptimeSeconds: TimeInterval
-    var rawTotals: [String: CPUTickSnapshot] = [:]
-}
+    var rawTotals: [String: CPUTicks] = [:]
 
-struct CPUTickSnapshot: Equatable, Sendable {
-    let user: Double
-    let nice: Double
-    let system: Double
-    let idle: Double
-    let iowait: Double
-    let irq: Double
-    let softirq: Double
-    let steal: Double
-
-    var total: Double {
-        user + nice + system + idle + iowait + irq + softirq + steal
-    }
-
-    var idleTotal: Double {
-        idle + iowait
-    }
+    /// The counters were read, so the next sample gives a usage.
+    var isWaiting: Bool { totalUsage == nil && rawTotals["cpu"] != nil }
 }
 
 struct MemoryInfo: Equatable, Sendable {
@@ -999,16 +987,8 @@ struct DiskMount: Identifiable, Equatable, Sendable {
     let fsType: String
     let totalBytes: Int64
     let usedBytes: Int64
-}
-
-struct DiskDeviceStats: Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let readBytesPerSec: Double
-    let writeBytesPerSec: Double
-    let readIOPS: Double
-    let writeIOPS: Double
-    let utilPercent: Double
+    /// df's capacity figure; nil when it printed none.
+    let usagePercent: Double?
 }
 
 struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
@@ -1081,7 +1061,6 @@ struct SystemSnapshot: Equatable, Sendable {
     let cpu: CPUSummary
     let memory: MemoryInfo
     let mounts: [DiskMount]
-    let disks: [DiskDeviceStats]
     let interfaces: [NetworkInterfaceSample]
 }
 

@@ -34,7 +34,6 @@ enum SSHCommand {
         printf '\\n[NET_DEV]\\n';     cat /proc/net/dev;
         printf '\\n[IP_ADDR]\\n';     ip -color=never -o addr show;
         printf '\\n[IP_ROUTE]\\n';    ip -color=never route show default;
-        printf '\\n[DISKSTATS]\\n';   cat /proc/diskstats;
         printf '\\n[DF]\\n';          df -B1 -PT 2>/dev/null;
         printf '\\n[THERMAL]\\n';     sh -c 'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/temp" 2>/dev/null) && echo "$(cat "$z/type" 2>/dev/null):$t"; done' 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n';   grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
@@ -48,7 +47,6 @@ enum SSHCommand {
         printf '\\n[MEMINFO]\\n';     cat /proc/meminfo;
         printf '\\n[CPU_STAT]\\n';    cat /proc/stat;
         printf '\\n[NET_DEV]\\n';     cat /proc/net/dev;
-        printf '\\n[DISKSTATS]\\n';   cat /proc/diskstats;
         """
     case .staticPoll:
       return """

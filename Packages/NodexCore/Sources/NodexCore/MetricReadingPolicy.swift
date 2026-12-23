@@ -38,7 +38,7 @@ public struct PolledReadings: Equatable, Sendable {
 }
 
 public enum MetricReadingPolicy {
-    /// A cached slow reading older than this is shown as stale.
+    /// A cached slow reading (volumes, temperature) older than this is shown as stale.
     public static let staleAfter: TimeInterval = 5 * 60
 
     public static func percent(used: Int64, total: Int64) -> Double? {
@@ -46,14 +46,14 @@ public enum MetricReadingPolicy {
         return Double(used) / Double(total) * 100
     }
 
-    /// `cpu` is nil while no earlier counter sample exists. `freshRoot` is the root volume only when this
+    /// `cpu` is nil while no earlier counter sample exists. `freshDisk` is the root volume's use only when this
     /// poll measured it (the core poll does not), and `freshTemperature` only when this poll read it.
     public static func polledReadings(
         now: Date,
         cpu: Double?,
         memoryUsed: Int64,
         memoryTotal: Int64,
-        freshRoot: (used: Int64, total: Int64)?,
+        freshDisk: Double?,
         freshTemperature: Double?
     ) -> PolledReadings {
         var missing: MetricFieldSet = []
@@ -61,7 +61,7 @@ public enum MetricReadingPolicy {
         if cpuValue == nil { missing.insert(.cpu) }
         let memory = percent(used: memoryUsed, total: memoryTotal)
         if memory == nil { missing.insert(.memory) }
-        let disk = freshRoot.flatMap { percent(used: $0.used, total: $0.total) }
+        let disk = freshDisk.flatMap { $0.isFinite ? $0 : nil }
         if disk == nil { missing.insert(.disk) }
         let temperature = freshTemperature.flatMap { $0.isFinite ? $0 : nil }
         return PolledReadings(
@@ -75,24 +75,42 @@ public enum MetricReadingPolicy {
         )
     }
 
-    public static func cpu(percent: Double, isWaiting: Bool) -> ReadingDisplay {
+    /// `percent` is nil without a reading: `isWaiting` tells one that needs a second sample from one that failed.
+    public static func cpu(percent: Double?, isWaiting: Bool) -> ReadingDisplay {
         if isWaiting { return .waiting }
-        return percent.isFinite ? .value(percent) : .unavailable
+        guard let percent, percent.isFinite else { return .unavailable }
+        return .value(percent)
     }
 
     public static func memory(used: Int64, total: Int64) -> ReadingDisplay {
         percent(used: used, total: total).map { .value($0) } ?? .waiting
     }
 
-    /// Root disk comes from the slower capacity poll. With no observation time the reading is fresh.
-    public static func rootDisk(
-        used: Int64, total: Int64, observedAt: Date?, now: Date, staleAfter: TimeInterval = staleAfter
-    ) -> ReadingDisplay {
-        guard let value = percent(used: used, total: total) else { return .waiting }
-        if let observedAt, now.timeIntervalSince(observedAt) > staleAfter {
-            return .stale(value, observedAt: observedAt)
+    /// Root disk comes from the slower capacity poll. `observedAt` is when that poll last listed the volumes:
+    /// with a listing but no percentage the root volume could not be read.
+    public static func rootDisk(percent: Double?, observedAt: Date?, now: Date) -> ReadingDisplay {
+        guard let percent, percent.isFinite else { return observedAt == nil ? .waiting : .unavailable }
+        if let observedAt, isStale(observedAt: observedAt, now: now) {
+            return .stale(percent, observedAt: observedAt)
         }
-        return .value(value)
+        return .value(percent)
+    }
+
+    /// The one limit for every reading of the slow poll. With no observation time there is no age to show.
+    public static func isStale(observedAt: Date?, now: Date) -> Bool {
+        guard let observedAt else { return false }
+        return now.timeIntervalSince(observedAt) > staleAfter
+    }
+
+    /// A reading of the core poll (CPU, memory, swap) turns old at the moment the screen's title says "Stale".
+    public static func aged(
+        _ reading: ReadingDisplay, observedAt: Date?, now: Date, pollInterval: TimeInterval
+    ) -> ReadingDisplay {
+        guard case .value(let value) = reading, let observedAt,
+            PollingLifecyclePolicy.freshnessState(
+                lastUpdatedAge: now.timeIntervalSince(observedAt), expectedInterval: pollInterval) == .stale
+        else { return reading }
+        return .stale(value, observedAt: observedAt)
     }
 
     /// Swap is absent only once memory has been measured and reports no swap.
@@ -115,6 +133,12 @@ public enum MetricReadingPolicy {
 /// once a minute, so the threshold is far above one poll.
 public enum ChartGapPolicy {
     public static let maxGap: TimeInterval = 15 * 60
+
+    /// The limit for the live samples of the last half hour, which arrive once per poll. A missed poll or two is
+    /// no gap, and neither is a longer interval from before the phone cooled down or left Low Power Mode.
+    public static func liveMaxGap(pollInterval: TimeInterval) -> TimeInterval {
+        max(60, pollInterval * 3)
+    }
 
     /// A segment number for each date (ascending order assumed); it increments across a gap larger than `maxGap`.
     public static func segments(for dates: [Date], maxGap: TimeInterval = maxGap) -> [Int] {
