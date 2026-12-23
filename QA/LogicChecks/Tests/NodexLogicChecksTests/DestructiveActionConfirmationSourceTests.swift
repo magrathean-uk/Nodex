@@ -170,15 +170,18 @@ struct DestructiveActionConfirmationSourceTests {
     }
 
     /// Issue #26 item 33 (D87): a confirmed service action runs only on the server captured when the confirmation was
-    /// created (on a tap, a Shortcut or the sudo sheet), and the execution layer checks it before it sends.
+    /// created (on a tap, a Shortcut or the sudo sheet), and the execution layer checks it before it sends. The
+    /// detail holds the server it was opened for, so a tap never takes the one selected meanwhile.
     @Test
     func serviceAndKillExecutionIsBoundToTheCapturedServer() throws {
         let view = try Self.code("Nodex/UI/Screens/Services/ServicesView.swift")
         let tap = Self.functionBody(view, "handleActionTap")
-        #expect(tap.contains("let serverID = viewModel.hostConfig.id"))
+        #expect(view.contains("let serverID: UUID\n") && !tap.contains("hostConfig"))
+        #expect(view.contains("guard !isSelected else { return }"))
+        #expect(view.contains("ServiceDetailView(service: route.service, serverID: route.serverID)"))
         #expect(Self.arm(tap, "case .confirm(").contains("serverID: serverID"))
         #expect(Self.arm(tap, "case .run:").contains("beginAction(action, serverID: serverID)"))
-        #expect(Self.matches(view, #"case \.run:\s*shortcutActionConfirmation = action\s*shortcutConfirmationServerID = viewModel\.hostConfig\.id"#))
+        #expect(Self.matches(view, #"case \.run:\s*shortcutActionConfirmation = action\s*shortcutConfirmationServerID = serverID"#))
         #expect(view.contains("beginAction(action, serverID: serverID)"))
         #expect(view.contains("beginAction(pending.action, serverID: pending.serverID)"))
         #expect(Self.matches(view, #"let action = selectedAction, let serverID = passwordPromptServerID\s*\{\s*performAction\(action, expectedServerID: serverID,"#))

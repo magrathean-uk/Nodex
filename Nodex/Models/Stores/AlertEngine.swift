@@ -7,7 +7,9 @@ struct AlertEngine: Sendable {
         services: [ServiceInfo],
         lookbackMinutes: Int
     ) -> [AlertItem] {
-        let listedServices = Set(services.map(\.name))
+        // A service that is not loaded has no state of its own here, so its critical entries still count.
+        let listedServices = Set(
+            services.filter { $0.loadState != InstalledServiceUnit.loadState }.map(\.name))
         let failedServices = Set(services.filter { $0.state == .failed }.map(\.name))
         var failedServiceEvents: [String: [LogEvent]] = [:]
         var grouped: [String: [LogEvent]] = [:]

@@ -93,6 +93,8 @@ enum SSHCommand {
       // ignores SYSTEMD_COLORS, so the listings also go through `cat` (stdout not a tty).
       // The pipe hides systemctl's status, so [SERVICES_END] is printed only when the full
       // listing exits 0. That listing includes failed units, so it alone decides success.
+      // The unit files and their links add the installed services that are not in memory. Without
+      // them the list holds what list-units printed.
       return """
         export SYSTEMD_COLORS=0
         printf '[SERVICES]\\n';
@@ -108,6 +110,12 @@ enum SSHCommand {
         else
           systemctl --failed --type=service --plain --no-legend --no-pager | cat || true;
         fi;
+
+        printf '\\n[SERVICES_INSTALLED]\\n';
+        systemctl list-unit-files --type=service --full --no-legend --no-pager 2>/dev/null | cat || true;
+        printf '\\n[SERVICES_LINKS]\\n';
+        find /etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system \
+          /lib/systemd/system -maxdepth 1 -type l -name '*.service' -printf '%f %l\\n' 2>/dev/null || true;
         """
     case .recentJournal(let minutesBack):
       guard let lookback = try? BoundedRemoteInt.journalLookbackMinutes(minutesBack).value else {

@@ -199,13 +199,16 @@ extension AppViewModel {
         if services.isEmpty {
             await MainActor.run {
                 services = [
-                    ServiceInfo(id: "ssh", name: "ssh", description: "OpenBSD Secure Shell server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "docker", name: "docker", description: "Docker Application Container Engine", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "nginx", name: "nginx", description: "A high performance web server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "fail2ban", name: "fail2ban", description: "Fail2Ban Service", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "postgresql", name: "postgresql", description: "PostgreSQL RDBMS", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "cron", name: "cron", description: "Regular background program processing daemon", loadState: "loaded", activeState: "active", subState: "running", state: .running)
+                    ServiceInfo(id: "ssh.service", name: "ssh.service", description: "OpenBSD Secure Shell server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "docker.service", name: "docker.service", description: "Docker Application Container Engine", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "nginx.service", name: "nginx.service", description: "A high performance web server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "fail2ban.service", name: "fail2ban.service", description: "Fail2Ban Service", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "postgresql.service", name: "postgresql.service", description: "PostgreSQL RDBMS", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "cron.service", name: "cron.service", description: "Regular background program processing daemon", loadState: "loaded", activeState: "active", subState: "running", state: .running)
                 ]
+                lastServicesListed = Date()
+                lastServicesUpdated = lastServicesListed
+                hasServiceListing = true
                 updateServiceShortcutCatalog(for: hostConfig.id, services: services)
             }
         }
@@ -231,7 +234,7 @@ extension AppViewModel {
                 AlertItem(
                     id: UUID(),
                     title: "SSH login attempt blocked",
-                    serviceName: "fail2ban",
+                    serviceName: "fail2ban.service",
                     severity: .info,
                     category: .service,
                     timestamp: Date().addingTimeInterval(-1800),
