@@ -4,6 +4,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 import os
 
+private struct PowerActionResult {
+    let text: String
+    let color: Color
+}
+
 private struct PendingPowerConfirmation {
     let action: ServerPowerAction
     let pending: PendingPowerAction
@@ -37,7 +42,9 @@ struct ServerDetailView: View {
     @State private var sudoPassword = ""
     @State private var savedSudoPassword: String = ""  // For persisting to Keychain
     @State private var shouldClearSavedSudoPassword = false
-    @State private var powerActionResult: String?
+    @State private var powerActionResult: PowerActionResult?
+    /// Why the sheet asks for a sudo password although one was saved or entered before.
+    @State private var powerPromptNotice: String?
     @State private var isPowerActionInProgress = false
     @State private var portText: String = ""
     @State private var groupText: String = ""
@@ -284,11 +291,9 @@ struct ServerDetailView: View {
                         .disabled(isPowerActionInProgress)
                     }
                     if let result = powerActionResult {
-                        Text(result)
+                        Text(result.text)
                             .font(DS.rowSubtitleFont)
-                            .foregroundStyle(
-                                result.hasPrefix("✓") ? DS.success : DS.destructive
-                            )
+                            .foregroundStyle(result.color)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 } else {
@@ -379,8 +384,7 @@ struct ServerDetailView: View {
         .sheet(isPresented: $showPowerActionAlert) {
             PasswordPromptSheet(
                 title: selectedPowerAction?.action.displayName ?? "Confirm Action",
-                message:
-                    "Are you sure you want to \(selectedPowerAction?.action.displayName.lowercased() ?? "perform this action")? This action cannot be undone.",
+                message: powerPromptMessage,
                 confirmTitle: selectedPowerAction?.action.displayName ?? "Execute",
                 confirmRole: .destructive,
                 password: $sudoPassword,
@@ -664,7 +668,9 @@ struct ServerDetailView: View {
             if let saved = await settings.getSudoPassword() {
                 performPowerAction(confirmed, sudoPassword: saved, allowPromptOnFailure: true)
             } else {
+                let notice = await settings.sudoPromptNotice()
                 await MainActor.run {
+                    powerPromptNotice = notice
                     showPowerActionAlert = true
                 }
             }
@@ -682,31 +688,37 @@ struct ServerDetailView: View {
         Task {
             let result = await settings.serverPowerAction(
                 confirmed.action, expectedServerID: confirmed.pending.serverID, sudoPassword: sudoPassword)
-
-            await MainActor.run {
-                var shouldClearSelection = true
-                switch result {
-                case .success(let message):
-                    powerActionResult = "✓ \(message)"
-                case .failure(let error):
-                    powerActionResult = "✗ \(error)"
-                    let shouldPrompt =
-                        allowPromptOnFailure && shouldPromptForSudo(error)
-                        && confirmed.pending.isCurrent(shownServerID: settings.powerTargetID)
-                    if shouldPrompt {
-                        self.sudoPassword = ""
-                        showPowerActionAlert = true
-                        selectedPowerAction = confirmed
-                        shouldClearSelection = false
-                    }
-                }
-                isPowerActionInProgress = false
-                self.sudoPassword = ""
-                if shouldClearSelection {
-                    selectedPowerAction = nil
-                }
+            // The sheet opens again only when another password can help; every other refusal stays a plain error.
+            var asksForPassword = false
+            var notice: String?
+            switch result {
+            case .success(let message):
+                powerActionResult = PowerActionResult(text: "✓ \(message)", color: DS.success)
+            case .failure(let error):
+                powerActionResult = PowerActionResult(text: "✗ \(error)", color: DS.destructive)
+            case .unknown(let error):
+                powerActionResult = PowerActionResult(text: error, color: DS.warning)
+            case .sudoRefused(let failure, let error):
+                powerActionResult = PowerActionResult(text: "✗ \(error)", color: DS.destructive)
+                asksForPassword = allowPromptOnFailure && SudoPasswordPolicy.passwordCanHelp(failure)
+                if asksForPassword { notice = await settings.sudoPromptNotice(afterRejection: true) }
+            }
+            isPowerActionInProgress = false
+            self.sudoPassword = ""
+            if asksForPassword && confirmed.pending.isCurrent(shownServerID: settings.powerTargetID) {
+                powerPromptNotice = notice
+                showPowerActionAlert = true
+                selectedPowerAction = confirmed
+            } else {
+                selectedPowerAction = nil
             }
         }
+    }
+
+    private var powerPromptMessage: String {
+        let action = selectedPowerAction?.action.displayName.lowercased() ?? "perform this action"
+        let request = "Enter your sudo password to confirm: \(action). This action cannot be undone."
+        return [powerPromptNotice, request].compactMap { $0 }.joined(separator: " ")
     }
 
     private func powerActionIconColor(_ action: ServerPowerAction) -> Color {
@@ -715,14 +727,6 @@ struct ServerDetailView: View {
         case .shutdown: return DS.destructive
         case .poweroff: return DS.destructive
         }
-    }
-
-    private func shouldPromptForSudo(_ message: String) -> Bool {
-        let lower = message.lowercased()
-        return lower.contains("sudo")
-            || lower.contains("permission")
-            || lower.contains("password")
-            || lower.contains("authentication")
     }
 
 }

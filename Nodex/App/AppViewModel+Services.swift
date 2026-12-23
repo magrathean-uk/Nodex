@@ -53,36 +53,6 @@ extension AppViewModel {
         }
     }
 
-    func fetchServiceLogs(service: String) async -> [LogEvent] {
-        if isDemoMode {
-            return [
-                LogEvent(
-                    id: UUID(),
-                    timestamp: Date(),
-                    category: .system,
-                    severity: .info,
-                    message: "Started \(service)",
-                    sourceService: "system"
-                ),
-                LogEvent(
-                    id: UUID(),
-                    timestamp: Date().addingTimeInterval(-60),
-                    category: .service,
-                    severity: .info,
-                    message: "Configuration loaded",
-                    sourceService: service
-                )
-            ]
-        }
-        guard connectionState == .connected else { return [] }
-        do {
-            return try await monitoringService.fetchServiceLogs(
-                host: hostConfig, service: service, lines: 50, useRoot: journalUseRoot)
-        } catch {
-            return []
-        }
-    }
-
     func fetchServiceDetails(serviceName: String) async throws -> SystemdServiceDetails {
         if isDemoMode {
             // The state follows the simulated row, so the repeated detail reads never contradict it.
@@ -116,16 +86,21 @@ extension AppViewModel {
                 userInfo: [NSLocalizedDescriptionKey: "Not connected to the server."]
             )
         }
+        let host = hostConfig
+        let useRoot = journalUseRoot
         return try await monitoringService.fetchServiceDetails(
-            host: hostConfig,
+            host: host,
             serviceName: serviceName,
-            useRoot: journalUseRoot
+            useRoot: useRoot,
+            sudoPassword: await journalSudoPassword(on: host)
         )
     }
 
     /// Reads one frozen interval. A failed or skipped read is `.interrupted`, never an empty period.
     func fetchServiceTimeline(serviceName: String, window: ActivityWindow) async -> ActivityReadOutcome {
-        let originServerID = hostConfig.id
+        let host = hostConfig
+        let originServerID = host.id
+        let useRoot = journalUseRoot
         let journalText: String
         if isDemoMode {
             journalText = """
@@ -137,7 +112,7 @@ extension AppViewModel {
         } else {
             do {
                 journalText = try await monitoringService.fetchLogExplorer(
-                    host: hostConfig,
+                    host: host,
                     request: LogExplorerRequest(
                         minutesBack: Int((window.end.timeIntervalSince(window.start) / 60).rounded()),
                         lines: 120,
@@ -146,7 +121,8 @@ extension AppViewModel {
                         search: nil,
                         windowEnd: window.end
                     ),
-                    useRoot: journalUseRoot
+                    useRoot: useRoot,
+                    sudoPassword: await journalSudoPassword(on: host)
                 )
             } catch {
                 return .interrupted

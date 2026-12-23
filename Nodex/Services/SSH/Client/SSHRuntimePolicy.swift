@@ -68,6 +68,22 @@ struct RemoteCommandOutcomeUnknown: LocalizedError, Sendable {
     }
 }
 
+/// sudo did not grant a ticket, so the command that needed it was never sent.
+struct SudoRefusal: LocalizedError, Sendable {
+    let failure: SudoPrimeFailure
+    /// What sudo said, for a failure without a text of its own. It never holds the password.
+    var output = ""
+
+    var errorDescription: String? {
+        switch failure {
+        case .wrongPassword: return SSHRuntimePolicyLogic.sudoWrongPasswordMessage
+        case .notInSudoers: return SSHRuntimePolicyLogic.sudoNotInSudoersMessage
+        case .unavailable: return SSHRuntimePolicyLogic.sudoUnavailableMessage
+        case .other: return "sudo -v failed: \(output)"
+        }
+    }
+}
+
 enum TmuxWorkspacePolicy {
     static func defaultSessionName(for serverID: UUID) -> String {
         TmuxWorkspacePolicyLogic.defaultSessionName(for: serverID)
@@ -109,6 +125,9 @@ enum TmuxWorkspacePolicy {
 
 actor SudoSessionCache {
     private var passwords: [SSHServerID: String] = [:]
+    /// The hash of the last password sudo rejected, so that a saved one is not tried at every read until the
+    /// account is locked.
+    private var rejected: [SSHServerID: Int] = [:]
 
     func cachePassword(_ password: String, for serverID: SSHServerID) {
         passwords[serverID] = password
@@ -120,22 +139,37 @@ actor SudoSessionCache {
 
     func clear(for serverID: SSHServerID) {
         passwords.removeValue(forKey: serverID)
+        rejected.removeValue(forKey: serverID)
     }
 
-    /// Primes the ticket with `password`. A session-cached password that sudo rejects as wrong is dropped before
-    /// the error leaves, so the user is asked again rather than the stale one being retried.
+    func wasRejected(_ password: String, for serverID: SSHServerID) -> Bool {
+        rejected[serverID] == Self.hash(password)
+    }
+
+    /// Of the bytes: two spellings of one text are equal strings, but different passwords.
+    private static func hash(_ password: String) -> Int {
+        Array(password.utf8).hashValue
+    }
+
+    /// Primes the ticket with `password` and keeps it for the session once sudo has accepted it, never when no
+    /// password was needed: it could be wrong. A session-cached password that sudo rejects as wrong is dropped
+    /// before the error leaves, so the user is asked again rather than the stale one being retried.
     func prime(
         _ session: SudoSession, password: String, for serverID: SSHServerID, channel: SSHClient.CommandChannel
     ) async throws {
         do {
-            try await session.prime(password: password, channel: channel)
-        } catch let error as SSHError {
-            if case .commandFailed(SSHRuntimePolicyLogic.sudoWrongPasswordMessage) = error,
-                let cached = passwords[serverID], cached.utf8.elementsEqual(password.utf8)
-            {
-                passwords.removeValue(forKey: serverID)
+            if try await session.prime(password: password, channel: channel), !password.isEmpty {
+                passwords[serverID] = password
+                rejected.removeValue(forKey: serverID)
             }
-            throw error
+        } catch let refusal as SudoRefusal {
+            if refusal.failure == .wrongPassword {
+                if !password.isEmpty { rejected[serverID] = Self.hash(password) }
+                if let cached = passwords[serverID], cached.utf8.elementsEqual(password.utf8) {
+                    passwords.removeValue(forKey: serverID)
+                }
+            }
+            throw refusal
         }
     }
 }
@@ -151,7 +185,7 @@ struct SudoSession {
         timeout: TimeInterval,
         transport: RemoteCommandTransport
     ) async throws -> String {
-        if server.username.lowercased() == "root" {
+        if SudoPasswordPolicy.isRootLogin(server.username) {
             return try await runUser(rawCommand: rawCommand, timeout: timeout, transport: transport)
         }
         return try await runUser(
@@ -161,8 +195,11 @@ struct SudoSession {
         )
     }
 
-    func prime(password: String, channel: SSHClient.CommandChannel, timeout: TimeInterval = 10) async throws {
-        if server.username.lowercased() == "root" { return }
+    /// True when sudo took the password; false when it asked for none (a root login, a live ticket or
+    /// passwordless sudo), which says nothing about the password.
+    @discardableResult
+    func prime(password: String, channel: SSHClient.CommandChannel, timeout: TimeInterval = 10) async throws -> Bool {
+        if SudoPasswordPolicy.isRootLogin(server.username) { return false }
         // No terminal input: sudo could otherwise read the shell lines typed behind it.
         let check = try await client.executeWithStatus(
             on: server,
@@ -171,13 +208,13 @@ struct SudoSession {
             channel: channel,
             readOnly: true
         )
-        if check.exitCode == 0 { return }
+        if check.exitCode == 0 { return false }
         // A missing sudo is not helped by a password. Any other probe failure (a command allowlist can refuse
         // `true` yet permit `sudo -v`) goes on to the password step: only its result is classified.
         if SSHRuntimePolicyLogic.classifySudoFailure(exitCode: check.exitCode, output: check.output, timedOut: false)
             == .unavailable
         {
-            throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoUnavailableMessage)
+            throw SudoRefusal(failure: .unavailable)
         }
         let result = try await client.executeWithStatus(
             on: server,
@@ -186,18 +223,12 @@ struct SudoSession {
             channel: channel,
             input: password
         )
-        // The caller caches the password only when this returns, so a rejected one is never kept.
         // Classified on the unstripped text: stripping a short password would cut sudo's own words. Only the
         // stripped text is ever shown.
         let failure = SSHRuntimePolicyLogic.classifySudoFailure(
             exitCode: result.exitCode, output: result.unstrippedOutput ?? result.output, timedOut: false)
-        switch failure {
-        case nil: return
-        case .wrongPassword?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoWrongPasswordMessage)
-        case .notInSudoers?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoNotInSudoersMessage)
-        case .unavailable?: throw SSHError.commandFailed(SSHRuntimePolicyLogic.sudoUnavailableMessage)
-        case .other?: throw SSHError.commandFailed("sudo -v failed: \(result.output)")
-        }
+        if let failure { throw SudoRefusal(failure: failure, output: result.output) }
+        return true
     }
 
     private func runUser(

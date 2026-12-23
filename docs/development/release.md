@@ -2,7 +2,7 @@
 
 Use [the release smoke checklist](../../QA/ReleaseSmokeChecklist.md) as the acceptance record. Keep VM disks, imported keys, signed archives, IPA files, `.xctestrun` files, logs, test screenshots, and result bundles outside this repository. The only tracked screenshots are the sets made for the App Store, one folder per release under `artifacts/`. A passing simulator test does not establish physical-device or production-server behavior.
 
-In this guide `<version>` is the `MARKETING_VERSION` in `Nodex.xcodeproj`, and the build number is `CURRENT_PROJECT_VERSION`. Each release has its own `marketing/app-store/<version>/metadata` directory; the maintainer approves its text, including What’s New and keywords, before it is uploaded. Leave the directories of earlier releases unchanged.
+In this guide `<version>` is the `MARKETING_VERSION` in `Nodex.xcodeproj`, and the build number is `CURRENT_PROJECT_VERSION`. Each release has its own `marketing/app-store/<version>/metadata` directory; the maintainer approves its text, including What’s New and keywords, before it is uploaded. Leave the directories of earlier releases unchanged. Listing text that is corrected between releases waits in `marketing/app-store/next/metadata`, without What’s New; start the directory of the coming release from it.
 
 Nodex is free, and every feature is available without a subscription or in-app purchase.
 

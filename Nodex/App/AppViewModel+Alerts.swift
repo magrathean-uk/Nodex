@@ -107,6 +107,7 @@ extension AppViewModel {
         // The check counts as failed, and nothing is said about services.
         let hasListing = listingFailure == nil
         let servicesSnapshot = services
+        let sudoPassword = await journalSudoPassword(on: host)
         do {
             let now = Date()
             let lineLimit = 400
@@ -115,6 +116,7 @@ extension AppViewModel {
                 minutesBack: lookbackMinutes,
                 lines: lineLimit,
                 useRoot: useRoot,
+                sudoPassword: sudoPassword,
                 failedUnits: servicesSnapshot.filter { $0.state == .failed }.map(\.name)
             )
             // Journal access was switched meanwhile: the read that started with it answers for this server.
@@ -198,6 +200,7 @@ extension AppViewModel {
             guard mayApplyResult(for: serverID) else { return .skipped }
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
+            alertsCheck.needsSudoPassword = false
             if let listingFailure {
                 applyAlertOverridesForSelectedServer()
                 alertsCheck.failure = listingFailure
@@ -213,12 +216,23 @@ extension AppViewModel {
             featurePollCoordinator.recordSuccess(.alerts)
             return .success()
         } catch {
-            guard mayApplyResult(for: serverID) else { return .skipped }
-            let failure = listingFailure ?? error.localizedDescription
+            guard mayApplyResult(for: serverID), journalUseRoot == useRoot else { return .skipped }
+            let needsPassword = useRoot && journalNeedsPassword(after: error, on: host, sent: sudoPassword)
+            alertsCheck.needsSudoPassword = needsPassword
+            let failure = listingFailure
+                ?? (needsPassword ? SudoPasswordPolicy.journalPasswordNotice : error.localizedDescription)
             alertsCheck.failure = failure
             featurePollCoordinator.recordError(.alerts, message: failure)
             return .failure(failure)
         }
+    }
+
+    /// Whether the user has to enter the sudo password before the journal can be read: sudo rejected the one Nodex
+    /// used, or Nodex had none and the command failed. A lost connection says nothing about the password.
+    private func journalNeedsPassword(after error: Error, on host: HostConfig, sent password: String?) -> Bool {
+        if let refusal = error as? SudoRefusal { return SudoPasswordPolicy.passwordCanHelp(refusal.failure) }
+        guard password == nil, case .commandFailed? = error as? SSHError else { return false }
+        return SudoPasswordPolicy.needsPassword(username: host.username, passwordlessSudo: host.passwordlessSudo)
     }
 
     /// Same binding as `manageService`: the password goes only to the server its prompt named.
@@ -230,30 +244,29 @@ extension AppViewModel {
         }
         // The server the sudo ticket is primed on; its journal setting is saved by ID after the await.
         let server = hostConfig
-        // For passwordless sudo users, skip primeSudoTicket entirely
-        if server.passwordlessSudo {
+        // There is no password to check for a root login or passwordless sudo.
+        if !SudoPasswordPolicy.needsPassword(username: server.username, passwordlessSudo: server.passwordlessSudo) {
             journalUseRoot = true
             persistJournalUseRoot(true, for: server.id)
             return true
         }
         do {
+            // An accepted password stays in the session cache, from where every journal read passes it on: sudo
+            // keeps its ticket per terminal, and the reads run on two of them.
             try await sshClient.primeSudoTicket(
                 on: server, password: password, channel: .ops)
-            await sshClient.cacheSudoPassword(for: server, password: password)
             // The live setting belongs to the server on screen, which may have changed during the awaits.
             if hostConfig.id == server.id { journalUseRoot = true }
             persistJournalUseRoot(true, for: server.id)
             return true
         } catch {
-            // Ticket priming failed but mark as enabled anyway if sudo appears to work
-            // (e.g. first call on a new channel). The caller will surface the error only
-            // if we return false.
             return false
         }
     }
 
     func disableJournalRoot() {
         journalUseRoot = false
+        alertsCheck.needsSudoPassword = false
         persistJournalUseRoot(false, for: hostConfig.id)
     }
 
@@ -297,13 +310,15 @@ extension AppViewModel {
                 userInfo: [NSLocalizedDescriptionKey: "Not connected to the server."]
             )
         }
+        let useRoot = journalUseRoot
         return try await monitoringService.fetchServiceJournal(
             host: host,
             serviceName: serviceName,
             lines: lines,
             minutesBack: minutesBack,
             windowEnd: windowEnd,
-            useRoot: journalUseRoot
+            useRoot: useRoot,
+            sudoPassword: await journalSudoPassword(on: host)
         )
     }
 }

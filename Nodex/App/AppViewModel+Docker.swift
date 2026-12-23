@@ -179,7 +179,9 @@ extension AppViewModel {
         if password == nil, let keychainID = host.sudoKeychainID {
             password = AppCredentialStore.live.readString(id: keychainID)
         }
-        guard let password, !password.isEmpty, password.hashValue != dockerRefusedSudoPassword else { return nil }
+        guard let password, !password.isEmpty, password.hashValue != dockerRefusedSudoPassword,
+            !(await sshClient.sudoRejected(password, for: host))
+        else { return nil }
         return .sudo(password: password)
     }
 
@@ -333,6 +335,7 @@ extension AppViewModel {
             await refreshDockerNow()
             return .success(trimmed.isEmpty ? "Done" : trimmed)
         } catch {
+            let result = QuickActionResult(after: error)
             appendActionTranscript(
                 ActionTranscriptEntry(
                     serverID: expectedServerID,
@@ -342,13 +345,16 @@ extension AppViewModel {
                     privilege: privilege,
                     summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
                     evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
-                    outcome: .failure,
+                    outcome: result.transcriptOutcome,
                     timestamp: startedAt,
                     duration: Date().timeIntervalSince(startedAt)
                 )
             )
-            triggerHaptic(.error)
-            return .failure(error.localizedDescription)
+            triggerHaptic(result.transcriptOutcome == .unknown ? .warning : .error)
+            if case .sudoRefused = result { return result }
+            // The command was sent and may have changed the container. The message does not wait for the list.
+            Task { await refreshDockerNow() }
+            return result
         }
     }
 

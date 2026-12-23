@@ -18,14 +18,15 @@ struct DockerView: View {
     @State private var sudoPassword = ""
     @State private var sudoPasswordError: String?
 
-    /// The newest failed container action on this server, until it is dismissed or a later action on the same
-    /// container replaces it. Read from the view model's record, so closing the detail early does not lose it.
+    /// The newest container action on this server that failed or whose outcome is unknown, until it is dismissed or
+    /// a later action on the same container replaces it. Read from the view model's record, so closing the detail
+    /// early does not lose it.
     private var listedActionFailure: ActionTranscriptEntry? {
         var seenTargets: Set<String> = []
         for entry in viewModel.actionTranscripts.reversed()
         where entry.serverID == viewModel.hostConfig.id && entry.feature.hasPrefix("docker.") {
             guard seenTargets.insert(entry.target).inserted else { continue }
-            if entry.outcome == .failure, !dismissedActionFailures.contains(entry.id) { return entry }
+            if entry.outcome != .success, !dismissedActionFailures.contains(entry.id) { return entry }
         }
         return nil
     }
@@ -580,10 +581,10 @@ struct DockerView: View {
             ?? String(failure.target.prefix(12))
         return Card {
             CardRow(
-                title: "Container action failed",
+                title: failure.outcome == .unknown ? "Container action: outcome unknown" : "Container action failed",
                 subtitle: "\(name): \(failure.summary)",
                 leadingIcon: "exclamationmark.triangle",
-                leadingIconColor: DS.destructive,
+                leadingIconColor: failure.outcome == .unknown ? DS.warning : DS.destructive,
                 accessory: {
                     Button("Dismiss") { dismissedActionFailures.insert(failure.id) }
                         .buttonStyle(.borderless)

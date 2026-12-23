@@ -257,7 +257,7 @@ struct TmuxWorkspaceView: View {
             outputAt = Date()
             latestAttemptFailed = false
             if !automatic { status = nil }
-        case .failure(let message)?:
+        case .failure(let message)?, .unknown(let message)?, .sudoRefused(_, let message)?:
             latestAttemptFailed = true
             if !automatic || status?.isFailure != true { status = .failure(message) }
         case nil:
@@ -271,7 +271,7 @@ struct TmuxWorkspaceView: View {
         let result = await resultForShownServer(action)
         switch result {
         case .success(let message)?: status = .success(message)
-        case .failure(let message)?: status = .failure(message)
+        case .failure(let message)?, .unknown(let message)?, .sudoRefused(_, let message)?: status = .failure(message)
         case nil: break
         }
         return result

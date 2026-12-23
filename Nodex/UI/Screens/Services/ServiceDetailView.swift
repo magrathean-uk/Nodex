@@ -6,6 +6,8 @@ private struct ServiceActionLogEntry: Identifiable {
         case running
         case success
         case failure
+        /// Sent, but the answer was lost: it may have worked.
+        case unknown
     }
 
     let id: UUID
@@ -30,6 +32,8 @@ private struct ServiceActionLogEntry: Identifiable {
             return "Done"
         case .failure:
             return "Failed"
+        case .unknown:
+            return "Outcome unknown"
         }
     }
 }
@@ -70,6 +74,8 @@ struct ServiceDetailView: View {
     /// The server active when the Shortcut confirmation was created, and when the sudo prompt was opened.
     @State private var shortcutConfirmationServerID: UUID?
     @State private var passwordPromptServerID: UUID?
+    /// Why the sheet asks although a password was saved or entered before.
+    @State private var passwordPromptNotice: String?
     @State private var pendingActionConfirmation: PendingServiceConfirmation?
     @State private var isPerformingAction = false
     @State private var actionHistory: [ServiceActionLogEntry] = []
@@ -167,7 +173,7 @@ struct ServiceDetailView: View {
         .sheet(isPresented: $showPasswordPrompt) {
             PasswordPromptSheet(
                 title: "Enter Sudo Password",
-                message: "Enter your sudo password to \(selectedAction?.rawValue ?? "perform this action") on \(service.name).",
+                message: passwordPromptMessage,
                 confirmTitle: "Execute",
                 password: $sudoPassword,
                 onConfirm: { password in
@@ -183,7 +189,7 @@ struct ServiceDetailView: View {
             .presentationDetents([.medium])
         }
         .confirmationDialog(
-            shortcutActionConfirmationTitle,
+            shortcutConfirmationTitle,
             isPresented: Binding(
                 get: { shortcutActionConfirmation != nil },
                 set: { if !$0 { shortcutActionConfirmation = nil } }
@@ -191,7 +197,7 @@ struct ServiceDetailView: View {
             titleVisibility: .visible
         ) {
             if let action = shortcutActionConfirmation, let serverID = shortcutConfirmationServerID {
-                Button(action.displayName) {
+                Button(shortcutConfirmation?.confirmLabel ?? action.displayName) {
                     shortcutActionConfirmation = nil
                     beginAction(action, serverID: serverID)
                 }
@@ -200,7 +206,7 @@ struct ServiceDetailView: View {
                 shortcutActionConfirmation = nil
             }
         } message: {
-            Text(shortcutActionConfirmationMessage)
+            Text(shortcutConfirmation?.message ?? "")
         }
         .confirmationDialog(
             pendingActionConfirmation?.confirmation.title ?? "",
@@ -513,6 +519,8 @@ struct ServiceDetailView: View {
                 style: entry.isStatusAnswer ? .statusNeutral : .statusSuccess)
         case .failure:
             DSChip(text: "Failed", style: .statusDanger)
+        case .unknown:
+            DSChip(text: "Outcome unknown", style: .statusWarning)
         }
     }
 
@@ -524,6 +532,8 @@ struct ServiceDetailView: View {
             return DS.success
         case .failure:
             return DS.destructive
+        case .unknown:
+            return DS.textSecondary
         }
     }
 
@@ -541,10 +551,7 @@ struct ServiceDetailView: View {
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textTertiary)
                 Spacer()
-                DSChip(
-                    text: entry.outcome == .success ? "Recorded" : "Recorded Fail",
-                    style: entry.outcome == .success ? .statusSuccess : .statusDanger
-                )
+                recordedOutcomeChip(entry.outcome)
             }
             Text(entry.command)
                 .font(DS.codeEmphasisFont)
@@ -564,7 +571,16 @@ struct ServiceDetailView: View {
         }
     }
     
-    /// Stop and disable only ask here; every other action starts at once. The Shortcut route uses the same gate.
+    private func recordedOutcomeChip(_ outcome: ActionTranscriptOutcome) -> DSChip {
+        switch outcome {
+        case .success: return DSChip(text: "Recorded", style: .statusSuccess)
+        case .failure: return DSChip(text: "Recorded Fail", style: .statusDanger)
+        case .unknown: return DSChip(text: "Outcome unknown", style: .statusWarning)
+        }
+    }
+
+    /// Stop, restart and disable only ask here; every other action starts at once. The Shortcut route uses the same
+    /// gate.
     private func handleActionTap(_ action: ServiceAction) {
         // `serverID` is the server this page was opened for, never the one selected now.
         switch serviceRoute(for: action) {
@@ -591,7 +607,9 @@ struct ServiceDetailView: View {
                 if let saved = await viewModel.getSudoPassword() {
                     performAction(action, expectedServerID: serverID, sudoPassword: saved, allowPromptOnFailure: true)
                 } else {
+                    let notice = await viewModel.sudoPromptNotice()
                     await MainActor.run {
+                        passwordPromptNotice = notice
                         showPasswordPrompt = true
                     }
                 }
@@ -618,29 +636,25 @@ struct ServiceDetailView: View {
                 expectedServerID: expectedServerID,
                 sudoPassword: sudoPassword
             )
-            
-            await MainActor.run {
-                var shouldClearSelection = true
-                finalizeActionHistory(entryID, result: result)
-                switch result {
-                case .success:
-                    shouldClearSelection = true
-                case .failure(let error):
-                    let shouldPrompt = allowPromptOnFailure && shouldPromptForSudo(error)
-                    if shouldPrompt {
-                        self.sudoPassword = ""
-                        showPasswordPrompt = true
-                        selectedAction = action
-                        shouldClearSelection = false
-                    } else {
-                        shouldClearSelection = true
-                    }
-                }
-                isPerformingAction = false
-                self.sudoPassword = ""
-                if shouldClearSelection {
-                    selectedAction = nil
-                }
+            // The sheet opens again only when another password can help; every other refusal stays a plain error.
+            var asksForPassword = false
+            var notice: String?
+            if allowPromptOnFailure, case .sudoRefused(let failure, _) = result,
+                SudoPasswordPolicy.passwordCanHelp(failure)
+            {
+                asksForPassword = true
+                notice = await viewModel.sudoPromptNotice(afterRejection: true)
+            }
+            finalizeActionHistory(entryID, result: result)
+            isPerformingAction = false
+            self.sudoPassword = ""
+            // The page closes when another server is selected, and its sheet must not open there.
+            if asksForPassword, isOnSelectedServer {
+                passwordPromptNotice = notice
+                showPasswordPrompt = true
+                selectedAction = action
+            } else {
+                selectedAction = nil
             }
             // Re-read the row and the detail so both describe the state after the action.
             if action.refreshesServices {
@@ -651,14 +665,18 @@ struct ServiceDetailView: View {
         }
     }
 
-    private var shortcutActionConfirmationTitle: String {
-        guard let action = shortcutActionConfirmation else { return "Run Shortcut Action" }
-        return "Run \(action.displayName)?"
+    /// The dialog for an action that a tap runs at once, when it comes from a Shortcut.
+    private var shortcutConfirmation: ActionConfirmation? {
+        shortcutActionConfirmation.map {
+            ActionConfirmationPolicy.shortcut(action: $0.displayName, target: service.name, server: serverName)
+        }
     }
 
-    private var shortcutActionConfirmationMessage: String {
-        guard let action = shortcutActionConfirmation else { return "" }
-        return "Shortcut opened Nodex. Run \(action.displayName.lowercased()) on \(service.name) now?"
+    private var shortcutConfirmationTitle: String { shortcutConfirmation?.title ?? "Run Shortcut Action" }
+
+    private var passwordPromptMessage: String {
+        let request = "Enter your sudo password to \(selectedAction?.rawValue ?? "perform this action") on \(service.name)."
+        return [passwordPromptNotice, request].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The detail read while it is the newest one. Once a later listing is newer (a reload failed or is still
@@ -822,21 +840,16 @@ struct ServiceDetailView: View {
         case .success(let output):
             status = .success
             message = output
-        case .failure(let error):
+        case .failure(let error), .sudoRefused(_, let error):
             status = .failure
+            message = error
+        case .unknown(let error):
+            status = .unknown
             message = error
         }
         actionHistory[index].status = status
         actionHistory[index].output = message.trimmingCharacters(in: .whitespacesAndNewlines)
         actionHistory[index].finishedAt = Date()
-    }
-
-    private func shouldPromptForSudo(_ message: String) -> Bool {
-        let lower = message.lowercased()
-        return lower.contains("sudo")
-            || lower.contains("permission")
-            || lower.contains("password")
-            || lower.contains("authentication")
     }
 }
 

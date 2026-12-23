@@ -280,6 +280,10 @@ final class SettingsState {
         await viewModel.getSudoPassword()
     }
 
+    func sudoPromptNotice(afterRejection: Bool = false) async -> String? {
+        await viewModel.sudoPromptNotice(afterRejection: afterRejection)
+    }
+
     func resetAppData() {
         viewModel.resetAppData()
     }

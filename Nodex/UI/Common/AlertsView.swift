@@ -232,7 +232,15 @@ struct AlertsView: View {
                     }
                 }
             )
+            if journalNeedsPassword, !isEnablingRoot {
+                CardRow(title: "Enter Sudo Password", leadingIcon: "key", action: { attemptEnableRootAccess() })
+            }
         }
+    }
+
+    /// Journal access is on, but sudo has no password that works, as after a new connection when none is saved.
+    private var journalNeedsPassword: Bool {
+        !isRootUser && viewModel.journalUseRoot && viewModel.alertsCheck.needsSudoPassword
     }
 
     // MARK: - Service Journal Section
@@ -319,6 +327,9 @@ struct AlertsView: View {
         }
         if isEnablingRoot {
             return "Enabling sudo access…"
+        }
+        if journalNeedsPassword {
+            return "Sudo needs its password before the journal can be read"
         }
         return viewModel.journalUseRoot
             ? "Using sudo for journal access"

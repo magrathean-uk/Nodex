@@ -198,7 +198,10 @@ extension OverviewView {
     @ViewBuilder
     fileprivate var sudoSuggestionBanner: some View {
         if showsSudoBanner {
-            SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
+            SudoSuggestionBanner(
+                limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements,
+                isPasswordMissing: viewModel.isSavedSudoPasswordMissing
+            ) {
                 viewModel.openSelectedServerSettings()
             }
         }

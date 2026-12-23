@@ -97,6 +97,7 @@ extension AppViewModel {
                 sshClient.releaseCredentialHold(saved.id)
             }
         }
+        savedCredentialsDidChange()
         didSaveServer(from: previous)
         return true
     }
