@@ -6,7 +6,8 @@ labels: ''
 assignees: ''
 ---
 
-Do not post security vulnerabilities here. Follow [SECURITY.md](../SECURITY.md).
+Do not post security vulnerabilities here. Follow the
+[security policy](https://github.com/magrathean-uk/Nodex/security/policy).
 Remove credentials, host identifiers and private command output.
 
 ## Expected and actual behavior

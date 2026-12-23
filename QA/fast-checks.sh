@@ -1,5 +1,5 @@
 #!/bin/sh
-# Local fast checks for Nodex. Hosted CI is off (G, 27 Nov 2026: "nodex: no more ci.").
+# Local fast checks for Nodex. Hosted CI is off (docs/DECISIONS.md, D24).
 # Usage: QA/fast-checks.sh [--guards-only]
 set -eu
 cd "$(dirname "$0")/.."

@@ -18,9 +18,8 @@ struct RepositorySecurityChecksTests {
         }
     }
 
-    /// Files that keep local paths for now: the decisions log is append-only, and the manifests are tool output.
+    /// Files that keep local paths for now: the manifests are tool output.
     private static let localPathExceptions: Set<String> = [
-        "docs/DECISIONS.md",
         "artifacts/appstore-screens-2027.1.0/asc_out/asc_review.json",
         "artifacts/appstore-screens-2027.1.0/asc_out/asc_upload.json",
     ]
