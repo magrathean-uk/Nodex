@@ -10,6 +10,7 @@
 
 import Foundation
 import Network
+import NodexCore
 import os
 
 enum ExternalProbe {
@@ -35,48 +36,13 @@ enum ExternalProbe {
         return available
     }
 
-    /// Why a TCP dial of the SSH endpoint ended the way it did.
-    enum TCPOutcome: Equatable, Sendable {
-        case connected
-        case refused
-        case timedOut
-        case nameNotResolved
-        case noRoute
-        case cancelled
-
-        /// False when the dial failed on the phone's side (DNS, routing) or was
-        /// cancelled: that says nothing about the server, so it was not checked.
-        var judgesServer: Bool {
-            switch self {
-            case .connected, .refused, .timedOut: return true
-            case .nameNotResolved, .noRoute, .cancelled: return false
-            }
-        }
-
-        /// Alert text for an outcome that counts as unreachable, else nil.
-        func failureMessage(serverName: String) -> String? {
-            switch self {
-            case .refused: return "\(serverName): the SSH port refused the connection."
-            case .timedOut: return "\(serverName): no answer from this device on the SSH endpoint."
-            case .connected, .nameNotResolved, .noRoute, .cancelled: return nil
-            }
-        }
-    }
-
-    /// Maps the error a waiting or failed connection carries. EHOSTDOWN (a host
-    /// on this network that does not respond) and any unlisted error stay
-    /// "no answer"; only known DNS and routing faults are the phone's.
-    static func tcpOutcome(for error: NWError) -> TCPOutcome {
+    /// Maps the error a waiting or failed connection carries.
+    static func dialOutcome(for error: NWError) -> BackgroundDialOutcome {
         switch error {
         case .dns:
             return .nameNotResolved
         case .posix(let code):
-            switch code {
-            case .ECONNREFUSED: return .refused
-            case .ENETDOWN, .ENETUNREACH, .EHOSTUNREACH, .EADDRNOTAVAIL: return .noRoute
-            case .ECANCELED: return .cancelled
-            default: return .timedOut
-            }
+            return BackgroundDialOutcome(posixError: code.rawValue)
         default:
             return .timedOut
         }
@@ -84,8 +50,8 @@ enum ExternalProbe {
 
     /// TCP-dials the server's SSH endpoint. A refused or unanswered connection
     /// both count as unreachable: either way the monitored service entry point
-    /// is down from this vantage. See `TCPOutcome.judgesServer` for the rest.
-    static func tcpProbe(host: String, port: Int, timeout: TimeInterval) async -> TCPOutcome {
+    /// is down from this vantage. See `BackgroundDialOutcome.judgesServer` for the rest.
+    static func tcpProbe(host: String, port: Int, timeout: TimeInterval) async -> BackgroundDialOutcome {
         guard port > 0, port <= 65_535, let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             return .timedOut
         }
@@ -94,23 +60,33 @@ enum ExternalProbe {
             port: nwPort,
             using: .tcp
         )
+        let waitingReason = OSAllocatedUnfairLock<BackgroundDialOutcome?>(initialState: nil)
 
-        return await withTaskGroup(of: TCPOutcome.self) { group in
+        return await withTaskGroup(of: BackgroundDialOutcome.self) { group in
             group.addTask {
-                await withCheckedContinuation { (continuation: CheckedContinuation<TCPOutcome, Never>) in
+                await withCheckedContinuation { (continuation: CheckedContinuation<BackgroundDialOutcome, Never>) in
                     let resumed = OSAllocatedUnfairLock(initialState: false)
                     connection.stateUpdateHandler = { state in
-                        let outcome: TCPOutcome?
+                        let outcome: BackgroundDialOutcome?
                         switch state {
                         case .ready:
                             outcome = .connected
                         case .cancelled:
                             outcome = .cancelled
-                        case .failed(let error), .waiting(let error):
-                            // Waiting: NW would keep retrying past our window,
-                            // so its error is taken as the answer.
-                            outcome = ExternalProbe.tcpOutcome(for: error)
-                        case .setup, .preparing:
+                        case .failed(let error):
+                            outcome = ExternalProbe.dialOutcome(for: error)
+                        case .waiting(let error):
+                            // A refusal is the host's answer. Anything else (no route
+                            // yet, DNS not ready) may clear while the network settles:
+                            // NW retries, and the timeout below reports the last reason.
+                            let reason = ExternalProbe.dialOutcome(for: error)
+                            waitingReason.withLock { $0 = reason }
+                            outcome = reason == .refused ? reason : nil
+                        case .preparing:
+                            // Trying again: an earlier reason no longer explains a timeout.
+                            waitingReason.withLock { $0 = nil }
+                            outcome = nil
+                        case .setup:
                             outcome = nil
                         @unknown default:
                             outcome = nil
@@ -130,7 +106,8 @@ enum ExternalProbe {
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
                 // A cancelled sleep ends early: that is not a timeout.
-                return Task.isCancelled ? .cancelled : .timedOut
+                if Task.isCancelled { return .cancelled }
+                return waitingReason.withLock { $0 } ?? .timedOut
             }
 
             let first = await group.next() ?? .cancelled

@@ -43,6 +43,12 @@ struct NodexShortcutContainerCatalogEntry: Codable, Equatable, Identifiable, Sen
     static func makeID(serverID: UUID, containerID: String) -> String {
         "\(serverID.uuidString)::\(containerID)"
     }
+
+    /// The identity a Shortcut saves: a recreated container keeps its name but gets a new ID. Container names
+    /// hold no colon, so this never equals an identifier from `makeID`.
+    var savedIdentifier: String {
+        containerName.isEmpty ? id : "\(serverID.uuidString)::name::\(containerName)"
+    }
 }
 
 struct NodexIntentRoute: Codable, Equatable {
@@ -490,8 +496,11 @@ struct NodexContainerEntity: AppEntity {
         )
     }
 
+    /// What a route names the container by: the name, matched against the live list when the route is acted on.
+    var routeIdentifier: String { containerName.isEmpty ? containerID : containerName }
+
     init(entry: NodexShortcutContainerCatalogEntry) {
-        self.id = entry.id
+        self.id = entry.savedIdentifier
         self.serverID = entry.serverID
         self.serverDisplayName = entry.serverDisplayName
         self.serverGroupName = entry.serverGroupName
@@ -508,8 +517,13 @@ struct NodexContainerEntity: AppEntity {
 struct NodexContainerQuery: EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [NodexContainerEntity] {
         let containers = NodexShortcutContainerCatalogStore.loadContainers()
-        return identifiers.compactMap { identifier in
-            containers.first(where: { $0.id == identifier }).map(NodexContainerEntity.init(entry:))
+        return identifiers.compactMap { identifier -> NodexContainerEntity? in
+            // Older Shortcuts saved the container ID (`entry.id`); they resolve while the catalogue knows it.
+            guard let entry = containers.first(where: { $0.savedIdentifier == identifier || $0.id == identifier })
+            else { return nil }
+            var entity = NodexContainerEntity(entry: entry)
+            entity.id = identifier
+            return entity
         }
     }
 
@@ -804,7 +818,7 @@ struct OpenContainerInNodexIntent: AppIntent {
                 tabIdentifier: NodexTabIntentValue.docker.rawValue,
                 serverID: container.serverID,
                 serviceID: nil,
-                containerID: container.containerID,
+                containerID: container.routeIdentifier,
                 serviceActionIdentifier: nil,
                 containerActionIdentifier: nil,
                 shouldConnect: true,
@@ -911,7 +925,7 @@ struct RunContainerActionInNodexIntent: AppIntent {
                 tabIdentifier: NodexTabIntentValue.docker.rawValue,
                 serverID: container.serverID,
                 serviceID: nil,
-                containerID: container.containerID,
+                containerID: container.routeIdentifier,
                 serviceActionIdentifier: nil,
                 containerActionIdentifier: action.rawValue,
                 shouldConnect: true,

@@ -134,6 +134,46 @@ public enum BackgroundProbePlanner {
 
 // MARK: - Evaluation
 
+/// Why a TCP dial of a server's SSH endpoint ended the way it did.
+public enum BackgroundDialOutcome: Equatable, Sendable {
+    case connected
+    case refused
+    case timedOut
+    case nameNotResolved
+    case noRoute
+    case cancelled
+
+    /// Only a phone without a network or an address for this kind of route counts as `noRoute`. A host or
+    /// router that says the server cannot be reached (EHOSTDOWN, EHOSTUNREACH) is an outage like silence:
+    /// treating it as the phone's fault would hide a server that is down.
+    public init(posixError code: Int32) {
+        switch code {
+        case ECONNREFUSED: self = .refused
+        case ENETDOWN, ENETUNREACH, EADDRNOTAVAIL: self = .noRoute
+        case ECANCELED: self = .cancelled
+        default: self = .timedOut
+        }
+    }
+
+    /// False when the dial failed on the phone's side (name lookup, routing) or was cancelled: that says
+    /// nothing about the server, so it was not checked.
+    public var judgesServer: Bool {
+        switch self {
+        case .connected, .refused, .timedOut: return true
+        case .nameNotResolved, .noRoute, .cancelled: return false
+        }
+    }
+
+    /// Alert text for an outcome that counts as unreachable, else nil.
+    public func failureMessage(serverName: String) -> String? {
+        switch self {
+        case .refused: return "\(serverName): the SSH port refused the connection."
+        case .timedOut: return "\(serverName): no answer from this device on the SSH endpoint."
+        case .connected, .nameNotResolved, .noRoute, .cancelled: return nil
+        }
+    }
+}
+
 /// What the phone-side probes observed for one server during a wake cycle.
 public struct BackgroundProbeOutcome: Equatable, Sendable {
     /// Whether the server's SSH endpoint accepted a TCP connection.

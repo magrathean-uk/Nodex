@@ -641,7 +641,7 @@ struct BackgroundAlertingRuntimeTests {
             \(body)
             """
         return try SourceHarness.run(
-            sourceFiles: ["Nodex/Services/Monitoring/ExternalProbe.swift"], program: program)
+            sourceFiles: ["Nodex/Services/Monitoring/ExternalProbe.swift"], program: program, linkNodexCore: true)
     }
 
     /// A refused redirect leaves the 3xx as the response, which the existing

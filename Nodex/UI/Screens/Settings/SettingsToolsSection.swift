@@ -1,6 +1,7 @@
 import Foundation
 import NodexCore
 import SwiftUI
+import UIKit
 
 // MARK: - Tools Section (history + security combined)
 
@@ -577,9 +578,12 @@ private struct HealthRulesToolView: View {
     @State private var showingApplyDialog = false
     @State private var backgroundAlertsEnabled = false
     @State private var backgroundAlertsNote: BackgroundAlertsNote = .none
+    /// Set while iOS allows no background check, whatever the switch says.
+    @State private var backgroundRefreshProblem: String?
 
     private enum BackgroundAlertsNote: Equatable {
         case none
+        case notScheduled
         case authorizationDenied
         case unsupportedServer
     }
@@ -682,6 +686,11 @@ private struct HealthRulesToolView: View {
             outcome = nil
             isEvaluating = false
             reloadRules()
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)
+        ) { _ in
+            backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
         }
         .confirmationDialog(
             pendingPack.map { "Apply \($0.title)" } ?? "Apply Pack",
@@ -863,6 +872,7 @@ private struct HealthRulesToolView: View {
         outcome = nil
         backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: settings.selectedServerID)
         backgroundAlertsNote = .none
+        backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
     }
 
     private var backgroundAlertsBinding: Binding<Bool> {
@@ -876,6 +886,7 @@ private struct HealthRulesToolView: View {
                 // so the switch never sticks ON for a server that isn't armed.
                 backgroundAlertsEnabled = newValue
                 backgroundAlertsNote = .none
+                backgroundRefreshProblem = AppViewModel.backgroundRefreshProblem
                 let serverID = settings.selectedServerID
                 Task {
                     let result = await settings.setBackgroundAlerts(enabled: newValue, for: serverID)
@@ -884,6 +895,7 @@ private struct HealthRulesToolView: View {
                     backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: serverID)
                     switch result {
                     case .applied: backgroundAlertsNote = .none
+                    case .notScheduled: backgroundAlertsNote = .notScheduled
                     case .authorizationDenied: backgroundAlertsNote = .authorizationDenied
                     case .unsupportedServer: backgroundAlertsNote = .unsupportedServer
                     }
@@ -898,7 +910,7 @@ private struct HealthRulesToolView: View {
             return "Notifications are off. Allow them for Nodex in iOS Settings."
         case .unsupportedServer:
             return "Background alerts aren't available for the demo server."
-        case .none:
+        case .none, .notScheduled:
             break
         }
         let serverName = selectedServer?.displayName
@@ -907,6 +919,10 @@ private struct HealthRulesToolView: View {
                 return "Notify when checks fail on \(serverName), even with Nodex closed."
             }
             return "Notify when checks fail, even with Nodex closed."
+        }
+        if let backgroundRefreshProblem { return backgroundRefreshProblem }
+        if backgroundAlertsNote == .notScheduled {
+            return "iOS did not schedule a check when alerts were turned on. Nodex asks again each time you leave the app."
         }
         let scope = serverName.map { "For \($0). " } ?? ""
         if let lastCheck = settings.backgroundAlertsLastCheck(for: settings.selectedServerID) {

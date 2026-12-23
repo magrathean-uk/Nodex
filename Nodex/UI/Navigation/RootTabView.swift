@@ -186,6 +186,10 @@ struct RootTabView: View {
         let targetTab = RootTab.fromIntentIdentifier(route.tabIdentifier)
         selectedTab = targetTab
         updateActiveTabSideEffects(for: targetTab)
+        // An opened alert is explained before the connection starts: its server is often the one that is down.
+        if let alertFindingID = route.alertFindingID {
+            presentAlertOpen(route, findingID: alertFindingID)
+        }
         guard viewModel.hasAnyServers else {
             finishIntentRoute(route)
             return
@@ -208,15 +212,13 @@ struct RootTabView: View {
     /// Arms the route's tool, service and container destinations only for the server selected after the switch,
     /// or tells the user why nothing ran. Nothing falls back to the previous selection (issues #26 item 33, #35).
     private func finishIntentRoute(_ route: NodexIntentRoute) {
+        // An opened alert was already explained and arms nothing.
+        guard route.alertFindingID == nil else { return }
         let outcome = IntentRouteOutcome.resolve(
             requested: route.serverID,
             selected: viewModel.selectedServerID,
             available: Set(viewModel.servers.map(\.id))
         )
-        if let alertFindingID = route.alertFindingID {
-            presentAlertOpen(route, findingID: alertFindingID)
-            return
-        }
         guard case .armed(let serverID) = outcome else {
             let hasDestination =
                 route.settingsToolIdentifier != nil || route.serviceID != nil || route.containerID != nil
