@@ -171,9 +171,16 @@ enum SSHCommand {
         command -v tmux >/dev/null 2>&1 && echo HAS_TMUX || true
         if command -v tmux >/dev/null 2>&1; then
           _NODEX_TMUX_PROBE="nodex-probe-$$"
-          tmux new-session -d -s "$_NODEX_TMUX_PROBE" 'printf nodex-tmux-ok; sleep 1' >/dev/null 2>&1
-          tmux capture-pane -pt "$_NODEX_TMUX_PROBE" 2>/dev/null | grep -q nodex-tmux-ok && echo TMUX_WORKS || true
-          tmux kill-session -t "$_NODEX_TMUX_PROBE" >/dev/null 2>&1 || true
+          if tmux new-session -d -s "$_NODEX_TMUX_PROBE" 'printf nodex-tmux-ok; sleep 10' >/dev/null 2>&1; then
+            for _NODEX_TRY in 1 2 3 4 5 6; do
+              if tmux capture-pane -pt "$_NODEX_TMUX_PROBE" 2>/dev/null | grep -q nodex-tmux-ok; then
+                echo TMUX_WORKS
+                break
+              fi
+              sleep 0.3 2>/dev/null || sleep 1
+            done
+            tmux kill-session -t "$_NODEX_TMUX_PROBE" >/dev/null 2>&1 || true
+          fi
         fi
         
         \(DockerCommandPolicy.runtimeProbe)

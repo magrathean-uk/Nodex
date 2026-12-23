@@ -86,10 +86,6 @@ public struct BoundedRemoteInt: Equatable, Sendable {
     public static func dockerLogLines(_ value: Int) throws -> BoundedRemoteInt {
         try BoundedRemoteInt(value, field: "Container log lines", min: 1, max: 2_000)
     }
-
-    public static func tmuxCaptureLines(_ value: Int) throws -> BoundedRemoteInt {
-        try BoundedRemoteInt(value, field: "tmux capture lines", min: 1, max: 5_000)
-    }
 }
 
 /// systemd unit and container names are ASCII on the server; CharacterSet.alphanumerics also holds combining marks.
@@ -360,22 +356,5 @@ public enum HardenedCommandBuilder {
             return "\(base) --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker event date")) --until \(try ShellArgument.quote(dockerDateString(windowEnd), field: "Docker event date")) 2>/dev/null"
         }
         return "\(base) --since \(lookback)m 2>/dev/null"
-    }
-
-    public static func tmuxCapture(session: String, lines: Int) throws -> String {
-        let name = try TmuxSessionName(session)
-        let count = try BoundedRemoteInt.tmuxCaptureLines(lines).value
-        return "tmux capture-pane -pt \(try ShellArgument.quote(name.rawValue)) -S -\(count) 2>/dev/null"
-    }
-
-    public static func tmuxSendLiteral(session: String, text: String) throws -> String {
-        let name = try TmuxSessionName(session)
-        guard !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
-            throw CommandSafetyError.containsNUL("tmux command text")
-        }
-        guard text.utf8.count <= 4_096 else {
-            throw CommandSafetyError.tooLong("tmux command text", max: 4_096)
-        }
-        return "tmux send-keys -t \(try ShellArgument.quote(name.rawValue)) -l -- \(try ShellArgument.quote(text))"
     }
 }
