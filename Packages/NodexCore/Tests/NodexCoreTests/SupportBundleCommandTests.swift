@@ -31,6 +31,7 @@ struct SupportBundleCommandTests {
         let raw = """
             Dec 01 10:00:00 host app[1]: DB_PASSWORD=fixture-one Authorization: Bearer fixture-two
             Dec 01 10:00:01 host app[1]: fetch https://user:fixture-three@example.com/ authSecret=fixture-four
+            Dec 01 10:00:02 host sudo[1]: COMMAND=/usr/bin/mysql --password=abc,fixture-five --host=db
             """
         let with = SupportBundleAttachmentPolicy.attachments(
             diagnosticsReport: "report", actionTranscripts: [], journal: raw)

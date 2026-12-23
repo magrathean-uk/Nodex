@@ -48,7 +48,19 @@ extension SSHClient {
         guard shellRunners[id]?[channel] === failed else { return }
         shellRunners[id]?[channel] = nil
         if shellRunners[id]?.isEmpty == true { shellRunners[id] = nil }
+        var retired: [PTYCommandRunner] = []
+        for runner in retiredRunners[id] ?? [] where await !runner.isFinished { retired.append(runner) }
+        retiredRunners[id] = retired + [failed]
         await failed.retire()
+    }
+
+    /// Closes every shell of a server, also the retired ones that still run a command. It has to come before the
+    /// connection closes: a command cut off by Nodex is one with an unknown outcome, but when only the socket
+    /// closes it reads as a server that went down after the command arrived (D48).
+    func closeRunners(for id: SSHServerID) async {
+        let runners = Array((shellRunners.removeValue(forKey: id) ?? [:]).values)
+            + (retiredRunners.removeValue(forKey: id) ?? [])
+        for runner in runners { await runner.close() }
     }
 
     /// The network round trip that the last core poll measured. Nothing else uses the .fast shell, so a slow
@@ -59,11 +71,12 @@ extension SSHClient {
 
     /// Takes a connection that does not answer out of the pool, so that the next command dials again instead of
     /// waiting on it.
-    func dropUnanswering(_ connection: SSHActiveConnection, channel: Channel) {
+    func dropUnanswering(_ connection: SSHActiveConnection, channel: Channel) async {
         let id = SSHServerID(connection.hostConfig)
         guard connections[id] === connection, connection.channel === channel else { return }
         connections.removeValue(forKey: id)
         authTrackers.removeValue(forKey: id)
+        await closeRunners(for: id)
         channel.close(promise: nil)
     }
 
@@ -107,7 +120,7 @@ extension SSHClient {
         } catch {
             outputBox.finish()
             if let sshError = error as? SSHError, case .timeout = sshError {
-                dropUnanswering(connection, channel: rootChannel)
+                await dropUnanswering(connection, channel: rootChannel)
                 // No command was written, so a read-only one may use the new connection.
                 throw SSHError.connectionFailed("Not sent: the server did not open a shell in time; nothing ran.")
             }

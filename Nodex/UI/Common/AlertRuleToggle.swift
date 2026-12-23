@@ -8,6 +8,8 @@ struct AlertRuleToggle: View {
     @Environment(AppViewModel.self) private var viewModel
     let subject: HealthRuleSwitch
     let serverID: UUID
+    /// A Podman container of root: a background check lists only the sign-in account's own.
+    var runsAsRoot = false
 
     @State private var isOn = false
     @State private var problem: String?
@@ -47,7 +49,7 @@ struct AlertRuleToggle: View {
     /// Background checks never use sudo, so such a server's containers cannot be listed then.
     private var needsSudoForContainers: Bool {
         guard case .container = subject else { return false }
-        return viewModel.servers.first { $0.id == serverID }?.capabilities?.dockerNeedsSudo == true
+        return runsAsRoot || viewModel.servers.first { $0.id == serverID }?.capabilities?.dockerNeedsSudo == true
     }
 
     private var isAvailable: Bool { !isDemo && !needsSudoForContainers }
@@ -55,7 +57,7 @@ struct AlertRuleToggle: View {
     private var explanation: String {
         if isDemo { return "Background alerts aren't available for the demo server." }
         if needsSudoForContainers {
-            return "Not available: this server lists its containers only with sudo, and background checks never use sudo."
+            return "Not available: this container is only listed with sudo, and background checks never use sudo."
         }
         let what: String
         switch subject {

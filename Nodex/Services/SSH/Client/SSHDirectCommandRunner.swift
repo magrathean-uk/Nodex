@@ -66,7 +66,7 @@ extension SSHClient {
         } catch {
             if let sshError = error as? SSHError, case .timeout = sshError, !child.isAttached {
                 // The server did not even open the channel: the connection is dead, not the command slow.
-                dropUnanswering(connection, channel: channel)
+                await dropUnanswering(connection, channel: channel)
             }
             throw error
         }
@@ -80,7 +80,8 @@ extension SSHClient {
         let id = UUID().uuidString
         let marker = "__NODEX_STATUS__\(id)__"
         let wrapped = "\(rawCommand)\n_ns=$?\nprintf '\n\(marker)%d\n' \"$_ns\""
-        let output = try await executeDirect(on: server, rawCommand: wrapped, timeout: timeout)
+        let output = try await executeDirect(
+            on: server, rawCommand: LoginShellPolicy.portableScript(wrapped), timeout: timeout)
         if let parsed = CommandStatusParser().parse(output: output, id: id) {
             return PTYCommandResult(output: parsed.body, exitCode: parsed.exitCode)
         }

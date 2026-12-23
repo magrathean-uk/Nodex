@@ -123,6 +123,11 @@ actor PTYCommandRunner {
         if active == nil, queue.isEmpty, sessionAttempt == nil { await close() }
     }
 
+    /// Retired, and its shell is closed.
+    var isFinished: Bool {
+        isRetired && active == nil && queue.isEmpty && session == nil && sessionAttempt == nil
+    }
+
     func close() async {
         timeoutTask?.cancel()
         timeoutTask = nil
@@ -431,7 +436,9 @@ actor PTYCommandRunner {
         let end = "__NODEX_END__\(id)__"
         // Many commands add system folders to PATH. Each starts from the path of the setup: in one long-lived shell
         // the additions would pile up until the server refuses to start a program with so large an environment.
-        let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null; PATH=${_nodex_path:-$PATH}"
+        // Tried in a subshell first: where PATH is readonly, as in a restricted shell, the assignment itself would
+        // end the line, and the begin marker after it would never come.
+        let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null; (PATH=$PATH) 2>/dev/null && PATH=${_nodex_path:-$PATH}"
         if expectsInput || (SSHRuntimePolicyLogic.runsSudo(command) && !command.contains("\n")) {
             // Sudo may consume queued PTY input. Keep its command and status
             // marker on one shell line; for ticket priming, the next line is

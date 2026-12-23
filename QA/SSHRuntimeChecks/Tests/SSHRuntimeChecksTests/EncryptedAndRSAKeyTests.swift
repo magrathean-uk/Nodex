@@ -57,13 +57,22 @@ struct EncryptedAndRSAKeyTests {
     func rsaKeySignsForItsPublicKey() throws {
         let key = try Self.makeKey(["-t", "rsa", "-b", "2048"], cipher: nil)
         let variants = try SSHKeyMaterialParser.parseKeyVariants(key.file, passphrase: nil)
-        #expect(variants.count == 3)
+        #expect(variants.count == 2)
         let digest = SHA256.hash(data: Data("sign-in".utf8))
         for variant in variants {
             let signature = try variant.sign(digest: digest)
             #expect(variant.publicKey.isValidSignature(signature, for: digest))
             #expect(!variant.publicKey.isValidSignature(signature, for: SHA256.hash(data: Data("other".utf8))))
         }
+    }
+
+    /// The copied line is the one ssh-keygen prints: `ssh-rsa`, not the algorithm that signs with the key.
+    @Test
+    func copiedLineOfAnRSAKeyNamesItsType() throws {
+        let key = try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "2048"]))
+        let expected = key.publicKeyLine.split(separator: " ").prefix(2).joined(separator: " ")
+        #expect(expected.hasPrefix("ssh-rsa "))
+        #expect(try SSHKeyMaterialParser.details(key.privateKey, passphrase: nil).publicKey == expected)
     }
 
     /// Too small to sign with: said at import, not at sign-in as a key the server rejected.

@@ -77,7 +77,7 @@ enum NodexSchemaV2: VersionedSchema {
 
 /// The version made of the app's live @Model types. To change one of them, first freeze a copy of its present
 /// shape inside this version, as NodexSchemaV1 does, then add the next version and a stage from this one, and
-/// point this alias at it. A store whose shape is in no version cannot be opened at all.
+/// point this alias at it.
 typealias NodexCurrentSchema = NodexSchemaV2
 
 enum NodexMigrationPlan: SchemaMigrationPlan {
@@ -100,11 +100,19 @@ enum DataContainer {
     /// servers and turn a changed host key into a first-contact prompt.
     static func openPersistentStore(url: URL? = nil) throws -> ModelContainer {
         let schema = Schema(versionedSchema: NodexCurrentSchema.self)
-        return try ModelContainer(
-            for: schema,
-            migrationPlan: NodexMigrationPlan.self,
-            configurations: [configuration(schema: schema, url: url)]
-        )
+        let configuration = configuration(schema: schema, url: url)
+        do {
+            return try ModelContainer(
+                for: schema,
+                migrationPlan: NodexMigrationPlan.self,
+                configurations: [configuration]
+            )
+        } catch {
+            // The plan refuses a store whose shape is in none of its versions, and those of the releases before
+            // 4.0 are not. What was added since is optional or has a default, so SwiftData finds the step itself.
+            Logger.data.notice("Store matches no schema version: \(error, privacy: .public)")
+            return try ModelContainer(for: schema, configurations: [configuration])
+        }
     }
 
     /// The file `openPersistentStore()` opens when it is given no URL.

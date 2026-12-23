@@ -70,7 +70,8 @@ struct DockerContainerDetailView: View {
                 if !container.ports.isEmpty { portsCard }
                 actionsCard
                 Card(title: "Alerts") {
-                    AlertRuleToggle(subject: .container(container.name), serverID: serverID)
+                    AlertRuleToggle(
+                        subject: .container(container.name), serverID: serverID, runsAsRoot: container.runsAsRoot)
                 }
                 eventsCard
                 activityTimelineCard
