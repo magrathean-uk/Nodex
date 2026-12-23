@@ -95,7 +95,7 @@ struct ContentGate: View {
             }
         }
         .onChange(of: appLockEnabled) { _, enabled in
-            // The settings screen stores true only after the user authenticated, so this never asks again.
+            // The settings screen stores a change only after the user authenticated, so this never asks again.
             appLock.setEnabled(enabled, at: .now)
             if !enabled { appLockError = nil }
         }
@@ -242,6 +242,17 @@ enum DeviceOwnerCheck {
         }
     }
 
+    /// The symbol of the method that will be asked for. Without usable biometrics that is the passcode.
+    static var symbolName: String {
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return "lock.open" }
+        switch context.biometryType {
+        case .faceID: return "faceid"
+        case .touchID: return "touchid"
+        default: return "lock.open"
+        }
+    }
+
     /// `completion` gets nil after a success. It always runs later, never before this returns, so a switch that
     /// was refused moves back in an update of its own.
     @MainActor
@@ -283,7 +294,7 @@ private struct AppLockCover: View {
                     if isAuthenticating {
                         ProgressView()
                     } else {
-                        Label("Unlock", systemImage: "faceid")
+                        Label("Unlock", systemImage: DeviceOwnerCheck.symbolName)
                     }
                 }
                 .buttonStyle(.glassProminent)

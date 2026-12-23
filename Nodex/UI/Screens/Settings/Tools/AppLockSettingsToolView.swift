@@ -5,7 +5,7 @@ import SwiftUI
 struct AppLockSettingsToolView: View {
     @AppStorage("com.nodex.appLock.enabled") private var enabled = false
     @State private var isAuthenticating = false
-    @State private var turnOnError: String?
+    @State private var changeError: String?
 
     var body: some View {
         ScreenScaffold(
@@ -25,8 +25,8 @@ struct AppLockSettingsToolView: View {
                             .disabled(isAuthenticating)
                     }
                 )
-                if let turnOnError {
-                    Text(turnOnError)
+                if let changeError {
+                    Text(changeError)
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.destructive)
                 }
@@ -34,25 +34,23 @@ struct AppLockSettingsToolView: View {
         }
     }
 
-    /// Stores true only after the device authenticated the user once. Without that, App Lock could cover the
-    /// app, and this switch with it, on a device that cannot authenticate at all.
+    /// Stores the new value only after the device authenticated the user. Turned on without that, App Lock could
+    /// cover the app, and this switch with it, on a device that cannot authenticate at all. Turned off without it,
+    /// anyone who holds the open app for a moment could remove the lock for good.
     private func setAppLock(_ newValue: Bool) {
-        turnOnError = nil
-        guard newValue else {
-            enabled = false
-            return
-        }
-        guard !isAuthenticating else { return }
+        guard !isAuthenticating, newValue != enabled else { return }
+        changeError = nil
         isAuthenticating = true
-        DeviceOwnerCheck.request(reason: "Turn on App Lock") { failure in
+        DeviceOwnerCheck.request(reason: newValue ? "Turn on App Lock" : "Turn off App Lock") { failure in
             isAuthenticating = false
             guard let failure else {
-                enabled = true
+                enabled = newValue
                 return
             }
-            turnOnError = failure.isPasscodeMissing
-                ? "App Lock stays off because this device has no passcode. Set a passcode in the Settings app, then turn App Lock on."
-                : "App Lock stays off. \(failure.message)"
+            let state = newValue ? "off" : "on"
+            changeError = failure.isPasscodeMissing
+                ? "App Lock stays \(state) because this device has no passcode. Set a passcode in the Settings app, then turn App Lock \(newValue ? "on" : "off")."
+                : "App Lock stays \(state). \(failure.message)"
         }
     }
 }

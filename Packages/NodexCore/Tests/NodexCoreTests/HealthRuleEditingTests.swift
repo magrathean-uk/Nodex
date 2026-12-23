@@ -62,6 +62,21 @@ struct HealthRuleEditingTests {
         #expect(HealthRuleStore.load(for: server, defaults: defaults).isEmpty)
     }
 
+    @Test func rulesOfServersThatAreGoneAreDroppedAndTheOthersKept() throws {
+        let name = "nodex-rule-editing-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let (kept, gone) = (UUID(), UUID())
+        let port = HealthRule.portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)
+        HealthRuleStore.save([port], for: [kept, gone], defaults: defaults)
+
+        HealthRuleStore.keepOnly([kept], defaults: defaults)
+
+        #expect(HealthRuleStore.load(for: kept, defaults: defaults) == [port])
+        let stored = String(decoding: try #require(defaults.data(forKey: HealthRuleStore.key)), as: UTF8.self)
+        #expect(!stored.contains(gone.uuidString))
+    }
+
     // MARK: - Failed services
 
     @Test func baselineReportsEachFailedServiceOnce() {

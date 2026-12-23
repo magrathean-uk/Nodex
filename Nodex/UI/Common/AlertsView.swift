@@ -175,7 +175,7 @@ struct AlertsView: View {
     private var snoozedSection: some View {
         let snoozed = viewModel.snoozedAlerts
         if !snoozed.isEmpty {
-            Card(title: "Snoozed", footer: "Still open, but hidden on this phone until the snooze ends. Open one to clear it.") {
+            Card(title: "Snoozed", footer: "Still open, but hidden on this device until the snooze ends. Open one to clear it.") {
                 alertCards(snoozed)
             }
         }
@@ -521,10 +521,10 @@ private struct AlertDetailView: View {
             localActionRow(title: "Acknowledge", subtitle: "Keep it listed as seen until it recovers, or for 7 days.", icon: "hand.thumbsup") {
                 acknowledgeAlert()
             }
-            localActionRow(title: "Snooze 1h", subtitle: "Hide for one hour on this phone.", icon: "moon.zzz") {
+            localActionRow(title: "Snooze 1h", subtitle: "Hide for one hour on this device.", icon: "moon.zzz") {
                 snoozeAlert(for: 3600)
             }
-            localActionRow(title: "Snooze 24h", subtitle: "Hide for one day on this phone.", icon: "moon.zzz") {
+            localActionRow(title: "Snooze 24h", subtitle: "Hide for one day on this device.", icon: "moon.zzz") {
                 snoozeAlert(for: 86_400)
             }
             if alert.localState != nil {

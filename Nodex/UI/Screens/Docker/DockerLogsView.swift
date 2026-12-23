@@ -28,6 +28,8 @@ struct DockerLogsView: View {
     @Environment(AppViewModel.self) private var viewModel
     let container: DockerContainer
     @State private var logs: String = ""
+    /// Why the newest load brought no log.
+    @State private var loadFailure: String?
     /// What the newest load asked for: the log shown, or the one being fetched in its place.
     @State private var readScope: LogReadScope?
     @State private var search = ""
@@ -102,7 +104,14 @@ struct DockerLogsView: View {
             windowEnd: windowEnd
         )
         guard generation == loadGeneration else { return }
-        logs = loaded
+        switch loaded {
+        case .success(let text):
+            logs = text
+            loadFailure = nil
+        case .failure(let message):
+            logs = ""
+            loadFailure = message
+        }
         isLoading = false
     }
 
@@ -194,7 +203,14 @@ struct DockerLogsView: View {
 
     private var logsCard: some View {
         Card(title: readScope?.summary) {
-            if logs.isEmpty {
+            if let loadFailure {
+                CardRow(
+                    title: "Logs not loaded",
+                    subtitle: loadFailure,
+                    leadingIcon: "exclamationmark.triangle",
+                    leadingIconColor: DS.warning
+                )
+            } else if logs.isEmpty {
                 CardRow(
                     title: "No logs",
                     subtitle: "No matching lines in this window.",

@@ -168,7 +168,7 @@ struct HealthRulesToolView: View {
             return "No rules. Background alerts then only tell you when the server does not answer."
         }
         return backgroundAlertsEnabled && hasOnHostRule
-            ? "Rules marked “While unlocked” need an unlocked device and are skipped during a background check when this iPhone is locked."
+            ? "Rules marked “While unlocked” need an unlocked device and are skipped during a background check when this device is locked."
             : nil
     }
 
@@ -471,39 +471,5 @@ struct HealthRulesToolView: View {
         case .warning: return DS.warning
         case .critical: return DS.destructive
         }
-    }
-}
-
-// Internal (not private): the background health-check cycle in
-// AppViewModel+BackgroundAlerts reads each opted-in server's rules through
-// this same storage, so foreground and background always evaluate one source
-// of truth. HealthRuleStore (NodexCore) saves them under com.nodex.healthRulesByServer.
-enum HealthRuleStorage {
-    static func defaultRules() -> [HealthRule] {
-        HealthRulePackPolicy.pack(id: .baseline).rules
-    }
-
-    static func probeDefaults() -> [HealthRule] {
-        [
-            .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true),
-            .gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)
-        ]
-    }
-
-    static func load(for serverID: UUID?) -> [HealthRule] {
-        guard let serverID else { return defaultRules() }
-        return HealthRuleStore.load(for: serverID)
-    }
-
-    /// Saves the rules of one server. Alerts the new rules no longer raise go with their delivered notifications,
-    /// so that the next check does not call them resolved.
-    @MainActor
-    static func save(_ rules: [HealthRule], for serverID: UUID?) {
-        guard let serverID else { return }
-        let previous = HealthRuleStore.load(for: serverID)
-        guard rules != previous else { return }
-        HealthRuleStore.save(rules, for: [serverID])
-        let outdated = BackgroundAlertStore.rulesChanged(serverID: serverID, from: previous, to: rules)
-        NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: outdated)
     }
 }

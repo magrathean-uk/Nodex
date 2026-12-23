@@ -244,35 +244,35 @@ final class SettingsState {
         await viewModel.commandMetrics()
     }
 
-    func fetchLogExplorer(_ request: LogExplorerRequest) async -> String {
+    func fetchLogExplorer(_ request: LogExplorerRequest) async -> QuickActionResult {
         await viewModel.fetchLogExplorer(request)
     }
 
-    func fetchProcessInspector(sort: NodexCore.ProcessSort, limit: Int) async -> String {
+    func fetchProcessInspector(sort: NodexCore.ProcessSort, limit: Int) async -> QuickActionResult {
         await viewModel.fetchProcessInspector(sort: sort, limit: limit)
     }
 
-    func fetchStorageHealth() async -> String {
+    func fetchStorageHealth() async -> QuickActionResult {
         await viewModel.fetchStorageHealth()
     }
 
-    func fetchSecurityUpdateReport() async -> String {
+    func fetchSecurityUpdateReport() async -> QuickActionResult {
         await viewModel.fetchSecurityUpdateReport()
     }
 
-    func fetchAutoDiscoveryReport() async -> String {
+    func fetchAutoDiscoveryReport() async -> QuickActionResult {
         await viewModel.fetchAutoDiscoveryReport()
     }
 
-    func runUptimeChecks(_ checks: [UptimeCheck]) async -> String {
+    func runUptimeChecks(_ checks: [UptimeCheck]) async -> QuickActionResult {
         await viewModel.runUptimeChecks(checks)
     }
 
-    func fetchIntegrationMetrics() async -> String {
+    func fetchIntegrationMetrics() async -> QuickActionResult {
         await viewModel.fetchIntegrationMetrics()
     }
 
-    func anomalyReport() -> String {
+    func anomalyReport() -> QuickActionResult {
         viewModel.anomalyReport()
     }
 

@@ -33,6 +33,7 @@ struct NodexApp: App {
         UITestBootstrap.resetPersistentStateIfNeeded(using: container)
 
         viewModel.setModelContext(context)
+        viewModel.removeSettingsOfMissingServers()
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
         SSHKeyStore.shared.configure(context: context)
