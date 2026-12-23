@@ -21,9 +21,7 @@ struct RootTabView: View {
             AppBackground().ignoresSafeArea()
             Group {
                 if viewModel.servers.isEmpty {
-                    OnboardingView(
-                        onComplete: handleOnboardingComplete
-                    )
+                    OnboardingView(onComplete: handleOnboardingComplete)
                 } else {
                     RootTabShell(
                         selectedTab: $selectedTab,

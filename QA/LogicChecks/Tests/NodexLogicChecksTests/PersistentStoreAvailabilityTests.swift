@@ -307,6 +307,28 @@ struct PersistentStoreAvailabilityTests {
             import Foundation
             import SwiftData
 
+            // The releases still handed these two flags on; nothing reads them now.
+            extension ServerCapabilities {
+                var hasLsblkJSON: Bool { false }
+                var hasIPJSON: Bool { false }
+                init(
+                    kernel: String? = nil, hasLsblk: Bool = false, hasLsblkJSON: Bool, hasIPJSON: Bool,
+                    hasSystemctl: Bool = false, hasJournalctl: Bool = false, hasSudo: Bool = false,
+                    passwordlessSudo: Bool = false, packageManager: PackageManager? = nil, hasSysstat: Bool = false,
+                    hasSensors: Bool = false, hasNvme: Bool = false, hasEthtool: Bool = false,
+                    hasDocker: Bool = false, dockerNeedsSudo: Bool = false, isPodman: Bool = false,
+                    hasTmux: Bool = false, tmuxWorks: Bool = false
+                ) {
+                    self.init(
+                        kernel: kernel, hasLsblk: hasLsblk, hasSystemctl: hasSystemctl, hasJournalctl: hasJournalctl,
+                        hasSudo: hasSudo, passwordlessSudo: passwordlessSudo, packageManager: packageManager,
+                        hasSysstat: hasSysstat, hasSensors: hasSensors, hasNvme: hasNvme, hasEthtool: hasEthtool,
+                        hasDocker: hasDocker, dockerNeedsSudo: dockerNeedsSudo, isPodman: isPodman, hasTmux: hasTmux,
+                        tmuxWorks: tmuxWorks
+                    )
+                }
+            }
+
             Task { @MainActor in
                 do {
                     let url = URL(fileURLWithPath: "\(storeURL.path)")

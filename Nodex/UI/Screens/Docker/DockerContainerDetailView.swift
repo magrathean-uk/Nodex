@@ -492,7 +492,7 @@ struct DockerContainerDetailView: View {
 
     private func containerRoute(for action: DockerCommandAction) -> ActionConfirmationPolicy.Route {
         ActionConfirmationPolicy.containerRoute(
-            action: action, container: container.name, server: serverName)
+            action: action, container: container.ownedName, server: serverName)
     }
 
     private var serverName: String {
@@ -544,7 +544,7 @@ struct DockerContainerDetailView: View {
     private var shortcutConfirmation: ActionConfirmation? {
         shortcutActionConfirmation.map {
             ActionConfirmationPolicy.shortcut(
-                action: shortcutActionDisplayName($0), target: container.name, server: serverName)
+                action: shortcutActionDisplayName($0), target: container.ownedName, server: serverName)
         }
     }
 
@@ -610,10 +610,7 @@ struct DockerContainerDetailView: View {
     private func armPendingShortcutActionIfNeeded() {
         guard let pending = viewModel.pendingContainerRoute else { return }
         guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
-        guard pending.containerID == container.id
-            || pending.containerID == container.shortID
-            || pending.containerID == container.name
-        else { return }
+        guard container.isMeant(by: pending.containerID) else { return }
         guard let actionIdentifier = pending.actionIdentifier,
               let action = DockerCommandAction(rawValue: actionIdentifier)
         else {

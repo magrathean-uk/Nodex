@@ -334,7 +334,8 @@ struct DestructiveActionConfirmationSourceTests {
         // 32: only the newest load assigns logs and clears loading; refresh is disabled while loading.
         let load = Self.functionBody(code, "loadLogs")
         #expect(Self.matches(load, #"loadGeneration \+= 1\s*let generation = loadGeneration"#))
-        #expect(Self.matches(load, #"guard generation == loadGeneration else \{ return \}\s*logs = loaded\s*isLoading = false"#))
+        #expect(Self.matches(load, #"guard generation == loadGeneration else \{ return \}\s*switch loaded \{"#))
+        #expect(Self.occurrences(load, "logs = ") == 2 && Self.matches(load, #"\}\s*isLoading = false\s*$"#))
         #expect(Self.matches(code, #"Task \{ await loadLogs\(\) \}\s*\} label: \{\s*Label\("[^"]*", systemImage: "[^"]*"\)\s*\}\s*\.disabled\(isLoading\)"#))
         // 35: the Shortcut dialog's Remove button is destructive; the other actions are not.
         #expect(Self.matches(code, #"Button\(shortcutActionDisplayName\(action\), role: action == \.remove \? \.destructive : nil\)"#))

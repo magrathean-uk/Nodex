@@ -282,7 +282,7 @@ struct ServerDetailView: View {
                     .foregroundStyle(DS.textSecondary)
                 }
             }
-            .disabled(isDemoServer)
+            .disabled(isDemoServer || isCheckingKey)
 
             Card(title: "Sudo Password") {
                 Toggle("Passwordless sudo", isOn: $passwordlessSudo)
@@ -471,7 +471,10 @@ struct ServerDetailView: View {
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
+                // From here on, so no second file, method or passphrase can change what the check answers.
+                isCheckingKey = true
                 Task {
+                    defer { isCheckingKey = false }
                     do {
                         let data = try await Task.detached {
                             let accessGranted = url.startAccessingSecurityScopedResource()
@@ -593,8 +596,6 @@ struct ServerDetailView: View {
     /// Keeps the file as the key when it opens, or when only its passphrase is missing. The passphrase that was
     /// loaded with the stored key says nothing about another file, so only one typed here is tried.
     private func importKey(_ data: Data) async {
-        isCheckingKey = true
-        defer { isCheckingKey = false }
         let check = await SSHKeyCheck.run(data, passphrase: passphraseEdited ? normalizedSSHKeyPassphrase() : nil)
         keyCheck = check
         if let problem = check.problem, problem != .encryptedKeyUnsupported {
@@ -645,10 +646,12 @@ struct ServerDetailView: View {
     }
 
     private var hasUnsavedChanges: Bool {
+        // A key file that is still being checked would be lost without a word.
         !isDiscarded
-            && ServerDetailLeavePolicy.hasUnsavedChanges(
-                in: draft, savedServers: settings.servers, isDemoMode: settings.isDemoMode,
-                demoServerID: settings.demoServerID)
+            && (isCheckingKey
+                || ServerDetailLeavePolicy.hasUnsavedChanges(
+                    in: draft, savedServers: settings.servers, isDemoMode: settings.isDemoMode,
+                    demoServerID: settings.demoServerID))
     }
 
     private var deletesStoredCredential: Bool {
@@ -668,6 +671,8 @@ struct ServerDetailView: View {
     /// an answer; nothing connects then.
     private func saveBeforeConnecting() -> Bool {
         guard hasUnsavedChanges else { return true }
+        // Saved now, the key that is being checked would be left out.
+        guard !isCheckingKey else { return false }
         guard !deletesStoredCredential else {
             showCredentialDeletion = true
             return false

@@ -63,7 +63,7 @@ struct DemoModeDisableTests {
     func demoServerIsNotShownAsLimitedBySudo() throws {
         let viewModel = try Self.source("Nodex/App/AppViewModel.swift")
         let access = Self.functionBody(viewModel, from: "var hasSudoAccess: Bool {", to: "var capabilityGuidance")
-        #expect(access.contains("isDemoMode || hostConfig.passwordlessSudo"))
+        #expect(access.range(of: #"isDemoMode\s*\|\| SudoPasswordPolicy\.hasAccess\("#, options: .regularExpression) != nil)
         let actions = try Self.source("Nodex/App/AppViewModel+Services.swift")
         let password = Self.functionBody(actions, from: "func getSudoPassword(", to: "sshClient.")
         #expect(password.contains("if isDemoMode { return"))
