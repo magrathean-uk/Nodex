@@ -79,7 +79,7 @@ private struct RootTabToolbar: ToolbarContent {
             let scope = tab.refreshScope
             guard refreshes.begin(server: serverID, scope: scope) else { return }
             // Overview holds the Fleet Board, so its refresh asks the other servers too, beside this one.
-            if tab == .overview { Task { await viewModel.refreshFleetReadings(userAsked: true) } }
+            if tab == .overview { viewModel.refreshFleetReadings(userAsked: true) }
             Task {
                 refreshFeedback = await viewModel.refreshOrConnect(scope: scope)
                 refreshTrigger += 1

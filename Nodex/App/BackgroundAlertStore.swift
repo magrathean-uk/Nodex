@@ -74,8 +74,9 @@ enum BackgroundAlertStore {
             config.serverIDs = ids.sorted { $0.uuidString < $1.uuidString }
         }
 
-        // Alerts that come back on start afresh: an old check time or refused sign-in says nothing by then.
-        if !enabled { update { $0.forget(serverID) } }
+        // Alerts that come back on start afresh: an old check time says nothing by then. A refused sign-in still
+        // stands, because the Fleet Board must not offer the credential again either.
+        if !enabled { update { $0.forgetAlerts(of: serverID) } }
     }
 
     /// Whether a server at a private address counts as unreachable when it does not answer. Off unless the
@@ -211,7 +212,7 @@ enum BackgroundAlertStore {
 
     /// Records how a sign-in went that a check tried, and returns the problem that stands now. While that one is
     /// paused for `marker` later checks do not sign in; nothing is known after `.notKnown`, so what was recorded
-    /// stands.
+    /// stands. Also kept for a server without alerts, where nothing is ever posted for it.
     @discardableResult
     static func recordSignIn(
         _ outcome: BackgroundSignInOutcome, marker: String, host: String, serverID: UUID
@@ -219,11 +220,15 @@ enum BackgroundAlertStore {
         guard outcome != .notKnown else { return nil }
         var problem: BackgroundSignInProblem?
         update { state in
-            guard loadConfig().serverIDs.contains(serverID) else { return }
             problem = .after(outcome, marker: marker, host: host, previous: state.signInProblems[serverID])
             state.signInProblems[serverID] = problem
         }
         return problem
+    }
+
+    /// The user saved another address or credential for the server, so the next check may offer it.
+    static func signInChanged(serverID: UUID, addressChanged: Bool) {
+        update { $0.signInChanged(for: serverID, addressChanged: addressChanged) }
     }
 
     /// The user's own connection signed in: ends the pause and drops the alerts about it, silently, because

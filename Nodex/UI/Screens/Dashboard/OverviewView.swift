@@ -19,7 +19,8 @@ struct OverviewView: View {
     @Environment(\.appLock) private var appLock
     @AppStorage(SudoSuggestionPolicy.declinedKey) private var sudoDeclined = ""
 
-    /// Nothing is contacted from the background or behind the App Lock cover.
+    /// Nothing is contacted from the background or behind the App Lock cover. The view model ends a run that is
+    /// under way by then; leaving this screen does not.
     private var mayReadFleet: Bool { scenePhase == .active && !appLock.isCovered }
 
     var body: some View {
@@ -30,8 +31,8 @@ struct OverviewView: View {
                 }
         }
         .task(id: mayReadFleet) {
-            guard mayReadFleet else { return }
-            await viewModel.refreshFleetReadings()
+            guard mayReadFleet, !Task.isCancelled else { return }
+            viewModel.refreshFleetReadings()
         }
     }
 
@@ -46,7 +47,7 @@ struct OverviewView: View {
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .animation(DS.springSnappy, value: viewModel.hasSudoAccess)
         .outcomeRefreshable {
-            Task { await viewModel.refreshFleetReadings(userAsked: true) }
+            viewModel.refreshFleetReadings(userAsked: true)
             let feedback = await viewModel.refreshOrConnect(scope: .overview)
             await refreshCapabilitiesIfNeeded()
             return feedback
