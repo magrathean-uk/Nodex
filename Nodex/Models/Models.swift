@@ -694,8 +694,12 @@ struct DockerContainer: Identifiable, Sendable, Equatable {
     let podName: String?
     let createdAt: String
     let command: String
+    /// Nil when the container has no health check.
+    var health: ContainerHealthCheck? = nil
 
     var isRunning: Bool { status.isRunning }
+    /// A container that fails its health check still has the state "running".
+    var isUnhealthy: Bool { isRunning && health == .unhealthy }
 }
 
 struct DockerContainerStats: Identifiable, Sendable {

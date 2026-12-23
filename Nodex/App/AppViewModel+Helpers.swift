@@ -436,8 +436,8 @@ extension AppViewModel {
             freshTemperature: freshTemperature
         )
         let hasNetwork = !fullSnapshot.interfaces.isEmpty
-        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { $0 + $1.rxTotalBytes }
-        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { $0 + $1.txTotalBytes }
+        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.rxTotalBytes) }
+        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.txTotalBytes) }
 
         // The change test compares like with like: a field this poll did not measure keeps its earlier
         // value instead of counting as a drop to zero.
@@ -1411,7 +1411,7 @@ extension AppViewModel {
             rootUsedBytes: rootVolume?.usedBytes ?? 0,
             rootTotalBytes: rootVolume?.totalBytes ?? 0,
             volumes: volumes,
-            uptimeSeconds: Int64(snapshot.cpu.uptimeSeconds),
+            uptimeSeconds: SaturatingArithmetic.int64(snapshot.cpu.uptimeSeconds),
             cpuIsWaiting: cpuIsWaiting,
             rootObservedAt: rootVolume == nil ? nil : Date()
         )

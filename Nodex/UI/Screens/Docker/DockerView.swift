@@ -66,7 +66,8 @@ struct DockerView: View {
                     composeProject: $0.composeProject,
                     composeService: $0.composeService,
                     podName: $0.podName,
-                    isRunning: $0.isRunning
+                    isRunning: $0.isRunning,
+                    health: $0.health
                 )
             },
             visibleIDs: Set(filteredContainers.map(\.id))
@@ -200,7 +201,7 @@ struct DockerView: View {
     }
 
     private var containerSections: some View {
-        let containersByID = Dictionary(uniqueKeysWithValues: viewModel.dockerContainers.map { ($0.id, $0) })
+        let containersByID = Dictionary(viewModel.dockerContainers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         return ForEach(containerGroups) { group in
             let containers = group.visibleMemberIDs.compactMap { containersByID[$0] }
@@ -265,10 +266,11 @@ struct DockerView: View {
                             .contentTransition(.numericText())
                             .animation(DS.valueChange, value: stats.cpuPercent)
                     }
-                    Text(container.status.displayName)
+                    Text(container.isUnhealthy ? "Unhealthy" : container.status.displayName)
                         .font(.footnote)
-                        .foregroundStyle(statusColor(container.status))
+                        .foregroundStyle(container.isUnhealthy ? DS.warning : statusColor(container.status))
                         .animation(DS.microFade, value: container.status)
+                        .animation(DS.microFade, value: container.isUnhealthy)
                 }
             } label: {
                 Label {
@@ -281,7 +283,8 @@ struct DockerView: View {
                             .lineLimit(1)
                     }
                 } icon: {
-                    StatusPulseDot(isRunning: container.isRunning, status: container.status)
+                    StatusPulseDot(
+                        isRunning: container.isRunning, status: container.status, isUnhealthy: container.isUnhealthy)
                 }
             }
         }
@@ -330,6 +333,8 @@ struct DockerView: View {
         switch health {
         case .healthy:
             return "Healthy"
+        case .running:
+            return "Running"
         case .partial:
             return "Attention"
         case .stopped:
@@ -341,6 +346,8 @@ struct DockerView: View {
         switch health {
         case .healthy:
             return "checkmark.circle"
+        case .running:
+            return "play.circle"
         case .partial:
             return "exclamationmark.triangle"
         case .stopped:
@@ -350,7 +357,7 @@ struct DockerView: View {
 
     private func groupHealthStyle(_ health: ContainerGroupHealth) -> DSChipStyle {
         switch health {
-        case .healthy:
+        case .healthy, .running:
             return .statusSuccess
         case .partial:
             return .statusWarning
@@ -361,7 +368,7 @@ struct DockerView: View {
 
     private func groupHealthColor(_ health: ContainerGroupHealth) -> Color {
         switch health {
-        case .healthy:
+        case .healthy, .running:
             return DS.success
         case .partial:
             return DS.warning
@@ -434,8 +441,10 @@ private enum DockerContainerFilter: CaseIterable, Hashable {
 struct StatusPulseDot: View {
     let isRunning: Bool
     let status: DockerContainerStatus
+    let isUnhealthy: Bool
 
     var dotColor: Color {
+        if isUnhealthy { return DS.warning }
         switch status {
         case .running: return DS.success
         case .paused: return DS.warning
@@ -588,8 +597,12 @@ struct DockerContainerDetailView: View {
                 title: "State",
                 value: container.status.displayName,
                 leadingIcon: "circle.fill",
-                leadingIconColor: container.isRunning ? DS.success : DS.textSecondary
+                leadingIconColor: container.isUnhealthy
+                    ? DS.warning : (container.isRunning ? DS.success : DS.textSecondary)
             )
+            if container.isRunning, let health = container.health {
+                CardRow(title: "Health check", value: healthText(health))
+            }
             CardRow(title: "Image", subtitle: container.image)
             CardRow(title: "Uptime", subtitle: container.statusString)
             CardRow(title: "ID", value: container.shortID)
@@ -602,6 +615,17 @@ struct DockerContainerDetailView: View {
             if let pod = normalizedContainerLabel(container.podName) {
                 CardRow(title: "Pod", subtitle: pod)
             }
+        }
+    }
+
+    private func healthText(_ health: ContainerHealthCheck) -> String {
+        switch health {
+        case .starting:
+            return "Starting"
+        case .healthy:
+            return "Healthy"
+        case .unhealthy:
+            return "Unhealthy"
         }
     }
 

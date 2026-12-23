@@ -14,6 +14,8 @@ public struct ParsedContainer: Equatable, Sendable {
     public var composeProject: String?
     public var composeService: String?
     public var podName: String?
+    /// Nil when the container has no health check.
+    public var health: ContainerHealthCheck?
 }
 
 /// A stats row parsed from `<docker|podman> stats --no-stream --format '{{json .}}'`.
@@ -34,7 +36,9 @@ public struct ParsedContainerStats: Equatable, Sendable {
 /// Pure parsers for container runtime output, kept here so `swift test` covers them.
 public enum DockerOutputParser {
     public static func containers(raw: String) -> [ParsedContainer] {
-        jsonObjects(raw).map { json in
+        // Every list, lookup and action is keyed by the ID, so a row without one or a repeat cannot be used.
+        var knownIDs: Set<String> = []
+        return jsonObjects(raw).map { json -> ParsedContainer in
             // Docker: "ID", "Names" and "Labels" are strings. Podman: "Id", "Names" is an
             // array, "Labels" a map, "Command" an array, and "Created" replaces "CreatedAt".
             let labels = labelPairs(json["Labels"])
@@ -68,9 +72,21 @@ public enum DockerOutputParser {
                 createdAt: created.isEmpty ? json["Created"] as? String ?? "" : created,
                 composeProject: label(["com.docker.compose.project", "io.podman.compose.project"]),
                 composeService: label(["com.docker.compose.service", "io.podman.compose.service"]),
-                podName: podName
+                podName: podName,
+                health: healthCheck(field: json["HealthStatus"] as? String, status: status)
             )
         }
+        .filter { !$0.id.isEmpty && knownIDs.insert($0.id).inserted }
+    }
+
+    /// Newer Docker prints HealthStatus; older Docker and Podman only add it to Status, "Up 2 hours (unhealthy)".
+    private static func healthCheck(field: String?, status: String) -> ContainerHealthCheck? {
+        if let field, let health = ContainerHealthCheck(rawValue: field.lowercased()) { return health }
+        let status = status.lowercased()
+        if status.contains("(unhealthy)") { return .unhealthy }
+        if status.contains("(healthy)") { return .healthy }
+        if status.contains("(health: starting)") || status.contains("(starting)") { return .starting }
+        return nil
     }
 
     /// Labels in reading order: Podman's map sorted by key (as Docker sorts its string), or

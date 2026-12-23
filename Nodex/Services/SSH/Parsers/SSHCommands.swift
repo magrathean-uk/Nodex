@@ -36,7 +36,7 @@ enum SSHCommand {
         printf '\\n[IP_ROUTE]\\n';    ip -color=never route show default;
         printf '\\n[DISKSTATS]\\n';   cat /proc/diskstats;
         printf '\\n[DF]\\n';          df -B1 -PT 2>/dev/null;
-        printf '\\n[THERMAL]\\n';     cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null || true;
+        printf '\\n[THERMAL]\\n';     sh -c 'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/temp" 2>/dev/null) && echo "$(cat "$z/type" 2>/dev/null):$t"; done' 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n';   grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
         printf '\\n[NET_STATE]\\n';   grep -H "" /sys/class/net/*/operstate 2>/dev/null || true;
         """
@@ -56,7 +56,7 @@ enum SSHCommand {
         printf '[IP_ADDR]\\n';     ip -color=never -o addr show;
         printf '\\n[IP_ROUTE]\\n';  ip -color=never route show default;
         printf '\\n[DF]\\n';        df -B1 -PT 2>/dev/null;
-        printf '\\n[THERMAL]\\n';   cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null || true;
+        printf '\\n[THERMAL]\\n';   sh -c 'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/temp" 2>/dev/null) && echo "$(cat "$z/type" 2>/dev/null):$t"; done' 2>/dev/null || true;
         printf '\\n[NET_SPEED]\\n'; grep -H "" /sys/class/net/*/speed 2>/dev/null || true;
         printf '\\n[NET_STATE]\\n'; grep -H "" /sys/class/net/*/operstate 2>/dev/null || true;
         """
@@ -125,7 +125,7 @@ enum SSHCommand {
         command -v systemctl >/dev/null 2>&1 && echo HAS_SYSTEMCTL || true
         command -v journalctl >/dev/null 2>&1 && echo HAS_JOURNALCTL || true
         command -v sudo >/dev/null 2>&1 && echo HAS_SUDO || true
-        sudo -n true >/dev/null 2>&1 && echo PASSWORDLESS_SUDO || true
+        sudo -n true </dev/null >/dev/null 2>&1 && echo PASSWORDLESS_SUDO || true
         if command -v apt-get >/dev/null 2>&1; then
           echo PACKAGE_MANAGER=apt
         elif command -v dnf >/dev/null 2>&1; then
@@ -178,7 +178,7 @@ enum SSHCommand {
         for zone in /sys/class/thermal/thermal_zone*; do
           if [ -d "$zone" ]; then
             name=$(cat "$zone/type" 2>/dev/null || echo "unknown");
-            temp=$(cat "$zone/temp" 2>/dev/null || echo "0");
+            temp=$(cat "$zone/temp" 2>/dev/null) || continue;
             echo "$name:$temp";
           fi
         done
