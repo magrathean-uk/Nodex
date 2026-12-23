@@ -11,6 +11,12 @@ struct DockerView: View {
     @State private var searchText = ""
     @State private var filter: DockerContainerFilter = .all
     @State private var dismissedActionFailures: Set<UUID> = []
+    /// Why the last detail closed while a confirmation was open.
+    @State private var closedDetailNotice: String?
+    /// The server a sudo password is being typed for; nil while the prompt is closed.
+    @State private var sudoPromptServer: SudoPromptServer?
+    @State private var sudoPassword = ""
+    @State private var sudoPasswordError: String?
 
     /// The newest failed container action on this server, until it is dismissed or a later action on the same
     /// container replaces it. Read from the view model's record, so closing the detail early does not lose it.
@@ -30,13 +36,12 @@ struct DockerView: View {
     }
 
     private var screenState: ContainerScreenState {
-        let caps = viewModel.hostConfig.capabilities
-        return ContainerScreenStatePolicy.state(
+        ContainerScreenStatePolicy.state(
+            isConnected: viewModel.connectionState == .connected,
             capabilitiesKnown: viewModel.dockerCapabilitiesKnown,
+            isCheckingCapabilities: viewModel.capabilitiesCheckInFlight,
+            checkError: viewModel.capabilityDetectionError,
             hasRuntime: viewModel.hasDockerRuntime,
-            runtimeNeedsSudo: !viewModel.isDemoMode && caps?.dockerNeedsSudo == true,
-            // Only a failed first load on a sudo-only runtime with no saved sudo access is called a permission gap.
-            sudoAvailable: viewModel.hasSudoAccess || viewModel.dockerContainersLoaded || viewModel.dockerError == nil,
             hasLoadedContainers: viewModel.dockerContainersLoaded,
             totalCount: viewModel.dockerContainers.count,
             visibleCount: filteredContainers.count,
@@ -80,7 +85,8 @@ struct DockerView: View {
                     composeService: $0.composeService,
                     podName: $0.podName,
                     isRunning: $0.isRunning,
-                    health: $0.health
+                    health: $0.health,
+                    isFailing: $0.status == .dead || $0.status == .restarting
                 )
             },
             visibleIDs: Set(filteredContainers.map(\.id))
@@ -92,6 +98,12 @@ struct DockerView: View {
             switch screenState {
             case .checking:
                 checkingView
+            case .checkFailed(let message):
+                checkFailedView(message)
+            case .notConnected:
+                notConnectedView
+            case .runtimeUnreachable(let message):
+                runtimeUnreachableView(message)
             case .runtimeAbsent:
                 runtimeAbsentView
             case .permissionUnavailable:
@@ -100,7 +112,7 @@ struct DockerView: View {
                 contentView
             }
         }
-        .monitoringTitle(runtimeName)
+        .monitoringTitle(RootDestination.containers.title)
         .onAppear {
             updateDockerPollingAccess()
         }
@@ -121,12 +133,39 @@ struct DockerView: View {
         .onChange(of: viewModel.pendingContainerRoute) { _, _ in
             consumePendingContainerRoute()
         }
+        // A prompt and its error belong to the server they were opened for.
+        .onChange(of: viewModel.selectedServerID) { _, _ in
+            sudoPromptServer = nil
+            sudoPasswordError = nil
+        }
         .hapticRefreshable {
             await viewModel.refreshNow(scope: .docker)
         }
         .sheet(item: $selectedContainer) { container in
-            DockerContainerDetailView(container: container, serverID: viewModel.hostConfig.id)
+            DockerContainerDetailView(container: container, serverID: viewModel.hostConfig.id) { message in
+                closedDetailNotice = message
+            }
         }
+        .sheet(item: $sudoPromptServer) { server in
+            sudoPasswordSheet(for: server)
+        }
+    }
+
+    private func sudoPasswordSheet(for server: SudoPromptServer) -> some View {
+        PasswordPromptSheet(
+            title: "Enter Sudo Password",
+            message: "Nodex uses it to list containers on \(server.name) until the connection ends. To keep it, save it in the server settings.",
+            confirmTitle: "Use",
+            password: $sudoPassword,
+            onConfirm: { password in
+                sudoPasswordError = nil
+                Task {
+                    sudoPasswordError = await viewModel.useSudoPasswordForContainers(password, expectedServerID: server.id)
+                }
+            },
+            onCancel: {}
+        )
+        .presentationDetents([.medium])
     }
 
     private func updateDockerPollingAccess() {
@@ -146,6 +185,7 @@ struct DockerView: View {
         guard let container = viewModel.dockerContainers.first(where: {
             $0.id == pending.containerID || $0.shortID == pending.containerID || $0.name == pending.containerID
         }) else { return }
+        closedDetailNotice = nil
         selectedContainer = container
         if pending.actionIdentifier == nil {
             viewModel.pendingContainerRoute = nil
@@ -170,9 +210,74 @@ struct DockerView: View {
             EmptyStateCard(
                 icon: "shippingbox",
                 title: "Checking for a container runtime",
-                subtitle: viewModel.capabilityDetectionError
-                    ?? "Looking for Docker or Podman on this server.")
+                subtitle: "Looking for Docker or Podman on this server.")
         }
+    }
+
+    private func checkFailedView(_ message: String) -> some View {
+        ScreenScaffold {
+            EmptyStateCard(
+                icon: "exclamationmark.triangle",
+                title: "Could not check for a container runtime",
+                subtitle: message)
+            checkAgainButton
+        }
+    }
+
+    private func runtimeUnreachableView(_ message: String) -> some View {
+        ScreenScaffold {
+            EmptyStateCard(
+                icon: "exclamationmark.triangle",
+                title: "\(runtimeName) is not answering",
+                subtitle: "\(runtimeName) is installed, but its daemon does not respond, so its containers are unknown.\n\(message)")
+            checkAgainButton
+        }
+    }
+
+    private var notConnectedView: some View {
+        let kind = viewModel.monitoringConnectionKind
+        let isConnecting = kind == .connecting || kind == .reconnecting
+        var reason = "Connect to this server to see its containers."
+        if isConnecting {
+            reason = "Containers are read once the connection is up."
+        } else if case .failed(let message) = kind {
+            reason = message
+        }
+        return ScreenScaffold {
+            EmptyStateCard(
+                icon: "network.slash",
+                title: isConnecting ? "Connecting" : "Not connected",
+                subtitle: reason)
+            if viewModel.offersConnectionRetry {
+                Button {
+                    Task { [serverID = viewModel.hostConfig.id] in await viewModel.retryConnection(serverID: serverID) }
+                } label: {
+                    Label("Retry", systemImage: "arrow.clockwise")
+                }
+            } else if kind == .offline {
+                Button {
+                    Task { [serverID = viewModel.hostConfig.id] in await viewModel.connect(releasingHoldFor: serverID) }
+                } label: {
+                    Label("Connect", systemImage: "arrow.clockwise")
+                }
+            }
+        }
+    }
+
+    private var checkAgainButton: some View {
+        let isChecking = viewModel.capabilitiesCheckInFlight || viewModel.isRefreshingDocker
+        return Button {
+            Task { await viewModel.refreshNow(scope: .docker) }
+        } label: {
+            LabeledContent {
+                if isChecking {
+                    ProgressView()
+                }
+            } label: {
+                Label("Check Again", systemImage: "arrow.clockwise")
+            }
+        }
+        .disabled(isChecking || viewModel.connectionState != .connected)
     }
 
     private var runtimeAbsentView: some View {
@@ -182,18 +287,7 @@ struct DockerView: View {
                 title: "\(runtimeName) not found",
                 subtitle: viewModel.capabilityDetectionError.map { "The latest check failed: \($0)" }
                     ?? "Neither Docker nor Podman was found on this server.")
-            Button {
-                Task { await viewModel.refreshNow(scope: .docker) }
-            } label: {
-                LabeledContent {
-                    if viewModel.capabilitiesCheckInFlight {
-                        ProgressView()
-                    }
-                } label: {
-                    Label("Check Again", systemImage: "arrow.clockwise")
-                }
-            }
-            .disabled(viewModel.capabilitiesCheckInFlight || viewModel.connectionState != .connected)
+            checkAgainButton
         }
     }
 
@@ -202,12 +296,30 @@ struct DockerView: View {
             EmptyStateCard(
                 icon: "lock",
                 title: "Permission needed",
-                subtitle: "\(runtimeName) on this server needs sudo to list containers. Enable sudo access for this server to see them.")
-            Button {
-                viewModel.openSelectedServerSettings()
-            } label: {
-                Label("Server settings", systemImage: "gearshape")
-            }
+                subtitle: viewModel.dockerRefusedSudoPassword == nil
+                    ? "\(runtimeName) on this server needs sudo to list containers. Enable sudo access for this server to see them."
+                    : "\(runtimeName) on this server needs sudo to list containers, and the server did not accept the sudo password.")
+            sudoAccessButtons
+        }
+    }
+
+    @ViewBuilder
+    private var sudoAccessButtons: some View {
+        if let sudoPasswordError {
+            Label(sudoPasswordError, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(DS.destructive)
+        }
+        Button {
+            sudoPassword = ""
+            sudoPromptServer = SudoPromptServer(id: viewModel.hostConfig.id, name: viewModel.hostConfig.displayName)
+        } label: {
+            Label("Enter sudo password", systemImage: "key")
+        }
+        .disabled(viewModel.connectionState != .connected)
+        Button {
+            viewModel.openSelectedServerSettings()
+        } label: {
+            Label("Server settings", systemImage: "gearshape")
         }
     }
 
@@ -219,8 +331,14 @@ struct DockerView: View {
             if let failure = listedActionFailure {
                 actionFailureBanner(failure)
             }
-            if let error = viewModel.dockerError {
-                errorBanner(error)
+            if let closedDetailNotice {
+                closedDetailBanner(closedDetailNotice)
+            }
+            if let reason = viewModel.dockerStaleReason {
+                staleBanner(reason)
+            }
+            if let statsError = viewModel.dockerStatsError, viewModel.dockerStaleReason == nil {
+                statsBanner(statsError)
             }
             switch screenState {
             case .firstLoad:
@@ -228,12 +346,13 @@ struct DockerView: View {
             case .firstLoadFailed, .noContainersAfterError:
                 EmptyView()
             case .noContainers:
-                emptyState(title: "No containers", subtitle: "No \(runtimeName) containers found on this server.")
+                emptyState(title: "No containers", subtitle: emptyListText)
             case .noMatches:
                 emptyState(title: "No matching containers", subtitle: "Try a different search or filter.")
             default:
                 containerSections
             }
+            rootListingSection
         }
         .listStyle(.insetGrouped)
         .animation(DS.springSnappy, value: filter)
@@ -241,13 +360,40 @@ struct DockerView: View {
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search containers")
     }
 
+    private var emptyListText: String {
+        ContainerScreenStatePolicy.emptyListText(
+            runtimeName: runtimeName, rootListing: viewModel.dockerRootListing,
+            username: viewModel.hostConfig.username)
+    }
+
+    /// Podman's list of the login user says nothing about root's containers, so an incomplete list says so.
+    @ViewBuilder
+    private var rootListingSection: some View {
+        if viewModel.dockerContainersLoaded,
+            let note = ContainerScreenStatePolicy.rootListingNote(
+                viewModel.dockerRootListing, username: viewModel.hostConfig.username)
+        {
+            Section {
+                sudoAccessButtons
+            } header: {
+                Text("Containers of root")
+            } footer: {
+                Text(note)
+            }
+        }
+    }
+
     private var filterSection: some View {
-        DSSegmentedControl(
-            selection: $filter,
-            options: DockerContainerFilter.allCases,
-            label: { $0.title }
-        )
-        .plainListRow()
+        Section {
+            DSSegmentedControl(
+                selection: $filter,
+                options: DockerContainerFilter.allCases,
+                label: { $0.title }
+            )
+            .plainListRow()
+        } header: {
+            Text(runtimeName)
+        }
     }
 
     private var containerSections: some View {
@@ -260,7 +406,7 @@ struct DockerView: View {
     }
 
     private func containerGroupSection(_ group: ContainerGroupSummary, containers: [DockerContainer]) -> some View {
-        let stateColor = groupHealthColor(group.health)
+        let stateColor = group.attentionCount > 0 ? DS.warning : groupHealthColor(group.health)
 
         return Section {
             LabeledContent {
@@ -270,19 +416,14 @@ struct DockerView: View {
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: group.runningCount)
             } label: {
-                HStack(spacing: AppSpacing.m) {
+                if let attention = group.attentionText {
+                    DSChip(text: attention, style: .statusWarning, icon: "exclamationmark.triangle")
+                } else {
                     DSChip(
                         text: groupHealthText(group.health),
                         style: groupHealthStyle(group.health),
                         icon: groupHealthIcon(group.health)
                     )
-                    if group.attentionCount > 0 {
-                        DSChip(
-                            text: "\(group.attentionCount) need look",
-                            style: .statusWarning,
-                            icon: "exclamationmark.triangle"
-                        )
-                    }
                 }
             }
             ForEach(containers) { container in
@@ -306,12 +447,13 @@ struct DockerView: View {
 
     private func containerRow(_ container: DockerContainer) -> some View {
         Button {
+            closedDetailNotice = nil
             selectedContainer = container
         } label: {
             LabeledContent {
                 VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
                     if let stats = viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID] {
-                        Text(String(format: "%.1f%%", stats.cpuPercent))
+                        Text(stats.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "CPU unavailable")
                             .monospacedDigit()
                             .contentTransition(.numericText())
                             .animation(DS.valueChange, value: stats.cpuPercent)
@@ -341,6 +483,10 @@ struct DockerView: View {
     }
 
     private func containerSubtitle(for container: DockerContainer) -> String {
+        container.runsAsRoot ? "root • \(placeAndImage(of: container))" : placeAndImage(of: container)
+    }
+
+    private func placeAndImage(of container: DockerContainer) -> String {
         if let service = normalizedContainerLabel(container.composeService) {
             return "\(service) • \(container.image)"
         }
@@ -355,17 +501,6 @@ struct DockerView: View {
               !trimmed.isEmpty
         else { return nil }
         return trimmed
-    }
-
-    private func groupBadgeText(_ kind: ContainerGroupKind) -> String {
-        switch kind {
-        case .compose:
-            return "Compose"
-        case .pod:
-            return "Pod"
-        case .standalone:
-            return "Standalone"
-        }
     }
 
     private func groupBadgeIcon(_ kind: ContainerGroupKind) -> String {
@@ -386,7 +521,7 @@ struct DockerView: View {
         case .running:
             return "Running"
         case .partial:
-            return "Attention"
+            return "Partly running"
         case .stopped:
             return "Stopped"
         }
@@ -399,7 +534,7 @@ struct DockerView: View {
         case .running:
             return "play.circle"
         case .partial:
-            return "exclamationmark.triangle"
+            return "circle.lefthalf.filled"
         case .stopped:
             return "pause.circle"
         }
@@ -409,9 +544,7 @@ struct DockerView: View {
         switch health {
         case .healthy, .running:
             return .statusSuccess
-        case .partial:
-            return .statusWarning
-        case .stopped:
+        case .partial, .stopped:
             return .statusNeutral
         }
     }
@@ -420,9 +553,7 @@ struct DockerView: View {
         switch health {
         case .healthy, .running:
             return DS.success
-        case .partial:
-            return DS.warning
-        case .stopped:
+        case .partial, .stopped:
             return DS.textSecondary
         }
     }
@@ -461,21 +592,67 @@ struct DockerView: View {
         }
     }
 
-    private func errorBanner(_ message: String) -> some View {
+    private func closedDetailBanner(_ message: String) -> some View {
         Card {
             CardRow(
-                title: "\(runtimeName) refresh failed",
-                subtitle: errorSubtitle(message),
-                leadingIcon: "exclamationmark.triangle",
-                leadingIconColor: DS.destructive
+                title: "Action cancelled",
+                subtitle: message,
+                leadingIcon: "info.circle",
+                leadingIconColor: DS.textSecondary,
+                accessory: {
+                    Button("Dismiss") { closedDetailNotice = nil }
+                        .buttonStyle(.borderless)
+                }
             )
         }
     }
 
-    /// A failed refresh keeps the last list and statistics, so say how old they are.
-    private func errorSubtitle(_ message: String) -> String {
-        guard let updated = viewModel.dockerStatsUpdatedAt, !viewModel.dockerStats.isEmpty else { return message }
-        return "\(message)\nStatistics shown are from \(updated.formatted(date: .omitted, time: .standard))."
+    /// The last list and statistics stay on screen, so say how old they are.
+    private func staleBanner(_ reason: String) -> some View {
+        Card {
+            CardRow(
+                title: staleTitle(reason),
+                subtitle: staleSubtitle(reason),
+                leadingIcon: "exclamationmark.triangle",
+                leadingIconColor: DS.destructive
+            )
+            if ContainerRuntimeFailure(message: reason) == .sudoRefused {
+                sudoAccessButtons
+            }
+        }
+    }
+
+    private func staleTitle(_ reason: String) -> String {
+        if viewModel.connectionState != .connected { return "Containers are not being updated" }
+        return ContainerRuntimeFailure(message: reason) == .unreachable
+            ? "\(runtimeName) is not answering" : "\(runtimeName) refresh failed"
+    }
+
+    private func staleSubtitle(_ reason: String) -> String {
+        var lines = [reason]
+        if let listed = viewModel.dockerListedAt {
+            lines.append("The list is from \(readTime(listed)).")
+        }
+        if let updated = viewModel.dockerStatsUpdatedAt, !viewModel.dockerStats.isEmpty {
+            lines.append("Statistics shown are from \(readTime(updated)).")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func statsBanner(_ message: String) -> some View {
+        let lastRead = viewModel.dockerStatsUpdatedAt.map { "Last read at \(readTime($0)). " } ?? ""
+        return Card {
+            CardRow(
+                title: "Statistics unavailable",
+                subtitle: lastRead + message,
+                leadingIcon: "chart.bar.xaxis",
+                leadingIconColor: DS.warning
+            )
+        }
+    }
+
+    private func readTime(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .standard)
     }
 
     private func statusColor(_ status: DockerContainerStatus) -> Color {
@@ -487,6 +664,12 @@ struct DockerView: View {
         default: return DS.textTertiary
         }
     }
+}
+
+/// The server a sudo prompt was opened for; the password goes to that one or nowhere.
+private struct SudoPromptServer: Identifiable {
+    let id: UUID
+    let name: String
 }
 
 private enum DockerContainerFilter: CaseIterable, Hashable {

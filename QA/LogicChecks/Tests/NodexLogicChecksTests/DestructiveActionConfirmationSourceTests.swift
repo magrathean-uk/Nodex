@@ -313,7 +313,9 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(code.contains("ContainerDetailBinding"))
         #expect(Self.matches(code, #"onChange\(of: binding, initial: true\)[\s\S]{0,200}?pendingDestructiveAction = nil[\s\S]{0,40}?shortcutActionConfirmation = nil"#))
         #expect(code.contains("DockerContainerDetailView(container: container, serverID: viewModel.hostConfig.id)"))
-        #expect(code.contains("ContainerActionVerification.isPendingVerification("))
+        #expect(code.contains("ContainerActionVerification.outcome("))
+        // A confirmation that the change cancels is explained on the list, before the state that proves it is cleared.
+        #expect(Self.matches(code, #"reportCancelledConfirmation\(state\)\s*pendingDestructiveAction = nil"#))
         let vm = try Self.code("Nodex/App/AppViewModel+Docker.swift")
         #expect(Self.functionBody(vm, "performDockerAction").contains("PowerExecutionGuard.allows(expected: expectedServerID"))
     }
@@ -326,7 +328,7 @@ struct DestructiveActionConfirmationSourceTests {
         let run = Self.functionBody(code, "runAction")
         #expect(Self.matches(run, #"let result = await viewModel\.performDockerAction\("#))
         #expect(Self.matches(run, #"case \.failure\(let message\):\s*actionFailure = message"#))
-        #expect(Self.matches(run, #"case \.success:\s*if action == \.removeForce \{ dismiss\(\) \}"#))
+        #expect(Self.matches(run, #"case \.success:\s*if action == \.remove \{ dismiss\(\) \}"#))
         #expect(Self.occurrences(run, "dismiss()") == 1)
         #expect(Self.matches(code, #"\.alert\(\s*"[^"]*"\s*,\s*isPresented: Binding\(\s*get: \{ actionFailure != nil \}"#))
         // 32: only the newest load assigns logs and clears loading; refresh is disabled while loading.
@@ -335,7 +337,7 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.matches(load, #"guard generation == loadGeneration else \{ return \}\s*logs = loaded\s*isLoading = false"#))
         #expect(Self.matches(code, #"Task \{ await loadLogs\(\) \}\s*\} label: \{\s*Label\("[^"]*", systemImage: "[^"]*"\)\s*\}\s*\.disabled\(isLoading\)"#))
         // 35: the Shortcut dialog's Remove button is destructive; the other actions are not.
-        #expect(Self.matches(code, #"Button\(shortcutActionDisplayName\(action\), role: action == \.removeForce \? \.destructive : nil\)"#))
+        #expect(Self.matches(code, #"Button\(shortcutActionDisplayName\(action\), role: action == \.remove \? \.destructive : nil\)"#))
     }
 
     // MARK: History

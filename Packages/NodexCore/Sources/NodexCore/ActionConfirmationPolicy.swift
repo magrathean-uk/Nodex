@@ -74,13 +74,13 @@ public enum ActionConfirmationPolicy {
         }
     }
 
-    /// Stop, restart and force remove confirm; start stays one tap.
+    /// Stop, restart and remove confirm; start and resume stay one tap.
     public static func container(
         action: DockerCommandAction, container: String, server: String
     ) -> ActionConfirmation? {
         let server = serverName(server)
         switch action {
-        case .start:
+        case .start, .unpause:
             return nil
         case .stop:
             return ActionConfirmation(
@@ -92,10 +92,10 @@ public enum ActionConfirmationPolicy {
                 title: "Restart \(container) on \(server)?",
                 message: "This restarts container \(container) on \(server) and interrupts what it is serving.",
                 confirmLabel: "Restart")
-        case .removeForce:
+        case .remove:
             return ActionConfirmation(
                 title: "Remove \(container) on \(server)?",
-                message: "This permanently deletes container \(container) on \(server).",
+                message: "This permanently deletes container \(container) on \(server). Nothing is deleted if it has started again.",
                 confirmLabel: "Remove")
         }
     }

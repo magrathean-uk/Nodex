@@ -50,7 +50,7 @@ struct ActionConfirmationPolicyTests {
         #expect(ActionConfirmationPolicy.service(action: "mask", service: "nginx", server: "web-1") != nil)
     }
 
-    @Test(arguments: [DockerCommandAction.stop, .restart, .removeForce])
+    @Test(arguments: [DockerCommandAction.stop, .restart, .remove])
     func containerStopRestartAndRemoveConfirm(action: DockerCommandAction) throws {
         let confirmation = try #require(
             ActionConfirmationPolicy.container(action: action, container: "api", server: "web-1"))
@@ -60,15 +60,16 @@ struct ActionConfirmationPolicyTests {
         #expect(confirmation.message.contains("web-1"))
     }
 
-    @Test func containerStartStaysOneTap() {
+    @Test func containerStartAndResumeStayOneTap() {
         #expect(ActionConfirmationPolicy.container(action: .start, container: "api", server: "web-1") == nil)
+        #expect(ActionConfirmationPolicy.container(action: .unpause, container: "api", server: "web-1") == nil)
     }
 
     @Test func everyDockerActionIsDecidedExplicitly() {
         let confirming = DockerCommandAction.allCases.filter {
             ActionConfirmationPolicy.container(action: $0, container: "api", server: "web-1") != nil
         }
-        #expect(Set(confirming) == [.stop, .restart, .removeForce])
+        #expect(Set(confirming) == [.stop, .restart, .remove])
     }
 
     @Test func clearHistoryNamesTheServer() {
@@ -106,7 +107,7 @@ struct ActionConfirmationPolicyTests {
         #expect(
             ActionConfirmationPolicy.containerRoute(action: .start, container: "db", server: "web-1")
                 == .run)
-        for action in [DockerCommandAction.stop, .restart, .removeForce] {
+        for action in [DockerCommandAction.stop, .restart, .remove] {
             if case .confirm = ActionConfirmationPolicy.containerRoute(
                 action: action, container: "db", server: "web-1")
             {} else { Issue.record("container \(action) must confirm") }

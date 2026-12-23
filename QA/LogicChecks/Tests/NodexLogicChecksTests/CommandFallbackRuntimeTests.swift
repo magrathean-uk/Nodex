@@ -112,8 +112,6 @@ struct CommandFallbackRuntimeTests {
     /// Each read loses its command on the shell (a timeout). The plans are built by the app's own callers.
     static let callerScenarios = #"""
         let monitor = MonitoringService(sshClient: client)
-        var sudoDocker = host
-        sudoDocker.capabilities = ServerCapabilities(dockerNeedsSudo: true)
         var rootUser = host
         rootUser.username = "root"
         func lost(_ label: String, _ call: (SSHClient) async throws -> String) async {
@@ -124,7 +122,7 @@ struct CommandFallbackRuntimeTests {
         let stats = RemoteCommandPlan.shell("docker stats --no-stream", timeout: 15, privilege: .sudo, readOnly: true)
         await lost("sudo-plan") { try await $0.execute(on: host, plan: stats) }
         await lost("root-sudo-plan") { try await $0.execute(on: rootUser, plan: stats) }
-        await lost("sudo-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: sudoDocker); return "parsed" }
+        await lost("sudo-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host, access: .sudo(password: nil)); return "parsed" }
         await lost("root-service-logs") { _ in
             _ = try await monitor.fetchServiceLogs(host: host, service: "nginx.service", lines: 50, useRoot: true)
             return "parsed"
@@ -148,7 +146,7 @@ struct CommandFallbackRuntimeTests {
             _ = try await monitor.fetchServiceLogs(host: host, service: "nginx.service", lines: 50, useRoot: false)
             return "parsed"
         }
-        await lost("user-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host); return "parsed" }
+        await lost("user-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host, access: .loginUser); return "parsed" }
         """#
 
     static let callerLines: Result<[String], any Error> = Result {

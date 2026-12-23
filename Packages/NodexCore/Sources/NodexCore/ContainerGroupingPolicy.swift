@@ -31,6 +31,8 @@ public struct ContainerGroupMember: Equatable, Sendable {
     public var podName: String?
     public var isRunning: Bool
     public var health: ContainerHealthCheck?
+    /// Dead or restarting: unlike a stopped container, never a state somebody chose.
+    public var isFailing: Bool
 
     public init(
         id: String,
@@ -40,7 +42,8 @@ public struct ContainerGroupMember: Equatable, Sendable {
         composeService: String? = nil,
         podName: String? = nil,
         isRunning: Bool,
-        health: ContainerHealthCheck? = nil
+        health: ContainerHealthCheck? = nil,
+        isFailing: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -50,6 +53,7 @@ public struct ContainerGroupMember: Equatable, Sendable {
         self.podName = podName
         self.isRunning = isRunning
         self.health = health
+        self.isFailing = isFailing
     }
 }
 
@@ -61,6 +65,7 @@ public struct ContainerGroupSummary: Identifiable, Equatable, Sendable {
     public var subtitle: String
     public var memberIDs: [String]
     public var runningCount: Int
+    /// Members that are dead, restarting or unhealthy. A stopped container is not a problem by itself.
     public var attentionCount: Int
     public var totalCount: Int
     public var distinctImages: Int
@@ -70,6 +75,11 @@ public struct ContainerGroupSummary: Identifiable, Equatable, Sendable {
     public var visibleCount: Int { visibleMemberIDs.count }
     /// True when some members of the group are hidden by a search or filter.
     public var isFiltered: Bool { visibleMemberIDs.count != memberIDs.count }
+    /// Nil when no member needs attention.
+    public var attentionText: String? {
+        guard attentionCount > 0 else { return nil }
+        return attentionCount == 1 ? "1 needs attention" : "\(attentionCount) need attention"
+    }
 
     public init(
         id: String,
@@ -174,7 +184,7 @@ public enum ContainerGroupingPolicy {
         let sortedMembers = members.sorted(by: memberSort)
         let images = Set(sortedMembers.map(\.image).filter { !$0.isEmpty })
         let runningCount = sortedMembers.filter(\.isRunning).count
-        let attentionCount = sortedMembers.filter { !$0.isRunning || $0.health == .unhealthy }.count
+        let attentionCount = sortedMembers.filter { $0.isFailing || ($0.isRunning && $0.health == .unhealthy) }.count
         return ContainerGroupSummary(
             id: id,
             kind: kind,

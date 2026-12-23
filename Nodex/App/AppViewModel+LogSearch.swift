@@ -82,14 +82,17 @@ extension AppViewModel {
             return "2026-05-06T19:30:00Z demo container log line\n2026-05-06T19:31:00Z request ok"
         }
         guard connectionState == .connected else { return "Connect first." }
+        let host = hostConfig
+        let access = await containerAccess(for: containerID, on: host)
         do {
             return try await monitoringService.fetchDockerLogExplorer(
-                host: hostConfig,
+                host: host,
                 containerID: containerID,
                 lines: lines,
                 sinceMinutes: sinceMinutes,
                 search: search,
-                windowEnd: windowEnd
+                windowEnd: windowEnd,
+                access: access
             )
         } catch {
             return "Failed: \(error.localizedDescription)"
