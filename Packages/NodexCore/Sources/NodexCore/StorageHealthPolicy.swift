@@ -98,11 +98,14 @@ public enum StorageHealthPolicy {
         var rows: [(mount: String, percent: Int)] = []
         var wasRead = false
         for line in (section ?? "").split(separator: "\n").dropFirst() {
-            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard parts.count >= 7 else { continue }
+            // `df -i` has the same columns, with inodes instead of bytes.
+            guard let fields = DFLineParser.parse(String(line)) else { continue }
             wasRead = true
-            guard !ignoredFilesystems.contains(parts[1].lowercased()), let percent = percentValue(parts[5]) else { continue }
-            rows.append((mount: parts[6], percent: percent))
+            // The root of a container or of a system with a writable overlay is an overlay, and it can fill up.
+            let type = fields.fsType.lowercased()
+            let isIgnored = ignoredFilesystems.contains(type) && !(type == "overlay" && fields.mountPoint == "/")
+            guard !isIgnored, let percent = fields.usedPercent else { continue }
+            rows.append((mount: fields.mountPoint, percent: percent))
         }
         return (rows, wasRead)
     }

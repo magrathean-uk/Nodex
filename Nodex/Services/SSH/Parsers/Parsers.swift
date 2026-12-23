@@ -54,9 +54,10 @@ internal enum Parsers {
         from cpuStatRaw: String, loadRaw: String, uptimeRaw: String, previous: CPUSummary?
     ) -> CPUSummary {
         let loadParts = loadRaw.split(whereSeparator: { $0.isWhitespace })
-        let load1 = Double(loadParts[safe: 0] ?? "") ?? 0
-        let load5 = Double(loadParts[safe: 1] ?? "") ?? 0
-        let load15 = Double(loadParts[safe: 2] ?? "") ?? 0
+        func load(_ index: Int) -> Double? {
+            guard let value = Double(loadParts[safe: index] ?? ""), value.isFinite, value >= 0 else { return nil }
+            return value
+        }
 
         let reportedUptime =
             Double(uptimeRaw.split(whereSeparator: { $0.isWhitespace }).first ?? "") ?? 0
@@ -64,75 +65,19 @@ internal enum Parsers {
         let uptimeSeconds = (0...3_200_000_000).contains(reportedUptime) ? reportedUptime : 0
         let previousTotals = previous?.rawTotals ?? [:]
 
-        let rows = cpuStatRaw.split(separator: "\n")
         var coreSamples: [CPUCoreSample] = []
-        var newTotals: [String: CPUTickSnapshot] = [:]
-        var totalUsage: Double = 0
+        var newTotals: [String: CPUTicks] = [:]
+        var totalUsage: Double?
 
-        for line in rows {
-            let parts = line.split(whereSeparator: { $0.isWhitespace })
-            guard !parts.isEmpty, parts[0].hasPrefix("cpu") else { continue }
-            guard parts.count >= 8 else { continue }
-            let label = String(parts[0])
-            let snapshot = CPUTickSnapshot(
-                user: Double(parts[safe: 1] ?? "") ?? 0,
-                nice: Double(parts[safe: 2] ?? "") ?? 0,
-                system: Double(parts[safe: 3] ?? "") ?? 0,
-                idle: Double(parts[safe: 4] ?? "") ?? 0,
-                iowait: Double(parts[safe: 5] ?? "") ?? 0,
-                irq: Double(parts[safe: 6] ?? "") ?? 0,
-                softirq: Double(parts[safe: 7] ?? "") ?? 0,
-                steal: Double(parts[safe: 8] ?? "") ?? 0
-            )
-            newTotals[label] = snapshot
-            let usage: Double
-            if let previousSnapshot = previousTotals[label] {
-                let deltaTotal = snapshot.total - previousSnapshot.total
-                let deltaIdle = snapshot.idleTotal - previousSnapshot.idleTotal
-                if deltaTotal > 0 {
-                    usage = max(0, min(100, ((deltaTotal - deltaIdle) / deltaTotal) * 100))
-                } else {
-                    usage = 0
-                }
-            } else {
-                // First sample: approximate usage from absolute counters
-                let total = snapshot.total
-                let idle = snapshot.idleTotal
-                usage = total > 0 ? max(0, min(100, ((total - idle) / total) * 100)) : 0
-            }
-
+        for line in cpuStatRaw.split(separator: "\n") {
+            guard let (label, ticks) = CPUTicks.parse(line) else { continue }
+            newTotals[label] = ticks
+            // Without an earlier sample the counters only give the average since boot, which is no current load.
+            guard let usage = previousTotals[label].flatMap({ ticks.usagePercent(since: $0) }) else { continue }
             if label == "cpu" {
                 totalUsage = usage
             } else if let id = Int(label.dropFirst(3)) {
-                let userShare: Double
-                let systemShare: Double
-                let idleShare: Double
-                let iowaitShare: Double
-                if let previousSnapshot = previousTotals[label] {
-                    let deltaTotal = max(1, snapshot.total - previousSnapshot.total)
-                    userShare = max(0, (snapshot.user - previousSnapshot.user) / deltaTotal * 100)
-                    systemShare = max(
-                        0, (snapshot.system - previousSnapshot.system) / deltaTotal * 100)
-                    idleShare = max(0, (snapshot.idle - previousSnapshot.idle) / deltaTotal * 100)
-                    iowaitShare = max(
-                        0, (snapshot.iowait - previousSnapshot.iowait) / deltaTotal * 100)
-                } else {
-                    let total = max(1, snapshot.total)
-                    userShare = snapshot.user / total * 100
-                    systemShare = snapshot.system / total * 100
-                    idleShare = snapshot.idle / total * 100
-                    iowaitShare = snapshot.iowait / total * 100
-                }
-                coreSamples.append(
-                    CPUCoreSample(
-                        id: id,
-                        user: userShare,
-                        system: systemShare,
-                        idle: idleShare,
-                        iowait: iowaitShare,
-                        totalUsage: usage
-                    )
-                )
+                coreSamples.append(CPUCoreSample(id: id, totalUsage: usage))
             }
         }
 
@@ -141,9 +86,9 @@ internal enum Parsers {
         return CPUSummary(
             totalUsage: totalUsage,
             perCore: coreSamples,
-            load1: load1,
-            load5: load5,
-            load15: load15,
+            load1: load(0),
+            load5: load(1),
+            load15: load(2),
             uptimeSeconds: uptimeSeconds,
             rawTotals: newTotals
         )
@@ -151,41 +96,17 @@ internal enum Parsers {
 
     // MARK: - Memory
     static func parseMemory(from meminfoRaw: String) -> MemoryInfo {
-        let usedKeys: Set<String> = [
-            "MemTotal", "MemFree", "MemAvailable", "Buffers", "Cached", "SReclaimable", "SwapTotal", "SwapFree",
-        ]
-        // A quarter of the range each, so that no sum of these fields can overflow, here or in a view.
-        let largest = Int64.max / 4
-        var map: [String: Int64] = [:]
-        for line in meminfoRaw.split(separator: "\n") {
-            let parts = line.split(separator: ":")
-            guard parts.count >= 2 else { continue }
-            let key = parts[0].trimmingCharacters(in: .whitespaces)
-            guard usedKeys.contains(key) else { continue }
-            let valueString = parts[1].split(whereSeparator: { $0.isWhitespace }).first ?? "0"
-            guard let value = Int64(valueString), value >= 0 else { continue }
-            map[key] = min(SaturatingArithmetic.multiply(value, 1024), largest)
-        }
-
-        let total = map["MemTotal"] ?? 0
-        let free = map["MemFree"] ?? 0
-        let buffers = map["Buffers"] ?? 0
-        let cached = (map["Cached"] ?? 0) + (map["SReclaimable"] ?? 0)
-        let available = map["MemAvailable"] ?? (free + buffers + cached)
-        let used = max(0, total - available)
-        let swapTotal = map["SwapTotal"] ?? 0
-        let swapFree = map["SwapFree"] ?? 0
-        let swapUsed = max(0, swapTotal - swapFree)
-
+        // All zero when the server did not report its memory; a total of zero means "not measured" everywhere.
+        let info = MemInfo.parse(meminfoRaw)
         return MemoryInfo(
-            totalBytes: total,
-            usedBytes: used,
-            freeBytes: free,
-            availableBytes: available,
-            cachedBytes: cached,
-            buffersBytes: buffers,
-            swapTotalBytes: swapTotal,
-            swapUsedBytes: swapUsed
+            totalBytes: info?.totalBytes ?? 0,
+            usedBytes: info?.usedBytes ?? 0,
+            freeBytes: info?.freeBytes ?? 0,
+            availableBytes: info?.availableBytes ?? 0,
+            cachedBytes: info?.cachedBytes ?? 0,
+            buffersBytes: info?.buffersBytes ?? 0,
+            swapTotalBytes: info?.swapTotalBytes ?? 0,
+            swapUsedBytes: info.map { max(0, $0.swapTotalBytes - $0.swapFreeBytes) } ?? 0
         )
     }
 
@@ -201,7 +122,9 @@ internal enum Parsers {
             let total = fields.totalBytes
             let used = fields.usedBytes
             let mountPoint = fields.mountPoint
-            guard !isPseudoFilesystem(fsType) else { continue }
+            // The root volume counts whatever its type: in a container, and with a read-only root under a
+            // writable layer, it is an overlay.
+            guard mountPoint == "/" || !isPseudoFilesystem(fsType) else { continue }
             mounts.append(
                 DiskMount(
                     id: "\(device)-\(mountPoint)",
@@ -209,72 +132,11 @@ internal enum Parsers {
                     mountPoint: mountPoint,
                     fsType: fsType,
                     totalBytes: total,
-                    usedBytes: used
+                    usedBytes: used,
+                    usagePercent: fields.usedPercent.map { Double($0) }
                 ))
         }
         return mounts
-    }
-
-    static func parseLsblk(lsblkRaw: String) -> [String: (
-        mountPoint: String?, fsType: String?, sizeBytes: Int64?
-    )] {
-        var result: [String: (mountPoint: String?, fsType: String?, sizeBytes: Int64?)] = [:]
-        for line in lsblkRaw.split(separator: "\n") {
-            var name: String?
-            var mount: String?
-            var fstype: String?
-            var sizeBytes: Int64?
-            for token in tokenizeKeyValueLine(String(line)) {
-                switch token.key {
-                case "NAME": name = token.value
-                case "MOUNTPOINT": mount = token.value?.isEmpty == true ? nil : token.value
-                case "FSTYPE": fstype = token.value
-                case "SIZE": sizeBytes = bytes(fromSizeString: token.value ?? "")
-                default: break
-                }
-            }
-            if let name {
-                result[name] = (mountPoint: mount, fsType: fstype, sizeBytes: sizeBytes)
-            }
-        }
-        return result
-    }
-
-    static func parseDiskstats(
-        currentRaw: String, previousRaw: String?, intervalSeconds: TimeInterval
-    ) -> [DiskDeviceStats] {
-        guard intervalSeconds > 0 else { return [] }
-        let current = diskstatsMap(from: currentRaw)
-        let previous = diskstatsMap(from: previousRaw ?? "")
-        var results: [DiskDeviceStats] = []
-
-        for (name, snap) in current {
-            guard !isVirtualDisk(name) else { continue }
-            guard let prev = previous[name] else { continue }
-            let deltaReads = Double(snap.reads - prev.reads)
-            let deltaWrites = Double(snap.writes - prev.writes)
-            let deltaSectorsRead = Double(snap.sectorsRead - prev.sectorsRead)
-            let deltaSectorsWritten = Double(snap.sectorsWritten - prev.sectorsWritten)
-            let deltaIoMs = Double(snap.ioMs - prev.ioMs)
-
-            let readIOPS = max(0, deltaReads / intervalSeconds)
-            let writeIOPS = max(0, deltaWrites / intervalSeconds)
-            let readBps = max(0, deltaSectorsRead * 512 / intervalSeconds)
-            let writeBps = max(0, deltaSectorsWritten * 512 / intervalSeconds)
-            let util = max(0, min(100, deltaIoMs / (intervalSeconds * 10)))
-
-            results.append(
-                DiskDeviceStats(
-                    id: name,
-                    name: name,
-                    readBytesPerSec: readBps,
-                    writeBytesPerSec: writeBps,
-                    readIOPS: readIOPS,
-                    writeIOPS: writeIOPS,
-                    utilPercent: util
-                ))
-        }
-        return results.sorted { $0.name < $1.name }
     }
 
     // MARK: - Network
@@ -526,39 +388,6 @@ internal enum Parsers {
         }
         return JournalReading(
             events: events, unreadableEntries: unreadableEntries, hiddenFromAccount: hiddenFromAccount)
-    }
-
-    private static func diskstatsMap(from raw: String) -> [String: DiskstatSnapshot] {
-        var result: [String: DiskstatSnapshot] = [:]
-        for line in raw.split(separator: "\n") {
-            let parts = line.split(whereSeparator: { $0.isWhitespace })
-            guard parts.count >= 14 else { continue }
-            let name = String(parts[2])
-            let reads = Int64(parts[3]) ?? 0
-            let sectorsRead = Int64(parts[5]) ?? 0
-            let readTime = Int64(parts[6]) ?? 0
-            let writes = Int64(parts[7]) ?? 0
-            let sectorsWritten = Int64(parts[9]) ?? 0
-            let writeTime = Int64(parts[10]) ?? 0
-            let ioMs = Int64(parts[12]) ?? 0
-            // Counters are never negative; without this the difference of two samples can overflow.
-            guard [reads, sectorsRead, readTime, writes, sectorsWritten, writeTime, ioMs].allSatisfy({ $0 >= 0 })
-            else { continue }
-            result[name] = DiskstatSnapshot(
-                reads: reads,
-                writes: writes,
-                sectorsRead: sectorsRead,
-                sectorsWritten: sectorsWritten,
-                readTime: readTime,
-                writeTime: writeTime,
-                ioMs: ioMs
-            )
-        }
-        return result
-    }
-
-    static func isVirtualDisk(_ name: String) -> Bool {
-        name.hasPrefix("loop") || name.hasPrefix("ram") || name.hasPrefix("fd")
     }
 
     static func isPseudoFilesystem(_ type: String) -> Bool {
@@ -891,41 +720,6 @@ internal enum Parsers {
         return Date(timeIntervalSince1970: micros / 1_000_000.0)
     }
 
-    // MARK: - Helpers
-    static func tokenizeKeyValueLine(_ line: String) -> [(key: String, value: String?)] {
-        var tokens: [(String, String?)] = []
-        let parts = line.split(whereSeparator: { $0.isWhitespace })
-        for part in parts {
-            let keyValue = part.split(separator: "=", maxSplits: 1).map(String.init)
-            guard keyValue.count == 2 else { continue }
-            let key = keyValue[0]
-            let value = keyValue[1].trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-            tokens.append((key, value))
-        }
-        return tokens
-    }
-
-    static func bytes(fromSizeString value: String) -> Int64? {
-        // "nan", "inf" and negative numbers parse as Double but are not sizes.
-        func size(_ number: Double) -> Int64? {
-            number.isFinite && number >= 0 ? SaturatingArithmetic.int64(number) : nil
-        }
-        guard !value.isEmpty else { return nil }
-        if let numeric = Double(value) {
-            return size(numeric)
-        }
-        let suffix = value.last
-        let numberString = value.dropLast()
-        guard let number = Double(numberString) else { return nil }
-        switch suffix?.uppercased() {
-        case "K": return size(number * 1024)
-        case "M": return size(number * 1024 * 1024)
-        case "G": return size(number * 1024 * 1024 * 1024)
-        case "T": return size(number * 1024 * 1024 * 1024 * 1024)
-        default: return size(number)
-        }
-    }
-
     // MARK: - Docker Parsing
 
     static func parseDockerContainers(raw: String) -> [DockerContainer] {
@@ -993,16 +787,6 @@ internal enum Parsers {
 }
 
 // MARK: - Helper structs
-
-private struct DiskstatSnapshot {
-    let reads: Int64
-    let writes: Int64
-    let sectorsRead: Int64
-    let sectorsWritten: Int64
-    let readTime: Int64
-    let writeTime: Int64
-    let ioMs: Int64
-}
 
 private struct SystemdUnit: Codable {
     let name: String?

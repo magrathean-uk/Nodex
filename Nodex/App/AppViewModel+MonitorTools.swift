@@ -100,24 +100,14 @@ extension AppViewModel {
         let records = metricsStore.records(for: hostConfig.id, lastHours: 24)
         let cpuSamples = records.isEmpty ? cpuHistory.map(\.value) : records.compactMap(\.cpuUsage)
         let findings = AnomalyBaselinePolicy.findings(for: [
-            // The first poll holds 0 for the processor, which is no reading (see OverviewMetrics.cpuIsWaiting).
+            AnomalyMetric(name: "cpu", samples: cpuSamples, current: overview.cpuUsagePercent),
             AnomalyMetric(
-                name: "cpu", samples: cpuSamples, current: overview.cpuIsWaiting ? nil : overview.cpuUsagePercent),
+                name: "memory", samples: records.compactMap(\.memoryUsage),
+                current: MetricReadingPolicy.percent(used: overview.memUsedBytes, total: overview.memTotalBytes)),
             AnomalyMetric(
-                name: "memory", samples: records.compactMap(\.memoryUsage), current: currentMemoryUsagePercent()),
-            AnomalyMetric(name: "disk", samples: records.compactMap(\.diskUsage), current: currentDiskUsagePercent())
+                name: "disk", samples: records.compactMap(\.diskUsage), current: overview.rootVolume?.usagePercent)
         ])
         return formatFindings(findings, empty: "No anomalies with current local history.")
-    }
-
-    private func currentMemoryUsagePercent() -> Double? {
-        guard overview.memTotalBytes > 0 else { return nil }
-        return (Double(overview.memUsedBytes) / Double(overview.memTotalBytes)) * 100
-    }
-
-    private func currentDiskUsagePercent() -> Double? {
-        guard overview.rootTotalBytes > 0 else { return nil }
-        return (Double(overview.rootUsedBytes) / Double(overview.rootTotalBytes)) * 100
     }
 
     /// `empty` only when every source was read: an unread one is named below the list, or in its place.

@@ -137,10 +137,9 @@ public enum BackgroundHostFactsPolicy {
 
     public static func parse(_ raw: String) -> (facts: HealthFacts, coverage: BackgroundFactCoverage) {
         var section = ""
-        var cpu1: [Double] = []
-        var cpu2: [Double] = []
-        var memTotal: Double?
-        var memAvailable: Double?
+        var cpu1: CPUTicks?
+        var cpu2: CPUTicks?
+        var memoryLines: [String] = []
         var diskUsage: Double?
         var failedServices: Set<String> = []
         var failedServicesEnumerated = false
@@ -164,25 +163,15 @@ public enum BackgroundHostFactsPolicy {
 
             switch section {
             case "[CPU1]":
-                if cpu1.isEmpty, let values = cpuStatValues(trimmed) { cpu1 = values }
+                if cpu1 == nil { cpu1 = totalTicks(trimmed) }
             case "[CPU2]":
-                if cpu2.isEmpty, let values = cpuStatValues(trimmed) { cpu2 = values }
+                if cpu2 == nil { cpu2 = totalTicks(trimmed) }
             case "[MEM]":
-                let parts = trimmed.split(separator: ":", maxSplits: 1).map(String.init)
-                guard parts.count == 2 else { continue }
-                let value = Double(
-                    parts[1].trimmingCharacters(in: .whitespaces)
-                        .split(separator: " ").first.map(String.init) ?? ""
-                )
-                if parts[0] == "MemTotal" { memTotal = value }
-                if parts[0] == "MemAvailable" { memAvailable = value }
+                memoryLines.append(trimmed)
             case "[DISK]":
-                // df -P: Filesystem 1-blocks Used Available Capacity Mounted-on
-                let parts = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
-                guard parts.count >= 6, parts[4].hasSuffix("%"),
-                      let percent = Double(parts[4].dropLast())
-                else { continue }
-                if diskUsage == nil { diskUsage = percent }
+                if diskUsage == nil {
+                    diskUsage = DFLineParser.parse(trimmed, hasType: false)?.usedPercent.map { Double($0) }
+                }
             case "[FAILED]":
                 let parts = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
                 // Some systemd versions prefix a bullet even with --plain.
@@ -212,28 +201,16 @@ public enum BackgroundHostFactsPolicy {
             }
         }
 
-        var cpuUsage: Double?
-        if cpu1.count >= 5, cpu2.count >= 5 {
-            let total1 = cpu1.reduce(0, +)
-            let total2 = cpu2.reduce(0, +)
-            // idle (index 3) + iowait (index 4) count as not-busy.
-            let idle1 = cpu1[3] + cpu1[4]
-            let idle2 = cpu2[3] + cpu2[4]
-            let totalDelta = total2 - total1
-            if totalDelta > 0 {
-                let busyDelta = totalDelta - (idle2 - idle1)
-                cpuUsage = min(max((busyDelta / totalDelta) * 100, 0), 100)
-            }
-        }
-
-        var memoryUsage: Double?
-        if let memTotal, let memAvailable, memTotal > 0 {
-            memoryUsage = min(max((1 - memAvailable / memTotal) * 100, 0), 100)
+        let cpuUsage: Double?
+        if let cpu1, let cpu2 {
+            cpuUsage = cpu2.usagePercent(since: cpu1)
+        } else {
+            cpuUsage = nil
         }
 
         let facts = HealthFacts(
             cpuUsage: cpuUsage,
-            memoryUsage: memoryUsage,
+            memoryUsage: MemInfo.parse(memoryLines.joined(separator: "\n"))?.usedPercent,
             diskUsage: diskUsage,
             failedServices: failedServices,
             openPorts: ports,
@@ -248,11 +225,8 @@ public enum BackgroundHostFactsPolicy {
         return (facts, coverage)
     }
 
-    private static func cpuStatValues(_ line: String) -> [Double]? {
-        let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard let first = parts.first, first == "cpu" else { return nil }
-        let values = parts.dropFirst().compactMap(Double.init)
-        guard values.count >= 5 else { return nil }
-        return Array(values)
+    /// The counters of all cores together; a `cpuN` line is one core's.
+    private static func totalTicks(_ line: String) -> CPUTicks? {
+        CPUTicks.parse(Substring(line)).flatMap { $0.label == "cpu" ? $0.ticks : nil }
     }
 }

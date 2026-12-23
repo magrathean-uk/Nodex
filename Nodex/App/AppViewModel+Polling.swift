@@ -145,8 +145,7 @@ extension AppViewModel {
             snapshot: res.0,
             cpuSummary: res.1,
             tempReading: res.2,
-            diskstatsRaw: res.4,
-            netDevRaw: res.5,
+            netDevRaw: res.4,
             fastStart: fastStart
         )
         guard mayApplyResult(for: config.id) else { return }
@@ -214,25 +213,10 @@ extension AppViewModel {
         guard selectedServerID == serverID else { return }
         // Before the volumes, and also without any: those on screen are then the last ones that were read.
         overview.volumesIncomplete = parsed.mountsIncomplete
-        let mounts = parsed.mounts
-        if !mounts.isEmpty {
-            let rootVolume = mounts.first(where: { $0.mountPoint == "/" })
-            let volumes = mounts.map {
-                DiskVolume(
-                    mountPoint: $0.mountPoint,
-                    totalBytes: $0.totalBytes,
-                    usedBytes: $0.usedBytes,
-                    fsType: $0.fsType
-                )
-            }
-
+        if !parsed.mounts.isEmpty {
             var updated = overview
-            if let rootVolume {
-                updated.rootUsedBytes = rootVolume.usedBytes
-                updated.rootTotalBytes = rootVolume.totalBytes
-            }
-            updated.volumes = volumes
-            if rootVolume != nil { updated.rootObservedAt = Date() }
+            updated.volumes = parsed.mounts.map { DiskVolume(mount: $0) }
+            updated.volumesObservedAt = Date()
             overview = updated
         }
 
@@ -286,8 +270,7 @@ extension AppViewModel {
         // Slow readings are recorded when this poll observed them, with that time.
         let observedRoot = parsed.mounts.first(where: { $0.mountPoint == "/" })
         persistSlowReadings(
-            rootUsed: observedRoot?.usedBytes, rootTotal: observedRoot?.totalBytes,
-            temperature: parsed.thermalTemp, serverID: serverID)
+            disk: observedRoot?.usagePercent, temperature: parsed.thermalTemp, serverID: serverID)
     }
 
     func applyFastPollResult(
@@ -295,41 +278,26 @@ extension AppViewModel {
         snapshot: SystemSnapshot,
         cpuSummary: CPUSummary,
         tempReading: Double?,
-        diskstatsRaw: String,
         netDevRaw: String,
         fastStart: Date
     ) async {
         guard mayApplyResult(for: serverID) else { return }
         // A late startup result must not replace a newer one: order by observation time (#62).
         guard PublicationOrder.mayPublish(observedAt: fastStart, newestPublished: lastFastPollDate) else { return }
-        let interval = max(
-            fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
-            configuredPollInterval)
         let previousNetwork = network
-        let previousDiskstats = pollingService.previousDiskstatsRaw
-        let computed = await Task.detached(priority: .userInitiated) {
-            let updatedInterfaces = PollingService.rateAwareNetwork(
-                from: snapshot.interfaces,
-                previous: previousNetwork
-            )
-            let currentDiskstats = Parsers.parseDiskstats(
-                currentRaw: diskstatsRaw,
-                previousRaw: previousDiskstats,
-                intervalSeconds: interval
-            )
-            return (updatedInterfaces, currentDiskstats)
+        let updatedInterfaces = await Task.detached(priority: .userInitiated) {
+            PollingService.rateAwareNetwork(from: snapshot.interfaces, previous: previousNetwork)
         }.value
         guard mayApplyResult(for: serverID) else { return }
         // Another publication may have landed while the rates were computed.
         guard PublicationOrder.mayPublish(observedAt: fastStart, newestPublished: lastFastPollDate) else { return }
 
         // Only a result that is still the newest touches CPU state, so a late seed adds no duplicate point.
-        // The first CPU sample has no delta to compare with, so it is a waiting state, not a reading.
-        let cpuIsWaiting = previousCPUSummary == nil
         previousCPUSummary = cpuSummary
-        if !cpuIsWaiting {
+        // No usage (a first sample, a restarted server, unreadable counters) is a gap in the trend, not a zero.
+        if let cpuUsage = cpuSummary.totalUsage {
             cpuHistory = ChartSeriesPolicy.retained(
-                cpuHistory + [ChartSample(date: fastStart, value: cpuSummary.totalUsage)],
+                cpuHistory + [ChartSample(date: fastStart, value: cpuUsage)],
                 now: fastStart, window: 30 * 60, maxCount: 1800)
         }
 
@@ -337,12 +305,11 @@ extension AppViewModel {
         if NetworkStreamPolicy.streamOwnsRates(
             requested: isNetworkStreaming, lastFrameAt: lastNetworkFrameAt, now: Date())
         {
-            network = PollingService.keepingRates(of: network, in: computed.0)
+            network = PollingService.keepingRates(of: network, in: updatedInterfaces)
         } else {
-            network = computed.0
+            network = updatedInterfaces
         }
         pollingService.previousNetDevRaw = netDevRaw
-        pollingService.previousDiskstatsRaw = diskstatsRaw
         lastFastPollDate = fastStart
 
         if let temp = tempReading {
@@ -360,28 +327,22 @@ extension AppViewModel {
             cpu: snapshot.cpu,
             memory: snapshot.memory,
             mounts: snapshot.mounts,
-            disks: computed.1,
-            interfaces: computed.0
+            interfaces: updatedInterfaces
         )
 
-        var newOverview = overviewFromSnapshot(
-            fullSnapshot, cpuTemp: temperatures.cpu?.currentCelsius,
-            cpuIsWaiting: cpuIsWaiting
-        )
+        var newOverview = overviewFromSnapshot(fullSnapshot, cpuTemp: temperatures.cpu?.currentCelsius)
         // fastPollCore omits [DF], so mounts come only from the static poll every ~60s.
         // Preserve the last known volumes so the storage section never flickers empty.
         if fullSnapshot.mounts.isEmpty {
             newOverview.volumes = overview.volumes
-            newOverview.rootUsedBytes = overview.rootUsedBytes
-            newOverview.rootTotalBytes = overview.rootTotalBytes
             // Keep the age of the cached capacity: this poll did not measure it again.
-            newOverview.rootObservedAt = overview.rootObservedAt
+            newOverview.volumesObservedAt = overview.volumesObservedAt
             newOverview.volumesIncomplete = overview.volumesIncomplete
         }
         overview = newOverview
         persistMetricSnapshot(
             fullSnapshot: fullSnapshot,
-            cpuUsage: cpuIsWaiting ? nil : cpuSummary.totalUsage,
+            cpuUsage: cpuSummary.totalUsage,
             freshTemperature: tempReading,
             now: fastStart,
             serverID: serverID
@@ -596,7 +557,7 @@ extension AppViewModel {
             pollingService.sensorsSourceServerID = config.id
             // Read just now and the source, so it belongs in History; a reading kept from before does not.
             persistSlowReadings(
-                rootUsed: nil, rootTotal: nil, temperature: cpu.currentCelsius, serverID: config.id)
+                disk: nil, temperature: cpu.currentCelsius, serverID: config.id)
         } else {
             // No CPU reading in this result (GPU or other sensors only): merged once, it never clears a CPU
             // reading or becomes the source; a first such result settles the fallback.
@@ -618,25 +579,12 @@ extension AppViewModel {
     ) async -> OnboardingPrefetch? {
         do {
             let started = Date()
-            let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
+            let (snapshot, cpuSummary, tempReading, _, netDevRaw) =
                 try await monitoringService.fetchFastPollDirect(
                     host: config,
                     previousCPUSummary: nil,
                     previousNetDevRaw: nil
                 )
-            let interval = Double(max(1, config.pollIntervalSeconds))
-            let diskstats = Parsers.parseDiskstats(
-                currentRaw: diskstatsRaw,
-                previousRaw: nil,
-                intervalSeconds: interval
-            )
-            let fullSnapshot = SystemSnapshot(
-                cpu: snapshot.cpu,
-                memory: snapshot.memory,
-                mounts: snapshot.mounts,
-                disks: diskstats,
-                interfaces: snapshot.interfaces
-            )
             var temps = SystemTemperatures()
             if let temp = tempReading {
                 temps.cpu = TemperatureReading(
@@ -648,8 +596,7 @@ extension AppViewModel {
                     criticalCelsius: 100.0
                 )
             }
-            let overview = overviewFromSnapshot(
-                fullSnapshot, cpuTemp: temps.cpu?.currentCelsius, cpuIsWaiting: true)
+            let overview = overviewFromSnapshot(snapshot, cpuTemp: temps.cpu?.currentCelsius)
             let publicIP: String?
             if config.publicIPEnabled {
                 publicIP = try? await monitoringService.fetchPublicIPDirect(host: config)
@@ -664,7 +611,6 @@ extension AppViewModel {
                 publicIP: publicIP,
                 capabilities: capabilities,
                 netDevRaw: netDevRaw,
-                diskstatsRaw: diskstatsRaw,
                 timestamp: started
             )
         } catch {
@@ -682,7 +628,6 @@ extension AppViewModel {
         cpuHistory = []  // the first CPU sample has no delta yet
         previousCPUSummary = prefetch.cpuSummary
         pollingService.previousNetDevRaw = prefetch.netDevRaw
-        pollingService.previousDiskstatsRaw = prefetch.diskstatsRaw
         lastFastPollDate = prefetch.timestamp
         if hostConfig.publicIPEnabled {
             recordPublicIPResult(prefetch.publicIP, at: prefetch.timestamp)

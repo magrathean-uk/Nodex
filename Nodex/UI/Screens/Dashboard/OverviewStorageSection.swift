@@ -9,22 +9,44 @@ import SwiftUI
 
 extension OverviewView {
     var storageSection: some View {
-        Card(title: "Storage") {
-            let allVolumes = allStorageVolumes
-            if viewModel.overview.volumesIncomplete {
+        VolumesCard(
+            title: "Storage", volumes: viewModel.overview.volumes,
+            observedAt: viewModel.overview.volumesObservedAt,
+            isIncomplete: viewModel.overview.volumesIncomplete, now: readingNow)
+    }
+}
+
+// MARK: - Volumes Card
+
+/// The volumes of Overview and of the disk detail. The list outlives polls that could not read it, so once it
+/// is old it says when it was measured and drops the condition colours.
+struct VolumesCard: View {
+    let title: String
+    let volumes: [DiskVolume]
+    let observedAt: Date?
+    let isIncomplete: Bool
+    let now: Date
+
+    var body: some View {
+        Card(title: title, footer: volumes.isEmpty ? nil : footer) {
+            if isIncomplete {
                 IncompleteVolumesNote()
-            } else if allVolumes.isEmpty {
+            } else if volumes.isEmpty {
                 Text("No volumes reported yet. Storage appears after the first full poll.")
                     .foregroundStyle(DS.textSecondary)
             }
-            ForEach(allVolumes) { volume in
-                VolumeRow(volume: volume)
+            if let age = ReadingAge.note(observedAt: observedAt, now: now) {
+                Label(age, systemImage: "clock.arrow.circlepath")
+                    .foregroundStyle(DS.textSecondary)
+            }
+            ForEach(volumes) { volume in
+                VolumeRow(volume: volume, isCurrent: !MetricReadingPolicy.isStale(observedAt: observedAt, now: now))
             }
         }
     }
 
-    fileprivate var allStorageVolumes: [DiskVolume] {
-        viewModel.overview.volumes
+    private var footer: String {
+        "Percentages are those of df and leave out space reserved for the system."
     }
 }
 
@@ -46,6 +68,8 @@ struct IncompleteVolumesNote: View {
 /// filesystem, compact whole-number percentage and capacity that drops below the path when space is tight.
 struct VolumeRow: View {
     let volume: DiskVolume
+    /// False for an old reading, which shows no condition colour.
+    let isCurrent: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppSpacing.s) {
@@ -60,16 +84,18 @@ struct VolumeRow: View {
                     DSChip(text: "root", style: .tagAccent)
                 }
                 Spacer(minLength: AppSpacing.s)
-                Text(MetricFormatPolicy.compactPercent(volume.usagePercent))
+                Text(volume.usagePercent.map { MetricFormatPolicy.compactPercent($0) } ?? "Unknown")
                     .monospacedDigit()
-                    .foregroundStyle(severity.color)
+                    .foregroundStyle(tint)
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: volume.usagePercent)
             }
 
-            ProgressView(value: usageFraction)
-                .tint(severity.color)
-                .animation(DS.valueChange, value: usageFraction)
+            if let percent = volume.usagePercent {
+                ProgressView(value: min(max(percent / 100, 0), 1))
+                    .tint(tint)
+                    .animation(DS.valueChange, value: percent)
+            }
 
             ViewThatFits(in: .horizontal) {
                 HStack {
@@ -100,15 +126,9 @@ struct VolumeRow: View {
             .animation(DS.valueChange, value: volume.usedBytes)
     }
 
-    private var severity: MetricSeverity {
-        MetricSeverityPolicy.percent(volume.totalBytes > 0 ? volume.usagePercent : nil)
-    }
-
-    private var usageFraction: Double {
-        guard volume.totalBytes > 0 else { return 0 }
-        let fraction = Double(volume.usedBytes) / Double(volume.totalBytes)
-        guard fraction.isFinite else { return 0 }
-        return min(max(fraction, 0), 1)
+    private var tint: Color {
+        guard isCurrent, let percent = volume.usagePercent else { return DS.textSecondary }
+        return MetricSeverityPolicy.percent(percent).color
     }
 }
 

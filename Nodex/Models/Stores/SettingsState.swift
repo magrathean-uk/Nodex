@@ -216,10 +216,6 @@ final class SettingsState {
         await viewModel.evaluateHealthRulesOutcome(rules)
     }
 
-    func evaluateHealthRules(_ rules: [HealthRule]) async -> [HealthFinding] {
-        await viewModel.evaluateHealthRules(rules)
-    }
-
     func isBackgroundAlertsEnabled(for serverID: UUID?) -> Bool {
         viewModel.isBackgroundAlertsEnabled(for: serverID)
     }

@@ -14,7 +14,6 @@ final class PollingService {
     // Delta state for computing rates between polls
     var previousCPUSummary: CPUSummary?
     var previousNetDevRaw: String?
-    var previousDiskstatsRaw: String?
     
     // Timing
     var lastSlowPollDate: Date?
@@ -33,7 +32,6 @@ final class PollingService {
     func reset() {
         previousCPUSummary = nil
         previousNetDevRaw = nil
-        previousDiskstatsRaw = nil
         lastSlowPollDate = nil
         lastPublicIPUpdated = nil
         sensorsFallbackSettledServerID = nil
