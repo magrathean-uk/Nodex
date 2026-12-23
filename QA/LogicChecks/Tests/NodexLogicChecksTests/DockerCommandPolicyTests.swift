@@ -7,7 +7,8 @@ struct DockerCommandPolicyTests {
         #expect(DockerCommandAction(rawValue: "start") == .start)
         #expect(DockerCommandAction(rawValue: "stop") == .stop)
         #expect(DockerCommandAction(rawValue: "restart") == .restart)
-        #expect(DockerCommandAction(rawValue: "rm -f") == .removeForce)
+        #expect(DockerCommandAction(rawValue: "unpause") == .unpause)
+        #expect(DockerCommandAction(rawValue: "rm") == .remove)
     }
 
     @Test
@@ -38,7 +39,9 @@ struct DockerCommandPolicyTests {
         #expect(DockerCommandPolicy.validatedAction("start") == .start)
         #expect(DockerCommandPolicy.validatedAction("stop") == .stop)
         #expect(DockerCommandPolicy.validatedAction("restart") == .restart)
-        #expect(DockerCommandPolicy.validatedAction("rm -f") == .removeForce)
+        #expect(DockerCommandPolicy.validatedAction("rm") == .remove)
+        // A forced removal would kill a container that started since the last list was read.
+        #expect(DockerCommandPolicy.validatedAction("rm -f") == nil)
     }
 
     @Test

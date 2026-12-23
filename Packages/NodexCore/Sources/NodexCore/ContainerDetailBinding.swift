@@ -28,20 +28,42 @@ public enum ContainerDetailBinding: Equatable, Sendable {
 }
 
 /// Issue #37: whether the refreshed list already shows the result of a confirmed action.
-public enum ContainerActionVerification {
+public enum ContainerActionVerification: Equatable, Sendable {
+    /// The list shows the state the action leads to.
+    case confirmed
+    /// The list was read before the action ended, so it cannot show the result yet.
+    case waiting
+    /// The list was read after the action and shows another state, such as a container that exited at once.
+    case differs
+
     /// The running state a successful action should lead to, or nil for removal (the container should disappear).
     public static func expectedRunning(after action: DockerCommandAction) -> Bool? {
         switch action {
-        case .start, .restart: return true
+        case .start, .restart, .unpause: return true
         case .stop: return false
-        case .removeForce: return nil
+        case .remove: return nil
         }
     }
 
-    /// True when the refreshed list still shows the old state, so the detail should say the change is awaiting
-    /// verification rather than present the old state as current.
-    public static func isPendingVerification(after action: DockerCommandAction, listedRunning: Bool) -> Bool {
-        guard let expected = expectedRunning(after: action) else { return false }
-        return listedRunning != expected
+    /// `listReadAt` is when the list on screen was asked for, nil before the first one.
+    public static func outcome(
+        after action: DockerCommandAction, endedAt: Date, listReadAt: Date?, listedRunning: Bool
+    ) -> ContainerActionVerification {
+        guard let expected = expectedRunning(after: action), expected != listedRunning else { return .confirmed }
+        guard let listReadAt, listReadAt >= endedAt else { return .waiting }
+        return .differs
+    }
+
+    /// What to say when the list shows another state than the action should have led to.
+    public static func differenceText(after action: DockerCommandAction, state: String) -> String {
+        let done: String
+        switch action {
+        case .start: done = "started"
+        case .restart: done = "restarted"
+        case .unpause: done = "resumed"
+        case .stop: done = "stopped"
+        case .remove: done = "removed"
+        }
+        return "The container was \(done) and is now \(state.lowercased())"
     }
 }

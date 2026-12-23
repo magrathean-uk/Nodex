@@ -29,13 +29,15 @@ struct DockerStatsParserTests {
         #expect(row.netTxBytes == 1_279)   // Network.eth0.TxBytes
         #expect(row.blockReadBytes == 0)
         #expect(row.blockWriteBytes == 0)
-        #expect(abs(row.memPercent - 0.04070801947983753) < 1e-12)
-        #expect(abs(row.cpuPercent - 0.035607398697308335) < 1e-12)
+        let memPercent = try #require(row.memPercent)
+        let cpuPercent = try #require(row.cpuPercent)
+        #expect(abs(memPercent - 0.04070801947983753) < 1e-12)
+        #expect(abs(cpuPercent - 0.035607398697308335) < 1e-12)
         #expect(row.pids == 1)
     }
 
-    @Test(arguments: [
-        ("4.926MiB", Int64(5_165_285)),
+    static let sizes: [(String, Int64?)] = [
+        ("4.926MiB", 5_165_285),
         ("7.67GiB", 8_235_599_790),
         ("1.2kB", 1_200),
         ("1.5MB", 1_500_000),
@@ -48,22 +50,25 @@ struct DockerStatsParserTests {
         ("4.926 MiB", 5_165_285),
         ("  12 kB ", 12_000),
         ("1.5mb", 1_500_000),
-        ("--", 0),
-        ("", 0),
-        ("N/A", 0),
-        ("garbage", 0),
-        ("1.5XB", 0),
-        ("-5B", 0),
+        // Not a size: no reading, unlike "0B" above.
+        ("--", nil),
+        ("", nil),
+        ("N/A", nil),
+        ("garbage", nil),
+        ("1.5XB", nil),
+        ("-5B", nil),
         ("99999999999999999999GiB", Int64.max),
         // Docker's three-significant-digit formatter prints 999,500..999,999 bytes as "1e+03kB".
         ("1e+03kB", 1_000_000),
         ("1e+03MB", 1_000_000_000),
         ("1E+03kB", 1_000_000),
         // Synthetic boundary inputs, not captured output.
-        ("1eB", 0),
+        ("1eB", nil),
         ("1e999B", Int64.max),
-    ])
-    func sizeUnits(input: String, expected: Int64) {
+    ]
+
+    @Test(arguments: DockerStatsParserTests.sizes)
+    func sizeUnits(input: String, expected: Int64?) {
         #expect(DockerOutputParser.bytes(fromSize: input) == expected)
     }
 
@@ -97,13 +102,14 @@ struct DockerStatsParserTests {
         func pids(_ value: String) -> Int? {
             DockerOutputParser.stats(raw: #"{"ID":"s","PIDs":\#(value)}"#).first?.pids
         }
-        #expect(pids(#""NaN""#) == 0)
-        #expect(pids(#""inf""#) == 0)
-        #expect(pids(#""-infinity""#) == 0)
-        #expect(pids(#""-5""#) == 0)
+        #expect(pids(#""NaN""#) == nil)
+        #expect(pids(#""inf""#) == nil)
+        #expect(pids(#""-infinity""#) == nil)
+        #expect(pids(#""-5""#) == nil)
+        #expect(pids(#""0""#) == 0)
         #expect(pids(#""9223372036854775807""#) == Int.max)
         #expect(pids("1e30") == Int.max)
-        #expect(pids("-3") == 0)
+        #expect(pids("-3") == nil)
         #expect(pids("12") == 12)
     }
 
@@ -124,13 +130,29 @@ struct DockerStatsParserTests {
         #expect(row?.netTxBytes == Int64.max)
     }
 
-    @Test func unparsableRowsAreZeroNotACrash() {
-        let raw = #"{"ID":"x","Name":"n","MemUsage":"-- / --","NetIO":"oops","BlockIO":"","PIDs":"--"}"#
-        let row = DockerOutputParser.stats(raw: raw).first
-        #expect(row?.memUsageBytes == 0)
-        #expect(row?.memLimitBytes == 0)
-        #expect(row?.netRxBytes == 0)
-        #expect(row?.blockWriteBytes == 0)
-        #expect(row?.pids == 0)
+    /// Docker prints "--" for a container whose statistics it could not read. That is not an idle container.
+    @Test func missingReadingsAreNotZero() throws {
+        let unread = #"{"ID":"x","Name":"n","CPUPerc":"--","MemUsage":"-- / --","MemPerc":"--","NetIO":"oops","BlockIO":"","PIDs":"--"}"#
+        let absent = #"{"ID":"y","Name":"m"}"#
+        let rows = DockerOutputParser.stats(raw: unread + "\n" + absent)
+        #expect(rows.count == 2)
+        for row in rows {
+            #expect(row.cpuPercent == nil)
+            #expect(row.memUsageBytes == nil)
+            #expect(row.memLimitBytes == nil)
+            #expect(row.memPercent == nil)
+            #expect(row.netRxBytes == nil)
+            #expect(row.netTxBytes == nil)
+            #expect(row.blockReadBytes == nil)
+            #expect(row.blockWriteBytes == nil)
+            #expect(row.pids == nil)
+        }
+        let idle = #"{"ID":"z","CPUPerc":"0.00%","MemUsage":"0B / 0B","MemPerc":"0.00%","NetIO":"0B / 0B","BlockIO":"0B / 0B","PIDs":"0"}"#
+        let row = try #require(DockerOutputParser.stats(raw: idle).first)
+        #expect(row.cpuPercent == 0)
+        #expect(row.memUsageBytes == 0)
+        #expect(row.netTxBytes == 0)
+        #expect(row.blockWriteBytes == 0)
+        #expect(row.pids == 0)
     }
 }
