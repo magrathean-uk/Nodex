@@ -3,6 +3,8 @@ import Foundation
 public enum ActionTranscriptOutcome: String, Codable, Equatable, Sendable {
     case success
     case failure
+    /// The command was sent, but its answer was lost: it may have worked.
+    case unknown
 }
 
 public struct ActionTranscriptEntry: Identifiable, Codable, Equatable, Sendable {

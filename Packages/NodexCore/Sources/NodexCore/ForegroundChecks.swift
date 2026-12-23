@@ -96,6 +96,8 @@ public struct AlertsCheckStatus: Equatable, Sendable {
     public var isChecking: Bool
     /// What the last successful check could not see.
     public var gaps: AlertsCheckGaps
+    /// The journal is read with sudo, and no password that works is known.
+    public var needsSudoPassword = false
 
     public init(
         lastSuccess: Date? = nil, windowMinutes: Int? = nil, failure: String? = nil, isChecking: Bool = false,

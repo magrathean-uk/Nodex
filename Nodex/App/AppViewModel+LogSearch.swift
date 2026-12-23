@@ -60,11 +60,14 @@ extension AppViewModel {
             return "May 06 19:30:00 demo nginx[42]: upstream timeout\nMay 06 19:31:00 demo systemd[1]: nginx.service healthy"
         }
         guard connectionState == .connected else { return "Connect first." }
+        let host = hostConfig
+        let useRoot = journalUseRoot
         do {
             return try await monitoringService.fetchLogExplorer(
-                host: hostConfig,
+                host: host,
                 request: request,
-                useRoot: journalUseRoot
+                useRoot: useRoot,
+                sudoPassword: await journalSudoPassword(on: host)
             )
         } catch {
             return "Failed: \(error.localizedDescription)"

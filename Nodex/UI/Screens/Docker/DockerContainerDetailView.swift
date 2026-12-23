@@ -20,7 +20,7 @@ struct DockerContainerDetailView: View {
     @State private var activitySelection = ActivitySelection()
     @State private var activityModel = ActivityTimelineModel()
     @State private var shortcutActionConfirmation: DockerCommandAction?
-    @State private var actionFailure: String?
+    @State private var actionFailure: ActionFailure?
     @Environment(\.dismiss) private var dismiss
 
     init(container: DockerContainer, serverID: UUID, onConfirmationCancelled: @escaping (String) -> Void) {
@@ -116,7 +116,7 @@ struct DockerContainerDetailView: View {
                 )
             }
             .alert(
-                "Container action failed",
+                actionFailureTitle,
                 isPresented: Binding(
                     get: { actionFailure != nil },
                     set: { if !$0 { actionFailure = nil } }
@@ -124,10 +124,10 @@ struct DockerContainerDetailView: View {
             ) {
                 Button("OK", role: .cancel) { actionFailure = nil }
             } message: {
-                Text(actionFailure ?? "")
+                Text(actionFailure?.message ?? "")
             }
             .confirmationDialog(
-                shortcutActionConfirmationTitle,
+                shortcutConfirmationTitle,
                 isPresented: Binding(
                     get: { shortcutActionConfirmation != nil },
                     set: { if !$0 { shortcutActionConfirmation = nil } }
@@ -144,7 +144,7 @@ struct DockerContainerDetailView: View {
                     shortcutActionConfirmation = nil
                 }
             } message: {
-                Text(shortcutActionConfirmationMessage)
+                Text(shortcutConfirmation?.message ?? "")
             }
         }
     }
@@ -491,8 +491,11 @@ struct DockerContainerDetailView: View {
 
     private func containerRoute(for action: DockerCommandAction) -> ActionConfirmationPolicy.Route {
         ActionConfirmationPolicy.containerRoute(
-            action: action, container: container.name,
-            server: viewModel.servers.first(where: { $0.id == serverID })?.displayName ?? viewModel.hostConfig.displayName)
+            action: action, container: container.name, server: serverName)
+    }
+
+    private var serverName: String {
+        viewModel.servers.first(where: { $0.id == serverID })?.displayName ?? viewModel.hostConfig.displayName
     }
 
     private func progressTitle(for action: DockerCommandAction) -> String {
@@ -520,8 +523,10 @@ struct DockerContainerDetailView: View {
         switch result {
         case .success:
             if action == .remove { dismiss() }
-        case .failure(let message):
-            actionFailure = message
+        case .failure(let message), .sudoRefused(_, let message):
+            actionFailure = ActionFailure(title: "Container action failed", message: message)
+        case .unknown(let message):
+            actionFailure = ActionFailure(title: "Container action: outcome unknown", message: message)
         }
         if case .success = result, action != .remove {
             // Show the refreshed state; if the list does not show the change yet, look once more.
@@ -534,15 +539,17 @@ struct DockerContainerDetailView: View {
         await loadActivity()
     }
 
-    private var shortcutActionConfirmationTitle: String {
-        guard let action = shortcutActionConfirmation else { return "Run Shortcut Action" }
-        return "Run \(shortcutActionDisplayName(action))?"
+    /// The dialog for an action that a tap runs at once, when it comes from a Shortcut.
+    private var shortcutConfirmation: ActionConfirmation? {
+        shortcutActionConfirmation.map {
+            ActionConfirmationPolicy.shortcut(
+                action: shortcutActionDisplayName($0), target: container.name, server: serverName)
+        }
     }
 
-    private var shortcutActionConfirmationMessage: String {
-        guard let action = shortcutActionConfirmation else { return "" }
-        return "Shortcut opened Nodex. Run \(shortcutActionDisplayName(action).lowercased()) on \(container.name) now?"
-    }
+    private var shortcutConfirmationTitle: String { shortcutConfirmation?.title ?? "Run Shortcut Action" }
+
+    private var actionFailureTitle: String { actionFailure?.title ?? "Container action failed" }
 
     /// The name of an action on its row and in the Shortcut dialog.
     private func shortcutActionDisplayName(_ action: DockerCommandAction) -> String {
@@ -667,6 +674,12 @@ struct DockerContainerDetailView: View {
             return eventColor(title)
         }
     }
+}
+
+/// What the alert says after an action that did not end with an answer of success.
+private struct ActionFailure {
+    let title: String
+    let message: String
 }
 
 private struct DestructiveDockerAction: Identifiable {

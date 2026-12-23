@@ -2,6 +2,7 @@
 //  SudoSuggestionBanner.swift
 //  Nodex
 
+import NodexCore
 import SwiftUI
 
 /// A compact inline suggestion shown when sudo access is not configured.
@@ -10,6 +11,8 @@ import SwiftUI
 struct SudoSuggestionBanner: View {
     /// The measurements limited without sudo, when the capability check has confirmed them.
     var limitedMeasurements: [String] = []
+    /// A password was saved, but it is not on this device, as after a restore to a new one.
+    var isPasswordMissing = false
     let onGoToSettings: () -> Void
 
     var body: some View {
@@ -20,7 +23,7 @@ struct SudoSuggestionBanner: View {
             } label: {
                 Label {
                     VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                        Text("Enable sudo for full stats")
+                        Text(isPasswordMissing ? SudoPasswordPolicy.missingPasswordNotice : "Enable sudo for full stats")
                         if !limitedMeasurements.isEmpty {
                             Text("Limited: " + limitedMeasurements.joined(separator: ", "))
                                 .font(.subheadline)

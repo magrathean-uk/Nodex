@@ -22,7 +22,7 @@ struct ActionConfirmationPolicyTests {
         #expect(confirmation.title.contains("web-1"))
     }
 
-    @Test(arguments: ["stop", "disable"])
+    @Test(arguments: ["stop", "restart", "disable"])
     func destructiveServiceActionsConfirmAndNameServiceAndServer(action: String) throws {
         let confirmation = try #require(
             ActionConfirmationPolicy.service(action: action, service: "nginx.service", server: "web-1"))
@@ -41,7 +41,7 @@ struct ActionConfirmationPolicyTests {
                 == "Disable nginx on web-1?")
     }
 
-    @Test(arguments: ["start", "enable", "restart", "status"])
+    @Test(arguments: ["start", "enable", "status"])
     func nonDestructiveServiceActionsStayOneTap(action: String) {
         #expect(ActionConfirmationPolicy.service(action: action, service: "nginx", server: "web-1") == nil)
     }
@@ -137,5 +137,39 @@ struct ActionConfirmationPolicyTests {
         #expect(pending.confirmOutcome(activeServerID: a) == .proceed)
         // Another server is active (Open Server Shortcut): dismiss.
         #expect(pending.confirmOutcome(activeServerID: b) == .dismiss)
+    }
+
+    // MARK: Services the user's own access depends on
+
+    @Test(arguments: [
+        "ssh.service", "sshd.service", "sshd", "sshd@22.service", "NetworkManager.service", "systemd-networkd.service",
+    ])
+    func stoppingOrDisablingTheOwnAccessWarnsOfTheLockOut(service: String) throws {
+        for action in ["stop", "restart", "disable"] {
+            let message = try #require(
+                ActionConfirmationPolicy.service(action: action, service: service, server: "web-1")?.message)
+            #expect(message.contains("every other SSH login"), "\(action) \(service)")
+            #expect(message.contains("console"), "\(action) \(service)")
+        }
+    }
+
+    @Test(arguments: ["nginx.service", "ssh-agent.service", "NetworkManager-wait-online.service", "@.service", ""])
+    func otherServicesCarryNoLockOutWarning(service: String) throws {
+        for action in ["stop", "restart", "disable"] {
+            let message = try #require(
+                ActionConfirmationPolicy.service(action: action, service: service, server: "web-1")?.message)
+            #expect(!message.contains("SSH login"), "\(action) \(service)")
+        }
+    }
+
+    // MARK: Shortcuts
+
+    @Test func shortcutDialogNamesTheTargetAndTheServer() {
+        let start = ActionConfirmationPolicy.shortcut(action: "Start", target: "nginx.service", server: "web-1")
+        #expect(start.title == "Start nginx.service on web-1?")
+        #expect(start.confirmLabel == "Start")
+        #expect(start.message.contains("web-1"))
+        let status = ActionConfirmationPolicy.shortcut(action: "Status", target: "nginx.service", server: "web-1")
+        #expect(status.title == "Check the status of nginx.service on web-1?")
     }
 }

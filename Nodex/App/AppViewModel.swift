@@ -106,6 +106,10 @@ final class AppViewModel {
     var dockerRefusedSudoPassword: Int?
 
     var journalUseRoot: Bool = false
+    /// Raised when saved credentials change, so that the views ask the Keychain again.
+    var savedCredentialsRevision = 0
+    /// What the Keychain said about each saved sudo password, so that not every view update reads it.
+    @ObservationIgnored var sudoPasswordPresence: [String: SecureItemPresence] = [:]
     /// The live stream was requested. Whether it is delivering is `lastNetworkFrameAt`, never this flag alone.
     var isNetworkStreaming: Bool = false
     /// When the live stream last delivered a valid frame; nil until the first one.
@@ -256,7 +260,7 @@ final class AppViewModel {
     static let demoServerConfig = HostConfig(
         id: UUID(uuidString: "00000000-0000-0000-0000-000000000000") ?? UUID(),
         displayName: "Demo Server",
-        hostname: "demo.nodex.app",
+        hostname: DemoServer.hostname,
         port: 22,
         username: "demo",
         authMethod: .none,
@@ -303,7 +307,9 @@ final class AppViewModel {
     var hasSudoAccess: Bool {
         // Use self.journalUseRoot (the live @Observable property) not hostConfig.journalUseRoot
         // so the banner dismisses immediately when enableJournalRoot() is called.
-        hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || journalUseRoot
+        SudoPasswordPolicy.hasAccess(
+            passwordlessSudo: hostConfig.passwordlessSudo, savedPassword: savedSudoPasswordPresence(),
+            journalUsesSudo: journalUseRoot)
     }
 
     /// What the capability check means for the Enhanced tools section, from confirmed facts only.

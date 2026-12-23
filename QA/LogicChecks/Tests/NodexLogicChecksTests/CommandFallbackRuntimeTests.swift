@@ -87,6 +87,7 @@ struct CommandFallbackRuntimeTests {
     static let callers = [
         "func fetchCapabilities(host: HostConfig)",
         "func fetchSupportBundleBase64(",
+        "private func journalPlan(",
         "func fetchServiceLogs(",
         "func fetchRecentLogs(",
         "func fetchServiceJournal(",
@@ -152,6 +153,32 @@ struct CommandFallbackRuntimeTests {
         await lost("user-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host, access: .loginUser); return "parsed" }
         """#
 
+    /// sudo keeps its ticket per terminal, so the password goes to the shell that runs the read.
+    static let journalPasswordScenarios = #"""
+        let monitor = MonitoringService(sshClient: client)
+        await client.requireSudoPassword()
+        _ = try await monitor.fetchRecentLogs(host: host, minutesBack: 30, useRoot: true, sudoPassword: "hunter2")
+        _ = try await monitor.fetchServiceJournal(
+            host: host, serviceName: "nginx.service", lines: 50, useRoot: true, sudoPassword: "hunter2")
+        _ = try await monitor.fetchLogExplorer(
+            host: host, request: LogExplorerRequest(minutesBack: 30, lines: 100), useRoot: true, sudoPassword: "hunter2")
+        let primed = await client.primed
+        print("primed=\(primed.joined(separator: " "))")
+        let sent = await client.shellSends
+        let wrapped = sent.filter { $0.hasPrefix("sudo -n sh -c ") }.count
+        let leaked = sent.contains { $0.contains("hunter2") }
+        print("sent=\(sent.count) wrapped=\(wrapped) leaked=\(leaked)")
+        """#
+
+    /// Journal access must survive a new connection: every root read brings the password to its own shell.
+    @Test(.timeLimit(.minutes(5)))
+    func rootJournalReadsUnlockSudoOnTheirOwnShell() throws {
+        Self.expect(try Self.run(Self.journalPasswordScenarios, withCallers: true), [
+            "primed=ops:hunter2 ops:hunter2 logs:hunter2",
+            "sent=3 wrapped=3 leaked=false",
+        ])
+    }
+
     static let callerLines: Result<[String], any Error> = Result {
         try run(callerScenarios, withCallers: true)
     }
@@ -194,6 +221,11 @@ struct CommandFallbackRuntimeTests {
             enum CommandChannel { case fast, ops, logs }
             private(set) var shellSends: [String] = []
             private(set) var directSends: [String] = []
+            let sudoSessions = SudoSessionCache()
+            /// While set, sudo has no ticket and takes any password; each one taken is recorded with its channel.
+            var sudoAsksForPassword = false
+            private(set) var primed: [String] = []
+            func requireSudoPassword() { sudoAsksForPassword = true }
             private var shellFailure: Error?
             func script(_ failure: Error?) {
                 shellFailure = failure
@@ -220,12 +252,16 @@ struct CommandFallbackRuntimeTests {
                 directSends.append(rawCommand)
                 return "direct-ok"
             }
-            /// The sudo ticket check (`sudo -n true`) passes; it is not a send of the action.
+            /// The sudo ticket check (`sudo -n true`) and the password line; neither is a send of the action.
             func executeWithStatus(
                 on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10,
                 channel: CommandChannel = .ops, input: String? = nil, readOnly: Bool = false
             ) async throws -> PTYCommandResult {
-                PTYCommandResult(output: "", exitCode: 0)
+                if let input {
+                    primed.append("\(channel):\(input)")
+                    return PTYCommandResult(output: "", exitCode: 0)
+                }
+                return PTYCommandResult(output: "", exitCode: sudoAsksForPassword ? 1 : 0)
             }
         }
         extension SSHClient.CommandChannel {
@@ -355,9 +391,8 @@ struct CommandFallbackRuntimeTests {
         ])
     }
 
-    /// D46 blocker 3: a privileged command never falls back, whether sudo comes from the plan (SudoSession,
-    /// also for a root login) or sits in the command text (root journal, service-log, service-detail and log
-    /// explorer reads). The same reads without root keep their fallback.
+    /// D46 blocker 3: a privileged command never falls back, also for a root login. The root journal, service-log,
+    /// service-detail and log explorer reads are such plans; the same reads without root keep their fallback.
     @Test(.timeLimit(.minutes(5)))
     func privilegedReadsNeverFallBack() throws {
         Self.expect(try Self.callerLines.get(), [

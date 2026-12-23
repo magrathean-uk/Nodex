@@ -61,7 +61,10 @@ private extension NetworkView {
             && !viewModel.hasSudoAccess
             && viewModel.hostConfig.username.lowercased() != "root"
         {
-            SudoSuggestionBanner(limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements) {
+            SudoSuggestionBanner(
+                limitedMeasurements: viewModel.capabilityGuidance.restrictedMeasurements,
+                isPasswordMissing: viewModel.isSavedSudoPasswordMissing
+            ) {
                 viewModel.openSelectedServerSettings()
             }
         }
