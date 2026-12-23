@@ -27,7 +27,7 @@ Xcode 27 and Swift 6; the deployment target is iOS 26. There is no lint or forma
 ```bash
 QA/fast-checks.sh --guards-only                          # seconds: no retired or secret files are tracked
 swift test --package-path Packages/NodexCore             # policies and parsers
-swift test --package-path QA/LogicChecks                 # app logic; needs the v6.1.0 and v2027.1.0 tags
+swift test --package-path QA/LogicChecks                 # app logic; needs three release tags, see below
 swift test --package-path QA/SSHRuntimeChecks            # SSH, keys, sign-in, host keys
 swift test --package-path Packages/swift-nio-ssh         # the vendored SSH library
 swift test --package-path Packages/SSHHybridKEX          # the hybrid key exchange; needs a Mac
@@ -39,7 +39,7 @@ xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
 - Start with the smallest check that covers the change: one package, or one `--filter`. A policy change needs `NodexCore`; a change under `Nodex/Services/SSH` needs `SSHRuntimeChecks` as well, and one in `Packages/swift-nio-ssh` needs its own suite and `SSHRuntimeChecks`.
 - Termex has a sibling copy of `Packages/swift-nio-ssh`, `Packages/SSHHybridKEX` and the key code. A fix in one copy is checked against the other in the same task.
 - The suites do not prove that the app compiles, so build the `Nodex Dev` scheme after changes under `Nodex/` or `NodexWidgets/`.
-- `LogicChecks` reads the old data models from the `v6.1.0` and `v2027.1.0` tags for the migration tests. In a shallow clone, fetch those tags first.
+- `LogicChecks` reads the old data models from the tags `release-2026-05-06`, `v6.1.0` and `v2027.1.0` for the migration tests. In a shallow clone, fetch those tags first.
 - UI tests run through the `Nodex Dev` scheme. The ones that need a real server skip themselves without a configuration (`.github/CONTRIBUTING.md`). A skipped test is not evidence.
 
 ## Adding a file
