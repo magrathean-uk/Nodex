@@ -82,6 +82,26 @@ struct AppLockWiringTests {
         #expect(prompts.contains("if !appLock.isLocked { hostKeyPromptCenter.clearMismatch() }"))
     }
 
+    /// The switch stores true only after the device authenticated the user, so a device without a passcode can never
+    /// lock its owner out, and the gate does not ask a second time.
+    @Test func appLockTurnsOnOnlyAfterOneAuthentication() throws {
+        let tools = try source("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
+        let start = try #require(tools.range(of: "func setAppLock("))
+        let body = String(tools[start.lowerBound...].prefix(1_400))
+        let check = try #require(body.range(of: "canEvaluatePolicy(.deviceOwnerAuthentication"))
+        let ask = try #require(body.range(of: "evaluatePolicy(", range: check.upperBound..<body.endIndex))
+        let success = try #require(body.range(of: "if success {", range: ask.upperBound..<body.endIndex))
+        let on = try #require(body.range(of: "enabled = true"))
+        #expect(success.lowerBound < on.lowerBound)
+        #expect(!tools.contains("isOn: $enabled)\n                            .labelsHidden()\n                            .accessibilityLabel(AppLockCopy"))
+
+        let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
+        let change = try #require(gate.range(of: "appLock.setEnabled(enabled)"))
+        let handler = String(gate[change.upperBound...].prefix(300))
+        #expect(handler.contains("appLock.unlock(at: .now)"))
+        #expect(!handler.contains("authenticateAppLock()\n            } else"))
+    }
+
     @Test func theCoverHasItsOwnWindowAndHidesTheContentBeneath() throws {
         let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
         #expect(gate.contains("windowLevel = .alert + 1"))

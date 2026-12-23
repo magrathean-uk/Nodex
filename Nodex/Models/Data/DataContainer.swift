@@ -85,6 +85,8 @@ enum DataContainer {
         let folder = directory.appendingPathComponent("\(storeName)-unreadable-\(stamp)", isDirectory: true)
         // Throws when the folder exists, so an earlier set-aside store is never mixed with this one.
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        // A folder left behind empty would block the next attempt within the same second.
+        defer { removeIfEmpty(folder) }
         try moveStoreFiles(named: store.lastPathComponent, from: directory, to: folder)
         return folder
     }
@@ -93,13 +95,24 @@ enum DataContainer {
     /// that failed attempt left behind is removed.
     static func restoreStore(_ store: URL, from folder: URL) throws {
         let directory = store.deletingLastPathComponent()
-        for suffix in storeFileSuffixes {
-            let leftover = directory.appendingPathComponent(store.lastPathComponent + suffix)
-            if FileManager.default.fileExists(atPath: leftover.path) {
-                try FileManager.default.removeItem(at: leftover)
+        let name = store.lastPathComponent
+        // Once the folder has given up the store file, the one beside it is the old store itself (an earlier
+        // restore stopped halfway), not a leftover.
+        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) {
+            for suffix in storeFileSuffixes {
+                let leftover = directory.appendingPathComponent(name + suffix)
+                if FileManager.default.fileExists(atPath: leftover.path) {
+                    try FileManager.default.removeItem(at: leftover)
+                }
             }
         }
-        try moveStoreFiles(named: store.lastPathComponent, from: folder, to: directory)
+        try moveStoreFiles(named: name, from: folder, to: directory)
+        removeIfEmpty(folder)
+    }
+
+    private static func removeIfEmpty(_ folder: URL) {
+        guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true else { return }
+        try? FileManager.default.removeItem(at: folder)
     }
 
     private static func moveStoreFiles(named name: String, from source: URL, to destination: URL) throws {
@@ -140,6 +153,9 @@ final class PersistentStoreController {
     @ObservationIgnored private let open: @MainActor () throws -> ModelContainer
     /// The file `open` opens; nil for the default store.
     @ObservationIgnored private let storeURL: URL?
+    /// The old store while it is set aside and still has to go back. Opening without it would create an empty
+    /// store in its place, and Retry would look like a success.
+    @ObservationIgnored private var storeToRestore: (store: URL, folder: URL)?
 
     init(
         open: @escaping @MainActor () throws -> ModelContainer = { try DataContainer.openPersistentStore() },
@@ -156,6 +172,10 @@ final class PersistentStoreController {
             return container
         }
         do {
+            if let storeToRestore {
+                try DataContainer.restoreStore(storeToRestore.store, from: storeToRestore.folder)
+                self.storeToRestore = nil
+            }
             let container = try open()
             state = .ready(container)
             return container
@@ -181,7 +201,9 @@ final class PersistentStoreController {
                 Logger.data.notice("Unreadable store kept in \(folder.lastPathComponent, privacy: .public)")
                 return container
             }
+            storeToRestore = (store, folder)
             try DataContainer.restoreStore(store, from: folder)
+            storeToRestore = nil
         } catch {
             Logger.data.fault("Unreadable store could not be replaced: \(error, privacy: .public)")
             state = .unavailable(message: error.localizedDescription)
