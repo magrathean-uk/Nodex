@@ -12,7 +12,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: raised the minimum SwiftNIO version to 2.103.0.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: raised the minimum versions of swift-nio, swift-crypto, swift-atomics and swift-docc-plugin and added the CryptoExtras dependency.
 
 import PackageDescription
 
@@ -48,9 +48,9 @@ let package = Package(
     dependencies: [
         .package(path: "../SSHHybridKEX"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.103.0"),
-        .package(url: "https://github.com/apple/swift-crypto.git", "1.0.0"..<"4.0.0"),
-        .package(url: "https://github.com/apple/swift-atomics.git", from: "1.0.2"),
-        .package(url: "https://github.com/apple/swift-docc-plugin", from: "1.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.0.0"),
+        .package(url: "https://github.com/apple/swift-atomics.git", from: "1.3.1"),
+        .package(url: "https://github.com/apple/swift-docc-plugin", from: "1.5.0"),
     ],
     targets: [
         .target(
@@ -61,6 +61,7 @@ let package = Package(
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "CryptoExtras", package: "swift-crypto"),
                 .product(name: "Atomics", package: "swift-atomics"),
             ],
             swiftSettings: strictConcurrencySettings

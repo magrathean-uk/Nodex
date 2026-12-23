@@ -327,7 +327,7 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
     /// The signature algorithm an offer uses, for the log.
     private static func algorithm(of offer: NIOSSHUserAuthenticationOffer) -> String {
         guard case .privateKey(let key) = offer.offer else { return "unknown" }
-        return String(openSSHPublicKey: key.publicKey).split(separator: " ").first.map(String.init) ?? "unknown"
+        return key.publicKey.algorithmName
     }
 }
 

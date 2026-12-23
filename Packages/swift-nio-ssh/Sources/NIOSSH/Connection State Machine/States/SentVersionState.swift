@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: tells the packet parser which role it has.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: tells the packet parser which role and maximum packet size it has.
 
 import NIOCore
 
@@ -31,11 +31,15 @@ extension SSHConnectionStateMachine {
         
         private let allocator: ByteBufferAllocator
 
-        init(idleState state: IdleState, allocator: ByteBufferAllocator, maximumPacketSize: Int) {
+        init(idleState state: IdleState, allocator: ByteBufferAllocator, maximumPacketSize: UInt32) {
             self.role = state.role
             self.serializer = state.serializer
 
-            self.parser = SSHPacketParser(isServer: state.role.isServer, allocator: allocator, maximumPacketSize: maximumPacketSize)
+            self.parser = SSHPacketParser(
+                isServer: self.role.isServer,
+                allocator: allocator,
+                maximumPacketSize: maximumPacketSize
+            )
             self.allocator = allocator
             self.connectionAttributes = state.connectionAttributes
         }

@@ -29,15 +29,16 @@ QA/fast-checks.sh --guards-only                          # seconds: no retired o
 swift test --package-path Packages/NodexCore             # policies and parsers
 swift test --package-path QA/LogicChecks                 # app logic; needs the v6.1.0 and v2027.1.0 tags
 swift test --package-path QA/SSHRuntimeChecks            # SSH, keys, sign-in, host keys
-QA/fast-checks.sh                                        # the guards and the three suites above
+swift test --package-path Packages/swift-nio-ssh         # the vendored SSH library
+QA/fast-checks.sh                                        # the guards and the four suites above
 swift test --package-path Packages/SSHHybridKEX          # not in fast-checks
-swift test --package-path Packages/swift-nio-ssh         # not in fast-checks
 xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-- Start with the smallest check that covers the change: one package, or one `--filter`. A policy change needs `NodexCore`; a change under `Nodex/Services/SSH` needs `SSHRuntimeChecks` as well.
-- The three suites do not prove that the app compiles, so build the `Nodex Dev` scheme after changes under `Nodex/` or `NodexWidgets/`.
+- Start with the smallest check that covers the change: one package, or one `--filter`. A policy change needs `NodexCore`; a change under `Nodex/Services/SSH` needs `SSHRuntimeChecks` as well, and one in `Packages/swift-nio-ssh` needs its own suite and `SSHRuntimeChecks`.
+- Termex has a sibling copy of `Packages/swift-nio-ssh`, `Packages/SSHHybridKEX` and the key code. A fix in one copy is checked against the other in the same task.
+- The suites do not prove that the app compiles, so build the `Nodex Dev` scheme after changes under `Nodex/` or `NodexWidgets/`.
 - `LogicChecks` reads the old data models from the `v6.1.0` and `v2027.1.0` tags for the migration tests. In a shallow clone, fetch those tags first.
 - UI tests run through the `Nodex Dev` scheme. The ones that need a real server skip themselves without a configuration (`.github/CONTRIBUTING.md`). A skipped test is not evidence.
 

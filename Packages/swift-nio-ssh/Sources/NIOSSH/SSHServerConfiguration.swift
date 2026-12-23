@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added maxAuthAttempts and the validation of the maximum packet size.
 
 /// Configuration for an SSH server.
 public struct SSHServerConfiguration {
@@ -32,8 +33,19 @@ public struct SSHServerConfiguration {
     /// The ssh banner to display to clients upon authentication
     public var banner: UserAuthBanner?
     
-    /// The maximum packet size that this NIOSSH server will accept
-    public var maximumPacketSize = SSHPacketParser.defaultMaximumPacketSize
+    /// The maximum channel data payload size this server will accept and advertise.
+    /// Must be at least 32768 bytes and leave 1024 bytes for SSH framing and padding.
+    public var maximumPacketSize: Int = Constants.defaultMaximumChannelPacketSize {
+        didSet {
+            precondition(self.maximumPacketSize >= Constants.minimumChannelPacketSize,
+                         "maximumPacketSize must be at least 32768 bytes (RFC 4253 §6.1)")
+            precondition(self.maximumPacketSize <= Int(Constants.maximumChannelPacketSize),
+                         "maximumPacketSize must leave room for SSH framing and padding (RFC 4253 §6).")
+        }
+    }
+
+    /// The maximum number of SSH_MSG_USERAUTH_REQUEST messages handled on one connection. The default is 1024.
+    public var maxAuthAttempts: Int?
 
     public init(hostKeys: [NIOSSHPrivateKey], userAuthDelegate: NIOSSHServerUserAuthenticationDelegate, globalRequestDelegate: GlobalRequestDelegate? = nil, banner: UserAuthBanner? = nil) {
         self.hostKeys = hostKeys
