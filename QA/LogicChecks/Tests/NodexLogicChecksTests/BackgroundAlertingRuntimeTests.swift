@@ -701,12 +701,8 @@ struct BackgroundAlertingRuntimeTests {
                 var isReconnecting = false
                 var reconnectAttempt = 0
                 var consecutiveFailures = 0
-                var latencyHistory: [TimeInterval] = []
                 var lastPollInterval: TimeInterval = 2
-                var lastJournalTimestamp: Date?
                 var journalUseRoot = false
-                var logEvents: [String] = []
-                var sshLogs: [String] = []
                 var temperatures = SystemTemperatures()
                 var distroDetectionAttempted = false
                 var hasConnectedOnce = false

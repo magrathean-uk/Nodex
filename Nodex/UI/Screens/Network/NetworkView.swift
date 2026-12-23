@@ -25,13 +25,7 @@ struct NetworkView: View {
         .onDisappear {
             Task { await viewModel.networkStreamScreenDisappeared("list") }
         }
-        .hapticRefreshable {
-            if viewModel.connectionState == .connected {
-                await viewModel.refreshMetricsNow()
-            } else {
-                await viewModel.connect()
-            }
-        }
+        .outcomeRefreshable { await viewModel.refreshOrConnect(scope: .network) }
     }
 }
 

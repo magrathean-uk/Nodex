@@ -46,9 +46,12 @@ struct SSHCommandsSourceTests {
         let listingLines = source
             .components(separatedBy: .newlines)
             .filter { $0.contains("systemctl") && $0.contains("--no-pager") && !$0.contains(">/dev/null") }
-        #expect(listingLines.count == 4)
+        #expect(listingLines.count == 2)
         for line in listingLines {
             #expect(line.contains("| cat"), "systemctl listing must go through cat: \(line)")
         }
+        // The JSON listing is captured, which keeps it off the PTY as well.
+        #expect(source.contains(
+            "_nodex_units=$(systemctl list-units --type=service --all --output=json --no-pager 2>/dev/null)"))
     }
 }

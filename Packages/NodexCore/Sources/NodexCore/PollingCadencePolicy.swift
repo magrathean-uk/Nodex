@@ -7,16 +7,6 @@ public enum NodexThermalState: Equatable, Sendable {
     case critical
 }
 
-public enum MonitorFeature: Hashable, Sendable {
-    case overview
-    case services
-    case alerts
-    case dockerList
-    case dockerStats
-    case publicIP
-    case networkStreaming
-}
-
 public struct PollingPolicyInput: Equatable, Sendable {
     public var serverPollIntervalSeconds: Int
     public var minimumInterval: TimeInterval
@@ -24,8 +14,6 @@ public struct PollingPolicyInput: Equatable, Sendable {
     public var thermalState: NodexThermalState
     public var lowPowerMode: Bool
     public var sceneActive: Bool
-    public var visibleFeature: MonitorFeature?
-    public var alertExpanded: Bool
 
     public init(
         serverPollIntervalSeconds: Int,
@@ -33,9 +21,7 @@ public struct PollingPolicyInput: Equatable, Sendable {
         lastPingLatency: TimeInterval? = nil,
         thermalState: NodexThermalState = .nominal,
         lowPowerMode: Bool = false,
-        sceneActive: Bool = true,
-        visibleFeature: MonitorFeature? = nil,
-        alertExpanded: Bool = false
+        sceneActive: Bool = true
     ) {
         self.serverPollIntervalSeconds = serverPollIntervalSeconds
         self.minimumInterval = minimumInterval
@@ -43,14 +29,20 @@ public struct PollingPolicyInput: Equatable, Sendable {
         self.thermalState = thermalState
         self.lowPowerMode = lowPowerMode
         self.sceneActive = sceneActive
-        self.visibleFeature = visibleFeature
-        self.alertExpanded = alertExpanded
     }
 }
 
+/// Every interval at which the open app reads a server.
 public enum PollingCadencePolicy {
+    /// Saving power stretches an interval to this at most. A longer one that the user chose stays as it is.
+    public static let longestStretchedInterval: TimeInterval = 120
+
+    /// Shown with the setting, because the app then reads less often than the number says.
+    public static let settingExplanation =
+        "Nodex reads less often in Low Power Mode, on a hot device and over a slow connection."
+
     public static func coreInterval(_ input: PollingPolicyInput) -> TimeInterval {
-        var base = max(input.minimumInterval, TimeInterval(input.serverPollIntervalSeconds))
+        var base = stretched(max(input.minimumInterval, TimeInterval(input.serverPollIntervalSeconds)), input)
 
         switch input.thermalState {
         case .critical:
@@ -76,27 +68,32 @@ public enum PollingCadencePolicy {
         return base
     }
 
-    public static func featureInterval(_ feature: MonitorFeature, input: PollingPolicyInput) -> TimeInterval? {
-        let core = coreInterval(input)
-        switch feature {
-        case .overview:
-            return core
-        case .services:
-            return input.sceneActive ? max(10, core * 4) : max(60, core * 4)
-        case .alerts:
-            return input.sceneActive
-                ? (input.alertExpanded ? max(10, core * 4) : max(30, core * 8))
-                : max(120, core * 8)
-        case .dockerList:
-            return input.sceneActive ? max(15, core * 5) : nil
-        case .dockerStats:
-            return input.visibleFeature == .dockerStats || input.visibleFeature == .dockerList
-                ? max(3, core * 1.5)
-                : nil
-        case .publicIP:
-            return input.sceneActive ? max(300, core * 60) : nil
-        case .networkStreaming:
-            return input.sceneActive && input.visibleFeature == .networkStreaming ? 1 : nil
+    /// The services list, and the detail of an open service.
+    public static func servicesInterval(_ input: PollingPolicyInput) -> TimeInterval {
+        stretched(max(30, TimeInterval(input.serverPollIntervalSeconds)), input)
+    }
+
+    /// The journal behind the alerts, which reads the services list as well.
+    public static func alertsInterval(_ input: PollingPolicyInput) -> TimeInterval {
+        stretched(max(60, TimeInterval(input.serverPollIntervalSeconds) * 2), input)
+    }
+
+    /// The container list with its statistics. It follows the core interval, which is stretched already.
+    public static func containersInterval(_ input: PollingPolicyInput) -> TimeInterval {
+        max(10, coreInterval(input) * 2)
+    }
+
+    /// Low Power Mode or a hot device doubles an interval, and critical heat triples it.
+    private static func stretched(_ interval: TimeInterval, _ input: PollingPolicyInput) -> TimeInterval {
+        let factor: Double
+        switch input.thermalState {
+        case .critical:
+            factor = 3
+        case .serious:
+            factor = 2
+        case .fair, .nominal:
+            factor = input.lowPowerMode ? 2 : 1
         }
+        return max(interval, min(interval * factor, longestStretchedInterval))
     }
 }

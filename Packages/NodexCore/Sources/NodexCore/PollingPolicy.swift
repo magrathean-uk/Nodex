@@ -30,18 +30,13 @@ public enum PollingLifecyclePolicy {
         return clampedBase + (clampedBase * clampedJitter * clampedRandom)
     }
 
-    public static func freshnessWindow(forPollInterval pollInterval: TimeInterval) -> TimeInterval {
-        max(30, max(0, pollInterval) * 3)
-    }
-
-    public static func appFreshnessState(
-        lastUpdated: Date?,
-        now: Date,
-        pollInterval: TimeInterval
-    ) -> PollingFreshnessState {
-        guard let lastUpdated else { return .unavailable }
-        let age = max(0, now.timeIntervalSince(lastUpdated))
-        return age >= freshnessWindow(forPollInterval: pollInterval) ? .stale : .live
+    /// The ages up to which a reading counts as live, and after that as delayed. When the next reading arrives, the
+    /// one before is as old as a jittered wait and two reads. At a short interval the reads weigh most, so a reading
+    /// is live for at least five seconds beyond the interval.
+    public static func freshnessLimits(expectedInterval: TimeInterval) -> (live: TimeInterval, delayed: TimeInterval) {
+        let interval = max(1, expectedInterval)
+        let live = max(interval * 1.5, interval + 5)
+        return (live, live * 2)
     }
 
     public static func freshnessState(
@@ -49,13 +44,13 @@ public enum PollingLifecyclePolicy {
         expectedInterval: Double
     ) -> PollingFreshnessState {
         guard let lastUpdatedAge else { return .unavailable }
-        let clampedInterval = max(1, expectedInterval)
+        let limits = freshnessLimits(expectedInterval: expectedInterval)
         let age = max(0, lastUpdatedAge)
 
-        if age <= clampedInterval * 1.5 {
+        if age <= limits.live {
             return .live
         }
-        if age <= clampedInterval * 3 {
+        if age <= limits.delayed {
             return .delayed
         }
         return .stale

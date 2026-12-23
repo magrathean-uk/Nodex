@@ -74,9 +74,9 @@ public enum MonitoringContextPolicy {
         lastUpdatedAge: TimeInterval?, expectedInterval: TimeInterval
     ) -> TimeInterval? {
         guard let lastUpdatedAge else { return nil }
-        let interval = max(1, expectedInterval)
+        let limits = PollingLifecyclePolicy.freshnessLimits(expectedInterval: expectedInterval)
         let age = max(0, lastUpdatedAge)
-        for limit in [interval * 1.5, interval * 3] where age <= limit {
+        for limit in [limits.live, limits.delayed] where age <= limit {
             return limit - age + 0.05
         }
         return nil
@@ -149,13 +149,9 @@ public enum RefreshFeedback: Equatable, Sendable {
     case skipped
     case failed
 
-    public static func outcome(
-        wasConnected: Bool, isConnected: Bool, updatedBefore: Date?, updatedAfter: Date?
-    ) -> RefreshFeedback {
-        if !wasConnected { return isConnected ? .succeeded : .failed }
-        guard isConnected else { return .failed }
-        guard let updatedAfter else { return .failed }
-        if let updatedBefore, updatedAfter <= updatedBefore { return .skipped }
-        return .succeeded
+    /// The outcome of a refresh that read several things: a success only when nothing failed and something is new.
+    public static func combined(_ parts: [RefreshFeedback]) -> RefreshFeedback {
+        if parts.contains(.failed) { return .failed }
+        return parts.contains(.succeeded) ? .succeeded : .skipped
     }
 }

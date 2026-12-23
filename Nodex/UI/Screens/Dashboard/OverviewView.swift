@@ -25,23 +25,9 @@ struct OverviewView: View {
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .animation(DS.springSnappy, value: viewModel.hasSudoAccess)
         .outcomeRefreshable {
-            let wasConnected = viewModel.connectionState == .connected
-            let before = viewModel.lastUpdated
-            if wasConnected {
-                await viewModel.refreshMetricsNow()
-                if !viewModel.capabilitiesReady && viewModel.capabilityDetectionError == nil
-                    && !capabilitiesRefreshInProgress
-                {
-                    capabilitiesRefreshInProgress = true
-                    await viewModel.refreshCapabilities()
-                    capabilitiesRefreshInProgress = false
-                }
-            } else {
-                await viewModel.connect()
-            }
-            return RefreshFeedback.outcome(
-                wasConnected: wasConnected, isConnected: viewModel.connectionState == .connected,
-                updatedBefore: before, updatedAfter: viewModel.lastUpdated)
+            let feedback = await viewModel.refreshOrConnect(scope: .overview)
+            await refreshCapabilitiesIfNeeded()
+            return feedback
         }
         .monitoringTitle(viewModel.hostConfig.displayName)
         .readingClock($readingNow)
