@@ -134,4 +134,18 @@ struct HappyEyeballsAuthTests {
         // No earlier way out with the channel (the initializer's "return channel.eventLoop..." is not one).
         #expect(body[..<wait.lowerBound].range(of: #"return channel(?!\.)"#, options: .regularExpression) == nil)
     }
+
+    /// An error of the socket is the network's or the server's; only what the SSH library refuses is Nodex's own end.
+    @Test
+    func onlyAProtocolErrorCountsAsEndedByNodex() throws {
+        let channel = EmbeddedChannel()
+        let faults = SSHConnectionFaultHandler()
+        try channel.pipeline.syncOperations.addHandler(faults)
+        channel.pipeline.fireErrorCaught(IOError(errnoCode: ECONNRESET, reason: "read"))
+        channel.pipeline.fireErrorCaught(ChannelError.inputClosed)
+        #expect(!faults.hasFault)
+        struct Refused: Error {}
+        channel.pipeline.fireErrorCaught(Refused())
+        #expect(faults.hasFault)
+    }
 }
