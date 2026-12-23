@@ -448,8 +448,6 @@ struct ActionOutcomeRuntimeTests {
     }
 
     static let dockerViewModel = #"""
-        extension HostConfig { var capabilities: DockerCapabilities? { nil } }
-        struct DockerCapabilities { var dockerNeedsSudo = false }
         struct ServerSaid: LocalizedError {
             var errorDescription: String? { "Error response from daemon: No such container" }
         }
@@ -458,7 +456,9 @@ struct ActionOutcomeRuntimeTests {
             private(set) var sent: [String] = []
             let outcome: Result<String, Error>
             init(outcome: Result<String, Error>) { self.outcome = outcome }
-            func performDockerAction(host: HostConfig, action: DockerCommandAction, containerID: String) async throws -> String {
+            func performDockerAction(
+                host: HostConfig, action: DockerCommandAction, containerID: String, access: ContainerAccess
+            ) async throws -> String {
                 sent.append("\(action.rawValue) \(containerID)")
                 return try outcome.get()
             }
@@ -478,16 +478,27 @@ struct ActionOutcomeRuntimeTests {
             func triggerHaptic(_ event: HapticEvent) { haptics.append(event) }
             func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
             @discardableResult func refreshDockerNow() async -> Int { 0 }
+            func applySimulatedContainerAction(_ action: DockerCommandAction, containerID: String) {}
+            /// Set to select another server while the sudo password is looked up.
+            var switchesServerDuringLookup = false
+            func containerAccess(for containerID: String?, on host: HostConfig) async -> ContainerAccess {
+                if switchesServerDuringLookup { hostConfig = HostConfig() }
+                return .sudo(password: "pw")
+            }
         }
 
         """#
 
     static let dockerScenarios = #"""
-        func docker(_ label: String, outcome: Result<String, Error> = .success(""), otherServer: Bool = false) async -> String {
+        func docker(
+            _ label: String, outcome: Result<String, Error> = .success(""), otherServer: Bool = false,
+            switchesDuringLookup: Bool = false
+        ) async -> String {
             let monitoring = DockerMonitoring(outcome: outcome)
             let vm = await AppViewModel(monitoring: monitoring)
+            await MainActor.run { vm.switchesServerDuringLookup = switchesDuringLookup }
             let expected = otherServer ? UUID() : await vm.hostConfig.id
-            let result = await vm.performDockerAction(.removeForce, containerID: "web1", expectedServerID: expected)
+            let result = await vm.performDockerAction(.remove, containerID: "web1", expectedServerID: expected)
             let shown: String
             switch result {
             case .success(let message): shown = "success:\(message)"
@@ -502,7 +513,8 @@ struct ActionOutcomeRuntimeTests {
         async let ok = docker("docker-ok")
         async let failed = docker("docker-failed", outcome: .failure(ServerSaid()))
         async let other = docker("docker-other-server", otherServer: true)
-        for line in await [ok, failed, other] { print(line) }
+        async let switched = docker("docker-switched-during-lookup", switchesDuringLookup: true)
+        for line in await [ok, failed, other, switched] { print(line) }
         """#
 
     /// Issue #26 item 25: preserve the screen result, haptic and transcript for Docker actions.
@@ -520,6 +532,7 @@ struct ActionOutcomeRuntimeTests {
             "docker-ok sent=1 shown=success:Done transcript=success haptic=success",
             "docker-failed sent=1 shown=failure:Error response from daemon: No such container transcript=failure haptic=error",
             "docker-other-server sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning",
+            "docker-switched-during-lookup sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning",
         ])
     }
 

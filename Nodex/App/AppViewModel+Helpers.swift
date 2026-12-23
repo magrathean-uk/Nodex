@@ -224,7 +224,11 @@ extension AppViewModel {
         dockerStats = [:]
         dockerError = nil
         dockerContainersLoaded = false
+        dockerListedAt = nil
+        dockerRootListing = .sharedDaemon
         dockerStatsUpdatedAt = nil
+        dockerStatsError = nil
+        dockerRefusedSudoPassword = nil
     }
 
     /// Records one lookup. A failed lookup keeps the cached address and its age; it only dates the attempt.

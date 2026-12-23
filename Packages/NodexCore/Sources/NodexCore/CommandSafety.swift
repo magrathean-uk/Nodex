@@ -302,12 +302,14 @@ public enum HardenedCommandBuilder {
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
+    // The list and the statistics keep the runtime's error text: it says whether the daemon is stopped or the
+    // account is refused. The parsers read JSON lines only, so a warning between them does no harm.
     public static func dockerList(binary: ContainerRuntimeBinary) -> String {
-        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) ps -a --format '{{json .}}' 2>/dev/null"
+        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) ps -a --format '{{json .}}'"
     }
 
     public static func dockerStats(binary: ContainerRuntimeBinary) -> String {
-        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) stats --no-stream --format '{{json .}}' 2>/dev/null"
+        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) stats --no-stream --format '{{json .}}'"
     }
 
     public static func dockerImages(binary: ContainerRuntimeBinary) -> String {

@@ -29,12 +29,38 @@ struct ContainerDetailBindingTests {
         #expect(state == .live && state.allowsAction && state.invalidationMessage == nil)
     }
 
+    private let ended = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func outcome(_ action: DockerCommandAction, listedRunning: Bool, readAfter seconds: TimeInterval?)
+        -> ContainerActionVerification
+    {
+        ContainerActionVerification.outcome(
+            after: action, endedAt: ended, listReadAt: seconds.map { ended.addingTimeInterval($0) },
+            listedRunning: listedRunning)
+    }
+
     @Test
-    func pendingVerificationWhileTheListStillShowsTheOldState() {
-        #expect(ContainerActionVerification.isPendingVerification(after: .stop, listedRunning: true))
-        #expect(!ContainerActionVerification.isPendingVerification(after: .stop, listedRunning: false))
-        #expect(ContainerActionVerification.isPendingVerification(after: .start, listedRunning: false))
-        #expect(!ContainerActionVerification.isPendingVerification(after: .restart, listedRunning: true))
-        #expect(!ContainerActionVerification.isPendingVerification(after: .removeForce, listedRunning: true))
+    func aListFromBeforeTheActionIsWaitedFor() {
+        #expect(outcome(.stop, listedRunning: true, readAfter: -1) == .waiting)
+        #expect(outcome(.start, listedRunning: false, readAfter: -1) == .waiting)
+        #expect(outcome(.start, listedRunning: false, readAfter: nil) == .waiting)
+    }
+
+    @Test
+    func aListFromAfterTheActionIsNeverWaitedFor() {
+        #expect(outcome(.start, listedRunning: false, readAfter: 1) == .differs)
+        #expect(outcome(.restart, listedRunning: false, readAfter: 1) == .differs)
+        #expect(outcome(.stop, listedRunning: true, readAfter: 1) == .differs)
+        #expect(
+            ContainerActionVerification.differenceText(after: .start, state: "Exited")
+                == "The container was started and is now exited")
+    }
+
+    @Test
+    func theExpectedStateConfirmsTheAction() {
+        #expect(outcome(.stop, listedRunning: false, readAfter: 1) == .confirmed)
+        #expect(outcome(.restart, listedRunning: true, readAfter: 1) == .confirmed)
+        #expect(outcome(.unpause, listedRunning: true, readAfter: 1) == .confirmed)
+        #expect(outcome(.remove, listedRunning: true, readAfter: 1) == .confirmed)
     }
 }

@@ -76,7 +76,7 @@ private func textParsers(_ index: Int, _ text: String) {
         }
     case 1: _ = DockerOutputParser.containers(raw: text)
     case 2: _ = DockerOutputParser.stats(raw: text)
-    case 3: if DockerOutputParser.bytes(fromSize: text) < 0 { fatalError("negative docker size") }
+    case 3: if let size = DockerOutputParser.bytes(fromSize: text), size < 0 { fatalError("negative docker size") }
     case 4: if strictMode || !sensorsCompareHostile(text) { _ = SensorsOutputParser.parse(text) }
     case 5: _ = CapabilityProbeParser.parse(text)
     case 6: _ = SystemdServiceDetailsPolicy.parse(text)
