@@ -91,8 +91,9 @@ struct ServiceJournalView: View {
             .task(id: service.name) {
                 await refresh()
             }
-            .hapticRefreshable {
+            .outcomeRefreshable {
                 await refresh()
+                return errorMessage == nil ? .succeeded : .failed
             }
         }
     }

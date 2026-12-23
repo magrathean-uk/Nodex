@@ -135,13 +135,9 @@ public enum RefreshFeedback: Equatable, Sendable {
     case skipped
     case failed
 
-    public static func outcome(
-        wasConnected: Bool, isConnected: Bool, updatedBefore: Date?, updatedAfter: Date?
-    ) -> RefreshFeedback {
-        if !wasConnected { return isConnected ? .succeeded : .failed }
-        guard isConnected else { return .failed }
-        guard let updatedAfter else { return .failed }
-        if let updatedBefore, updatedAfter <= updatedBefore { return .skipped }
-        return .succeeded
+    /// The outcome of a refresh that read several things: a success only when nothing failed and something is new.
+    public static func combined(_ parts: [RefreshFeedback]) -> RefreshFeedback {
+        if parts.contains(.failed) { return .failed }
+        return parts.contains(.succeeded) ? .succeeded : .skipped
     }
 }

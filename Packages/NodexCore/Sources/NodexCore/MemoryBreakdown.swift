@@ -34,9 +34,11 @@ public struct MemoryBreakdown: Equatable, Sendable {
 }
 
 /// Orders publications for one server by observation time, so a delayed startup result cannot replace newer data.
+/// A published time that is still to come was noted before the clock was set back. It orders nothing any more, or
+/// every reading would be dropped until the clock has caught up.
 public enum PublicationOrder {
-    public static func mayPublish(observedAt: Date, newestPublished: Date?) -> Bool {
-        guard let newestPublished else { return true }
+    public static func mayPublish(observedAt: Date, newestPublished: Date?, now: Date = Date()) -> Bool {
+        guard let newestPublished, newestPublished <= now else { return true }
         return observedAt > newestPublished
     }
 }

@@ -66,12 +66,8 @@ extension AppViewModel {
         isReconnecting = false
         reconnectAttempt = 0
         consecutiveFailures = 0
-        latencyHistory = []
         lastPollInterval = minimumPollInterval
-        lastJournalTimestamp = nil
         journalUseRoot = false
-        logEvents = []
-        sshLogs = []
         temperatures = SystemTemperatures()
         alertHistoryByServerID.removeAll()
         alertOverridesByServerID.removeAll()

@@ -118,11 +118,6 @@ extension AppViewModel {
         return cleaned.isEmpty ? "server" : cleaned
     }
 
-    func appendSSHLog(_ entry: SSHLogEntry) {
-        sshLogs.append(entry)
-        if sshLogs.count > maxSSHLogEntries { sshLogs.removeFirst() }
-    }
-
     func appendActionTranscript(_ entry: ActionTranscriptEntry) {
         actionTranscripts.append(entry)
         if actionTranscripts.count > maxActionTranscriptEntries {

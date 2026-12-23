@@ -15,12 +15,12 @@ struct PollingLifecyclePolicyTests {
 
     @Test
     func moderatelyLateUpdateIsDelayed() {
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 10, expectedInterval: 5) == .delayed)
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 11, expectedInterval: 5) == .delayed)
     }
 
     @Test
     func veryLateUpdateIsStale() {
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 20, expectedInterval: 5) == .stale)
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 21, expectedInterval: 5) == .stale)
     }
 
     // MARK: - freshnessState boundaries
@@ -28,19 +28,43 @@ struct PollingLifecyclePolicyTests {
     @Test
     func freshnessStateBoundaryAtOnePointFiveTimesIntervalIsLive() {
         // Inclusive `<=` at 1.5x boundary. Pad against an off-by-one regression.
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 7.5, expectedInterval: 5) == .live)
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 30, expectedInterval: 20) == .live)
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 30.1, expectedInterval: 20) == .delayed)
     }
 
     @Test
     func freshnessStateBoundaryAtThreeTimesIntervalIsDelayed() {
         // Inclusive `<=` at 3x boundary.
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 15, expectedInterval: 5) == .delayed)
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 60, expectedInterval: 20) == .delayed)
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 60.1, expectedInterval: 20) == .stale)
+    }
+
+    /// The poll loop waits a jittered interval and then reads, so just before a reading arrives the one before it is
+    /// as old as that wait and two reads, and once a minute the slow commands run in between. That is a server
+    /// that answers normally, at every interval the setting offers.
+    @Test
+    func aServerThatAnswersStaysLiveAtEveryInterval() {
+        let twoReadsAndTheSlowCommands: TimeInterval = 2 * 0.75 + 1.4
+        for interval in stride(from: 2.0, through: 120.0, by: 1.0) {
+            let age = PollingLifecyclePolicy.jitteredInterval(base: interval, randomFactor: 1) + twoReadsAndTheSlowCommands
+            #expect(
+                PollingLifecyclePolicy.freshnessState(lastUpdatedAge: age, expectedInterval: interval) == .live,
+                "interval \(interval)")
+        }
+    }
+
+    /// Room for the reads must not hide that they stopped.
+    @Test
+    func readingsThatStoppedTurnStaleAtAShortInterval() {
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 8, expectedInterval: 2) == .delayed)
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 15, expectedInterval: 2) == .stale)
     }
 
     @Test
     func freshnessStateClampsZeroIntervalToOne() {
-        // expectedInterval=0 is clamped to 1; age=2 falls in (1.5, 3] → .delayed.
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 2, expectedInterval: 0) == .delayed)
+        // expectedInterval=0 is clamped to 1, which is live up to 6 s and delayed up to 12 s.
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 6, expectedInterval: 0) == .live)
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 7, expectedInterval: 0) == .delayed)
     }
 
     @Test
@@ -106,30 +130,5 @@ struct PollingLifecyclePolicyTests {
         // Default jitterFraction is 0.2 — implicit contract for callers who don't
         // pass a jitter argument.
         #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, randomFactor: 1) == 12)
-    }
-
-    // MARK: - freshnessWindow
-
-    @Test
-    func freshnessWindowIsAtLeastThirtySeconds() {
-        // Even with a tiny poll interval, the freshness window cannot fall below
-        // 30s — protects against flapping `.stale` states on fast polls.
-        #expect(PollingLifecyclePolicy.freshnessWindow(forPollInterval: 1) == 30)
-        #expect(PollingLifecyclePolicy.freshnessWindow(forPollInterval: 5) == 30)
-        #expect(PollingLifecyclePolicy.freshnessWindow(forPollInterval: 0) == 30)
-    }
-
-    @Test
-    func freshnessWindowScalesAtThreeTimesPollInterval() {
-        // For slower polls, window scales to 3x the cadence so a single missed
-        // poll still reads as live.
-        #expect(PollingLifecyclePolicy.freshnessWindow(forPollInterval: 20) == 60)
-        #expect(PollingLifecyclePolicy.freshnessWindow(forPollInterval: 60) == 180)
-    }
-
-    @Test
-    func freshnessWindowClampsNegativePollInterval() {
-        // Pathological negative interval → still 30s floor.
-        #expect(PollingLifecyclePolicy.freshnessWindow(forPollInterval: -10) == 30)
     }
 }

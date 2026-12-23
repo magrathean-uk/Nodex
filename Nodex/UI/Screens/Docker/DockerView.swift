@@ -133,9 +133,7 @@ struct DockerView: View {
             sudoPromptServer = nil
             sudoPasswordError = nil
         }
-        .hapticRefreshable {
-            await viewModel.refreshNow(scope: .docker)
-        }
+        .outcomeRefreshable { await viewModel.refreshOrConnect(scope: .docker) }
         .sheet(item: $selectedContainer) { container in
             DockerContainerDetailView(container: container, serverID: viewModel.hostConfig.id) { message in
                 closedDetailNotice = message

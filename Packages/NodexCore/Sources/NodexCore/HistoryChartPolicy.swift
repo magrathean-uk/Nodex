@@ -74,10 +74,11 @@ public enum ChartSeriesPolicy {
         return kept
     }
 
-    /// Drops samples older than `window` before `now`, and caps the count, for an in-memory buffer.
+    /// Drops samples older than `window` before `now`, and caps the count, for an in-memory buffer. Samples from
+    /// after `now` were taken before the clock was set back, so they go as well.
     public static func retained(_ samples: [ChartSample], now: Date, window: TimeInterval,
                                 maxCount: Int) -> [ChartSample] {
-        var result = samples.filter { now.timeIntervalSince($0.date) <= window }
+        var result = samples.filter { $0.date <= now && now.timeIntervalSince($0.date) <= window }
         if result.count > maxCount { result.removeFirst(result.count - maxCount) }
         return result
     }

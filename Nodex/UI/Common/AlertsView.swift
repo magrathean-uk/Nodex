@@ -96,10 +96,7 @@ struct AlertsView: View {
         } message: {
             Text(rootErrorMessage)
         }
-        .hapticRefreshable {
-            await viewModel.refreshAlertsNow()
-            await viewModel.refreshServices()
-        }
+        .outcomeRefreshable { await viewModel.refreshOrConnect(scope: .alerts) }
         .onAppear {
             viewModel.requestAlertsPolling(owner: pollOwner)
             viewModel.requestServicesPolling(owner: pollOwner)

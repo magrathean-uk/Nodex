@@ -79,16 +79,7 @@ private struct RootTabToolbar: ToolbarContent {
             let scope = tab.refreshScope
             guard refreshes.begin(server: serverID, scope: scope) else { return }
             Task {
-                let wasConnected = viewModel.connectionState == .connected
-                let before = viewModel.lastUpdated
-                if wasConnected {
-                    await viewModel.refreshNow(scope: tab.refreshScope)
-                } else {
-                    await viewModel.connect()
-                }
-                refreshFeedback = RefreshFeedback.outcome(
-                    wasConnected: wasConnected, isConnected: viewModel.connectionState == .connected,
-                    updatedBefore: before, updatedAfter: viewModel.lastUpdated)
+                refreshFeedback = await viewModel.refreshOrConnect(scope: scope)
                 refreshTrigger += 1
                 refreshes.end(server: serverID, scope: scope)
             }

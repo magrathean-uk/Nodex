@@ -4,9 +4,13 @@ import XCTest
 final class ServicesListingPolicyTests: XCTestCase {
     func testScheduledListingIsNotStaleWhenCoreReadingsAreFast() {
         // Core cadence 2s would call a 40s old listing stale; the services cadence is 30s minimum.
-        let presentation = ServicesListingPolicy.freshness(lastSuccessAge: 40, serverPollInterval: 5)
-        XCTAssertEqual(presentation.state, .live)
-        XCTAssertEqual(ServicesListingPolicy.freshness(lastSuccessAge: nil, serverPollInterval: 5).state, .unavailable)
+        var input = PollingPolicyInput(serverPollIntervalSeconds: 5)
+        XCTAssertEqual(ServicesListingPolicy.freshness(lastSuccessAge: 40, input: input).state, .live)
+        XCTAssertEqual(ServicesListingPolicy.freshness(lastSuccessAge: 80, input: input).state, .delayed)
+        XCTAssertEqual(ServicesListingPolicy.freshness(lastSuccessAge: nil, input: input).state, .unavailable)
+        // In Low Power Mode the list is read half as often, and that alone makes it neither late nor old.
+        input.lowPowerMode = true
+        XCTAssertEqual(ServicesListingPolicy.freshness(lastSuccessAge: 80, input: input).state, .live)
     }
 
     func testContentDistinguishesEmptyCases() {

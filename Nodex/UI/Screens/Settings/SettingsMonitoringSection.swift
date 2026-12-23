@@ -26,7 +26,7 @@ extension SettingsView {
     private func serverMonitoringCard(for active: HostConfig) -> some View {
         Card(
             title: SettingsScopeLabel.serverTitle(active.displayName),
-            footer: SettingsScopeLabel.serverFooter(active.displayName)
+            footer: SettingsScopeLabel.serverFooter(active.displayName) + " " + PollingCadencePolicy.settingExplanation
         ) {
                 Stepper(
                     value: monitoringField(of: active, \.pollIntervalSeconds, ServerFieldChange.pollIntervalSeconds),

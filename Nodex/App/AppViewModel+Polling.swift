@@ -17,7 +17,8 @@ extension AppViewModel {
 
     // MARK: - Polling Loop
 
-    var configuredPollInterval: TimeInterval {
+    /// What decides how often the selected server is read now.
+    var pollingPolicyInput: PollingPolicyInput {
         let thermalState: NodexThermalState
         switch Foundation.ProcessInfo.processInfo.thermalState {
         case .critical:
@@ -29,7 +30,7 @@ extension AppViewModel {
         default:
             thermalState = .nominal
         }
-        let input = PollingPolicyInput(
+        return PollingPolicyInput(
             serverPollIntervalSeconds: hostConfig.pollIntervalSeconds,
             minimumInterval: minimumPollInterval,
             lastPingLatency: lastPingLatency,
@@ -37,7 +38,10 @@ extension AppViewModel {
             lowPowerMode: Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled,
             sceneActive: isSceneActive
         )
-        return PollingCadencePolicy.coreInterval(input)
+    }
+
+    var configuredPollInterval: TimeInterval {
+        PollingCadencePolicy.coreInterval(pollingPolicyInput)
     }
 
     func startPolling() {
@@ -87,11 +91,7 @@ extension AppViewModel {
                 }
             }
 
-            let interval = FeaturePollScheduler().interval(
-                for: .overview,
-                configuredPollInterval: configuredPollInterval,
-                serverPollInterval: hostConfig.pollIntervalSeconds
-            )
+            let interval = PollingLifecyclePolicy.jitteredInterval(base: configuredPollInterval)
             try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
         }
     }
@@ -347,7 +347,6 @@ extension AppViewModel {
         )
         // No catalogue write here: a fast poll changes no shortcut metadata (issue #63).
         lastUpdated = fastStart
-        featurePollCoordinator.recordSuccess(.overview, at: fastStart)
     }
 
     /// A failed poll or refresh of `serverID`. A late failure from a server the user has since left
@@ -362,13 +361,7 @@ extension AppViewModel {
             }
             return
         }
-        let message = displayErrorMessage(error)
-        featurePollCoordinator.recordError(.overview, message: message)
-        connectionState = .error(message: message)
-        appendSSHLog(
-            SSHLogEntry(
-                timestamp: Date(), direction: .error, command: "Poll Loop", content: "",
-                duration: 0, error: error.localizedDescription))
+        connectionState = .error(message: displayErrorMessage(error))
     }
 
     func displayErrorMessage(_ error: Error) -> String {
@@ -419,6 +412,8 @@ extension AppViewModel {
 
     // MARK: - Capabilities
 
+    /// Checks what the server offers, or joins the check that is already running for it: a second probe would
+    /// make services and containers wait on the same shell, and its failure could hide the first one's success.
     func refreshCapabilities() async {
         if isDemoMode {
             capabilitiesReady = true
@@ -428,23 +423,32 @@ extension AppViewModel {
 
         guard connectionState == .connected else { return }
         let config = hostConfig
-        capabilitiesCheckInFlight = true
-        defer { capabilitiesCheckInFlight = false }
-        do {
-            let caps = try await monitoringService.fetchCapabilities(host: config)
-            guard mayApplyResult(for: config.id) else { return }
-            capabilities = caps
-            // Only the capabilities, onto the row as saved now, never the copy taken before the await
-            // (a host or credential saved from Settings meanwhile must survive).
-            updateServerFields(config.id, [.capabilities(caps)])
-            capabilitiesReady = true
-            capabilityDetectionError = nil
-        } catch {
-            guard mayApplyResult(for: config.id) else { return }
-            // A failed check is not a finished one: the guidance shows the failure and a retry, no list. An
-            // earlier finished check on this connection stays valid.
-            capabilityDetectionError = error.localizedDescription
+        if let running = capabilitiesCheck, running.serverID == config.id {
+            await running.task.value
+            return
         }
+        let token = UUID()
+        let task = Task {
+            // A teardown, or a check of another server, may have taken its place meanwhile.
+            defer { if capabilitiesCheck?.token == token { capabilitiesCheck = nil } }
+            do {
+                let caps = try await monitoringService.fetchCapabilities(host: config)
+                guard mayApplyResult(for: config.id) else { return }
+                capabilities = caps
+                // Only the capabilities, onto the row as saved now, never the copy taken before the await
+                // (a host or credential saved from Settings meanwhile must survive).
+                updateServerFields(config.id, [.capabilities(caps)])
+                capabilitiesReady = true
+                capabilityDetectionError = nil
+            } catch {
+                guard mayApplyResult(for: config.id) else { return }
+                // A failed check is not a finished one: the guidance shows the failure and a retry, no list. An
+                // earlier finished check on this connection stays valid.
+                capabilityDetectionError = error.localizedDescription
+            }
+        }
+        capabilitiesCheck = (token, config.id, task)
+        await task.value
     }
 
     // MARK: - Distro Detection
@@ -481,53 +485,76 @@ extension AppViewModel {
         case all
     }
 
-    func refreshNow(scope: RefreshScope) async {
-        guard connectionState == .connected else { return }
+    /// Refresh in the toolbar and a pull to refresh. Without a connection there is nothing to read, so they connect.
+    func refreshOrConnect(scope: RefreshScope) async -> RefreshFeedback {
+        guard connectionState != .connected else { return await refreshNow(scope: scope) }
+        await connect()
+        return connectionState == .connected ? .succeeded : .failed
+    }
+
+    /// Reads again what `scope` shows, and returns what became of that, not of a poll that landed meanwhile.
+    @discardableResult
+    func refreshNow(scope: RefreshScope) async -> RefreshFeedback {
+        guard connectionState == .connected else { return .failed }
+        let serverID = hostConfig.id
+        var parts: [RefreshFeedback] = []
         switch scope {
         case .overview:
-            await refreshMetricsNow()
+            parts.append(await refreshMetricsNow())
             // An open Overview disclosure asked for alerts; refreshing the page refreshes them too.
-            if monitorSession.requestedFeatures.contains(.alerts) { await refreshAlertsNow() }
+            if monitorSession.requestedFeatures.contains(.alerts) {
+                parts.append(await refreshAlertsNow().refreshFeedback)
+            }
         case .network:
-            await refreshMetricsNow()
+            parts.append(await refreshMetricsNow())
         case .services:
-            await refreshServices()
+            parts.append(await refreshServices().refreshFeedback)
         case .alerts:
-            await refreshAlertsNow()
-            await refreshServices()
+            parts.append(await refreshAlertsNow().refreshFeedback)
+            parts.append(await refreshServices().refreshFeedback)
         case .docker:
             // No known runtime: look again first, so one installed since the last check is found. A check
             // already running answers this refresh too.
-            if !isDemoMode, hostConfig.capabilities?.hasDocker != true, !capabilitiesCheckInFlight {
+            if !isDemoMode, hostConfig.capabilities?.hasDocker != true {
                 await refreshCapabilities()
+                // That there is no runtime is an answer as well.
+                parts.append(capabilityDetectionError == nil ? .succeeded : .failed)
             }
-            await refreshDockerNow()
+            parts.append(await refreshDockerNow().refreshFeedback)
         case .all:
-            await refreshMetricsNow()
-            await refreshServices()
-            await refreshAlertsNow()
+            parts.append(await refreshMetricsNow())
+            parts.append(await refreshServices().refreshFeedback)
+            parts.append(await refreshAlertsNow().refreshFeedback)
         }
+        // Another server was selected meanwhile: what is on screen now was not refreshed.
+        guard hostConfig.id == serverID else { return .skipped }
+        return connectionState == .connected ? .combined(parts) : .failed
     }
 
-    func refreshMetricsNow() async {
+    @discardableResult
+    func refreshMetricsNow() async -> RefreshFeedback {
         if isDemoMode {
             await pollDemoOnce()
-            return
+            return .succeeded
         }
 
-        guard connectionState == .connected else { return }
+        guard connectionState == .connected else { return .failed }
         let config = hostConfig
+        let before = lastUpdated
         do {
             try await performPollOnce()
-            guard mayApplyResult(for: config.id) else { return }
+            guard mayApplyResult(for: config.id) else { return .skipped }
+            let feedback: RefreshFeedback = lastUpdated == before ? .skipped : .succeeded
             if config.publicIPEnabled, publicIP == nil {
                 let ip = try? await monitoringService.fetchPublicIPDirect(host: config)
-                guard mayApplyResult(for: config.id) else { return }
+                guard mayApplyResult(for: config.id) else { return .skipped }
                 recordPublicIPResult(ip, at: Date())
             }
+            return feedback
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled { return .skipped }
             handlePollError(error, serverID: config.id)
+            return .failed
         }
     }
 
@@ -643,4 +670,14 @@ extension AppViewModel {
         lastUpdated = prefetch.timestamp
     }
 
+}
+
+extension FeaturePollCoordinator.PollResult {
+    var refreshFeedback: RefreshFeedback {
+        switch self {
+        case .success: .succeeded
+        case .failure: .failed
+        case .skipped: .skipped
+        }
+    }
 }
