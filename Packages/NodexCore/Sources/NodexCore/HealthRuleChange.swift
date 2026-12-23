@@ -21,6 +21,11 @@ public enum HealthRuleChange {
         }.keys)
     }
 
+    /// True when a rule is in force now that no earlier check can have read: a new one, or one with other values.
+    public static func needsCheck(from old: [HealthRule], to new: [HealthRule]) -> Bool {
+        new.contains { $0.enabled && !old.contains($0) }
+    }
+
     /// Rules whose snooze or acknowledgement ends: they are gone, or watch something else now.
     public static func rulesToReset(from old: [HealthRule], to new: [HealthRule]) -> Set<UUID> {
         Set(old.filter { before in

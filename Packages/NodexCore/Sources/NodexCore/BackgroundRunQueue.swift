@@ -2,6 +2,9 @@ import Foundation
 
 /// Who is next in one background run. Dials only wait, so many run at once; a check on the host costs a
 /// sign-in and memory, so few do. A server that stays silent holds one dial slot and nobody else's turn.
+///
+/// The server whose last turn is longest ago leads both queues. A turn is a dial that led to nothing more, or the
+/// start of the check of the server's rules, so one that answered but got no such check leads the next run.
 public struct BackgroundRunQueue: Sendable {
     public static let dialLimit = 8
     public static let measurementLimit = 3
@@ -10,12 +13,23 @@ public struct BackgroundRunQueue: Sendable {
     public static let dialBudget: TimeInterval = 22
     public static let measurementBudget: TimeInterval = 18
 
+    /// When each server last had its turn. Kept between runs, and saved after every step, because iOS can end a
+    /// run at any moment.
+    public private(set) var turns: [UUID: Date]
+    private let turnsBefore: [UUID: Date]
+    private let started: Date
+    private let order: [UUID]
     private var toDial: [UUID]
     private var toMeasure: [UUID] = []
     private var dialling = 0
     private var measuring = 0
 
-    public init(order: [UUID]) {
+    public init(servers: [UUID], turns: [UUID: Date], started: Date) {
+        // A turn dated ahead of the clock would keep its server at the back until that date.
+        turnsBefore = turns.filter { servers.contains($0.key) && !ClockPolicy.isAhead($0.value, of: started) }
+        self.turns = turnsBefore
+        self.started = started
+        order = BackgroundCheckOrder.order(servers, lastCheckedAt: turnsBefore)
         toDial = order
     }
 
@@ -23,20 +37,29 @@ public struct BackgroundRunQueue: Sendable {
     public mutating func nextDial(elapsed: TimeInterval) -> UUID? {
         guard elapsed < Self.dialBudget, dialling < Self.dialLimit, !toDial.isEmpty else { return nil }
         dialling += 1
-        return toDial.removeFirst()
+        let id = toDial.removeFirst()
+        // Already now: a run that ends inside its first dials must not start with the same ones again.
+        turns[id] = started.addingTimeInterval(elapsed)
+        return id
     }
 
-    /// A dial ended (or turned out not to be needed). A server with more to check joins the second queue.
-    public mutating func finishedDial(_ id: UUID, needsMeasurement: Bool) {
+    /// A dial ended (or turned out not to be needed). A server with more to check joins the second queue and
+    /// keeps its old place in the order until its rules get their turn.
+    public mutating func finishedDial(_ id: UUID, needsMeasurement: Bool, elapsed: TimeInterval) {
         dialling = max(dialling - 1, 0)
+        turns[id] = needsMeasurement ? turnsBefore[id] : started.addingTimeInterval(elapsed)
         if needsMeasurement { toMeasure.append(id) }
     }
 
-    /// The next server that answered and still has rules to check.
+    /// The next server that answered and still has rules to check, whichever answered first.
     public mutating func nextMeasurement(elapsed: TimeInterval) -> UUID? {
-        guard elapsed < Self.measurementBudget, measuring < Self.measurementLimit, !toMeasure.isEmpty else { return nil }
+        guard elapsed < Self.measurementBudget, measuring < Self.measurementLimit,
+            let id = order.first(where: toMeasure.contains)
+        else { return nil }
         measuring += 1
-        return toMeasure.removeFirst()
+        toMeasure.removeAll { $0 == id }
+        turns[id] = started.addingTimeInterval(elapsed)
+        return id
     }
 
     public mutating func finishedMeasurement() {

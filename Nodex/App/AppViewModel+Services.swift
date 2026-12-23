@@ -196,6 +196,7 @@ extension AppViewModel {
             featurePollCoordinator.recordSuccess(.services, at: lastServicesUpdated ?? .now)
             if case .error = connectionState {
                 connectionState = .connected
+                backgroundSignInWorked(for: host.id)
             }
             return .success(lastServicesUpdated ?? .now)
         } catch {

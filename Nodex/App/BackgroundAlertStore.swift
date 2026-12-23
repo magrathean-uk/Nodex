@@ -159,7 +159,8 @@ enum BackgroundAlertStore {
     /// the server's firing state. With `postsPending`, entries for notifications not yet
     /// submitted (new or escalated findings, recoveries) and the overrides of the
     /// rules about to notify stay as persisted; `markPosted` and
-    /// `markRecovered` settle them one by one after each submission.
+    /// `markRecovered` settle them one by one after each submission. Until then a
+    /// finding about to notify is kept as unannounced.
     /// `allRulesChecked` says that this check read every enabled rule, not only the connection.
     static func applyEvaluation(
         serverID: UUID,
@@ -186,6 +187,7 @@ enum BackgroundAlertStore {
             state.firing[serverID] = firing.isEmpty ? nil : firing
             state.recentlyRecovered[serverID] =
                 decision.newRecentlyRecovered.isEmpty ? nil : decision.newRecentlyRecovered
+            state.unannounced[serverID] = decision.newUnannounced.isEmpty ? nil : decision.newUnannounced
             // Only an evaluation that changed a finding's firing entry outdates that
             // finding's pending post or recovery; a no-op evaluation (a foreground check
             // that still sees the same fault while the background one saw it recover)
@@ -207,15 +209,21 @@ enum BackgroundAlertStore {
 
     // MARK: - Refused sign-ins
 
-    /// Records how a check's sign-in went. With `pausedFor` later checks do not sign in while that marker
-    /// still fits the server; nothing is known after `.notKnown`, so what was recorded stands.
-    static func recordSignIn(_ outcome: BackgroundSignInOutcome, pausedFor: String?, serverID: UUID) {
-        guard outcome != .notKnown else { return }
+    /// Records how a sign-in went that a check tried, and returns the problem that stands now. While that one is
+    /// paused for `marker` later checks do not sign in; nothing is known after `.notKnown`, so what was recorded
+    /// stands.
+    @discardableResult
+    static func recordSignIn(
+        _ outcome: BackgroundSignInOutcome, marker: String, host: String, serverID: UUID
+    ) -> BackgroundSignInProblem? {
+        guard outcome != .notKnown else { return nil }
+        var problem: BackgroundSignInProblem?
         update { state in
             guard loadConfig().serverIDs.contains(serverID) else { return }
-            state.signInProblems[serverID] =
-                outcome == .accepted ? nil : BackgroundSignInProblem(outcome: outcome, pausedFor: pausedFor)
+            problem = .after(outcome, marker: marker, host: host, previous: state.signInProblems[serverID])
+            state.signInProblems[serverID] = problem
         }
+        return problem
     }
 
     /// The user's own connection signed in: ends the pause and drops the alerts about it, silently, because
@@ -225,12 +233,13 @@ enum BackgroundAlertStore {
         update { state in
             state.signInProblems[serverID] = nil
             let rules = [BackgroundSignInRule.credentialRuleID, BackgroundSignInRule.hostKeyRuleID]
-            cleared = (state.firing[serverID] ?? [:]).filter { rules.contains($0.value.ruleID) }.map(\.key)
+            cleared = state.knownFaults(of: serverID).filter { rules.contains($0.value.ruleID) }.map(\.key)
             guard !cleared.isEmpty else { return }
             // A check still posting one of these must not write it back.
             let mine = bumpStamp()
             for id in cleared {
                 state.firing[serverID]?[id] = nil
+                state.unannounced[serverID]?[id] = nil
                 evaluationStamps[serverID, default: [:]][id] = mine
             }
             if state.firing[serverID]?.isEmpty == true { state.firing[serverID] = nil }
@@ -267,6 +276,7 @@ enum BackgroundAlertStore {
             skippedRuleIDs: foregroundSkippedRuleIDs(rules: rules, hasServiceListing: hasServiceListing)
                 .union(unevaluatedRuleIDs),
             recentlyRecovered: seenState.recentlyRecovered[serverID] ?? [:],
+            unannounced: seenState.unannounced[serverID] ?? [:],
             now: now
         )
         // Nobody was told about these yet. Recording them as notified would silence the next
@@ -283,12 +293,16 @@ enum BackgroundAlertStore {
     // MARK: - Delivery (one notification at a time)
 
     /// Re-reads the current configuration and overrides right before a post: false
-    /// when alerts for the server are now off, or the rule was snoozed or
-    /// acknowledged after the decision was made.
-    static func shouldPost(serverID: UUID, finding: HealthFinding, now: Date = .now) -> Bool {
+    /// when alerts for the server are now off, or the rule was snoozed,
+    /// acknowledged or changed after the decision (of the evaluation `stamp`) was made.
+    static func shouldPost(
+        serverID: UUID, finding: HealthFinding, stamp: UInt64? = nil, now: Date = .now
+    ) -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard loadConfig().serverIDs.contains(serverID) else { return false }
+        guard loadConfig().serverIDs.contains(serverID),
+            !isStale(stamp, serverID: serverID, findingID: finding.id)
+        else { return false }
         let state = loadState()
         let override = state.overrides[serverID]?[finding.ruleID]
         return !AlertLocalOverridePolicy.isSnoozed(override, now: now)
@@ -308,6 +322,7 @@ enum BackgroundAlertStore {
                 !isStale(stamp, serverID: serverID, findingID: finding.id)
             else { return }
             state.firing[serverID, default: [:]][finding.id] = decision.newFiring[finding.id]
+            state.unannounced[serverID]?[finding.id] = nil
             var overrides = state.overrides[serverID] ?? [:]
             if overrides[finding.ruleID] == seenOverrides[finding.ruleID] {
                 overrides[finding.ruleID] = decision.newOverrides[finding.ruleID]
@@ -329,10 +344,10 @@ enum BackgroundAlertStore {
 
     /// Delivers one server's decision. Firing state is persisted per finding,
     /// only after that finding's post (or clear), so a cancelled run leaves
-    /// every unsubmitted finding not firing and the next cycle submits it. The same
+    /// every unsubmitted finding unannounced and the next cycle submits it. The same
     /// goes for a post that iOS refused (`post` returns false). The
-    /// current state is re-read before each post, so a Snooze, an Acknowledge or
-    /// switching alerts off while an earlier post was suspended is honoured.
+    /// current state is re-read before each post, so a Snooze, an Acknowledge, a rule
+    /// change or switching alerts off while an earlier post was suspended is honoured.
     @MainActor
     static func deliver(
         serverID: UUID, decision: BackgroundAlertDecision,
@@ -347,7 +362,7 @@ enum BackgroundAlertStore {
             serverID: serverID, decision: decision, seenOverrides: seenOverrides,
             checkedAt: Date(), allRulesChecked: allRulesChecked, postsPending: true, stamp: stamp)
         for finding in decision.notify {
-            guard shouldPost(serverID: serverID, finding: finding) else { continue }
+            guard shouldPost(serverID: serverID, finding: finding, stamp: stamp) else { continue }
             if await post(finding) {
                 markPosted(
                     serverID: serverID, finding: finding, decision: decision, seenOverrides: seenOverrides, stamp: stamp)
@@ -368,21 +383,24 @@ enum BackgroundAlertStore {
     // MARK: - Rule changes
 
     /// Drops the alerts the new rules no longer raise and returns their finding IDs, whose delivered
-    /// notifications the caller clears. Without this the next check would announce them as resolved.
+    /// notifications the caller clears. Without this the next check would announce them as resolved. After a rule
+    /// was added or changed the last check no longer counts as one of every rule.
     static func rulesChanged(serverID: UUID, from old: [HealthRule], to new: [HealthRule]) -> [String] {
         var outdated: Set<String> = []
         update { state in
-            outdated = HealthRuleChange.outdatedFindingIDs(firing: state.firing[serverID] ?? [:], from: old, to: new)
+            outdated = HealthRuleChange.outdatedFindingIDs(firing: state.knownFaults(of: serverID), from: old, to: new)
             // A check that is still running for the old rules must not write these entries back.
             let stamp = bumpStamp()
             for id in outdated {
                 state.firing[serverID]?[id] = nil
+                state.unannounced[serverID]?[id] = nil
                 state.recentlyRecovered[serverID]?[id] = nil
                 evaluationStamps[serverID, default: [:]][id] = stamp
             }
             for ruleID in HealthRuleChange.rulesToReset(from: old, to: new) {
                 state.overrides[serverID]?[ruleID] = nil
             }
+            if HealthRuleChange.needsCheck(from: old, to: new) { state.rulesCheckedAt[serverID] = nil }
         }
         return Array(outdated)
     }
