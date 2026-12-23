@@ -220,6 +220,14 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         }
     }
 
+    func execute(on server: HostConfig, rawCommand: String, input: String, timeout: TimeInterval = 10) async throws
+        -> String
+    {
+        try await gated(server) {
+            try await base.execute(on: server, rawCommand: rawCommand, input: input, timeout: timeout)
+        }
+    }
+
     func executeDirect(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10) async throws
         -> String
     {

@@ -177,6 +177,15 @@ final class SettingsState {
         await viewModel.sendToTmuxWorkspace(text, expectedServerID: expectedServerID)
     }
 
+    /// Whether a text inserted earlier may still be on the active server's command line.
+    var tmuxMayHoldInsertedText: Bool {
+        viewModel.tmuxInsertedServerIDs.contains(viewModel.hostConfig.id)
+    }
+
+    func pressEnterInTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
+        await viewModel.pressEnterInTmuxWorkspace(expectedServerID: expectedServerID)
+    }
+
     func interruptTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
         await viewModel.interruptTmuxWorkspace(expectedServerID: expectedServerID)
     }

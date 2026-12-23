@@ -34,10 +34,20 @@ public enum QuickCommandSnippetPolicy {
         guard !value.title.isEmpty else { return "Title is required." }
         guard value.title.count <= 80 else { return "Title is too long." }
         guard !value.command.isEmpty else { return "Command is required." }
-        guard value.command.utf8.count <= 4_096 else { return "Command is too long." }
-        guard !value.command.unicodeScalars.contains(where: { $0.value == 0 }) else {
-            return "Command contains unsupported control characters."
-        }
-        return nil
+        return TmuxWorkspacePolicyLogic.problem(withText: value.command)
+    }
+
+    public static func defaultSnippets() -> [QuickCommandSnippet] {
+        [
+            QuickCommandSnippet(title: "Uptime", command: "uptime", mode: .insertOnly),
+            QuickCommandSnippet(title: "Disk", command: "df -hPT", mode: .insertOnly),
+            QuickCommandSnippet(title: "Failed services", command: "systemctl --failed --type=service", mode: .insertOnly)
+        ]
+    }
+
+    /// `snippets` with the built-in ones that are missing added at the end. What the user saved stays as it is.
+    public static func addingMissingDefaults(to snippets: [QuickCommandSnippet]) -> [QuickCommandSnippet] {
+        let commands = Set(snippets.map(\.command))
+        return snippets + defaultSnippets().filter { !commands.contains($0.command) }
     }
 }

@@ -2,21 +2,31 @@ import Foundation
 import NodexCore
 import SwiftUI
 
+/// A Kill prompt: it holds the server it named, so confirming ends the session there or nothing.
+private struct PendingTmuxKill {
+    let serverID: UUID
+    let serverName: String
+}
+
 struct TmuxWorkspaceView: View {
     let settings: SettingsState
     @State private var commandText = ""
     @State private var output = ""
     @State private var outputAt: Date?
     @State private var latestAttemptFailed = false
-    @State private var statusMessage: String?
+    @State private var status: ToolStatusMessage?
     @State private var isWorking = false
-    @State private var showKillConfirmation = false
-    @State private var killServerID: UUID?
+    @State private var pendingKill: PendingTmuxKill?
     @State private var serverGeneration = 0
 
     private var selectedServer: HostConfig? {
         guard let id = settings.selectedServerID else { return nil }
         return settings.servers.first(where: { $0.id == id })
+    }
+
+    /// Enabled, and connected: opening this screen or tapping here must not sign in again after a Disconnect.
+    private var isReachable: Bool {
+        selectedServer?.tmuxEnabled == true && (settings.isDemoMode || settings.connectionState == .connected)
     }
 
     var body: some View {
@@ -32,17 +42,17 @@ struct TmuxWorkspaceView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    Task { await refreshCapture() }
+                    Task { await capture(automatic: false) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .disabled(isWorking || selectedServer?.tmuxEnabled != true)
+                .disabled(isWorking || !isReachable)
                 .accessibilityLabel("Refresh tmux workspace")
             }
         }
         .task {
-            if selectedServer?.tmuxEnabled == true {
-                await refreshCapture()
+            if isReachable {
+                await capture(automatic: true)
             }
         }
         .onChange(of: settings.selectedServerID) { _, _ in
@@ -51,22 +61,26 @@ struct TmuxWorkspaceView: View {
             output = ""
             outputAt = nil
             latestAttemptFailed = false
-            statusMessage = nil
+            status = nil
             isWorking = false
-            showKillConfirmation = false
+            pendingKill = nil
             captureIfNothingShown()
         }
         .onChange(of: settings.connectionState) { _, _ in
             captureIfNothingShown()
         }
-        .alert("Kill tmux session?", isPresented: $showKillConfirmation) {
-            Button("Kill", role: .destructive) {
-                guard let serverID = killServerID, serverID == settings.selectedServerID else { return }
-                Task { await runAction { await settings.killTmuxWorkspace(expectedServerID: serverID) } }
-            }
+        .alert(
+            "Kill tmux session?",
+            isPresented: Binding(
+                get: { pendingKill != nil },
+                set: { if !$0 { pendingKill = nil } }
+            ),
+            presenting: pendingKill
+        ) { pending in
+            Button("Kill", role: .destructive) { kill(pending) }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This kills only Nodex's tmux session on the selected server.")
+        } message: { pending in
+            Text("This ends Nodex's tmux session on \(pending.serverName) and everything that runs in it.")
         }
     }
 
@@ -88,10 +102,10 @@ struct TmuxWorkspaceView: View {
                         .disabled(isWorking || (!settings.isDemoMode && settings.connectionState != .connected))
                     }
                 )
-                if let statusMessage {
-                    Text(statusMessage)
+                if let status {
+                    Text(status.text)
                         .font(.subheadline)
-                        .foregroundStyle(statusMessage.lowercased().contains("fail") || statusMessage.lowercased().contains("not available") ? DS.destructive : DS.textSecondary)
+                        .foregroundStyle(status.isFailure ? DS.destructive : DS.textSecondary)
                 }
             } else {
                 CardRow(title: "No server selected", leadingIcon: "server.rack", leadingIconColor: DS.textSecondary)
@@ -112,33 +126,53 @@ struct TmuxWorkspaceView: View {
                     Task { await sendCommand(to: serverID) }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isWorking || selectedServer?.tmuxEnabled != true || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isWorking || !isReachable || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                Button("Interrupt") {
+                Button("Enter") {
                     guard let serverID = settings.selectedServerID else { return }
-                    Task { await runAction { await settings.interruptTmuxWorkspace(expectedServerID: serverID) } }
+                    Task { await pressEnter(on: serverID) }
                 }
                 .buttonStyle(.bordered)
-                .disabled(isWorking || selectedServer?.tmuxEnabled != true)
-
-                Spacer()
-
-                Button("Kill", role: .destructive) {
-                    killServerID = settings.selectedServerID
-                    showKillConfirmation = true
-                }
-                .buttonStyle(.bordered)
-                .disabled(isWorking || selectedServer?.tmuxEnabled != true)
+                .disabled(isWorking || !isReachable)
+                .accessibilityHint("Presses Enter in the workspace.")
             }
+
+            if settings.tmuxMayHoldInsertedText {
+                Text("An inserted command may still be on the command line. Enter runs it, Send replaces it.")
+                    .font(.subheadline)
+                    .foregroundStyle(DS.textSecondary)
+            }
+
+            sessionButtons
+        }
+    }
+
+    private var sessionButtons: some View {
+        HStack {
+            Button("Interrupt") {
+                guard let serverID = settings.selectedServerID else { return }
+                Task { await runAction { await settings.interruptTmuxWorkspace(expectedServerID: serverID) } }
+            }
+            .buttonStyle(.bordered)
+            .disabled(isWorking || !isReachable)
+
+            Spacer()
+
+            Button("Kill", role: .destructive) {
+                guard let server = selectedServer else { return }
+                pendingKill = PendingTmuxKill(serverID: server.id, serverName: server.displayName)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isWorking || !isReachable)
         }
     }
 
     @ViewBuilder
     private var outputSection: some View {
-        if !output.isEmpty, let outputAt {
+        if let outputAt {
             ToolOutputCard(
                 title: "Remote Scrollback",
-                output: output,
+                output: output.isEmpty ? "The workspace screen is empty." : output,
                 completedAt: outputAt,
                 latestAttemptFailed: latestAttemptFailed
             )
@@ -147,10 +181,15 @@ struct TmuxWorkspaceView: View {
                 EmptyStateCard(
                     icon: "terminal",
                     title: "No output captured",
-                    subtitle: selectedServer?.tmuxEnabled == true ? "Refresh or send a command." : "Enable tmux workspace first."
+                    subtitle: emptyOutputHint
                 )
             }
         }
+    }
+
+    private var emptyOutputHint: String {
+        guard selectedServer?.tmuxEnabled == true else { return "Enable tmux workspace first." }
+        return isReachable ? "Refresh or send a command." : "Connect to the server first."
     }
 
     private var helpSection: some View {
@@ -166,10 +205,8 @@ struct TmuxWorkspaceView: View {
 
     /// A new server is usually still connecting when it is selected, so this also runs when that changes.
     private func captureIfNothingShown() {
-        guard output.isEmpty, !isWorking, selectedServer?.tmuxEnabled == true,
-              settings.isDemoMode || settings.connectionState == .connected
-        else { return }
-        Task { await refreshCapture() }
+        guard outputAt == nil, !isWorking, isReachable else { return }
+        Task { await capture(automatic: true) }
     }
 
     private func toggleWorkspace(enabled: Bool) async {
@@ -177,44 +214,77 @@ struct TmuxWorkspaceView: View {
         await runAction {
             await settings.setTmuxWorkspaceEnabled(enabled)
         }
-        if enabled, settings.selectedServerID == serverID, selectedServer?.tmuxEnabled == true {
-            await refreshCapture()
+        if enabled, settings.selectedServerID == serverID, isReachable {
+            await capture(automatic: true)
         }
     }
 
     private func sendCommand(to serverID: UUID) async {
         let command = commandText
-        await runAction { await settings.sendToTmuxWorkspace(command, expectedServerID: serverID) }
-        // Text typed while this was being sent, possibly for another server, is not the sent command.
-        if commandText == command { commandText = "" }
+        let result = await runAction { await settings.sendToTmuxWorkspace(command, expectedServerID: serverID) }
+        if case .failure? = result {
+            // The command stays in the field, so that it is not lost with a send that did not work.
+        } else if commandText == command {
+            // Text typed while this was being sent, possibly for another server, is not the sent command.
+            commandText = ""
+        }
+        await captureAfterInput(to: serverID)
+    }
+
+    private func pressEnter(on serverID: UUID) async {
+        await runAction { await settings.pressEnterInTmuxWorkspace(expectedServerID: serverID) }
+        await captureAfterInput(to: serverID)
+    }
+
+    private func kill(_ pending: PendingTmuxKill) {
+        guard pending.serverID == settings.selectedServerID else { return }
+        Task { await runAction { await settings.killTmuxWorkspace(expectedServerID: pending.serverID) } }
+    }
+
+    private func captureAfterInput(to serverID: UUID) async {
         try? await Task.sleep(nanoseconds: 300_000_000)
-        guard settings.selectedServerID == serverID else { return }
-        await refreshCapture()
+        guard settings.selectedServerID == serverID, isReachable else { return }
+        await capture(automatic: true)
     }
 
-    private func refreshCapture() async {
-        await runAction { await settings.captureTmuxWorkspace(lines: 2000) }
+    /// Every capture that worked replaces the shown screen, also an empty one. One that ran by itself leaves the
+    /// message of a failed action in place.
+    private func capture(automatic: Bool) async {
+        let result = await resultForShownServer { await settings.captureTmuxWorkspace(lines: 2000) }
+        switch result {
+        case .success(let text)?:
+            output = text
+            outputAt = Date()
+            latestAttemptFailed = false
+            if !automatic { status = nil }
+        case .failure(let message)?:
+            latestAttemptFailed = true
+            if !automatic || status?.isFailure != true { status = .failure(message) }
+        case nil:
+            break
+        }
     }
 
-    private func runAction(_ action: () async -> QuickActionResult) async {
+    /// The action's result, or nil when another server is shown by now.
+    @discardableResult
+    private func runAction(_ action: () async -> QuickActionResult) async -> QuickActionResult? {
+        let result = await resultForShownServer(action)
+        switch result {
+        case .success(let message)?: status = .success(message)
+        case .failure(let message)?: status = .failure(message)
+        case nil: break
+        }
+        return result
+    }
+
+    private func resultForShownServer(_ action: () async -> QuickActionResult) async -> QuickActionResult? {
         let serverID = settings.selectedServerID
         let generation = serverGeneration
         isWorking = true
         let result = await action()
         // A result that arrives after a switch belongs to the previous server.
-        guard generation == serverGeneration, serverID == settings.selectedServerID else { return }
+        guard generation == serverGeneration, serverID == settings.selectedServerID else { return nil }
         isWorking = false
-        switch result {
-        case .success(let message):
-            statusMessage = message.isEmpty ? "Ready." : message
-            if message.contains("\n") || message.hasPrefix("$") || message.count > 80 {
-                output = message
-                outputAt = Date()
-                latestAttemptFailed = false
-            }
-        case .failure(let message):
-            statusMessage = message
-            latestAttemptFailed = true
-        }
+        return result
     }
 }

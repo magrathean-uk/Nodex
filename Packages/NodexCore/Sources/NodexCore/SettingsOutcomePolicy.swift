@@ -234,6 +234,23 @@ public enum ToolResultFreshness: Equatable, Sendable {
     }
 }
 
+/// The status line of a tool, stored with its outcome, so its colour never depends on the words in it.
+public enum ToolStatusMessage: Equatable, Sendable {
+    case success(String)
+    case failure(String)
+
+    public var text: String {
+        switch self {
+        case .success(let text), .failure(let text): return text
+        }
+    }
+
+    public var isFailure: Bool {
+        if case .failure = self { return true }
+        return false
+    }
+}
+
 /// Which snippet row shows progress: only the one that is running.
 public enum SnippetProgressPolicy {
     public static func isBusy(rowID: UUID, runningID: UUID?) -> Bool { rowID == runningID }
