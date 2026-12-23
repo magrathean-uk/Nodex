@@ -1,6 +1,7 @@
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
+import NIOEmbedded
 import NIOPosix
 import Testing
 
@@ -48,7 +49,7 @@ struct ShellCloseTests {
             .bind(host: "127.0.0.1", port: 0).get()
         let outputBox = StreamContinuationBox<[UInt8]>()
         let output = AsyncStream<[UInt8]> { outputBox.continuation = $0 }
-        let session = PTYShellSession(channel: channel, output: output, outputBox: outputBox)
+        let session = PTYShellSession(channel: channel, output: output, outputBox: outputBox, faults: nil)
 
         let returned = NIOLockedValueBox(false)
         let closing = Task {
@@ -61,5 +62,19 @@ struct ShellCloseTests {
         try await channel.eventLoop.submit { peer.release() }.get()
         await closing.value
         try await channel.close().get()
+    }
+
+    /// An error of the socket is the network's or the server's; only what the SSH library refuses is Nodex's own end.
+    @Test
+    func onlyAProtocolErrorCountsAsEndedByNodex() throws {
+        let channel = EmbeddedChannel()
+        let faults = SSHConnectionFaultHandler()
+        try channel.pipeline.syncOperations.addHandler(faults)
+        channel.pipeline.fireErrorCaught(IOError(errnoCode: ECONNRESET, reason: "read"))
+        channel.pipeline.fireErrorCaught(ChannelError.eof)
+        #expect(!faults.hasFault)
+        struct Refused: Error {}
+        channel.pipeline.fireErrorCaught(Refused())
+        #expect(faults.hasFault)
     }
 }

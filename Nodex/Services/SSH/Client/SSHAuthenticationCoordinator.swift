@@ -345,7 +345,8 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
 final class SSHAuthPromiseBox: @unchecked Sendable {
     private let attempts = NIOLockedValueBox<[(channel: Channel, promise: EventLoopPromise<Void>)]>([])
 
-    /// One attempt's pipeline: the SSH handler, then the attempt's own SSHAuthCompletionHandler.
+    /// One attempt's pipeline: the SSH handler, then the attempt's own SSHAuthCompletionHandler, which leaves after
+    /// the sign-in, and the SSHConnectionFaultHandler, which stays.
     func installHandlers(
         _ sshHandler: NIOSSHHandler,
         on channel: Channel,
@@ -356,6 +357,7 @@ final class SSHAuthPromiseBox: @unchecked Sendable {
         do {
             try channel.pipeline.syncOperations.addHandler(sshHandler)
             try channel.pipeline.syncOperations.addHandler(SSHAuthCompletionHandler(promise: promise, tracker: tracker, diagnostics: diagnostics))
+            try channel.pipeline.syncOperations.addHandler(SSHConnectionFaultHandler())
         } catch {
             promise.fail(error)
             throw error
@@ -366,6 +368,20 @@ final class SSHAuthPromiseBox: @unchecked Sendable {
     /// The authentication result of the attempt whose channel this is; nil for a channel set up elsewhere.
     func authenticationResult(for channel: Channel) -> EventLoopFuture<Void>? {
         attempts.withLockedValue { attempts in attempts.first { $0.channel === channel }?.promise.futureResult }
+    }
+}
+
+/// Remembers that the SSH library ended the connection because of what the server sent. A connection that the network
+/// or the server ended reports an error of the socket, or none.
+final class SSHConnectionFaultHandler: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = Any
+
+    private let fault = NIOLockedValueBox(false)
+    var hasFault: Bool { fault.withLockedValue { $0 } }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        if !(error is IOError) && !(error is ChannelError) { fault.withLockedValue { $0 = true } }
+        context.fireErrorCaught(error)
     }
 }
 

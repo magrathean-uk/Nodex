@@ -17,11 +17,19 @@ final class StreamContinuationBox<Element: Sendable>: @unchecked Sendable {
 final class PTYShellSession: @unchecked Sendable {
     private let channel: Channel
     private let outputBox: StreamContinuationBox<[UInt8]>
+    private let faults: SSHConnectionFaultHandler?
 
     let output: AsyncStream<[UInt8]>
 
-    init(channel: Channel, output: AsyncStream<[UInt8]>, outputBox: StreamContinuationBox<[UInt8]>) {
+    /// True after Nodex ended the connection because of a protocol error, not the server or the network.
+    var wasEndedByNodex: Bool { faults?.hasFault ?? false }
+
+    init(
+        channel: Channel, output: AsyncStream<[UInt8]>, outputBox: StreamContinuationBox<[UInt8]>,
+        faults: SSHConnectionFaultHandler?
+    ) {
         self.channel = channel
+        self.faults = faults
         self.output = output
         self.outputBox = outputBox
     }

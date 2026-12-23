@@ -116,7 +116,8 @@ extension SSHClient {
                 // Nobody waits any more: a shell that still opens is closed at once.
                 opened.whenSuccess { $0.close(promise: nil) }
             }
-            return PTYShellSession(channel: child, output: outputStream, outputBox: outputBox)
+            let faults = try? await rootChannel.pipeline.handler(type: SSHConnectionFaultHandler.self).get()
+            return PTYShellSession(channel: child, output: outputStream, outputBox: outputBox, faults: faults)
         } catch {
             outputBox.finish()
             if let sshError = error as? SSHError, case .timeout = sshError {

@@ -162,6 +162,11 @@ extension AppViewModel {
         hasCurrentConnectAttempt || (reconnectTask != nil && connectionState == .connecting)
     }
 
+    /// The selected server has an open session, or one is being opened, also again after a failure.
+    var hasSessionWork: Bool {
+        connectionState == .connected || hasCurrentConnectAttempt || reconnectTask != nil
+    }
+
     private var hasCurrentConnectAttempt: Bool {
         guard let attempt = connectAttemptInFlight else { return false }
         return attempt.token == connectionAttemptToken && attempt.serverID == selectedServerID
@@ -503,6 +508,7 @@ extension AppViewModel {
         reconnectTaskToken = UUID()
         isReconnecting = false
         reconnectDeadline = nil
+        stopWatchingNetwork()
     }
 
     /// `reason` is the text of the failure that brought it here; the text of each later one replaces it.
@@ -529,6 +535,7 @@ extension AppViewModel {
                     isReconnecting = false
                     reconnectDeadline = nil
                     reconnectTask = nil
+                    stopWatchingNetwork()
                 }
             }
 
