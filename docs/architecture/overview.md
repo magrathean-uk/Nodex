@@ -9,6 +9,8 @@
 3. Polling updates observable state and local metric history.
 4. SwiftUI renders status, stale data, alerts, history, and available actions.
 
+Only the selected server is polled. When Overview opens, Nodex also reads each of the other saved servers once, on a connection of its own (`AppViewModel+FleetCheck.swift`, D149 in [DECISIONS.md](../DECISIONS.md)).
+
 Background alerting also probes from the phone, without credentials: a TCP connection to the SSH port, and an HTTP request to each public address that a health rule names. It is not an always-running server-side monitoring service.
 
 ## Ownership
