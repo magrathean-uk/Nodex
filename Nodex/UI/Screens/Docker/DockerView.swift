@@ -80,15 +80,9 @@ struct DockerView: View {
             case .checking:
                 checkingView
             case .runtimeAbsent:
-                EmptyStateCard(
-                    icon: "shippingbox",
-                    title: "\(runtimeName) not found",
-                    subtitle: "Neither Docker nor Podman was found on this server.")
+                runtimeAbsentView
             case .permissionUnavailable:
-                EmptyStateCard(
-                    icon: "lock",
-                    title: "Permission needed",
-                    subtitle: "\(runtimeName) on this server needs sudo to list containers. Enable sudo access for this server to see them.")
+                permissionView
             default:
                 contentView
             }
@@ -115,7 +109,7 @@ struct DockerView: View {
             consumePendingContainerRoute()
         }
         .hapticRefreshable {
-            await viewModel.refreshDockerNow()
+            await viewModel.refreshNow(scope: .docker)
         }
         .sheet(item: $selectedContainer) { container in
             DockerContainerDetailView(container: container, serverID: viewModel.hostConfig.id)
@@ -156,12 +150,52 @@ struct DockerView: View {
         }
     }
 
+    // The states without a container list are lists too, so pull to refresh works in them.
+
     private var checkingView: some View {
-        EmptyStateCard(
-            icon: "shippingbox",
-            title: "Checking for a container runtime",
-            subtitle: viewModel.capabilityDetectionError
-                ?? "Looking for Docker or Podman on this server.")
+        ScreenScaffold {
+            EmptyStateCard(
+                icon: "shippingbox",
+                title: "Checking for a container runtime",
+                subtitle: viewModel.capabilityDetectionError
+                    ?? "Looking for Docker or Podman on this server.")
+        }
+    }
+
+    private var runtimeAbsentView: some View {
+        ScreenScaffold {
+            EmptyStateCard(
+                icon: "shippingbox",
+                title: "\(runtimeName) not found",
+                subtitle: viewModel.capabilityDetectionError.map { "The latest check failed: \($0)" }
+                    ?? "Neither Docker nor Podman was found on this server.")
+            Button {
+                Task { await viewModel.refreshNow(scope: .docker) }
+            } label: {
+                LabeledContent {
+                    if viewModel.capabilitiesCheckInFlight {
+                        ProgressView()
+                    }
+                } label: {
+                    Label("Check Again", systemImage: "arrow.clockwise")
+                }
+            }
+            .disabled(viewModel.capabilitiesCheckInFlight || viewModel.connectionState != .connected)
+        }
+    }
+
+    private var permissionView: some View {
+        ScreenScaffold {
+            EmptyStateCard(
+                icon: "lock",
+                title: "Permission needed",
+                subtitle: "\(runtimeName) on this server needs sudo to list containers. Enable sudo access for this server to see them.")
+            Button {
+                viewModel.openSelectedServerSettings()
+            } label: {
+                Label("Server settings", systemImage: "gearshape")
+            }
+        }
     }
 
     private var contentView: some View {

@@ -575,6 +575,11 @@ extension AppViewModel {
             await refreshAlertsNow()
             await refreshServices()
         case .docker:
+            // No known runtime: look again first, so one installed since the last check is found. A check
+            // already running answers this refresh too.
+            if !isDemoMode, hostConfig.capabilities?.hasDocker != true, !capabilitiesCheckInFlight {
+                await refreshCapabilities()
+            }
             await refreshDockerNow()
         case .all:
             await refreshMetricsNow()
