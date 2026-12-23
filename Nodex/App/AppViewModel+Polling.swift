@@ -625,8 +625,11 @@ extension AppViewModel {
         if !sensorsIsSource, let cpu = temperatures.cpu {
             merged.cpu = cpu  // the static poll's reading arrived meanwhile: it stays the source
             pollingService.sensorsFallbackSettledServerID = config.id
-        } else if merged.cpu != nil {
+        } else if let cpu = merged.cpu {
             pollingService.sensorsSourceServerID = config.id
+            // Read just now and the source, so it belongs in History; a reading kept from before does not.
+            persistSlowReadings(
+                rootUsed: nil, rootTotal: nil, temperature: cpu.currentCelsius, serverID: config.id)
         } else {
             // No CPU reading in this result (GPU or other sensors only): merged once, it never clears a CPU
             // reading or becomes the source; a first such result settles the fallback.

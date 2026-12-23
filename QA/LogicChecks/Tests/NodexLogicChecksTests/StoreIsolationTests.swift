@@ -28,9 +28,15 @@ struct StoreIsolationTests {
             sourceFiles: Self.modelSources,
             program: """
             import Foundation
+            import NodexCore
 
             let now = Date()
             let serverID = UUID()
+            func summary(_ records: [MetricRecord], _ metric: HistoryMetric) -> HistorySeriesSummary {
+                let key = HistoryDatasetKey(serverID: serverID, hours: 168, revision: 0)
+                let dataset = HistoryDatasetBuilder.build(records.map(\\.observation), key: key, now: now)
+                return dataset.series.first { $0.metric == metric }!.summary!
+            }
             let samples = 7 * 2880
             var records: [MetricRecord] = []
             // Seven days at 30 s: six days at 0 %, the newest day at 100 %.
@@ -40,8 +46,8 @@ struct StoreIsolationTests {
                                             cpuUsage: age < 86_400 ? 100 : 0, memoryUsage: 0, diskUsage: 0))
             }
             let thinned = MetricsRetention.apply(records, now: now)
-            let week = MetricsAggregation.aggregate(thinned, period: "168h")!
-            print(String(format: "week avg=%.1f max=%.0f", week.avgCpu, week.maxCpu))
+            let week = summary(thinned, .cpu)
+            print(String(format: "week avg=%.1f max=%.0f", week.average, week.peak))
 
             // NaN and infinite samples neither poison the averages nor the maxima.
             let t0 = now.addingTimeInterval(-300)
@@ -50,15 +56,15 @@ struct StoreIsolationTests {
                 MetricRecord(serverId: serverID, timestamp: t0.addingTimeInterval(30), cpuUsage: .nan, memoryUsage: .infinity, diskUsage: 5, cpuTemperature: .nan),
                 MetricRecord(serverId: serverID, timestamp: t0.addingTimeInterval(60), cpuUsage: 30, memoryUsage: 40, diskUsage: 5, cpuTemperature: 70),
             ]
-            let a = MetricsAggregation.aggregate(odd, period: "1h")!
-            print(String(format: "odd cpu=%.1f/%.1f mem=%.1f/%.1f temp=%.1f", a.avgCpu, a.maxCpu, a.avgMemory, a.maxMemory, a.avgTemperature ?? -1))
+            let cpu = summary(odd, .cpu), memory = summary(odd, .memory), temperature = summary(odd, .temperature)
+            print(String(format: "odd cpu=%.1f/%.1f mem=%.1f/%.1f temp=%.1f", cpu.average, cpu.peak, memory.average, memory.peak, temperature.average))
 
             // A polling gap does not stretch one sample over hours: 10 min cap per side.
             let gap = [
                 MetricRecord(serverId: serverID, timestamp: t0, cpuUsage: 0, memoryUsage: 0, diskUsage: 0),
                 MetricRecord(serverId: serverID, timestamp: t0.addingTimeInterval(3 * 3600), cpuUsage: 100, memoryUsage: 0, diskUsage: 0),
             ]
-            print(String(format: "gap avg=%.1f", MetricsAggregation.aggregate(gap, period: "3h")!.avgCpu))
+            print(String(format: "gap avg=%.1f", summary(gap, .cpu).average))
             """,
             linkNodexCore: true
         )
@@ -338,13 +344,14 @@ struct StoreIsolationTests {
             sourceFiles: Self.modelSources,
             program: """
             import Foundation
+            import NodexCore
 
             let t0 = Date()
             let t1 = t0.addingTimeInterval(60)
-            let a = (date: t0, value: 0.0), b = (date: t0, value: 100.0), c = (date: t1, value: 0.0)
-            let one = MetricsAggregation.timeWeightedMean([a, b, c])!
-            let two = MetricsAggregation.timeWeightedMean([b, a, c])!
-            let three = MetricsAggregation.timeWeightedMean([c, b, a])!
+            let a = ChartSample(date: t0, value: 0), b = ChartSample(date: t0, value: 100), c = ChartSample(date: t1, value: 0)
+            let one = HistoryAveraging.timeWeightedMean([a, b, c])!
+            let two = HistoryAveraging.timeWeightedMean([b, a, c])!
+            let three = HistoryAveraging.timeWeightedMean([c, b, a])!
             print(String(format: "%.2f %.2f %.2f", one, two, three))
             """,
             linkNodexCore: true

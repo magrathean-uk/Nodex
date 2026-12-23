@@ -53,7 +53,9 @@ extension AppViewModel {
         saveServers()
     }
 
-    func resetAppData() {
+    /// Returns false when saved rows could not be deleted; credentials and preferences are gone either way.
+    @discardableResult
+    func resetAppData() -> Bool {
         disconnect()
         cancelAllTasks()
         resetLiveData()
@@ -82,32 +84,12 @@ extension AppViewModel {
         selectedServerID = nil
 
         KeychainHelper.deleteAll()
-        MetricsStore.shared.resetAll()
+        let historyDeleted = MetricsStore.shared.resetAll()
 
-        if let context = modelContext {
-            let serverDescriptor = FetchDescriptor<ServerConfigRecord>()
-            if let records = try? context.fetch(serverDescriptor) {
-                for record in records {
-                    context.delete(record)
-                }
-            }
-
-            let hostDescriptor = FetchDescriptor<KnownHostKeyRecord>()
-            if let records = try? context.fetch(hostDescriptor) {
-                for record in records {
-                    context.delete(record)
-                }
-            }
-
-            let keyDescriptor = FetchDescriptor<SSHKeyRecord>()
-            if let records = try? context.fetch(keyDescriptor) {
-                for record in records {
-                    context.delete(record)
-                }
-            }
-
-            try? context.save()
-        }
+        let rowsDeleted = serverStore.reset()
+        // Rows that could not be deleted stay listed, so the reset can be run again.
+        servers = serverStore.servers
+        SSHKeyStore.shared.reload()
 
         // The widget cache holds a row per server; with the records gone no row may outlive them.
         let widgetResetAt = Date()
@@ -125,9 +107,12 @@ extension AppViewModel {
         UserDefaults.standard.synchronize()
 
         autoConnect = true
+        // The store keeps its favourites when its rows could not be deleted; the next toggle would copy them back.
+        serverStore.clearFavorites()
         favoriteServerIDs = []
         savedLogSearchesByServerID = [:]
-        saveServers()
+        updateSystemSurfaceCatalog()
+        return rowsDeleted && historyDeleted
     }
 
     func pollDemoOnce() async {
