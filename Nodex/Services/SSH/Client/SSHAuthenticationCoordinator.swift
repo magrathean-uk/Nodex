@@ -75,6 +75,18 @@ enum SSHAuthenticationCoordinator {
         }
     }
 
+    /// Records why no credential is left to offer and fails the challenge with it. NIOSSH ignores a nil offer, so
+    /// a server that keeps the connection open would hold the attempt until its timeout; a failed challenge
+    /// reaches SSHAuthCompletionHandler as an error at once.
+    static func endAttempt(
+        _ challenge: EventLoopPromise<NIOSSHUserAuthenticationOffer?>,
+        tracker: AuthAttemptTracker?,
+        reason: AuthFailureReason
+    ) {
+        tracker?.markFailure(reason)
+        challenge.fail(SSHError.authenticationFailed(failureMessage(for: tracker, reason: reason)))
+    }
+
     static func createDelegate(
         for host: HostConfig,
         tracker: AuthAttemptTracker?,
@@ -124,7 +136,7 @@ enum SSHAuthenticationCoordinator {
                 diagnostics: diagnostics
             )
         case .none:
-            throw SSHError.connectionFailed("No authentication configured")
+            throw SSHError.connectionFailed("No sign-in method configured")
         }
     }
 
@@ -182,17 +194,16 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
     ) {
         self.diagnostics.log("SSHAuthDelegate.nextAuth: didOffer=\(self.didOffer) available=\(availableMethods.rawValue)")
         nextChallengePromise.futureResult.eventLoop.execute {
-            if self.didOffer {
-                self.diagnostics.log("SSHAuthDelegate.nextAuth: already offered, returning nil")
-                self.tracker?.markFailure(.badCredentials)
-                nextChallengePromise.succeed(nil)
+            // The first call always lists every method; the server's own list comes with its rejection.
+            if !self.supports(availableMethods) {
+                self.diagnostics.log("SSHAuthDelegate.nextAuth: method not supported, ending the attempt")
+                SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .unsupportedMethod)
                 return
             }
 
-            if !self.supports(availableMethods) {
-                self.diagnostics.log("SSHAuthDelegate.nextAuth: method not supported, returning nil")
-                self.tracker?.markFailure(.unsupportedMethod)
-                nextChallengePromise.succeed(nil)
+            if self.didOffer {
+                self.diagnostics.log("SSHAuthDelegate.nextAuth: already offered, ending the attempt")
+                SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .badCredentials)
                 return
             }
 
@@ -235,15 +246,13 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
         self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: remaining=\(self.remainingOffers.count) available=\(availableMethods.rawValue)")
         nextChallengePromise.futureResult.eventLoop.execute {
             guard availableMethods.contains(.publicKey) else {
-                self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: .publicKey NOT available, returning nil")
-                self.tracker?.markFailure(.unsupportedMethod)
-                nextChallengePromise.succeed(nil)
+                self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: .publicKey NOT available, ending the attempt")
+                SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .unsupportedMethod)
                 return
             }
             guard !self.remainingOffers.isEmpty else {
-                self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: no more offers, returning nil")
-                self.tracker?.markFailure(.badCredentials)
-                nextChallengePromise.succeed(nil)
+                self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: no more offers, ending the attempt")
+                SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .badCredentials)
                 return
             }
             let offer = self.remainingOffers.removeFirst()
@@ -341,7 +350,7 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
         guard !completed else { return }
         completed = true
         promise.fail(rejection() ?? SSHError.connectionFailed(
-            "The server closed the connection before authentication completed."
+            "The server closed the connection before sign-in completed."
         ))
     }
 

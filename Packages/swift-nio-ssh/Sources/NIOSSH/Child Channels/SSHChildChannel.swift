@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: sends no window adjustment after close and refuses a peer maximum packet size of zero.
 
 import Atomics
 import NIOConcurrencyHelpers
@@ -650,7 +651,8 @@ private extension SSHChildChannel {
         switch data {
         case .data(let data):
             // We only futz with the window manager if the channel is not already closed.
-            if !self.didClose, let increment = self.windowManager.unbufferBytes(data.data.readableBytes) {
+            // Data may still arrive after our own close, but a window adjust must not follow it.
+            if !self.didClose, !self.state.sentClose, let increment = self.windowManager.unbufferBytes(data.data.readableBytes) {
                 let update = SSHMessage.ChannelWindowAdjustMessage(recipientChannel: self.state.remoteChannelIdentifier!, bytesToAdd: UInt32(increment))
                 self.processOutboundMessage(.channelWindowAdjust(update), promise: nil)
             }
@@ -738,6 +740,12 @@ extension SSHChildChannel {
     private func handleInboundChannelOpen(_ message: SSHMessage.ChannelOpenMessage) throws {
         self.state.receiveChannelOpen(message)
 
+        // Writes could never make progress with a maximum packet size of zero.
+        guard message.maximumPacketSize > 0 else {
+            self.initializerFailed(error: NIOSSHError.protocolViolation(protocolName: "channel", violation: "Maximum packet size of zero"))
+            return
+        }
+
         // Window size starts at zero, so we treat this as an increment. However, we disregard whether this changed
         // the writability value, as we lie about writability until we're active anyway.
         _ = try self.writabilityManager.outboundWindowIncremented(message.initialWindowSize)
@@ -750,6 +758,12 @@ extension SSHChildChannel {
 
     private func handleInboundChannelOpenConfirmation(_ message: SSHMessage.ChannelOpenConfirmationMessage) throws {
         try self.state.receiveChannelOpenConfirmation(message)
+
+        // Writes could never make progress with a maximum packet size of zero. The state machine goes first,
+        // because closing the channel needs the peer's channel ID.
+        guard message.maximumPacketSize > 0 else {
+            throw NIOSSHError.protocolViolation(protocolName: "channel", violation: "Maximum packet size of zero")
+        }
 
         // Window size starts at zero, so we treat this as an increment. However, we disregard whether this changed
         // the writability value, as we lie about writability until we're active anyway.

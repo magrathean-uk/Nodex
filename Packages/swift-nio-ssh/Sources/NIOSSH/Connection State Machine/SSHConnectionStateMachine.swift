@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: keeps the parser state while it waits for the version line.
 
 import NIOCore
 
@@ -140,6 +141,7 @@ struct SSHConnectionStateMachine {
             preconditionFailure("Received messages before sending our first message.")
         case .sentVersion(var state):
             guard let message = try state.parser.nextPacket() else {
+                self.state = .sentVersion(state)
                 return nil
             }
 

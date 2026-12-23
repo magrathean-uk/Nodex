@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: bounds the version line, the lines before it and the encrypted packet length, and returns the version line only.
 
 import NIOCore
 
@@ -23,6 +24,20 @@ struct SSHPacketParser {
         case encryptedWaitingForBytes(UInt32, NIOSSHTransportProtection)
     }
 
+    /// RFC 4253 § 4.2 limits the version line to 255 bytes, including CR and LF.
+    internal static let maximumVersionStringLength = 255
+
+    /// The longest line a client accepts before the version line, matching OpenSSH.
+    internal static let maximumBannerLineLength = 8192
+
+    /// The number of lines a client accepts before the version line, matching OpenSSH.
+    internal static let maximumPreambleLineCount = 1024
+
+    /// Room for the framing and padding (RFC 4253 § 6) around a payload of the maximum packet size.
+    private static let packetFramingHeadroom = 1024
+
+    private let isServer: Bool
+    private var preambleLineCount = 0
     private var buffer: ByteBuffer
     private var state: State
     private var sequenceNumber: UInt32 = 0
@@ -34,11 +49,12 @@ struct SSHPacketParser {
         self.buffer.readerIndex
     }
 
-    init(allocator: ByteBufferAllocator, maximumPacketSize: Int = defaultMaximumPacketSize) {
+    init(isServer: Bool, allocator: ByteBufferAllocator, maximumPacketSize: Int = defaultMaximumPacketSize) {
         // Assert that users don't provide a packet size lower than allowed by spec
         precondition(maximumPacketSize >= 32768, "Maximum Packet Size is below minimum requirement as specified by RFC 4254")
         precondition(maximumPacketSize <= (1 << 24), "Maximum Packet Size is set abnormally high")
 
+        self.isServer = isServer
         self.buffer = allocator.buffer(capacity: 0)
         self.state = .initialized
         self.maximumPacketSize = maximumPacketSize
@@ -127,46 +143,40 @@ struct SSHPacketParser {
         }
     }
 
-    internal static let maximumAllowedVersionSize = 4096
+    /// Lines before the version line are discarded: only the identification string belongs in the exchange hash.
     private mutating func readVersion() throws -> String? {
-        // Looking for a complete SSH version string, potentially with pre-lines
-        let slice = self.buffer.readableBytesView
+        let carriageReturn = UInt8(ascii: "\r")
+        let lineFeed = UInt8(ascii: "\n")
 
-        // Prevent the consumed bytes for a version from exceeding the defined maximum allowed size
-        // In practice, if SSH version packets come anywhere near this it's already likely an attack
-        // More data cannot be blindly regarded as malicious though, since this might contain multiple packets
-        let maxIndex = slice.index(slice.startIndex, offsetBy: min(slice.count, Self.maximumAllowedVersionSize))
+        while true {
+            let slice = self.buffer.readableBytesView
+            // Per RFC 4253 § 4.2 only a server may send other lines first, so a client's first line must be its version.
+            let isVersion = self.isServer || slice.starts(with: "SSH-".utf8)
+            let maximumLength = isVersion ? Self.maximumVersionStringLength : Self.maximumBannerLineLength
 
-        var lastLineEndIndex: ByteBufferView.Index?
-        
-        for index in slice.startIndex ..< slice.endIndex {
-            if index > maxIndex {
-                // Does not account for `CRLF`
+            guard let lineFeedIndex = slice.firstIndex(of: lineFeed) else {
+                // Don't buffer without limit for a peer that never ends its line.
+                if slice.count > maximumLength {
+                    throw NIOSSHError.excessiveVersionLength
+                }
+                return nil
+            }
+
+            let line = slice[slice.startIndex ..< lineFeedIndex]
+            if line.count + 1 > maximumLength {
                 throw NIOSSHError.excessiveVersionLength
             }
+            self.buffer.moveReaderIndex(forwardBy: line.count + 1)
 
-            if slice[index] == 10 { // Found a line ending
-                let lineStartIndex = lastLineEndIndex?.advanced(by: 1) ?? slice.startIndex
-                let lineSlice = slice[lineStartIndex..<index]
-                
-                // Check if this line looks like an SSH version (any SSH version, not just 2.0)
-                if lineSlice.count >= 4 && lineSlice.starts(with: "SSH-".utf8) {
-                    // Found SSH version line, return everything up to and including this line
-                    var version = String(decoding: slice[slice.startIndex..<index], as: UTF8.self)
-                    // read including \n
-                    self.buffer.moveReaderIndex(forwardBy: slice.startIndex.distance(to: index).advanced(by: 1))
-                    // Remove the trailing \r if present (but keep \n removal logic for consistency)
-                    if version.last == "\r" {
-                        version.removeLast()
-                    }
-                    return version
-                }
-                
-                lastLineEndIndex = index
+            if isVersion {
+                return String(decoding: line.last == carriageReturn ? line.dropLast() : line, as: UTF8.self)
+            }
+
+            self.preambleLineCount += 1
+            if self.preambleLineCount > Self.maximumPreambleLineCount {
+                throw NIOSSHError.excessiveVersionLength
             }
         }
-
-        return nil
     }
 
     private mutating func decryptLength(protection: NIOSSHTransportProtection) throws -> UInt32? {
@@ -179,13 +189,13 @@ struct SSHPacketParser {
 
         // This force unwrap is safe because we must have a block size, and a block size is always going to be more than 4 bytes.
         let packetLength = self.buffer.getInteger(at: self.buffer.readerIndex, as: UInt32.self)!
-        let decryptedLength = packetLength + UInt32(protection.macBytes)
 
-        if decryptedLength >= self.maximumPacketSize {
+        // The length is not authenticated yet, so check it before adding to it: the sum could overflow.
+        guard packetLength <= self.maximumPacketSize + Self.packetFramingHeadroom else {
             throw NIOSSHError.invalidEncryptedPacketLength
         }
 
-        return decryptedLength
+        return packetLength + UInt32(protection.macBytes)
     }
 
     private mutating func parsePlaintext(length: UInt32) throws -> SSHMessage? {

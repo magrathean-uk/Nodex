@@ -62,10 +62,11 @@
  * wise caller could do; we just do it for you.
  */
 
-#ifndef BCRYPT_WORDS
+/* bcrypt.h sets 6 for the password hash. The key derivation needs 8. */
+#undef BCRYPT_WORDS
 #define BCRYPT_WORDS 8
-#endif
 #define BCRYPT_HASHSIZE (BCRYPT_WORDS * 4)
+_Static_assert(BCRYPT_HASHSIZE == 32, "bcrypt_pbkdf works on 32-byte blocks");
 
 static void bcrypt_hash(uint8_t *sha2pass, uint8_t *sha2salt, uint8_t *out) {
   blf_ctx state;

@@ -9,7 +9,7 @@ import Testing
 /// Issue #26 item 5 (D74): one server's connect wiped every server's diagnostics (one shared log, reset per
 /// connect), so the onboarding test, its Cancel & Show Log and the diagnostics report could show another
 /// attempt's lines. performConnect now begins its own server's log and hands that attempt to the auth
-/// coordinator and the host-key verifier; the error mapper and the display sites dump their server's lines.
+/// coordinator and the host-key verifier; the display sites dump their server's lines.
 struct DiagnosticIsolationTests {
     /// The trust adapter (HostKeyTrusting.swift) logs through the shared log with no attempt of its own.
     struct LoggingTrust: HostKeyTrusting {
@@ -62,9 +62,9 @@ struct DiagnosticIsolationTests {
         for line in ["alpha-connect", "alpha-trust-adapter", "offering auth"] {
             #expect(!betaLines.contains(line), "beta's log has alpha's \(line)")
         }
-        // The error alpha's connect reports carries alpha's lines, not beta's.
+        // The error alpha's connect reports carries no server's lines: they are read from the log alone.
         let error = SSHConnectionErrorMapper.map(SSHError.connectionFailed("refused"), server: alpha, authTracker: nil)
-        #expect("\(error)".contains("alpha-connect"))
+        #expect(!"\(error)".contains("alpha-connect"))
         #expect(!"\(error)".contains("beta-connect"))
     }
 }
