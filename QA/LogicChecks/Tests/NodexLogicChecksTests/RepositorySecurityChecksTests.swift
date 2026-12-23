@@ -18,12 +18,8 @@ struct RepositorySecurityChecksTests {
         }
     }
 
-    /// Files that keep local paths for now: the decisions log is append-only, and the manifests are tool output.
-    private static let localPathExceptions: Set<String> = [
-        "docs/DECISIONS.md",
-        "artifacts/appstore-screens-2027.1.0/asc_out/asc_review.json",
-        "artifacts/appstore-screens-2027.1.0/asc_out/asc_upload.json",
-    ]
+    /// Files that keep local paths for now: the decisions log is append-only.
+    private static let localPathExceptions: Set<String> = ["docs/DECISIONS.md"]
 
     @Test
     func trackedTextFilesHoldNoLocalPaths() throws {
@@ -115,6 +111,17 @@ struct RepositorySecurityChecksTests {
             throw SourceHarnessError.runFailed("git grep exited with \(process.terminationStatus)")
         }
         return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+    }
+
+    /// Symbols on another server than the reports leave every crash without readable frames, and nothing says so.
+    @Test
+    func symbolsGoToTheServerThatGetsTheCrashReports() throws {
+        let telemetry = try SourceHarness.text("Nodex/App/NodexTelemetry.swift")
+        let dsn = try #require(telemetry.firstMatch(of: #/crashDSN = "([^"]+)"/#)?.output.1)
+        let reports = try #require(URL(string: String(dsn))?.host)
+        let script = try SourceHarness.text("scripts/upload-dsyms.sh")
+        let server = try #require(script.firstMatch(of: #/SENTRY_URL:-([^}]+)\}/#)?.output.1)
+        #expect(String(server) == "https://\(reports)")
     }
 
     @Test

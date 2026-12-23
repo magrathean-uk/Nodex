@@ -66,7 +66,7 @@ Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and
 - `MarketingScreenshotTests` saves nine named PNG attachments in the test result
   bundle. Export them to a folder outside the repository with
   `xcrun xcresulttool export attachments --path <run.xcresult> --output-path <screenshots-directory> --filter '*.png'`.
-- Track only the final App Store set, under `artifacts/`; other captures stay outside the repository.
+- Track only the framed images that `README.md` shows, in `artifacts/screenshots`; captures, upload sets and preview videos stay outside the repository.
 - Re-check deployment target and release metadata before archiving.
 - Run `asc metadata validate --dir marketing/app-store/<version>/metadata`. Check the description, “What's New,” and support, marketing, and privacy URLs before applying metadata in ASC.
 - Build and export a signed Release archive before upload. Upload the verified build to App Store Connect, then confirm its version, build number, and processing state there. Upload does not imply submission for review.
@@ -138,6 +138,7 @@ failure as a blocker.
 
 ## Telemetry
 
+- Confirm that the symbols of the release archive are listed on the crash server ([release workflow](../docs/development/release.md#archive-and-upload)).
 - Install a build of the release commit on a simulator and crash it without a debugger attached: `SIMCTL_CHILD_MAGRATHEAN_TELEMETRY_TEST=crash xcrun simctl launch booted <bundle ID>`. Launch it again without the variable and confirm that the crash report arrives with the right version and build.
 - Open some tabs, then open the app again the next day and confirm that the usage events arrive. They become due at a random time one to seven hours after midnight UTC and go out when the app next comes to the foreground.
 - Read both on the server: they hold no server name, address, user name, service name, or command output, and match the list in [SECURITY.md](../.github/SECURITY.md#telemetry).

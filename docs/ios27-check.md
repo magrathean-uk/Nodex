@@ -68,7 +68,7 @@ Custom looks kept, each because no system component covers it:
 - The Fleet Board three-up averages and the interface traffic row are row layouts using system text styles.
 - Window paging (**Older**, **Latest**, **Newer**) keeps three `.bordered` buttons in one row.
 
-Tests: `NodexCore` 169, `LogicChecks` 439 and `SSHRuntimeChecks` 49 passed. Four source-shape checks were updated for the new structure. `NodexUITests` passed on iOS 27.2 simulators. The demo tests ran on an iPhone 17 Pro, the screenshot tour on an iPhone 17 Pro Max and an iPad Pro 13-inch, and the live-SSH tests were skipped. The test helpers now handle list collection views and the search field in the navigation bar. App Store screenshots for 2027.1.0 are in [artifacts/appstore-screens-2027.1.0](../artifacts/appstore-screens-2027.1.0).
+Tests: `NodexCore` 169, `LogicChecks` 439 and `SSHRuntimeChecks` 49 passed. Four source-shape checks were updated for the new structure. `NodexUITests` passed on iOS 27.2 simulators. The demo tests ran on an iPhone 17 Pro, the screenshot tour on an iPhone 17 Pro Max and an iPad Pro 13-inch, and the live-SSH tests were skipped. The test helpers now handle list collection views and the search field in the navigation bar. App Store screenshots for 2027.1.0 are at the tag `v2027.1.0`, in `artifacts/appstore-screens-2027.1.0`.
 
 ## Follow-ups
 
