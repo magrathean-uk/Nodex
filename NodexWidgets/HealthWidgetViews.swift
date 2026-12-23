@@ -61,12 +61,12 @@ private struct Presentation {
         case .unavailable:
             self = Self(
                 symbol: "questionmark.circle", tint: .secondary, title: "No health data",
-                detail: "Open Nodex and turn on background alerts for a server.", compact: "No data",
+                detail: "Tap to turn on background alerts for a server.", compact: "No data",
                 inlineText: "No health data")
         case .empty:
             self = Self(
                 symbol: "server.rack", tint: .secondary, title: "No servers checked",
-                detail: "Turn on background alerts for a server in Nodex.", compact: "None",
+                detail: "Tap to turn on background alerts for a server.", compact: "None",
                 inlineText: "No servers checked")
         case .unchecked(let n):
             self = Self(
@@ -221,6 +221,8 @@ struct HealthWidgetEntryView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Server health. \(p.spoken)")
         .containerBackground(.fill.tertiary, for: .widget)
+        // The widget names no server; the app's list does, behind the App Lock.
+        .widgetURL(HealthWidgetLink.backgroundChecks)
     }
 }
 

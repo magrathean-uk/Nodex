@@ -165,7 +165,7 @@ public enum AppLockCopy {
 
 public enum SettingsTool: String, CaseIterable, Hashable, Sendable {
     case metricsHistory, knownHosts, sshKeys, tmuxWorkspace, diagnostics, sshConfigImport
-    case healthRules, appLock, supportBundle, snippets
+    case healthRules, backgroundChecks, appLock, supportBundle, snippets
     case logs, processes, storage, security, discovery, anomalies, uptime, integrations, shortcuts
 }
 
@@ -184,7 +184,7 @@ public enum SettingsToolGroup: String, CaseIterable, Hashable, Sendable {
 
     public var tools: [SettingsTool] {
         switch self {
-        case .monitoring: return [.metricsHistory, .healthRules, .anomalies, .uptime, .integrations]
+        case .monitoring: return [.metricsHistory, .healthRules, .backgroundChecks, .anomalies, .uptime, .integrations]
         case .inspection: return [.logs, .processes, .storage, .security, .discovery]
         case .workspace: return [.tmuxWorkspace, .snippets]
         case .connections: return [.knownHosts, .sshKeys, .sshConfigImport, .appLock]

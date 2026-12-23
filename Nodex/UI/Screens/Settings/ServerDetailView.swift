@@ -263,6 +263,10 @@ struct ServerDetailView: View {
                 }
             }
 
+            Card(title: "Alerts") {
+                BackgroundAlertsToggle(serverID: workingServer.id)
+            }
+
             Card(title: "Power Actions") {
                 if settings.selectedServerID == workingServer.id
                     && settings.connectionState == .connected

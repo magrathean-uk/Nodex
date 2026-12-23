@@ -74,6 +74,8 @@ struct BackgroundAlertingChecksTests {
             .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true),
             .httpCheck(id: UUID(), name: "health", url: "https://127.0.0.1/", severity: .critical, enabled: true),
             .gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true),
+            .anyServiceFailed(id: UUID(), excluding: [], severity: .warning, enabled: true),
+            .containerDown(id: UUID(), name: "web", severity: .critical, enabled: true),
         ]
         let command = try #require(try BackgroundHostFactsPolicy.command(for: rules))
         #expect(!command.contains("sudo"))
