@@ -30,9 +30,9 @@ struct SSHConfigImportPolicyTests {
     }
 
     @Test func quotesAndCommentsFollowTheWordRules() throws {
-        let web = try host("web", in: "Host web # main\nUser CORP\\ops\nIdentityFile \"~/my keys/a#b\"")
+        let web = try host("web", in: "Host web # main\nUser CORP\\ops\nIdentityFile \"~/.ssh/my keys/a#b\"")
         #expect(web.username == "CORP\\ops")
-        #expect(web.identityFile == "~/my keys/a#b")
+        #expect(web.identityFile == "~/.ssh/my keys/a#b")
         #expect(SSHConfigImportPolicy.parse("Host web # main").count == 1)
     }
 

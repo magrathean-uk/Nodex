@@ -35,7 +35,9 @@ struct SourceRedactionChecksTests {
         // server in the system log as public text.
         let connect = try ConnectionLifecycleRuntimeTests.declaration(
             "func performConnect(", in: "Nodex/Services/SSH/Client/RealSSHExecutor.swift")
-        #expect(!connect.contains("server.username"))
+        let logged = connect.components(separatedBy: .newlines).filter { $0.contains("diagnostics.log(") }
+        #expect(!logged.isEmpty)
+        for line in logged { #expect(!line.contains("username"), "\(line)") }
         #expect(!diagnosticLog.contains("privacy: .public"))
     }
 

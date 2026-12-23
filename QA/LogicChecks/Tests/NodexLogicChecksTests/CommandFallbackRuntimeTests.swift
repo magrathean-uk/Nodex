@@ -68,7 +68,9 @@ struct CommandFallbackRuntimeTests {
             let callers = try Self.callers.map {
                 try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Stores/Stores.swift")
             }
-            program += remoteChannel + "\n" + callerPrelude + "\nextension MonitoringService {\n"
+            let runtimes = try ConnectionLifecycleRuntimeTests.declaration(
+                "extension HostConfig {", in: "Nodex/Models/Stores/Stores.swift")
+            program += remoteChannel + "\n" + runtimes + "\n" + callerPrelude + "\nextension MonitoringService {\n"
                 + callers.joined(separator: "\n\n") + "\n}\n"
             sources.append("Nodex/Services/SSH/Parsers/SSHCommands.swift")
         }

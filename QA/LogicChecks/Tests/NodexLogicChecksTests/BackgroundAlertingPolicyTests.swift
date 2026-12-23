@@ -942,10 +942,16 @@ struct HealthRuleStoreTests {
                 .portClosed(id: UUID(), port: 443, severity: .warning, enabled: false),
             ]
             defaults.set(try JSONEncoder().encode([a: rules]), forKey: HealthRuleStore.key)
-            #expect(HealthRuleStore.load(for: a, defaults: defaults) == rules)
+            // Read once, the saved rules gain the default for failed services.
+            let serviceDefault = HealthRulePackPolicy.pack(id: .baseline).rules.filter {
+                if case .anyServiceFailed = $0 { true } else { false }
+            }
+            #expect(serviceDefault.count == 1)
+            let upgraded = rules + serviceDefault
+            #expect(HealthRuleStore.load(for: a, defaults: defaults) == upgraded)
             HealthRuleStore.save(rules, for: [b], defaults: defaults)
             let data = try #require(defaults.data(forKey: HealthRuleStore.key))
-            #expect(try JSONDecoder().decode([UUID: [HealthRule]].self, from: data) == [a: rules, b: rules])
+            #expect(try JSONDecoder().decode([UUID: [HealthRule]].self, from: data) == [a: upgraded, b: rules])
         }
     }
 
