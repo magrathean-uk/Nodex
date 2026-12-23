@@ -153,7 +153,7 @@ struct DestructiveActionConfirmationSourceTests {
         // A sudo retry prompt never reopens for a server that is no longer active.
         #expect(Self.matches(perform, #"if asksForPassword\s*&&\s*confirmed\.pending\.isCurrent\(shownServerID:"#))
         // Only sudo's own reason opens it, never words in an error text.
-        #expect(Self.matches(perform, #"asksForPassword = allowPromptOnFailure && SudoPasswordPolicy\.passwordCanHelp\(failure\)"#))
+        #expect(Self.matches(perform, #"asksForPassword = !passwordIsTyped && SudoPasswordPolicy\.passwordCanHelp\(failure\)"#))
 
         Self.expectOneServer(
             for: "serverPowerAction", in: try Self.code("Nodex/App/AppViewModel+Services.swift"))
@@ -338,7 +338,7 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.occurrences(load, "logs = ") == 2 && Self.matches(load, #"\}\s*isLoading = false\s*$"#))
         #expect(Self.matches(code, #"Task \{ await loadLogs\(\) \}\s*\} label: \{\s*Label\("[^"]*", systemImage: "[^"]*"\)\s*\}\s*\.disabled\(isLoading\)"#))
         // 35: the Shortcut dialog's Remove button is destructive; the other actions are not.
-        #expect(Self.matches(code, #"Button\(shortcutActionDisplayName\(action\), role: action == \.remove \? \.destructive : nil\)"#))
+        #expect(Self.matches(code, #"Button\(action\.displayName, role: action == \.remove \? \.destructive : nil\)"#))
     }
 
     // MARK: History

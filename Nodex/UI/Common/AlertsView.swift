@@ -67,7 +67,7 @@ struct AlertsView: View {
                     isEnablingRoot = true
                     Task {
                         let success = await viewModel.enableJournalRoot(
-                            password: password, expectedServerID: prompt.id)
+                            password: password, passwordIsTyped: true, expectedServerID: prompt.id)
                         if !success {
                             await MainActor.run {
                                 rootErrorMessage = viewModel.hostConfig.id == prompt.id
@@ -340,7 +340,7 @@ struct AlertsView: View {
         Task {
             if let saved = await viewModel.getSudoPassword() {
                 let success = await viewModel.enableJournalRoot(
-                    password: saved, expectedServerID: prompt.id)
+                    password: saved, passwordIsTyped: false, expectedServerID: prompt.id)
                 await viewModel.refreshAlertsNow()
                 await MainActor.run {
                     isEnablingRoot = false

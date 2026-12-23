@@ -181,7 +181,7 @@ extension AppViewModel {
         }
         guard let password, !password.isEmpty, password.hashValue != dockerRefusedSudoPassword,
             !(await sshClient.sudoRejected(password, for: host))
-        else { return nil }
+        else { return dockerSudoNeedsNoPassword ? .sudo(password: nil) : nil }
         return .sudo(password: password)
     }
 
@@ -192,20 +192,22 @@ extension AppViewModel {
         dockerRefusedSudoPassword = password.hashValue
     }
 
-    /// Checks a sudo password on the server it was typed for and keeps it for this connection only. Returns what
-    /// went wrong, or nil.
+    /// Checks a sudo password on the server it was typed for. The client keeps it for this connection when sudo
+    /// accepted it, and only then: with a live ticket sudo asks for none, and the text typed here was never checked.
+    /// Returns what went wrong, or nil.
     func useSudoPasswordForContainers(_ password: String, expectedServerID: UUID) async -> String? {
         let host = hostConfig
         guard host.id == expectedServerID else { return PowerExecutionGuard.refusal }
         guard connectionState == .connected else { return "Not connected to the server." }
         do {
-            try await sshClient.primeSudoTicket(on: host, password: password, channel: .ops)
+            try await sshClient.primeSudoTicket(on: host, password: password, passwordIsTyped: true, channel: .ops)
         } catch {
             return containerErrorText(error)
         }
-        await sshClient.cacheSudoPassword(for: host, password: password)
+        let isKept = await sshClient.getCachedSudoPassword(for: host) != nil
         guard hostConfig.id == expectedServerID else { return nil }
         dockerRefusedSudoPassword = nil
+        dockerSudoNeedsNoPassword = !isKept
         await refreshDockerNow()
         return nil
     }
@@ -267,6 +269,10 @@ extension AppViewModel {
 
     // MARK: - Actions
 
+    private func containerName(_ containerID: String) -> String {
+        dockerContainers.first { $0.id == containerID }?.ownedName ?? "container \(containerID.prefix(12))"
+    }
+
     /// Runs a container action and says how it ended, so the screen can show a refusal or a failure instead of
     /// treating every return as done (issue #26 item 25).
     /// Runs only on the server the confirmation named: nothing is sent unless `expectedServerID` is still the
@@ -303,9 +309,17 @@ extension AppViewModel {
             await refreshDockerNow()
             return .success("Simulated \(action.rawValue)")
         }
+        let running = RunningAction(
+            serverID: host.id, action: action.rawValue, target: containerID,
+            title: "\(action.displayName) \(containerName(containerID))")
+        if let other = runningActions.begin(running) {
+            triggerHaptic(.warning)
+            return .failure(other.refusal)
+        }
         let access = await containerAccess(for: containerID, on: host)
         // The server may have changed while the sudo password was looked up.
         guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            runningActions.end(running)
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
         }
@@ -314,6 +328,8 @@ extension AppViewModel {
         do {
             let result = try await monitoringService.performDockerAction(
                 host: host, action: action, containerID: containerID, access: access)
+            // Now, and not after the list below was read again.
+            runningActions.end(running)
             let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
             appendActionTranscript(
                 ActionTranscriptEntry(
@@ -335,6 +351,7 @@ extension AppViewModel {
             await refreshDockerNow()
             return .success(trimmed.isEmpty ? "Done" : trimmed)
         } catch {
+            runningActions.end(running)
             let result = QuickActionResult(after: error)
             appendActionTranscript(
                 ActionTranscriptEntry(

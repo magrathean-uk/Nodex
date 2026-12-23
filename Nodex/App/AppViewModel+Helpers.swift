@@ -231,6 +231,7 @@ extension AppViewModel {
         dockerStatsUpdatedAt = nil
         dockerStatsError = nil
         dockerRefusedSudoPassword = nil
+        dockerSudoNeedsNoPassword = false
     }
 
     /// Records one lookup. A failed lookup keeps the cached address and its age; it only dates the attempt.
