@@ -102,28 +102,19 @@ extension AppViewModel {
         let memorySamples = records.compactMap(\.memoryUsage)
         let diskSamples = records.compactMap(\.diskUsage)
         var findings: [LinuxMonitorFinding] = []
-        if let finding = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: cpuSamples, current: overview.cpuUsagePercent) {
+        if let cpu = overview.cpuUsagePercent,
+           let finding = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: cpuSamples, current: cpu) {
             findings.append(finding)
         }
-        if let memory = currentMemoryUsagePercent(),
+        if let memory = MetricReadingPolicy.percent(used: overview.memUsedBytes, total: overview.memTotalBytes),
            let finding = AnomalyBaselinePolicy.evaluate(metric: "memory", samples: memorySamples, current: memory) {
             findings.append(finding)
         }
-        if let disk = currentDiskUsagePercent(),
+        if let disk = overview.rootVolume?.usagePercent,
            let finding = AnomalyBaselinePolicy.evaluate(metric: "disk", samples: diskSamples, current: disk) {
             findings.append(finding)
         }
         return formatFindings(findings, empty: "No anomalies with current local history.")
-    }
-
-    private func currentMemoryUsagePercent() -> Double? {
-        guard overview.memTotalBytes > 0 else { return nil }
-        return (Double(overview.memUsedBytes) / Double(overview.memTotalBytes)) * 100
-    }
-
-    private func currentDiskUsagePercent() -> Double? {
-        guard overview.rootTotalBytes > 0 else { return nil }
-        return (Double(overview.rootUsedBytes) / Double(overview.rootTotalBytes)) * 100
     }
 
     private func formatFindings(_ findings: [LinuxMonitorFinding], empty: String) -> String {

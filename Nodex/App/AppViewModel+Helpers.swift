@@ -133,7 +133,7 @@ extension AppViewModel {
             cpu: cpuUsage,
             memoryUsed: fullSnapshot.memory.usedBytes,
             memoryTotal: fullSnapshot.memory.totalBytes,
-            freshRoot: rootVolume.map { (used: $0.usedBytes, total: $0.totalBytes) },
+            freshDisk: rootVolume?.usagePercent,
             freshTemperature: freshTemperature
         )
         let hasNetwork = !fullSnapshot.interfaces.isEmpty
@@ -176,10 +176,9 @@ extension AppViewModel {
     /// Records slow readings (root capacity, thermal) at the moment the static poll observed them. The row
     /// carries nothing else, so CPU, memory and network stay gaps at that instant.
     func persistSlowReadings(
-        rootUsed: Int64?, rootTotal: Int64?, temperature: Double?, now: Date = Date(), serverID: UUID
+        disk: Double?, temperature: Double?, now: Date = Date(), serverID: UUID
     ) {
         guard !isDemoMode, selectedServerID == serverID else { return }
-        let disk = rootUsed.flatMap { used in rootTotal.flatMap { MetricReadingPolicy.percent(used: used, total: $0) } }
         guard disk != nil || temperature != nil else { return }
         metricsStore.addRecord(
             serverId: serverID, cpu: nil, memory: nil, disk: disk,
@@ -243,12 +242,12 @@ extension AppViewModel {
     static func makeEmptyOverview() -> OverviewMetrics {
         OverviewMetrics(
             timestamp: .distantPast,
-            cpuUsagePercent: 0,
+            cpuUsagePercent: nil,
             cpuCores: [],
             cpuTemperature: nil,
-            load1: 0,
-            load5: 0,
-            load15: 0,
+            load1: nil,
+            load5: nil,
+            load15: nil,
             memUsedBytes: 0,
             memTotalBytes: 0,
             memFreeBytes: 0,
@@ -257,29 +256,17 @@ extension AppViewModel {
             memCachedBytes: 0,
             swapUsedBytes: 0,
             swapTotalBytes: 0,
-            rootUsedBytes: 0,
-            rootTotalBytes: 0,
             volumes: [],
             uptimeSeconds: 0,
             cpuIsWaiting: true,
-            rootObservedAt: nil
+            volumesObservedAt: nil
         )
     }
 
     func overviewFromSnapshot(
-        _ snapshot: SystemSnapshot, cpuTemp: Double?, cpuIsWaiting: Bool = false
+        _ snapshot: SystemSnapshot, cpuTemp: Double?
     ) -> OverviewMetrics {
-        let rootVolume = snapshot.mounts.first(where: { $0.mountPoint == "/" })
-        let volumes = snapshot.mounts.map {
-            DiskVolume(
-                mountPoint: $0.mountPoint,
-                totalBytes: $0.totalBytes,
-                usedBytes: $0.usedBytes,
-                fsType: $0.fsType
-            )
-        }
-
-        return OverviewMetrics(
+        OverviewMetrics(
             timestamp: Date(),
             cpuUsagePercent: snapshot.cpu.totalUsage,
             cpuCores: snapshot.cpu.perCore.map {
@@ -297,12 +284,10 @@ extension AppViewModel {
             memCachedBytes: snapshot.memory.cachedBytes,
             swapUsedBytes: snapshot.memory.swapUsedBytes,
             swapTotalBytes: snapshot.memory.swapTotalBytes,
-            rootUsedBytes: rootVolume?.usedBytes ?? 0,
-            rootTotalBytes: rootVolume?.totalBytes ?? 0,
-            volumes: volumes,
+            volumes: snapshot.mounts.map { DiskVolume(mount: $0) },
             uptimeSeconds: SaturatingArithmetic.int64(snapshot.cpu.uptimeSeconds),
-            cpuIsWaiting: cpuIsWaiting,
-            rootObservedAt: rootVolume == nil ? nil : Date()
+            cpuIsWaiting: snapshot.cpu.isWaiting,
+            volumesObservedAt: snapshot.mounts.isEmpty ? nil : Date()
         )
     }
 }

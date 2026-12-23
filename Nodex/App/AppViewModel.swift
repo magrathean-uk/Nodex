@@ -108,7 +108,6 @@ final class AppViewModel {
         let publicIP: String?
         let capabilities: ServerCapabilities?
         let netDevRaw: String?
-        let diskstatsRaw: String?
         let timestamp: Date
     }
 

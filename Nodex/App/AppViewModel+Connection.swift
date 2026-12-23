@@ -263,7 +263,7 @@ extension AppViewModel {
             }
             do {
                 let fastStart = Date()
-                let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
+                let (snapshot, cpuSummary, tempReading, _, netDevRaw) =
                     try await self.monitoringService.fetchFastPollDirect(
                         host: config,
                         previousCPUSummary: self.previousCPUSummary,
@@ -275,7 +275,6 @@ extension AppViewModel {
                     snapshot: snapshot,
                     cpuSummary: cpuSummary,
                     tempReading: tempReading,
-                    diskstatsRaw: diskstatsRaw,
                     netDevRaw: netDevRaw,
                     fastStart: fastStart
                 )
@@ -573,6 +572,8 @@ extension AppViewModel {
                     guard mayApplyResult(for: serverID), reconnectTaskToken == token else { return }
                     consecutiveFailures = 0
                     reconnectAttempt = 0
+                    // The server may have restarted meanwhile; counters from before the gap say nothing about now.
+                    previousCPUSummary = nil
                     connectionState = .connected
                     keepMessage = true
 

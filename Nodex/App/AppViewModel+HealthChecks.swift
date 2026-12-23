@@ -3,43 +3,6 @@ import NodexCore
 import SwiftUI
 
 extension AppViewModel {
-    func currentHealthFacts() -> HealthFacts {
-        let memoryUsage: Double? =
-            overview.memTotalBytes > 0
-            ? (Double(overview.memUsedBytes) / Double(overview.memTotalBytes)) * 100
-            : nil
-        let diskUsage: Double? =
-            overview.rootTotalBytes > 0
-            ? (Double(overview.rootUsedBytes) / Double(overview.rootTotalBytes)) * 100
-            : nil
-        let failedServices = Set(
-            services
-                .filter { $0.state == .failed || $0.activeState == "failed" || $0.subState == "failed" }
-                .map(\.name)
-        )
-
-        return HealthFacts(
-            cpuUsage: (overview.cpuUsagePercent.isFinite && !overview.cpuIsWaiting) ? overview.cpuUsagePercent : nil,
-            memoryUsage: memoryUsage,
-            diskUsage: diskUsage,
-            failedServices: failedServices
-        )
-    }
-
-    func evaluateHealthRules(_ rules: [HealthRule]) async -> [HealthFinding] {
-        let host = hostConfig
-        var facts = currentHealthFacts()
-        if connectionState == .connected {
-            if let probeFacts = try? await monitoringService.fetchHealthProbeFacts(host: host, rules: rules) {
-                guard !Task.isCancelled, selectedServerID == host.id else { return [] }
-                facts.openPorts.formUnion(probeFacts.openPorts)
-                facts.httpResults.merge(probeFacts.httpResults) { _, new in new }
-                facts.gpuUsage = probeFacts.gpuUsage ?? facts.gpuUsage
-            }
-        }
-        return HealthRuleEngine.evaluate(rules: rules, facts: facts)
-    }
-
     /// Foreground Evaluate Now (#34). Reads the facts on the host with the same coverage rules as the
     /// background check, so a rule whose reading could not be gathered is reported as unevaluated rather
     /// than judged from empty defaults. Returns nil when the server changed or the task was cancelled

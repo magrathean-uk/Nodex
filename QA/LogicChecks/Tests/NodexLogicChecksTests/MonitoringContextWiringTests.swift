@@ -16,6 +16,10 @@ struct MonitoringContextWiringTests {
         }
         let model = try source("Nodex/App/AppViewModel.swift")
         #expect(model.contains("MonitoringContextPolicy.subtitle"))
+        // The pushed CPU, memory and disk screens show the same line: a plain title hides an old reading.
+        let details = try source("Nodex/UI/Screens/Dashboard/OverviewDetails.swift")
+        #expect(details.components(separatedBy: ".monitoringTitle(").count == 4)
+        #expect(!details.contains(".navigationTitle("))
     }
 
     @Test func switchingClearsLatencyAndCountdownUsesTheDeadline() throws {

@@ -125,7 +125,7 @@ struct InitialSyncOverlay: View {
     private var syncSteps: [SyncStep] {
         let connected = viewModel.connectionState == .connected
         let hasMetrics = viewModel.overview.uptimeSeconds > 0 || viewModel.overview.memTotalBytes > 0
-        let hasDisks = viewModel.overview.rootTotalBytes > 0 || !viewModel.overview.volumes.isEmpty
+        let hasDisks = !viewModel.overview.volumes.isEmpty
         let hasNetwork = !viewModel.network.isEmpty
         func state(_ done: Bool) -> InitialSyncStepState { done ? .done : .pending }
         var steps: [SyncStep] = [
