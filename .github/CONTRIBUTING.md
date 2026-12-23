@@ -6,7 +6,7 @@ Nodex source is available under the [MIT License](../LICENSE). See [NOTICE](../N
 
 Check the working tree and preserve unrelated work. Follow [AGENTS.md](../AGENTS.md) and the relevant subsystem document linked from [the architecture overview](../docs/architecture/overview.md). Keep a change focused on one behavior. Discuss broad changes with the maintainer through an existing project conversation before investing in them.
 
-Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and an iOS 26 deployment target; the pure Swift packages declare Swift tools 6.0. The app's minimum deployment target differs from the packages' platform declarations.
+Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and an iOS 26 deployment target; our own Swift packages declare Swift tools 6.4. The app's minimum deployment target differs from the packages' platform declarations.
 
 ## Fast checks
 
