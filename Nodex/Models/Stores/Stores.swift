@@ -374,12 +374,27 @@ actor MonitoringService {
         return SecurityUpdatePolicy.parse(raw)
     }
 
-    func fetchAutoDiscoveryReport(host: HostConfig) async throws -> [DiscoveredWorkload] {
-        let raw = try await sshClient.execute(
+    func fetchAutoDiscoveryReport(host: HostConfig) async throws -> AutoDiscoveryReport {
+        let hostPart = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(AutoDiscoveryPolicy.command, timeout: 30, channel: .ops, readOnly: true)
+            plan: RemoteCommandPlan.shell(AutoDiscoveryPolicy.hostCommand, timeout: 30, channel: .ops, readOnly: true)
         )
-        return AutoDiscoveryPolicy.discover(from: raw)
+        // Only the container list needs the rights of the Docker screen; a refusal there leaves the rest valid.
+        let privilege: RemoteCommandPrivilege = host.capabilities?.dockerNeedsSudo == true ? .sudo : .user
+        let containerPart: String
+        do {
+            containerPart = try await sshClient.execute(
+                on: host,
+                plan: RemoteCommandPlan.shell(
+                    AutoDiscoveryPolicy.containersCommand, timeout: 30, channel: .ops, privilege: privilege, readOnly: true)
+            )
+        } catch SSHError.commandFailed(_) where privilege == .sudo {
+            containerPart = AutoDiscoveryPolicy.containersRefused
+        } catch is RemoteCommandOutcomeUnknown {
+            // A lost read changes nothing on the server; without its section the list counts as not checked.
+            containerPart = ""
+        }
+        return AutoDiscoveryPolicy.discover(from: hostPart + "\n" + containerPart)
     }
 
     func runUptimeChecks(host: HostConfig, checks: [UptimeCheck]) async throws -> [UptimeCheckResult] {
@@ -390,25 +405,12 @@ actor MonitoringService {
         return UptimeCheckPolicy.parse(raw)
     }
 
-    func fetchIntegrationMetrics(host: HostConfig) async throws -> [String: Double] {
-        let command = """
-        set +e
-        printf '[PROMETHEUS]\\n'
-        if command -v curl >/dev/null 2>&1; then curl -fsS --connect-timeout 2 --max-time 4 http://127.0.0.1:9100/metrics 2>/dev/null || true; fi
-        printf '\\n[GLANCES]\\n'
-        if command -v curl >/dev/null 2>&1; then curl -fsS --connect-timeout 2 --max-time 4 http://127.0.0.1:61208/api/4/all 2>/dev/null || true; fi
-        printf '\\n[NETDATA]\\n'
-        if command -v curl >/dev/null 2>&1; then curl -fsS --connect-timeout 2 --max-time 4 'http://127.0.0.1:19999/api/v1/data?chart=system.cpu&points=1' 2>/dev/null || true; fi
-        """
+    func fetchIntegrationMetrics(host: HostConfig) async throws -> IntegrationMetricsReport {
         let raw = try await sshClient.execute(
             on: host,
-            plan: RemoteCommandPlan.shell(command, timeout: 20, channel: .ops, readOnly: true)
+            plan: RemoteCommandPlan.shell(IntegrationMetricsPolicy.command, timeout: 20, channel: .ops, readOnly: true)
         )
-        let sections = Parsers.splitSections(raw: raw)
-        var values = PrometheusTextParser.parse(sections["PROMETHEUS"] ?? "")
-        values.merge(GlancesJSONParser.parse(sections["GLANCES"] ?? "")) { current, _ in current }
-        values.merge(GlancesJSONParser.parse(sections["NETDATA"] ?? "")) { current, _ in current }
-        return values
+        return IntegrationMetricsPolicy.parse(raw)
     }
 
     func fetchDockerLogExplorer(
