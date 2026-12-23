@@ -157,7 +157,7 @@ public enum AppLockCopy {
     public static let toggleTitle = "Require device authentication"
 
     public static func detail(graceSeconds: Int = 30) -> String {
-        "Uses Face ID, Touch ID, or the device passcode when you return after \(graceSeconds) seconds or more away. It does not encrypt stored data."
+        "Uses Face ID, Touch ID, or the device passcode when you return after \(graceSeconds) seconds or more away. While it is on, the Shortcuts app does not list your servers, services or containers. Shortcuts you saved before still work. It does not encrypt stored data."
     }
 }
 
