@@ -11,6 +11,8 @@ struct SSHConfigImportToolView: View {
     /// The preview for the text as it is now; empty once the text was edited after parsing.
     private var candidates: [SSHConfigHostCandidate] { session.currentCandidates(for: rawConfig) }
 
+    private var importableCount: Int { candidates.filter { $0.issue == nil }.count }
+
     var body: some View {
         ScreenScaffold(
             title: "SSH Config Import",
@@ -31,12 +33,12 @@ struct SSHConfigImportToolView: View {
 
                     Button("Import") {
                         let summary = settings.importSSHConfigHosts(candidates)
-                        statusMessage = summary.message
+                        statusMessage = [summary.message, session.notice].compactMap { $0 }.joined(separator: " ")
                         // Spent: parse again to import more.
                         session = SSHConfigImportSession()
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(candidates.isEmpty)
+                    .disabled(importableCount == 0)
                 }
 
                 if session.isStale(for: rawConfig) {
@@ -52,13 +54,12 @@ struct SSHConfigImportToolView: View {
 
             if !candidates.isEmpty {
                 Card {
-                    ForEach(Array(candidates.enumerated()), id: \.element.id) { index, host in
+                    ForEach(candidates) { host in
                         CardRow(
                             title: host.alias,
-                            subtitle: sshConfigSubtitle(host),
-                            value: host.proxyJump == nil ? nil : "Jump",
-                            leadingIcon: "server.rack",
-                            leadingIconColor: DS.textSecondary
+                            subtitle: host.previewText,
+                            leadingIcon: host.issue == nil ? "server.rack" : "exclamationmark.triangle",
+                            leadingIconColor: host.issue == nil ? DS.textSecondary : DS.warning
                         )
                     }
                 }
@@ -68,14 +69,11 @@ struct SSHConfigImportToolView: View {
 
     private func parse() {
         session.parse(rawConfig)
-        statusMessage = candidates.isEmpty ? "No importable Host blocks found." : "Found \(candidates.count) host\(candidates.count == 1 ? "" : "s")."
-    }
-
-    private func sshConfigSubtitle(_ host: SSHConfigHostCandidate) -> String {
-        var parts = ["\(host.username ?? "user")@\(host.hostname):\(host.port)"]
-        if let identity = host.identityFile { parts.append(identity) }
-        if let jump = host.proxyJump { parts.append("ProxyJump \(jump)") }
-        if !host.localForwards.isEmpty { parts.append("\(host.localForwards.count) forward\(host.localForwards.count == 1 ? "" : "s")") }
-        return parts.joined(separator: " · ")
+        let count = candidates.count
+        let found =
+            count == 0
+            ? "No importable Host blocks found."
+            : "Found \(count) host\(count == 1 ? "" : "s"), \(importableCount) can be added."
+        statusMessage = [found, session.notice].compactMap { $0 }.joined(separator: " ")
     }
 }
