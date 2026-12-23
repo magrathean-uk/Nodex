@@ -39,13 +39,17 @@ public enum SettingsScopeLabel {
 /// A parsed preview tied to the exact text it came from. Editing the text makes the preview stale.
 public struct SSHConfigImportSession: Equatable, Sendable {
     public private(set) var parsedInput: String?
-    public private(set) var candidates: [SSHConfigHostCandidate] = []
+    private var contents = SSHConfigContents()
 
     public init() {}
 
+    public var candidates: [SSHConfigHostCandidate] { contents.hosts }
+    /// The parts of the parsed text that were not applied to its hosts; nil when there are none.
+    public var notice: String? { contents.notice }
+
     public mutating func parse(_ raw: String) {
         parsedInput = raw
-        candidates = SSHConfigImportPolicy.parse(raw)
+        contents = SSHConfigImportPolicy.read(raw)
     }
 
     public func isCurrent(for raw: String) -> Bool { parsedInput == raw }
@@ -61,23 +65,44 @@ public struct SSHConfigImportSession: Equatable, Sendable {
 public struct SSHConfigImportSummary: Equatable, Sendable {
     public var added: Int
     public var skipped: Int
-    public var rejected: Int
+    /// One entry for each host that was not added, with its reason.
+    public var rejected: [SSHConfigHostIssue]
+    /// Added hosts whose key file or local forwards were left out.
+    public var withoutKeyFile: Int
+    public var withoutForwards: Int
     public var demoBlocked: Bool
 
-    public init(added: Int = 0, skipped: Int = 0, rejected: Int = 0, demoBlocked: Bool = false) {
+    public init(
+        added: Int = 0, skipped: Int = 0, rejected: [SSHConfigHostIssue] = [],
+        withoutKeyFile: Int = 0, withoutForwards: Int = 0, demoBlocked: Bool = false
+    ) {
         self.added = added
         self.skipped = skipped
         self.rejected = rejected
+        self.withoutKeyFile = withoutKeyFile
+        self.withoutForwards = withoutForwards
         self.demoBlocked = demoBlocked
     }
 
     public var message: String {
         if demoBlocked { return "Importing servers is disabled in demo mode. Nothing was added." }
         func hosts(_ n: Int) -> String { "\(n) host\(n == 1 ? "" : "s")" }
-        var parts = ["Added \(hosts(added))"]
-        parts.append("skipped \(skipped) already saved")
-        parts.append("rejected \(rejected) without a host name or user")
-        return parts.joined(separator: ", ") + "."
+        var counts = "Added \(hosts(added)), skipped \(skipped) already saved, rejected \(rejected.count)"
+        let reasons = SSHConfigHostIssue.allCases.compactMap { issue -> String? in
+            let count = rejected.filter { $0 == issue }.count
+            guard count > 0 else { return nil }
+            switch issue {
+            case .unreadableSetting: return "\(count) with a host name, user or port that could not be read"
+            case .needsProxy: return "\(count) behind a jump host or proxy, which Nodex does not support"
+            case .missingUser: return "\(count) without a user name"
+            }
+        }
+        if !reasons.isEmpty { counts += " (\(reasons.joined(separator: "; ")))" }
+        var sentences = [counts + "."]
+        if added > 0 { sentences.append("Add a password or key to each new server before you connect.") }
+        if withoutKeyFile > 0 { sentences.append("Key files were not imported for \(hosts(withoutKeyFile)).") }
+        if withoutForwards > 0 { sentences.append("Local forwards were not imported for \(hosts(withoutForwards)).") }
+        return sentences.joined(separator: " ")
     }
 }
 
@@ -92,26 +117,24 @@ public struct SSHConfigImportPlan: Equatable, Sendable {
 
 extension SSHConfigImportPolicy {
     /// Decides each candidate: added, skipped (the same host, port and user is already saved, or earlier
-    /// in this batch) or rejected (no host name or no user). In demo mode nothing is added.
+    /// in this batch) or rejected (it has an issue). A missing user name is never taken from another server.
+    /// In demo mode nothing is added.
     public static func plan(
         candidates: [SSHConfigHostCandidate],
-        fallbackUsername: String,
         saved: [(hostname: String, port: Int, username: String)],
         isDemoMode: Bool
     ) -> SSHConfigImportPlan {
         if isDemoMode {
-            return SSHConfigImportPlan(summary: SSHConfigImportSummary(rejected: candidates.count, demoBlocked: true))
+            return SSHConfigImportPlan(summary: SSHConfigImportSummary(demoBlocked: true))
         }
         var known = saved.map { "\($0.hostname)|\($0.port)|\($0.username)" }
         var plan = SSHConfigImportPlan(summary: SSHConfigImportSummary())
         for candidate in candidates {
-            let username = candidate.username ?? fallbackUsername
-            guard !candidate.hostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else {
-                plan.summary.rejected += 1
+            if let issue = candidate.issue {
+                plan.summary.rejected.append(issue)
                 continue
             }
+            let username = candidate.username ?? ""
             let key = "\(candidate.hostname)|\(candidate.port)|\(username)"
             if known.contains(key) {
                 plan.summary.skipped += 1
@@ -120,6 +143,8 @@ extension SSHConfigImportPolicy {
             known.append(key)
             plan.additions.append(.init(candidate: candidate, username: username))
             plan.summary.added += 1
+            if candidate.identityFile != nil { plan.summary.withoutKeyFile += 1 }
+            if !candidate.localForwards.isEmpty { plan.summary.withoutForwards += 1 }
         }
         return plan
     }
