@@ -8,12 +8,19 @@ private struct JournalRootPrompt: Identifiable {
     let serverName: String
 }
 
+/// A row that opened a sheet, with the server it came from: the selection can change while the sheet is open.
+private struct ServerBound<Item: Identifiable>: Identifiable {
+    let item: Item
+    let serverID: UUID
+    var id: Item.ID { item.id }
+}
+
 struct AlertsView: View {
     @Environment(AppViewModel.self) private var viewModel
-    @State private var selectedAlert: AlertItem?
-    @State private var selectedService: ServiceInfo?
+    @State private var selectedAlert: ServerBound<AlertItem>?
+    @State private var selectedService: ServerBound<ServiceInfo>?
     @State private var searchText = ""
-    @State private var alertFilter: AlertFilter = .all
+    @State private var alertFilter: AlertsFilter = .all
     @State private var rootPrompt: JournalRootPrompt?
     @State private var sudoPassword = ""
     @State private var showRootError = false
@@ -26,10 +33,12 @@ struct AlertsView: View {
                 connectionBanner
             }
 
-            AppSegmentedControl(selection: $alertFilter, options: AlertFilter.allCases) { $0.label }
+            AppSegmentedControl(selection: $alertFilter, options: AlertsFilter.allCases) { $0.rawValue }
                 .plainListRow()
 
             alertsSection
+
+            snoozedSection
 
             journalAccessCard
 
@@ -40,11 +49,11 @@ struct AlertsView: View {
         .animation(DS.springSnappy, value: alertFilter)
         .navigationTitle("Alerts")
         .searchable(text: $searchText, prompt: "Search services")
-        .sheet(item: $selectedAlert) { alert in
-            AlertDetailView(alert: alert)
+        .sheet(item: $selectedAlert) { selection in
+            AlertDetailView(alert: selection.item, serverID: selection.serverID)
         }
-        .sheet(item: $selectedService) { service in
-            ServiceJournalView(service: service)
+        .sheet(item: $selectedService) { selection in
+            ServiceJournalView(service: selection.item, serverID: selection.serverID)
         }
         .sheet(item: $rootPrompt) { prompt in
             PasswordPromptSheet(
@@ -80,6 +89,8 @@ struct AlertsView: View {
         .onChange(of: viewModel.selectedServerID) { _, _ in
             rootPrompt = nil
             sudoPassword = ""
+            selectedAlert = nil
+            selectedService = nil
         }
         .alert("Sudo Error", isPresented: $showRootError) {
             Button("OK", role: .cancel) {}
@@ -148,22 +159,45 @@ struct AlertsView: View {
 
     private var alertsSection: some View {
         Card(title: "Alerts", footer: countsFooter) {
+            AlertsCheckNotices()
             if filteredAlerts.isEmpty {
-                ContentUnavailableView {
-                    Label {
-                        Text(emptyAlertsTitle)
-                    } icon: {
-                        Image(systemName: alertsCheckIsCurrent ? "checkmark.shield.fill" : "questionmark.circle")
-                            .foregroundStyle(alertsCheckIsCurrent ? DS.success : DS.textSecondary)
-                    }
-                } description: {
-                    Text(emptyAlertsSubtitle)
-                }
+                emptyAlertsView
             } else {
-                ForEach(filteredAlerts) { alert in
-                    AlertCard(alert: alert) { selectedAlert = alert }
-                }
+                alertCards(filteredAlerts)
             }
+        }
+    }
+
+    /// Snoozed alerts still count as open, and a snooze tapped by mistake can be cleared here.
+    @ViewBuilder
+    private var snoozedSection: some View {
+        let snoozed = viewModel.snoozedAlerts
+        if !snoozed.isEmpty {
+            Card(title: "Snoozed", footer: "Still open, but hidden on this phone until the snooze ends. Open one to clear it.") {
+                alertCards(snoozed)
+            }
+        }
+    }
+
+    private func alertCards(_ alerts: [AlertItem]) -> some View {
+        ForEach(alerts) { alert in
+            AlertCard(alert: alert) {
+                selectedAlert = ServerBound(item: alert, serverID: viewModel.hostConfig.id)
+            }
+        }
+    }
+
+    private var emptyAlertsView: some View {
+        let state = emptyState
+        return ContentUnavailableView {
+            Label {
+                Text(state.title)
+            } icon: {
+                Image(systemName: state.isAllClear ? "checkmark.shield.fill" : "questionmark.circle")
+                    .foregroundStyle(state.isAllClear ? DS.success : DS.textSecondary)
+            }
+        } description: {
+            Text(state.subtitle)
         }
     }
 
@@ -237,7 +271,7 @@ struct AlertsView: View {
         } else {
             ForEach(filteredServiceUnits) { service in
                 ServiceJournalRow(service: service) {
-                    selectedService = service
+                    selectedService = ServerBound(item: service, serverID: viewModel.hostConfig.id)
                 }
             }
         }
@@ -246,34 +280,21 @@ struct AlertsView: View {
     // MARK: - Computed Properties
 
     private var countsFooter: String? {
-        guard viewModel.alertsCheck.lastSuccess != nil else { return nil }
-        let counts = AlertsDisclosurePolicy.counts(resolvedFlags: viewModel.alerts.map(\.isResolved))
+        guard let lastSuccess = viewModel.alertsCheck.lastSuccess else { return nil }
+        let counts = AlertsDisclosurePolicy.counts(resolvedFlags: viewModel.listedAlerts.map(\.isResolved))
+        let snoozed = viewModel.snoozedAlerts.count
         return "\(counts.active) active, \(counts.resolved) resolved"
+            + (snoozed > 0 ? ", \(snoozed) snoozed" : "")
+            + ". Checked \(lastSuccess.formatted(date: .omitted, time: .shortened))."
     }
 
-    /// An earlier reading does not vouch for a check that has failed since.
-    private var alertsCheckIsCurrent: Bool {
-        viewModel.alertsCheck.lastSuccess != nil && viewModel.alertsCheck.failure == nil
-    }
-
-    private var emptyAlertsTitle: String {
-        if alertsCheckIsCurrent { return "No Active Alerts" }
-        return viewModel.alertsCheck.isChecking ? "Checking…" : "Not Checked"
-    }
-
-    private var emptyAlertsSubtitle: String {
-        guard alertsCheckIsCurrent else {
-            // The last failure stays stored until a check succeeds, so a running check comes first.
-            if viewModel.alertsCheck.isChecking { return "Checking the server journal…" }
-            if let failure = viewModel.alertsCheck.failure { return "Alerts could not be checked: \(failure)" }
-            return "Alerts have not been checked yet."
-        }
-        switch alertFilter {
-        case .all: return "Nothing found in the checked window."
-        case .critical: return "No critical alerts detected"
-        case .warning: return "No warnings at this time"
-        case .resolved: return "No resolved alerts found"
-        }
+    private var emptyState: AlertsEmptyState {
+        AlertsEmptyState(
+            filter: alertFilter,
+            check: viewModel.alertsCheck,
+            active: viewModel.listedAlerts.filter { !$0.isResolved }.count,
+            snoozed: viewModel.snoozedAlerts.count
+        )
     }
 
     private var isRootUser: Bool {
@@ -323,17 +344,12 @@ struct AlertsView: View {
     }
 
     private var filteredAlerts: [AlertItem] {
-        viewModel.alerts.filter { alert in
-            switch alertFilter {
-            case .all:
-                return true
-            case .critical:
-                return alert.severity == .critical
-            case .warning:
-                return alert.severity == .warning
-            case .resolved:
-                return alert.isResolved
-            }
+        viewModel.listedAlerts.filter { alert in
+            alertFilter.includes(
+                isCritical: alert.severity == .critical,
+                isWarning: alert.severity == .warning,
+                isResolved: alert.isResolved
+            )
         }
         .sorted { $0.lastSeen > $1.lastSeen }
     }
@@ -346,17 +362,6 @@ struct AlertsView: View {
                 || $0.description.localizedStandardContains(searchText)
         }
     }
-}
-
-// MARK: - AlertFilter
-
-private enum AlertFilter: String, CaseIterable {
-    case all = "All"
-    case critical = "Critical"
-    case warning = "Warning"
-    case resolved = "Resolved"
-
-    var label: String { rawValue }
 }
 
 // MARK: - AlertCard
@@ -388,7 +393,7 @@ private struct AlertCard: View {
         if alert.isResolved {
             return "checkmark.circle.fill"
         }
-        if alert.localState?.isSnoozed(now: .now) == true {
+        if alert.isSnoozedAway {
             return "moon.zzz.fill"
         }
         if alert.localState?.isAcknowledged == true {
@@ -405,7 +410,7 @@ private struct AlertCard: View {
         if alert.isResolved {
             return DS.success
         }
-        if alert.localState?.isSnoozed(now: .now) == true {
+        if alert.isSnoozedAway {
             return DS.textSecondary
         }
         if alert.localState?.isAcknowledged == true {
@@ -419,7 +424,7 @@ private struct AlertCard: View {
     }
 
     private var statusChipStyle: DSChipStyle {
-        if alert.localState?.isSnoozed(now: .now) == true {
+        if alert.isSnoozedAway {
             return .statusNeutral
         }
         if alert.localState?.isAcknowledged == true && !alert.isResolved {
@@ -438,6 +443,7 @@ private struct AlertCard: View {
 
 private struct AlertDetailView: View {
     let alert: AlertItem
+    let serverID: UUID
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.dismiss) private var dismiss
 
@@ -465,7 +471,7 @@ private struct AlertDetailView: View {
     }
 
     private var localActionsAvailable: Bool {
-        viewModel.selectedServerID != nil
+        viewModel.selectedServerID == serverID
     }
 
     private var header: some View {
@@ -504,7 +510,7 @@ private struct AlertDetailView: View {
     private var localStateSection: some View {
         Card(title: "Local actions") {
             CardRow(title: "State", value: localStateSummary)
-            localActionRow(title: "Acknowledge", subtitle: "Keep visible, stop shouting.", icon: "hand.thumbsup") {
+            localActionRow(title: "Acknowledge", subtitle: "Keep it listed as seen until it recovers, or for 7 days.", icon: "hand.thumbsup") {
                 acknowledgeAlert()
             }
             localActionRow(title: "Snooze 1h", subtitle: "Hide for one hour on this phone.", icon: "moon.zzz") {
@@ -568,7 +574,7 @@ private struct AlertDetailView: View {
     }
 
     private var statusStyle: DSChipStyle {
-        if alert.localState?.isSnoozed(now: .now) == true {
+        if alert.isSnoozedAway {
             return .statusNeutral
         }
         if alert.localState?.isAcknowledged == true && !alert.isResolved {
@@ -595,17 +601,17 @@ private struct AlertDetailView: View {
     }
 
     private func acknowledgeAlert() {
-        viewModel.acknowledgeAlert(alert)
+        viewModel.acknowledgeAlert(alert, expectedServerID: serverID)
         dismiss()
     }
 
     private func snoozeAlert(for duration: TimeInterval) {
-        viewModel.snoozeAlert(alert, duration: duration)
+        viewModel.snoozeAlert(alert, duration: duration, expectedServerID: serverID)
         dismiss()
     }
 
     private func clearAlertOverride() {
-        viewModel.clearAlertOverride(alert)
+        viewModel.clearAlertOverride(alert, expectedServerID: serverID)
         dismiss()
     }
 }

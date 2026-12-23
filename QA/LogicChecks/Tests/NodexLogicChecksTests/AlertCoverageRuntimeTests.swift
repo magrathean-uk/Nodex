@@ -117,7 +117,7 @@ struct AlertCoverageRuntimeTests {
 
     @Test func alertsCheckReadsTheServiceListBeforeTheJournal() throws {
         let body = DestructiveActionConfirmationSourceTests.functionBody(
-            try Self.code("Nodex/App/AppViewModel+Services.swift"), "refreshAlertsNow")
+            try Self.code("Nodex/App/AppViewModel+Services.swift"), "readAlerts")
         let list = try #require(body.range(of: "switch await refreshServices()"))
         let journal = try #require(body.range(of: "fetchRecentLogs("))
         #expect(list.lowerBound < journal.lowerBound)
@@ -142,49 +142,42 @@ struct AlertCoverageRuntimeTests {
             of: #"onChange\(of: viewModel\.selectedServerID\)[^}]*rootPrompt = nil"#, options: .regularExpression) != nil)
     }
 
-    /// Runs the view's own empty-state text: a retry reads as a running check, not as the failure before it.
-    @Test func theEmptyAlertsListSaysWhenACheckIsRunning() throws {
-        let path = "Nodex/UI/Common/AlertsView.swift"
-        let filter = try ConnectionLifecycleRuntimeTests.declaration("private enum AlertFilter:", in: path)
-        let members = try [
-            "private var alertsCheckIsCurrent: Bool {", "private var emptyAlertsTitle: String {",
-            "private var emptyAlertsSubtitle: String {",
-        ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: path) }
-        let program = "import Foundation\nimport NodexCore\n" + filter + #"""
-
-            struct ViewModel { let alertsCheck: AlertsCheckStatus }
-            private struct EmptyState {
-                let viewModel: ViewModel
-                let alertFilter = AlertFilter.all
-                func show(_ label: String) { print("\(label): \(emptyAlertsTitle) | \(emptyAlertsSubtitle)") }
-
-            """# + members.joined(separator: "\n") + #"""
-
-            }
-            func show(_ label: String, _ status: AlertsCheckStatus) {
-                EmptyState(viewModel: ViewModel(alertsCheck: status)).show(label)
-            }
-            let earlier = Date()
-            show("unchecked", AlertsCheckStatus())
-            show("first", AlertsCheckStatus(isChecking: true))
-            show("failed", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, failure: "Timed out"))
-            show("retry", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, failure: "Timed out", isChecking: true))
-            show("clear", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60))
-            show("refresh", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, isChecking: true))
-            """#
-        let lines = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
-            .split(whereSeparator: \.isNewline).map(String.init)
-        for expected in [
-            "unchecked: Not Checked | Alerts have not been checked yet.",
-            "first: Checking… | Checking the server journal…",
-            "failed: Not Checked | Alerts could not be checked: Timed out",
-            "retry: Checking… | Checking the server journal…",
-            "clear: No Active Alerts | Nothing found in the checked window.",
-            "refresh: No Active Alerts | Nothing found in the checked window.",
+    /// The texts themselves are tested in NodexCore (`AlertsEmptyStateTests`); the view must show them and no others.
+    @Test func theEmptyAlertsListShowsTheDecidedState() throws {
+        let code = try Self.code("Nodex/UI/Common/AlertsView.swift")
+        for required in [
+            "check: viewModel.alertsCheck", "snoozed: viewModel.snoozedAlerts.count", "Text(state.title)",
+            "Text(state.subtitle)", "AlertsCheckNotices()",
         ] {
-            #expect(lines.contains(expected), "missing \(expected) in \(lines)")
+            #expect(code.contains(required), "missing \(required)")
         }
-        #expect(try Self.code(path).contains("Text(emptyAlertsTitle)"))
+        #expect(code.components(separatedBy: "DS.success : DS.textSecondary").count - 1 == 1)
+        #expect(code.contains("state.isAllClear ? DS.success : DS.textSecondary"))
+    }
+
+    /// A sheet that is still open after a Shortcut switched servers must not act on the new one.
+    @Test func alertAndJournalSheetsAreBoundToTheirServer() throws {
+        let overrides = DestructiveActionConfirmationSourceTests.functionBody(
+            try Self.code("Nodex/App/AppViewModel+Helpers.swift"), "mutateAlertOverride")
+        #expect(overrides.contains("guard selectedServerID == expectedServerID else { return }"))
+
+        let journal = DestructiveActionConfirmationSourceTests.functionBody(
+            try Self.code("Nodex/App/AppViewModel+Services.swift"), "fetchServiceJournal")
+        let target = try #require(journal.range(of: "let host = hostConfig"))
+        let check = try #require(
+            journal.range(of: "PowerExecutionGuard.allows(expected: expectedServerID, active: host.id)"))
+        let read = try #require(journal.range(of: "monitoringService.fetchServiceJournal("))
+        #expect(target.lowerBound < check.lowerBound && check.lowerBound < read.lowerBound)
+        #expect(journal[read.lowerBound...].contains("host: host,"))
+
+        let view = try Self.code("Nodex/UI/Common/AlertsView.swift")
+        // Acknowledge, snooze, clear and the journal read.
+        #expect(view.components(separatedBy: "expectedServerID: serverID").count - 1 == 4)
+        for sheet in ["selectedAlert", "selectedService"] {
+            #expect(view.range(
+                of: #"onChange\(of: viewModel\.selectedServerID\)[^}]*"# + sheet + " = nil",
+                options: .regularExpression) != nil)
+        }
     }
 
     @Test func theFullAlertsListIsReachableWithFewAlerts() throws {

@@ -859,6 +859,15 @@ struct LogEvent: Identifiable, Equatable, Sendable {
     var raw: String? = nil
 }
 
+/// One read of the journal: its entries, and what the read says it left out.
+struct JournalReading: Equatable, Sendable {
+    var events: [LogEvent] = []
+    /// Entries journalctl printed that could not be decoded.
+    var unreadableEntries = 0
+    /// journalctl said that this account does not see the system's messages.
+    var hiddenFromAccount = false
+}
+
 extension LogEvent {
     var eventDescription: String {
         message
@@ -893,8 +902,13 @@ struct AlertItem: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Still open but snoozed: left out of the active list and counted apart. A recovered alert is listed as resolved.
+    var isSnoozedAway: Bool {
+        !isResolved && localState?.isSnoozed(now: .now) == true
+    }
+
     var statusLabel: String {
-        if localState?.isSnoozed(now: .now) == true {
+        if isSnoozedAway {
             return "Snoozed"
         }
         if localState?.isAcknowledged == true && !isResolved {
