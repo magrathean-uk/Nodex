@@ -63,7 +63,7 @@ xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
 
 ## Data in tests, screenshots and reports
 
-Use synthetic hosts, demo mode and invented names. This repository is public, so no real host name, address, user name, terminal output or key goes into a test, a screenshot, a document or a commit message. The only tracked screenshots are store sets under `artifacts/` and `marketing/`; keep build archives, simulator results and other captures outside the repository.
+Use synthetic hosts, demo mode and invented names. This repository is public, so no real host name, address, user name, terminal output or key goes into a test, a screenshot, a document or a commit message. The only tracked screenshots are the images that `README.md` shows, in `artifacts/screenshots`; keep build archives, simulator results, store sets and other captures outside the repository.
 
 ## Needs separate approval
 

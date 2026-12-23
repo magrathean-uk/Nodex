@@ -57,39 +57,43 @@ Flags worth knowing:
 
 ## Seeds and dictionaries
 
-`seeds/<target>/` is synthesised (`seedgen.py`, plus the `seedgen` Swift executable for ssh-agent session-bind seeds
-with real signatures). Keys come from `ssh-keygen` with throwaway passphrases; nothing is real. Dictionaries are in
-`dicts/`. Seed total is about 700 KB, each file under 64 KB.
+`seeds/<target>/` is synthesised. The `seedgen` Swift executable (`build-seedgen.sh`) writes the ssh-agent session-bind
+seeds, which need real signatures. The script that wrote all the others, `fuzz/seedgen.py`, is not on `main`: it is kept
+at the tag `archive/2026-12-15/fuzz/campaign-2026-12`. Keys come from `ssh-keygen` with throwaway passphrases; nothing is
+real. Dictionaries are in `dicts/`. Seed total is about 700 KB, each file under 64 KB.
 
-## Findings from the 60 s smoke runs
+A new seed that holds a generated key is one more file name in `.gitleaks.toml`. No folder is exempt there, so that a
+real key saved here by mistake is reported.
 
-All reproduce with the committed files. Replace `$FZ` with `/work/fuzz-nodex`.
+## New findings
 
-1. **`bcrypt_pbkdf` was not bcrypt_pbkdf (true product bug, high; fixed).** `bcrypt-kdf.c` includes `blf.h`, which
-   includes `bcrypt.h`, which defines `BCRYPT_WORDS 6`. The `#ifndef BCRYPT_WORDS` guard in `bcrypt-kdf.c` then skipped
-   its own `8`, so the KDF hashed a 24-byte block and a truncated magic string instead of 32 bytes. Almost every
-   combination (including the `ssh-keygen` default of 16 rounds) gave the wrong key, so such encrypted keys failed to
-   decrypt in the app as if the passphrase were wrong. `bcrypt-kdf.c` now sets its own value. Check:
+This repository is public. Until a version that holds the fix is live in the App Store, a fault in Nodex and the input
+that shows it stay out of it: no file in `crashes-smoke/` or `seeds/`, no entry here, no issue, and no commit message
+that explains the attack. Send them the private way that [SECURITY.md](../.github/SECURITY.md) gives. Once the fixed
+version is live, add the input to `crashes-smoke/` as a regression case and the fault to the list below.
+
+## Fixed faults and their regression inputs
+
+The faults that the first smoke runs found in Nodex are fixed on `main`. Replace `$FZ` with `/work/fuzz-nodex`; each
+input must run without a report.
+
+1. **Key derivation for encrypted keys.** A second definition of `BCRYPT_WORDS` gave `bcrypt_pbkdf` the wrong block size,
+   so the right passphrase was refused. `bcrypt-kdf.c` now sets its own value. Check:
    `NODEX_FUZZ_KAT=selftest $FZ/bin/openssh-key | python3 -I fuzz/kat-ref.py` prints MATCH on every row;
    `BcryptKeyDerivationTests` in `QA/LogicChecks` holds known answers.
-2. **`ShellArgument.quote` did not escape a single quote followed by a combining mark (true bug, high, shell
-   injection; fixed).** It escaped with `replacingOccurrences(of: "'", ...)`, which matches whole characters, so `'` +
-   U+0329 was left as is and closed the quoting: `x'` + U+0329 + `;id;'` quoted to `'x'` U+0329 `;id;''`, which a shell
-   runs as `x` then `id`. The same text broke `HardenedCommandBuilder.tmuxSendLiteral`, the other builders that take
-   free text and `TmuxWorkspacePolicyLogic.shellQuoted`. The quoting now works on Unicode scalars and the harness checks
-   these texts. Repro: `$FZ/bin/nodex-core-input fuzz/crashes-smoke/nodex-core-input/quote-combining-mark`
-   (the first two bytes, `AA`, are the harness selector).
-3. **Int64 overflow traps in `Parsers.swift` (true bug, medium; fixed).** Arithmetic on parsed sizes and counters
-   trapped on large inputs: `crashes-smoke/nodex-parsers/meminfo-overflow` (read from remote hosts, so a hostile
-   server could crash the app). Reproduce: `$FZ/bin/nodex-parsers fuzz/crashes-smoke/nodex-parsers/meminfo-overflow`.
-   Other inputs hit the same kind of overflow in the `df` used size and in the `lsblk` parser, which has since been
-   removed with its cases; they are not kept.
-4. **`CFGetTypeID` missing on Linux (portability; fixed).** `NodexCore` called it without a Linux guard and now has
-   one; the `CoreFoundation` import of the fuzz build is left over from that.
-5. **Termex finding does not apply.** `OpenSSHKeyParser.parseHeader` here only accepts one key before reserving, so the
-   huge key count cannot allocate (`seeds/openssh-key/synthetic-huge-count` returns `invalidFormat`).
+2. **Shell quoting.** `ShellArgument.quote` worked on whole characters; it now works on Unicode scalars, and the harness
+   checks such texts. Input: `$FZ/bin/nodex-core-input fuzz/crashes-smoke/nodex-core-input/quote-combining-mark` (the
+   first two bytes, `AA`, are the harness selector).
+3. **Arithmetic on sizes and counters in `Parsers.swift`.** It now saturates instead of trapping. Input:
+   `$FZ/bin/nodex-parsers fuzz/crashes-smoke/nodex-parsers/meminfo-overflow`. Other inputs hit the same fault in the `df`
+   used size and in the `lsblk` parser, which has since been removed with its cases; they are not kept.
+4. **`CFGetTypeID` missing on Linux (portability).** `NodexCore` called it without a Linux guard and now has one; the
+   `CoreFoundation` import of the fuzz build is left over from that.
 
-Harness-side issue found during smoke: the leak report in `nodex-core-input` (see the flag above).
+The Termex finding about a huge key count does not apply: `OpenSSHKeyParser.parseHeader` here only accepts one key before
+reserving, so the count cannot allocate (`seeds/openssh-key/synthetic-huge-count` returns `invalidFormat`).
+
+The leak report in `nodex-core-input` comes from the harness side (see the flag above).
 
 ## Smoke results (60 s, `taskset -c 2-3`, seeds and dictionary, on a Linux build machine)
 
@@ -103,7 +107,7 @@ After a clean build (build, bin and cache dirs removed first). Peak RSS about 50
 | nodex-core-output | 459 | 1535 | 4939 | 716 / 189 KB | 0 |
 | nodex-core-input | 398 | 1150 | 3596 | 450 / 42 KB | 0 |
 
-`nodex-core-input` ran with a guard for finding 2, which is gone now. Rates vary with the box load (the first runs of the
+`nodex-core-input` ran with a guard for fault 2, which is gone now. Rates vary with the box load (the first runs of the
 same binaries were 202 to 1498 exec/s).
 
 ## Reproducing a crash file
@@ -112,8 +116,6 @@ same binaries were 202 to 1498 exec/s).
 $FZ/bin/<target> path/to/crash-file          # runs once, prints the sanitizer report
 $FZ/bin/<target> -runs=1 path/to/crash-file
 ```
-
-Product-code changes: none.
 
 ## Known-crash guards (`FUZZ_STRICT`)
 Crashes that are already written up and are not Nodex defects must not eat campaign cores, so each is guarded in the
