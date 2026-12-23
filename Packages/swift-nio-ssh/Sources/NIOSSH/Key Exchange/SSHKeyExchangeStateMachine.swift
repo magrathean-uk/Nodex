@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: needs no common MAC when the negotiated cipher is an AEAD scheme, offers preferred host key algorithms first, and takes RSA host keys with SHA-2 signatures (RFC 8332), made with the negotiated algorithm.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: needs no common MAC when the negotiated cipher is an AEAD scheme, offers preferred host key algorithms first, and takes RSA host keys with SHA-2 signatures (RFC 8332), made with the negotiated algorithm; announces strict key exchange.
 
 import Crypto
 import NIOCore
@@ -104,9 +104,15 @@ struct SSHKeyExchangeStateMachine {
         let encryptionAlgorithms = self.supportedEncryptionAlgorithms
         let macAlgorithms = self.supportedMacAlgorithms
 
+        // The marker belongs in the first key exchange message only. It goes last, because the first entry is our guess.
+        var keyExchangeAlgorithms = self.role.keyExchangeAlgorithmNames
+        if self.isFirstKeyExchange {
+            keyExchangeAlgorithms.append(self.role.isClient ? Self.strictKeyExchangeClientMarker : Self.strictKeyExchangeServerMarker)
+        }
+
         return .init(
             cookie: rng.randomCookie(allocator: self.allocator),
-            keyExchangeAlgorithms: self.role.keyExchangeAlgorithmNames,
+            keyExchangeAlgorithms: keyExchangeAlgorithms,
             serverHostKeyAlgorithms: self.supportedHostKeyAlgorithms,
             encryptionAlgorithmsClientToServer: encryptionAlgorithms,
             encryptionAlgorithmsServerToClient: encryptionAlgorithms,
@@ -118,6 +124,16 @@ struct SSHKeyExchangeStateMachine {
             languagesServerToClient: [],
             firstKexPacketFollows: false
         )
+    }
+
+    private var isFirstKeyExchange: Bool {
+        self.previousSessionIdentifier == nil
+    }
+
+    /// Whether the peer supports strict key exchange. The marker has no meaning in a later key exchange message.
+    func peerAnnouncesStrictKeyExchange(in message: SSHMessage.KeyExchangeMessage) -> Bool {
+        let marker = self.role.isClient ? Self.strictKeyExchangeServerMarker : Self.strictKeyExchangeClientMarker
+        return self.isFirstKeyExchange && message.keyExchangeAlgorithms.contains(marker)
     }
 
     mutating func handle(keyExchange message: SSHMessage.KeyExchangeMessage) throws -> SSHMultiMessage? {
@@ -534,6 +550,11 @@ struct SSHKeyExchangeStateMachine {
 }
 
 extension SSHKeyExchangeStateMachine {
+    /// These names announce strict key exchange (OpenSSH PROTOCOL, section 1.9), the protection against removed packets that
+    /// is known as the Terrapin attack. They look like algorithms but are never negotiated.
+    static let strictKeyExchangeClientMarker: Substring = "kex-strict-c-v00@openssh.com"
+    static let strictKeyExchangeServerMarker: Substring = "kex-strict-s-v00@openssh.com"
+
     // Preserve Nodex’s existing classical preference for older peers.
     static let classicalKeyExchangeImplementations: [NIOSSHKeyExchangeAlgorithmProtocol.Type] = [
         EllipticCurveKeyExchange<P384.KeyAgreement.PrivateKey>.self,

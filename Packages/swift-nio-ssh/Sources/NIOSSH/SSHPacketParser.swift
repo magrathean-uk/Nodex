@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: bounds the version line, the lines before it and the packet lengths, and returns the version line only.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: bounds the version line, the lines before it and the packet lengths, and returns the version line only; can restart the sequence number.
 
 import NIOCore
 
@@ -94,6 +94,11 @@ struct SSHPacketParser {
         case .cleartextWaitingForBytes, .initialized, .encryptedWaitingForBytes:
             preconditionFailure("Adding encryption in invalid state: \(self.state)")
         }
+    }
+
+    /// Strict key exchange counts the packets from zero again after every newKeys message.
+    mutating func resetSequenceNumber() {
+        self.sequenceNumber = 0
     }
 
     mutating func nextPacket() throws -> SSHMessage? {

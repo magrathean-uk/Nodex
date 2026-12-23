@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added the auth-agent@openssh.com channel type for SSH agent forwarding.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: added the auth-agent@openssh.com channel type for SSH agent forwarding; knows a request that can only be refused.
 
 import NIOCore
 
@@ -110,7 +110,7 @@ public extension SSHChannelType {
 }
 
 extension SSHChannelType {
-    internal init(_ message: SSHMessage.ChannelOpenMessage) {
+    internal init(_ message: SSHMessage.ChannelOpenMessage) throws {
         switch message.type {
         case .session:
             self = .session
@@ -120,6 +120,8 @@ extension SSHChannelType {
             self = .forwardedTCPIP(.init(listeningHost: message.hostListening, listeningPort: message.portListening, originatorAddress: message.originatorAddress))
         case .authAgent:
             self = .authAgent
+        case .unusable(reasonCode: _, description: let description):
+            throw NIOSSHError.unknownPacketType(diagnostic: description)
         }
     }
 }
