@@ -301,6 +301,38 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
+    func unreachableCheckDoesNotDateAWidgetFaultItCouldNotMeasure() {
+        let start = Date(timeIntervalSince1970: 2_000)
+        let serverID = UUID()
+        let ruleID = UUID()
+        func blindRow(minutes: Double, reachable: Bool, firing severity: HealthRuleSeverity) -> HealthWidgetRow {
+            HealthWidgetRow.make(
+                serverID: serverID,
+                checkedAt: start.addingTimeInterval(minutes * 60),
+                outcome: BackgroundProbeOutcome(sshReachable: reachable),
+                findings: [],
+                skippedRuleIDs: [ruleID],
+                firing: ["disk": FiringAlert(ruleID: ruleID, title: "Disk", severity: severity)]
+            )
+        }
+
+        let measured = HealthWidgetRow(serverID: serverID, checkedAt: start, status: .warning, partial: false)
+        let unreachable = blindRow(minutes: 20, reachable: false, firing: .warning).keepingMeasuredTime(from: measured)
+        #expect(unreachable.status == .unreachable)
+        #expect(unreachable.notRechecked == .warning)
+        #expect(unreachable.notRecheckedSince == start)
+
+        // The same fault keeps its own time across the unreachable check.
+        let unchanged = blindRow(minutes: 40, reachable: true, firing: .warning).keepingMeasuredTime(from: unreachable)
+        #expect(unchanged.notRecheckedSince == start)
+
+        // An acknowledged fault raised in the foreground since was not measured by the unreachable check.
+        let raised = blindRow(minutes: 40, reachable: true, firing: .critical).keepingMeasuredTime(from: unreachable)
+        #expect(raised.notRechecked == .critical)
+        #expect(raised.notRecheckedSince == nil)
+    }
+
+    @Test
     func appLockPolicyLocksAfterBackgroundGrace() {
         let now = Date(timeIntervalSince1970: 2_000)
         #expect(!AppLockPolicy.shouldLock(enabled: false, backgroundedAt: now.addingTimeInterval(-600), now: now))
@@ -324,7 +356,7 @@ struct FeatureExpansionPolicyTests {
         #expect(command.contains("--since='-90 minutes'"))
         #expect(command.contains("--lines=900"))
         #expect(command.contains("-u 'nginx.service'"))
-        #expect(command.contains("grep -i -- 'timeout'"))
+        #expect(command.contains("grep -iF -- 'timeout'"))
         #expect(!command.contains(";rm"))
     }
 
@@ -366,7 +398,7 @@ struct FeatureExpansionPolicyTests {
         #expect(command.contains("--since '2023-11-14T20:43:20Z'"))
         #expect(command.contains("--until '2023-11-14T22:13:20Z'"))
         #expect(command.contains("'api'"))
-        #expect(command.contains("grep -i -- 'error'"))
+        #expect(command.contains("grep -iF -- 'error'"))
     }
 
     @Test
@@ -394,11 +426,11 @@ struct FeatureExpansionPolicyTests {
         Filesystem     Type 1B-blocks Used Available Use% Mounted on
         /dev/nvme0n1p2 ext4 1000 940 60 94% /
         [INODES]
-        Filesystem Inodes IUsed IFree IUse% Mounted on
-        /dev/nvme0n1p2 1000 910 90 91% /
+        Filesystem Type Inodes IUsed IFree IUse% Mounted on
+        /dev/nvme0n1p2 ext4 1000 910 90 91% /
         [SMART]
-        /dev/nvme0n1: PASSED
-        /dev/sda: FAILED!
+        /dev/nvme0n1: SMART overall-health self-assessment test result: PASSED
+        /dev/sda: SMART overall-health self-assessment test result: FAILED!
         [RAID]
         md0 : active raid1 sda1[0] sdb1[1]
               [U_]
@@ -406,7 +438,7 @@ struct FeatureExpansionPolicyTests {
 
         let report = StorageHealthPolicy.parse(raw)
 
-        #expect(report.findings.count == 4)
+        #expect(report.findings.filter { $0.severity != .info }.count == 4)
         #expect(report.findings.contains { $0.title.contains("space") && $0.severity == .warning })
         #expect(report.findings.contains { $0.title.contains("inode") })
         #expect(report.findings.contains { $0.title.contains("SMART") && $0.severity == .critical })
@@ -418,11 +450,12 @@ struct FeatureExpansionPolicyTests {
         let raw = """
         [SMART]
         [{"device":"/dev/nvme0n1","status":"failed"}]
+        /dev/nvme0n1: SMART overall-health self-assessment test result: FAILED!
         """
 
         let report = StorageHealthPolicy.parse(raw)
 
-        #expect(report.findings.contains { $0.title.contains("SMART") })
+        #expect(report.findings.contains { $0.title.contains("SMART") && $0.severity == .critical })
     }
 
     @Test
@@ -431,14 +464,18 @@ struct FeatureExpansionPolicyTests {
         [UPDATES]
         openssl/stable 3.0.13 amd64 [upgradable from: 3.0.12]
         linux-image/stable 6.1 amd64 [upgradable from: 6.0]
+        NODEX:ok
         [PORTS]
-        LISTEN 0 128 0.0.0.0:22
-        LISTEN 0 128 0.0.0.0:5432
+        LISTEN 0 128 0.0.0.0:22 0.0.0.0:*
+        LISTEN 0 128 0.0.0.0:5432 0.0.0.0:*
+        NODEX:ok
         [SSH_FAILURES]
         Failed password for root from 203.0.113.10 port 441 ssh2
         Invalid user admin from 198.51.100.2 port 512 ssh2
+        NODEX:ok
         [REBOOT]
         required
+        NODEX:ok
         """
 
         let report = SecurityUpdatePolicy.parse(raw)
@@ -548,7 +585,7 @@ struct FeatureExpansionPolicyTests {
         #expect(command.contains("docker logs"))
         #expect(command.contains("--tail 2000"))
         #expect(command.contains("--since 180m"))
-        #expect(command.contains("grep -i -- 'error'"))
+        #expect(command.contains("grep -iF -- 'error'"))
     }
 
     @Test

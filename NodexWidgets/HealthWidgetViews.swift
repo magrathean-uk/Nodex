@@ -52,6 +52,8 @@ private struct Presentation {
     let incomplete: Bool
     /// When the newest stored check ran, for families with room for an age.
     let lastChecked: Date?
+    /// The word before that age: "Checked", or "Last seen" for a fault no newer check has confirmed.
+    let ageLabel: String
 
     init(_ content: HealthWidgetContent) {
         let schedule = "iOS decides when checks run."
@@ -87,6 +89,7 @@ private struct Presentation {
                 compact: "Old", inlineText: "Out of date", incomplete: !notes.isEmpty, lastChecked: last)
         case .attention(let a):
             let incomplete = [
+                a.unconfirmed.map { "\(a.unconfirmedCount) \($0.title.lowercased()) not rechecked" },
                 a.partialCount > 0 ? "\(a.partialCount) partial" : nil,
                 a.staleCount > 0 ? "\(a.staleCount) out of date" : nil,
                 a.uncheckedCount > 0 ? "\(a.uncheckedCount) unchecked" : nil,
@@ -96,9 +99,18 @@ private struct Presentation {
                 guard status != .clear, let n = a.fresh[status] else { return nil }
                 return "\(n) \(status.title.lowercased())"
             }.joined(separator: ", ")
-            if a.worst == .clear {
+            if let known = a.unconfirmed, known > a.worst {
+                // Nothing measured says this fault is gone, so it outranks the milder fresh results.
                 self = Self(
-                    symbol: "checkmark.circle", tint: .green, title: "Clear, incomplete",
+                    symbol: known.symbol, tint: known.tint, title: "\(known.title), not rechecked",
+                    detail: breakdown.isEmpty ? incomplete : "\(breakdown); \(incomplete)",
+                    compact: "\(a.unconfirmedCount)",
+                    inlineText: "\(a.unconfirmedCount) \(known.title.lowercased()), not rechecked",
+                    incomplete: true, lastChecked: a.unconfirmedSince, ageLabel: "Last seen")
+            } else if a.worst == .clear {
+                // Neither green nor a check mark: part of the answer is missing.
+                self = Self(
+                    symbol: "circle.dashed", tint: .secondary, title: "Clear, incomplete",
                     detail: incomplete, compact: "Part", inlineText: "Clear, incomplete",
                     incomplete: true, lastChecked: a.lastChecked)
             } else {
@@ -115,7 +127,7 @@ private struct Presentation {
 
     private init(
         symbol: String, tint: Color, title: String, detail: String, compact: String, inlineText: String,
-        incomplete: Bool = false, lastChecked: Date? = nil
+        incomplete: Bool = false, lastChecked: Date? = nil, ageLabel: String = "Checked"
     ) {
         self.symbol = symbol
         self.tint = tint
@@ -125,23 +137,27 @@ private struct Presentation {
         self.inlineText = inlineText
         self.incomplete = incomplete
         self.lastChecked = lastChecked
+        self.ageLabel = ageLabel
     }
 
     /// The inline line, with a trailing marker when coverage is incomplete.
     var inline: String {
         incomplete && !inlineText.localizedCaseInsensitiveContains("incomplete")
-            && !inlineText.localizedCaseInsensitiveContains("not checked") ? "\(inlineText) +" : inlineText
+            && !inlineText.localizedCaseInsensitiveContains("not checked")
+            && !inlineText.localizedCaseInsensitiveContains("not rechecked") ? "\(inlineText) +" : inlineText
     }
 
     var spoken: String { detail.isEmpty ? title : "\(title). \(detail)" }
 }
 
-/// "Checked 5 min ago", updating itself; nothing when no check time is known.
+/// "Checked 5 min ago"; nothing when no check time is known. Widget entries are rendered ahead of
+/// time, so only a date style, which the system keeps counting, stays true; formatted text does not.
 private struct CheckedAge: View {
+    let label: String
     let date: Date?
     var body: some View {
         if let date {
-            Text("Checked \(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))")
+            Text("\(label) \(date, style: .relative) ago")
         }
     }
 }
@@ -176,7 +192,7 @@ struct HealthWidgetEntryView: View {
                     if !p.detail.isEmpty {
                         Text(p.detail).font(.caption2).lineLimit(2)
                     }
-                    CheckedAge(date: p.lastChecked).font(.caption2).foregroundStyle(.secondary)
+                    CheckedAge(label: p.ageLabel, date: p.lastChecked).font(.caption2).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             case .systemMedium:
@@ -186,7 +202,7 @@ struct HealthWidgetEntryView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(p.title).font(.title3.bold())
                         if !p.detail.isEmpty { Text(p.detail).font(.subheadline) }
-                        CheckedAge(date: p.lastChecked).font(.caption).foregroundStyle(.secondary)
+                        CheckedAge(label: p.ageLabel, date: p.lastChecked).font(.caption).foregroundStyle(.secondary)
                         Text("Server Health").font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -196,7 +212,7 @@ struct HealthWidgetEntryView: View {
                     Image(systemName: p.symbol).font(.title).foregroundStyle(p.tint).widgetAccentable()
                     Text(p.title).font(.headline)
                     if !p.detail.isEmpty { Text(p.detail).font(.caption).lineLimit(4) }
-                    CheckedAge(date: p.lastChecked).font(.caption2).foregroundStyle(.secondary)
+                    CheckedAge(label: p.ageLabel, date: p.lastChecked).font(.caption2).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -212,5 +228,7 @@ struct HealthWidgetEntryView: View {
     HealthWidget()
 } timeline: {
     HealthWidgetEntry.sample
-    HealthWidgetEntry(date: .now, content: .allClear(servers: 3, lastChecked: nil))
+    HealthWidgetEntry(date: .now, content: .allClear(servers: 3, lastChecked: .now))
+    HealthWidgetEntry(
+        date: .now.addingTimeInterval(3600), content: .stale(servers: 3, partial: 0, unchecked: 0, lastChecked: .now))
 }

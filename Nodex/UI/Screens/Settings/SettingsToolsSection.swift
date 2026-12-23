@@ -125,7 +125,7 @@ extension SettingsView {
                 } label: {
                     CardRow(
                         title: "Health Rules",
-                        subtitle: "Thresholds for CPU, disk, services, ports, HTTP, and GPU.",
+                        subtitle: "Thresholds for CPU, disk, services, ports, and GPU.",
                         leadingIcon: "heart.text.square",
                         leadingIconColor: DS.textSecondary
                     )
@@ -218,6 +218,8 @@ private struct TmuxWorkspaceView: View {
     @State private var statusMessage: String?
     @State private var isWorking = false
     @State private var showKillConfirmation = false
+    @State private var killServerID: UUID?
+    @State private var serverGeneration = 0
 
     private var selectedServer: HostConfig? {
         guard let id = settings.selectedServerID else { return nil }
@@ -250,8 +252,23 @@ private struct TmuxWorkspaceView: View {
                 await refreshCapture()
             }
         }
+        .onChange(of: settings.selectedServerID) { _, _ in
+            // One server's scrollback, status or open Kill alert must not stay on screen for another.
+            serverGeneration += 1
+            output = ""
+            outputAt = nil
+            latestAttemptFailed = false
+            statusMessage = nil
+            isWorking = false
+            showKillConfirmation = false
+            captureIfNothingShown()
+        }
+        .onChange(of: settings.connectionState) { _, _ in
+            captureIfNothingShown()
+        }
         .alert("Kill tmux session?", isPresented: $showKillConfirmation) {
             Button("Kill", role: .destructive) {
+                guard killServerID == settings.selectedServerID else { return }
                 Task { await runAction { await settings.killTmuxWorkspace() } }
             }
             Button("Cancel", role: .cancel) {}
@@ -312,6 +329,7 @@ private struct TmuxWorkspaceView: View {
                 Spacer()
 
                 Button("Kill", role: .destructive) {
+                    killServerID = settings.selectedServerID
                     showKillConfirmation = true
                 }
                 .buttonStyle(.bordered)
@@ -351,20 +369,32 @@ private struct TmuxWorkspaceView: View {
         }
     }
 
+    /// A new server is usually still connecting when it is selected, so this also runs when that changes.
+    private func captureIfNothingShown() {
+        guard output.isEmpty, !isWorking, selectedServer?.tmuxEnabled == true,
+              settings.isDemoMode || settings.connectionState == .connected
+        else { return }
+        Task { await refreshCapture() }
+    }
+
     private func toggleWorkspace(enabled: Bool) async {
+        let serverID = settings.selectedServerID
         await runAction {
             await settings.setTmuxWorkspaceEnabled(enabled)
         }
-        if enabled, selectedServer?.tmuxEnabled == true {
+        if enabled, settings.selectedServerID == serverID, selectedServer?.tmuxEnabled == true {
             await refreshCapture()
         }
     }
 
     private func sendCommand() async {
         let command = commandText
+        let serverID = settings.selectedServerID
         await runAction { await settings.sendToTmuxWorkspace(command) }
-        commandText = ""
+        // Text typed while this was being sent, possibly for another server, is not the sent command.
+        if commandText == command { commandText = "" }
         try? await Task.sleep(nanoseconds: 300_000_000)
+        guard settings.selectedServerID == serverID else { return }
         await refreshCapture()
     }
 
@@ -373,9 +403,14 @@ private struct TmuxWorkspaceView: View {
     }
 
     private func runAction(_ action: () async -> QuickActionResult) async {
+        let serverID = settings.selectedServerID
+        let generation = serverGeneration
         isWorking = true
-        defer { isWorking = false }
-        switch await action() {
+        let result = await action()
+        // A result that arrives after a switch belongs to the previous server.
+        guard generation == serverGeneration, serverID == settings.selectedServerID else { return }
+        isWorking = false
+        switch result {
         case .success(let message):
             statusMessage = message.isEmpty ? "Ready." : message
             if message.contains("\n") || message.hasPrefix("$") || message.count > 80 {
@@ -400,7 +435,7 @@ private struct DiagnosticsToolView: View {
     var body: some View {
         ScreenScaffold(
             title: "Diagnostics",
-            subtitle: "Local-only report. No external telemetry."
+            subtitle: "The report stays on this device unless you share it. The app itself sends anonymous usage events and crash reports, never server data."
         ) {
             Card {
                 CardRow(
@@ -566,7 +601,7 @@ private struct HealthRulesToolView: View {
             Card {
                 CardRow(
                     title: "Evaluate Now",
-                    subtitle: "Checks current metrics, failed services, ports, HTTP, and GPU when connected.",
+                    subtitle: "Checks current metrics, failed services, ports, and GPU when connected.",
                     leadingIcon: "play.circle",
                     leadingIconColor: DS.textSecondary,
                     action: { Task { await evaluate() } },
@@ -574,7 +609,7 @@ private struct HealthRulesToolView: View {
                 )
                 CardRow(
                     title: "Add Probe Defaults",
-                    subtitle: "Adds HTTPS port, HTTP health, and GPU rules.",
+                    subtitle: "Adds HTTPS port and GPU rules.",
                     leadingIcon: "plus.circle",
                     leadingIconColor: DS.textSecondary,
                     action: addProbeDefaults
@@ -844,6 +879,8 @@ private struct HealthRulesToolView: View {
                 let serverID = settings.selectedServerID
                 Task {
                     let result = await settings.setBackgroundAlerts(enabled: newValue, for: serverID)
+                    // After a server switch the switch and note belong to the new server (reloadRules).
+                    guard settings.selectedServerID == serverID else { return }
                     backgroundAlertsEnabled = settings.isBackgroundAlertsEnabled(for: serverID)
                     switch result {
                     case .applied: backgroundAlertsNote = .none
@@ -940,21 +977,22 @@ enum HealthRuleStorage {
     static func probeDefaults() -> [HealthRule] {
         [
             .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true),
-            .httpCheck(id: UUID(), name: "HTTPS health", url: "https://127.0.0.1/", severity: .critical, enabled: true),
             .gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)
         ]
     }
 
     static func load(for serverID: UUID?) -> [HealthRule] {
         guard let serverID else { return defaultRules() }
-        if let scoped = loadAll()[serverID], !scoped.isEmpty {
-            return scoped
+        if let saved = loadAll()[serverID] {
+            let scoped = HealthRulePackPolicy.withoutRetiredDefaults(saved)
+            if !scoped.isEmpty { return scoped }
         }
         guard let data = UserDefaults.standard.data(forKey: legacyKey),
               let decoded = try? JSONDecoder().decode([HealthRule].self, from: data),
-              !decoded.isEmpty
+              case let legacy = HealthRulePackPolicy.withoutRetiredDefaults(decoded),
+              !legacy.isEmpty
         else { return defaultRules() }
-        return decoded
+        return legacy
     }
 
     static func save(_ rules: [HealthRule], for serverID: UUID?) {

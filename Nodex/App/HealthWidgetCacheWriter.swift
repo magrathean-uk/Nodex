@@ -41,7 +41,7 @@ actor HealthWidgetCacheWriter {
             if let index = snapshot.rows.firstIndex(where: { $0.serverID == row.serverID }) {
                 // A check that finished after a newer one must not roll the row back.
                 guard snapshot.rows[index].checkedAt <= row.checkedAt else { return }
-                snapshot.rows[index] = row
+                snapshot.rows[index] = row.keepingMeasuredTime(from: snapshot.rows[index])
             } else {
                 snapshot.rows.append(row)
             }

@@ -207,7 +207,8 @@ extension AppViewModel {
             await publishWidgetRow(
                 host: host, checkedAt: now,
                 outcome: BackgroundProbeOutcome(sshReachable: reachable, httpResults: httpResults),
-                findings: evaluation.findings, skippedRuleIDs: evaluation.skippedRuleIDs)
+                findings: evaluation.findings, skippedRuleIDs: evaluation.skippedRuleIDs,
+                firing: decision.newFiring)
 
             // Per finding: post (or clear), then persist that finding's firing
             // change; the state is re-read before each post (see deliver).
@@ -243,7 +244,7 @@ extension AppViewModel {
     /// become that server's row.
     private func publishWidgetRow(
         host: HostConfig, checkedAt: Date, outcome: BackgroundProbeOutcome,
-        findings: [HealthFinding], skippedRuleIDs: Set<UUID>
+        findings: [HealthFinding], skippedRuleIDs: Set<UUID>, firing: [String: FiringAlert]
     ) async {
         guard BackgroundAlertStore.isEnabled(serverID: host.id),
             let current = servers.first(where: { $0.id == host.id }),
@@ -252,7 +253,7 @@ extension AppViewModel {
         await HealthWidgetCacheWriter.shared.upsert(
             row: HealthWidgetRow.make(
                 serverID: host.id, checkedAt: checkedAt, outcome: outcome,
-                findings: findings, skippedRuleIDs: skippedRuleIDs))
+                findings: findings, skippedRuleIDs: skippedRuleIDs, firing: firing))
     }
 
     private static func probeExternalHTTP(_ probes: [ExternalHTTPProbe]) async -> [String: Bool] {
@@ -278,9 +279,10 @@ extension AppViewModel {
     // MARK: - Foreground catch-up
 
     /// Once the app is active and connected, re-evaluates the current server's
-    /// rules through the same delivery policy WITHOUT posting notifications —
-    /// the app UI is the alert surface now. Clears delivered notifications for
-    /// recovered findings and lets acknowledgements expire.
+    /// rules through the same delivery policy WITHOUT posting notifications.
+    /// Clears delivered notifications for recovered findings and lets
+    /// acknowledgements expire. A fault first seen here is not recorded as
+    /// notified, so the next background check still posts it.
     func reconcileBackgroundAlertsWhenConnected() {
         let serverID = hostConfig.id
         guard !isDemoMode, BackgroundAlertStore.isEnabled(serverID: serverID) else { return }
@@ -303,14 +305,18 @@ extension AppViewModel {
 
         guard let outcome = await evaluateHealthRulesOutcome(rules) else { return }
         guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
+        // The state can say connected before the server has answered (a resume assumes it), so a probe
+        // that failed proves nothing: not even a stored "unreachable" alert may recover from it.
+        guard !outcome.unevaluated.contains(where: { $0.reason == .probeFailed || $0.reason == .notConnected })
+        else { return }
         // Only rules whose reading was actually gathered are reconciled; an unevaluated rule keeps its
         // stored state instead of firing or recovering from empty defaults (#34).
         let evaluated = rules.filter { outcome.evaluatedRuleIDs.contains($0.id) }
-        guard !evaluated.isEmpty else { return }
         // A service rule is only judged from a successful service listing; without one it stays
         // as it was (the list is empty before the first fetch and after a failed one).
         BackgroundAlertStore.reconcileForeground(
             serverID: serverID, rules: evaluated, findings: outcome.findings, hasServiceListing: hasServiceListing,
+            unevaluatedRuleIDs: Set(outcome.unevaluated.map(\.ruleID)),
             clearDelivered: { NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: $0) })
     }
 }

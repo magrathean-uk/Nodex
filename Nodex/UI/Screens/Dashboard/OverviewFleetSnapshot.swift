@@ -89,10 +89,15 @@ private struct FleetBoardSection: View {
         let options = filterOptions
         let filter = options.contains(filterSelection) ? filterSelection : .all
         let _ = syncIndex()
-        let board = index.board(
-            filter: filter, now: .now, pollInterval: viewModel.configuredPollInterval)
+        let groupIDs = currentBoard(filter: filter, now: .now).groups.map(\.id)
 
-        summaryCard(filter: filter, options: options, board: board)
+        // A failed poll changes nothing the board reads, so a clock ages the readings. The period
+        // matches the cache bucket in FleetSummaryIndex. One clock per card keeps each a list section.
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            summaryCard(
+                filter: filter, options: options, board: currentBoard(filter: filter, now: context.date),
+                now: context.date)
+        }
             .task(id: viewModel.servers.map(\.id)) {
                 metricsStore.loadLatestReadings(for: viewModel.servers.map(\.id))
             }
@@ -101,11 +106,27 @@ private struct FleetBoardSection: View {
                 if !new.contains(filterSelection) { filterSelection = .all }
             }
         // One group already is the summary above; repeating it adds nothing.
-        if board.groups.count > 1 {
-            ForEach(board.groups) { group in
-                groupCard(group)
+        if groupIDs.count > 1 {
+            ForEach(groupIDs, id: \.self) { id in
+                TimelineView(.periodic(from: .now, by: 15)) { context in
+                    if let group = currentBoard(filter: filter, now: context.date).groups.first(where: { $0.id == id }) {
+                        groupCard(group, now: context.date)
+                    }
+                }
             }
         }
+    }
+
+    private func currentBoard(filter: FleetFilter, now: Date) -> FleetBoard {
+        index.board(
+            filter: filter, now: now, pollInterval: viewModel.configuredPollInterval,
+            polledServerIDs: polledServerIDs)
+    }
+
+    /// Only the selected server is ever polled, and not while the app is disconnected from it.
+    private var polledServerIDs: Set<UUID> {
+        guard viewModel.connectionState != .disconnected, let id = viewModel.selectedServerID else { return [] }
+        return [id]
     }
 
     /// Pushes metadata and the latest readings into the index; unchanged values are no-ops there.
@@ -116,7 +137,7 @@ private struct FleetBoardSection: View {
         }
     }
 
-    private func summaryCard(filter: FleetFilter, options: [FleetFilter], board: FleetBoard) -> some View {
+    private func summaryCard(filter: FleetFilter, options: [FleetFilter], board: FleetBoard, now: Date) -> some View {
         let summary = board.total
         return Card(
             title: "Fleet Board",
@@ -150,38 +171,53 @@ private struct FleetBoardSection: View {
                 CardRow(
                     title: filter.summaryTitle,
                     subtitle: coverageText(summary.coverage),
-                    leadingIcon: summary.coverage.hasFullCurrentCoverage ? "server.rack" : "exclamationmark.triangle",
-                    leadingIconColor: summary.coverage.hasFullCurrentCoverage ? DS.accentPrimary : DS.warning
+                    leadingIcon: summary.coverage.isMissingPolledReading ? "exclamationmark.triangle" : "server.rack",
+                    leadingIconColor: summary.coverage.isMissingPolledReading ? DS.warning : DS.accentPrimary
                 )
                 if let oldest = summary.coverage.oldestSampleAt, summary.coverage.current < summary.serverCount {
                     CardRow(
                         title: "Latest evidence",
                         subtitle: "Oldest stored reading",
-                        value: oldest.formatted(.relative(presentation: .named)),
+                        value: fleetAge(oldest, now: now),
                         leadingIcon: "clock",
                         leadingIconColor: DS.textSecondary
                     )
                 }
                 ForEach(summary.exceptions.prefix(5)) { exception in
-                    exceptionRow(exception)
+                    exceptionRow(exception, now: now)
                 }
                 if summary.exceptions.count > 5 {
                     Text(ValueRowPolicy.moreExceptions(summary.exceptions.count - 5))
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                 }
-                chips(summary)
+                ForEach(summary.notConnected.prefix(5)) { server in
+                    CardRow(
+                        title: server.name,
+                        subtitle: server.lastSampleAt.map { "Not connected, last read \(fleetAge($0, now: now))" }
+                            ?? "Not connected, never read",
+                        leadingIcon: "server.rack",
+                        leadingIconColor: DS.textSecondary
+                    )
+                }
+                if summary.notConnected.count > 5 {
+                    Text("\((summary.notConnected.count - 5).formatted()) more not connected")
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.textSecondary)
+                }
+                chips(summary, now: now)
             }
         }
     }
 
     private func coverageText(_ c: FleetCoverage) -> String {
-        ValueRowPolicy.coverageSummary(
+        let polled = ValueRowPolicy.coverageSummary(
             fresh: c.fresh, total: c.total, delayed: c.delayed, stale: c.stale,
             unavailable: c.unavailable, neverObserved: c.neverObserved)
+        return c.notConnected > 0 ? "\(polled), \(c.notConnected.formatted()) not connected" : polled
     }
 
-    private func exceptionRow(_ exception: FleetException) -> some View {
+    private func exceptionRow(_ exception: FleetException, now: Date) -> some View {
         let critical = exception.severity == .critical
         let color = critical ? DS.destructive : DS.warning
         switch exception.kind {
@@ -189,7 +225,7 @@ private struct FleetBoardSection: View {
             return CardRow(
                 title: exception.serverName,
                 subtitle: "Not reporting",
-                value: exception.observedAt.map { "last \($0.formatted(.relative(presentation: .named)))" },
+                value: exception.observedAt.map { "last \(fleetAge($0, now: now))" },
                 leadingIcon: "wifi.slash",
                 leadingIconColor: color
             )
@@ -207,15 +243,15 @@ private struct FleetBoardSection: View {
     }
 
     /// Each average says how many servers it covers and how old its oldest reading is.
-    private func chips(_ summary: FleetSummary) -> some View {
+    private func chips(_ summary: FleetSummary, now: Date) -> some View {
         HStack(spacing: AppSpacing.s) {
-            FleetMetricChip(title: "CPU", average: summary.cpu, total: summary.serverCount)
-            FleetMetricChip(title: "Memory", average: summary.memory, total: summary.serverCount)
-            FleetMetricChip(title: "Disk", average: summary.disk, total: summary.serverCount)
+            FleetMetricChip(title: "CPU", average: summary.cpu, total: summary.serverCount, now: now)
+            FleetMetricChip(title: "Memory", average: summary.memory, total: summary.serverCount, now: now)
+            FleetMetricChip(title: "Disk", average: summary.disk, total: summary.serverCount, now: now)
         }
     }
 
-    private func groupCard(_ group: FleetGroupSummary) -> some View {
+    private func groupCard(_ group: FleetGroupSummary, now: Date) -> some View {
         let summary = group.summary
         return Card {
             CardRow(
@@ -225,13 +261,24 @@ private struct FleetBoardSection: View {
                 leadingIconColor: DS.textSecondary
             )
             if let top = summary.exceptions.first {
-                exceptionRow(top)
+                exceptionRow(top, now: now)
             }
             if summary.coverage.current > 0 {
-                chips(summary)
+                chips(summary, now: now)
             }
         }
     }
+}
+
+/// An age measured against the clock the board was built for, so the two never disagree.
+private func fleetAge(
+    _ date: Date, now: Date, style: RelativeDateTimeFormatter.DateTimeStyle = .named,
+    units: RelativeDateTimeFormatter.UnitsStyle = .full
+) -> String {
+    let formatter = RelativeDateTimeFormatter()
+    formatter.dateTimeStyle = style
+    formatter.unitsStyle = units
+    return formatter.localizedString(for: min(date, now), relativeTo: now)
 }
 
 // MARK: - Fleet Metric Chip
@@ -240,6 +287,7 @@ private struct FleetMetricChip: View {
     let title: String
     let average: FleetAverage
     let total: Int
+    let now: Date
 
     private var tint: Color {
         guard let value = average.value else { return DS.textSecondary }
@@ -258,7 +306,7 @@ private struct FleetMetricChip: View {
                 .contentTransition(.numericText())
                 .animation(DS.valueChange, value: value)
             if let oldest = average.oldestObservedAt {
-                Text("\(average.contributing.formatted()) of \(total.formatted()), \(oldest.formatted(.relative(presentation: .numeric, unitsStyle: .narrow)))")
+                Text("\(average.contributing.formatted()) of \(total.formatted()), \(fleetAge(oldest, now: now, style: .numeric, units: .abbreviated))")
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textSecondary)
             }
