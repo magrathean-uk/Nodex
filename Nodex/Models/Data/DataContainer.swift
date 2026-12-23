@@ -47,27 +47,83 @@ enum DataContainer {
     /// servers and turn a changed host key into a first-contact prompt.
     static func openPersistentStore(url: URL? = nil) throws -> ModelContainer {
         let schema = Schema(versionedSchema: NodexSchemaV1.self)
-        let configuration: ModelConfiguration
-        if let url {
-            configuration = ModelConfiguration(storeName, schema: schema, url: url, cloudKitDatabase: .none)
-        } else {
-            configuration = ModelConfiguration(
-                storeName,
-                schema: schema,
-                isStoredInMemoryOnly: false,
-                cloudKitDatabase: .none
-            )
-        }
         return try ModelContainer(
             for: schema,
             migrationPlan: NodexMigrationPlan.self,
-            configurations: [configuration]
+            configurations: [configuration(schema: schema, url: url)]
         )
+    }
+
+    /// The file `openPersistentStore()` opens when it is given no URL.
+    static var defaultStoreURL: URL {
+        configuration(schema: Schema(versionedSchema: NodexSchemaV1.self), url: nil).url
+    }
+
+    private static func configuration(schema: Schema, url: URL?) -> ModelConfiguration {
+        if let url {
+            return ModelConfiguration(storeName, schema: schema, url: url, cloudKitDatabase: .none)
+        }
+        return ModelConfiguration(
+            storeName,
+            schema: schema,
+            isStoredInMemoryOnly: false,
+            cloudKitDatabase: .none
+        )
+    }
+
+    // MARK: Setting an unreadable store aside
+
+    /// The store file and the files SQLite keeps beside it. They belong together: a new store must never
+    /// open next to the old -wal file.
+    private static let storeFileSuffixes = ["", "-wal", "-shm"]
+
+    /// Moves the store files into a new dated folder beside them and returns that folder. Deletes nothing.
+    /// When one file cannot be moved, the others go back and this throws.
+    static func setStoreAside(_ store: URL, now: Date = .now) throws -> URL {
+        let directory = store.deletingLastPathComponent()
+        let stamp = now.formatted(Date.ISO8601FormatStyle(timeSeparator: .omitted))
+        let folder = directory.appendingPathComponent("\(storeName)-unreadable-\(stamp)", isDirectory: true)
+        // Throws when the folder exists, so an earlier set-aside store is never mixed with this one.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try moveStoreFiles(named: store.lastPathComponent, from: directory, to: folder)
+        return folder
+    }
+
+    /// Puts a store that was set aside back, after no new store could be opened in its place. Only what
+    /// that failed attempt left behind is removed.
+    static func restoreStore(_ store: URL, from folder: URL) throws {
+        let directory = store.deletingLastPathComponent()
+        for suffix in storeFileSuffixes {
+            let leftover = directory.appendingPathComponent(store.lastPathComponent + suffix)
+            if FileManager.default.fileExists(atPath: leftover.path) {
+                try FileManager.default.removeItem(at: leftover)
+            }
+        }
+        try moveStoreFiles(named: store.lastPathComponent, from: folder, to: directory)
+    }
+
+    private static func moveStoreFiles(named name: String, from source: URL, to destination: URL) throws {
+        var moved: [String] = []
+        do {
+            for file in storeFileSuffixes.map({ name + $0 }) {
+                let origin = source.appendingPathComponent(file)
+                guard FileManager.default.fileExists(atPath: origin.path) else { continue }
+                try FileManager.default.moveItem(at: origin, to: destination.appendingPathComponent(file))
+                moved.append(file)
+            }
+        } catch {
+            for file in moved {
+                try? FileManager.default.moveItem(
+                    at: destination.appendingPathComponent(file), to: source.appendingPathComponent(file))
+            }
+            throw error
+        }
     }
 }
 
 /// Observable load state of the persistent store. The root view shows a blocking
-/// error with Retry while the store is unavailable.
+/// error with Retry while the store is unavailable, and after a failed Retry also offers
+/// a new store, which only the user's confirmation starts.
 @MainActor
 @Observable
 final class PersistentStoreController {
@@ -78,10 +134,19 @@ final class PersistentStoreController {
     }
 
     private(set) var state: State = .notLoaded
+    /// The first failed open is the launch's own; a second one means that Retry failed too.
+    private var failedOpens = 0
+    var offersNewStore: Bool { failedOpens > 1 }
     @ObservationIgnored private let open: @MainActor () throws -> ModelContainer
+    /// The file `open` opens; nil for the default store.
+    @ObservationIgnored private let storeURL: URL?
 
-    init(open: @escaping @MainActor () throws -> ModelContainer = { try DataContainer.openPersistentStore() }) {
+    init(
+        open: @escaping @MainActor () throws -> ModelContainer = { try DataContainer.openPersistentStore() },
+        storeURL: URL? = nil
+    ) {
         self.open = open
+        self.storeURL = storeURL
     }
 
     /// Opens the store, or returns the container already open. Nil when it cannot be opened.
@@ -96,8 +161,31 @@ final class PersistentStoreController {
             return container
         } catch {
             Logger.data.fault("Persistent store unavailable: \(error, privacy: .public)")
+            failedOpens += 1
             state = .unavailable(message: error.localizedDescription)
             return nil
         }
+    }
+
+    /// Moves the unreadable store to a dated folder and opens a new, empty one. Call it only after the user
+    /// confirmed that. Nothing moves when the store opens after all, and the old files go back when a new
+    /// store does not open either, because then they were not the cause.
+    @discardableResult
+    func startNewStore() -> ModelContainer? {
+        guard offersNewStore else { return nil }
+        if let container = load() { return container }
+        do {
+            let store = storeURL ?? DataContainer.defaultStoreURL
+            let folder = try DataContainer.setStoreAside(store)
+            if let container = load() {
+                Logger.data.notice("Unreadable store kept in \(folder.lastPathComponent, privacy: .public)")
+                return container
+            }
+            try DataContainer.restoreStore(store, from: folder)
+        } catch {
+            Logger.data.fault("Unreadable store could not be replaced: \(error, privacy: .public)")
+            state = .unavailable(message: error.localizedDescription)
+        }
+        return nil
     }
 }

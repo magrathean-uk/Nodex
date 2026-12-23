@@ -40,6 +40,24 @@ extension AppViewModel {
         monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
+    /// Screens that hold the services poll. Static because an extension cannot add stored instance state;
+    /// the app has one view model.
+    private static var servicesPollOwners = PollOwnerSet()
+
+    /// A screen wants live services (the Services list, an open service detail or the full Alerts list).
+    /// The poll runs while any owner holds it, so a screen that leaves after the next one appeared cannot
+    /// stop it. Starting a poll that already runs changes nothing.
+    func requestServicesPolling(owner: String) {
+        _ = Self.servicesPollOwners.add(owner)
+        startServicesPolling()
+    }
+
+    func releaseServicesPolling(owner: String) {
+        if Self.servicesPollOwners.remove(owner) {
+            stopServicesPolling()
+        }
+    }
+
     func startAlertsPolling() {
         monitorSession.requestFeature(.alerts)
         let serverID = hostConfig.id
@@ -323,12 +341,14 @@ extension AppViewModel {
 
     func fetchServiceDetails(serviceName: String) async throws -> SystemdServiceDetails {
         if isDemoMode {
+            // The state follows the simulated row, so the repeated detail reads never contradict it.
+            let row = services.first { $0.name == serviceName }
             return SystemdServiceDetails(
                 unit: serviceName,
                 description: "Demo service",
                 loadState: "loaded",
-                activeState: "active",
-                subState: "running",
+                activeState: row?.activeState ?? "active",
+                subState: row?.subState ?? "running",
                 unitFileState: "enabled",
                 result: "success",
                 mainPID: 1234,
