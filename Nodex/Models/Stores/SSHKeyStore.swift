@@ -1,7 +1,6 @@
 import Foundation
 import NodexCore
 import SwiftData
-@preconcurrency import NIOSSH
 import os.log
 
 // MARK: - SSH Key Store
@@ -13,6 +12,8 @@ final class SSHKeyStore {
     static let shared = SSHKeyStore()
 
     private(set) var keys: [SSHKeyRecord] = []
+    /// The last fetch failed, so an empty `keys` does not mean that there are none.
+    private(set) var loadFailed = false
     private var context: ModelContext?
     private let credentialVault: any CredentialVault
 
@@ -31,19 +32,20 @@ final class SSHKeyStore {
             sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
         do {
             keys = try context.fetch(descriptor)
+            loadFailed = false
         } catch {
             Logger.store.error("SSH key list fetch failed: \(error, privacy: .public)")
             keys = []
+            loadFailed = true
         }
     }
 
-    /// Import raw key bytes, validate, compute fingerprint, and persist.
+    /// Saves a key that SSHKeyCheck opened, or throws what the check found. The check has the fingerprint and
+    /// the type already, so nothing is parsed again here.
     @discardableResult
-    func importKey(name: String, data: Data, passphrase: String? = nil) throws -> SSHKeyRecord {
+    func importKey(name: String, check: SSHKeyCheck) throws -> SSHKeyRecord {
         guard let context else { throw SSHKeyStoreError.notConfigured }
-        let normalizedPassphrase = normalizedPassphrase(passphrase)
-        let fingerprint = try computeFingerprint(data, passphrase: normalizedPassphrase)
-        let keyType = try inferKeyType(data, passphrase: normalizedPassphrase)
+        let details = try check.result.get()
 
         let id = UUID()
         let keychainID = KeychainID.sshKey(for: id)
@@ -53,15 +55,15 @@ final class SSHKeyStore {
                 credentialVault.clearAuthSecret(id: keychainID)
             }
         }
-        try credentialVault.saveData(data, id: keychainID)
-        try credentialVault.savePassphrase(normalizedPassphrase, companionFor: keychainID)
+        try credentialVault.saveData(check.data, id: keychainID)
+        try credentialVault.savePassphrase(check.passphrase, companionFor: keychainID)
 
         let record = SSHKeyRecord(
             id: id,
             name: name,
-            fingerprint: fingerprint,
+            fingerprint: details.fingerprint,
             keychainID: keychainID,
-            keyType: keyType
+            keyType: details.keyType
         )
         try StorePersistence.commitThrowing(context, changes: { $0.insert(record) })
         didPersistRecord = true
@@ -93,27 +95,12 @@ final class SSHKeyStore {
         keys.first { $0.keychainID == id }
     }
 
-    // MARK: - Helpers
-
-    private func computeFingerprint(_ data: Data, passphrase: String?) throws -> String {
-        try SSHKeyMaterialParser.keyLibraryFingerprint(data, passphrase: passphrase)
-    }
-
-    private func inferKeyType(_ data: Data, passphrase: String?) throws -> String {
-        guard let variants = try? SSHKeyMaterialParser.parseKeyVariants(data, passphrase: passphrase),
-              let v = variants.first else {
-            throw SSHKeyStoreError.invalidKey("Could not determine key type")
-        }
-        let line = String(openSSHPublicKey: v.publicKey)
-        if line.hasPrefix("ssh-rsa") { return "rsa" }
-        if line.hasPrefix("ssh-ed25519") { return "ed25519" }
-        if line.hasPrefix("ecdsa") { return "ecdsa" }
-        return "rsa"
-    }
-
-    private func normalizedPassphrase(_ passphrase: String?) -> String? {
-        guard let passphrase, !passphrase.isEmpty else { return nil }
-        return passphrase
+    /// The key's line for authorized_keys, with its name in the library as the comment.
+    func publicKeyLine(for record: SSHKeyRecord) async throws -> String {
+        guard let data = keyData(for: record) else { throw SSHKeyStoreError.unreadable }
+        let comment = record.name.components(separatedBy: .newlines).joined(separator: " ")
+        let check = await SSHKeyCheck.run(data, passphrase: passphrase(for: record))
+        return "\(try check.result.get().publicKey) \(comment)"
     }
 }
 
@@ -121,12 +108,14 @@ final class SSHKeyStore {
 
 enum SSHKeyStoreError: LocalizedError {
     case notConfigured
-    case invalidKey(String)
+    /// The row exists but its Keychain item did not come back.
+    case unreadable
 
     var errorDescription: String? {
         switch self {
         case .notConfigured: return "Key store not ready."
-        case .invalidKey(let msg): return msg
+        case .unreadable:
+            return "This key could not be read from the Keychain. Try again, or delete it and import the key file again."
         }
     }
 }

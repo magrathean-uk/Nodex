@@ -8,12 +8,10 @@
 // bcrypt rounds above 2 to 2; keys with rounds <= 2 are passed untouched. The product's own cap (rounds 0 and
 // > 1024 rejected) is therefore only reachable at the boundary values the harness leaves alone (0, 1, 2).
 // The passphrase is the fixed string "fuzz" (the seeds are encrypted with it) and the same input is also parsed
-// with no passphrase. Input cap 8 KiB; RSA keys are parsed but never used to sign (RSA signing and key
-// validation cost grows with the modulus the fuzzer invents).
+// with no passphrase. Input cap 8 KiB; an RSA key of at least 2048 bits makes one trial signature while it is parsed.
 //
 // Oracles beyond crashes: parse() with no passphrase must not succeed on a key isEncrypted() calls encrypted;
-// parse(Data) and parse(String) agree; parse() success implies parseKeyVariants() returns at least one key and
-// parseSigner() succeeds; publicKeyBlob() of a signer is never empty.
+// parse(Data) and parse(String) agree; parse() success implies parseKeyVariants() returns at least one key.
 import Foundation
 import NIOCore
 import NIOSSH
@@ -92,8 +90,8 @@ public func fuzzInitialize(_ argc: UnsafeMutablePointer<CInt>?, _ argv: UnsafeMu
         guard let text = try? String(contentsOfFile: dir + "/" + name, encoding: .utf8) else { continue }
         func outcome(_ passphrase: String?) -> String {
             do {
-                let signer = try OpenSSHPrivateKeyParser.parseSigner(text, passphrase: passphrase)
-                return "ok(\(String(describing: signer).prefix(12)))"
+                let key = try OpenSSHPrivateKeyParser.parse(text, passphrase: passphrase)
+                return "ok(\(String(openSSHPublicKey: key.publicKey).prefix { $0 != " " }))"
             } catch { return "error(\(error))" }
         }
         print("\(name): none=\(outcome(nil)) fuzz=\(outcome("fuzz"))")
@@ -127,14 +125,6 @@ public func fuzzOneInput(_ data: UnsafePointer<UInt8>?, _ size: Int) -> CInt {
             guard let variants, !variants.isEmpty else { fatalError("parse() succeeded but parseKeyVariants() is empty") }
             guard (try? OpenSSHPrivateKeyParser.parse(Data(text.utf8), passphrase: passphrase)) != nil else {
                 fatalError("parse(String) succeeded but parse(Data) failed")
-            }
-            guard let signer = try? OpenSSHPrivateKeyParser.parseSigner(text, passphrase: passphrase) else {
-                fatalError("parse() succeeded but parseSigner() failed")
-            }
-            if let blob = try? signer.publicKeyBlob(), blob.isEmpty { fatalError("empty public key blob") }
-            switch signer {
-            case .rsa: break
-            default: _ = try? signer.sign(data: Data("nodex fuzz".utf8))
             }
         }
     }

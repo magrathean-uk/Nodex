@@ -8,7 +8,7 @@ import Testing
 /// in ServerDetailAuthPolicy), coordinator and store against an in-memory Keychain.
 /// The "Screen" actions mirror ServerDetailView's handlers; the view's own handlers and
 /// persist() are pinned to the same calls by detailViewUsesTheTestedLoadAndLeaveFunctions.
-/// Key validation: the view passes validatePrivateKeyData (pinned below); the harness cannot
+/// Key validation: the view uses SSHKeyCheck and validatePrivateKeyData (pinned below); the harness cannot
 /// link NIOSSH, so a stand-in with the same outcomes is passed here: "PLAIN" keys open with
 /// any passphrase, "ENC:<p>" keys only with <p>.
 struct ServerDetailPersistenceTests {
@@ -61,18 +61,20 @@ struct ServerDetailPersistenceTests {
         }
     }
 
-    /// Stand-in for validatePrivateKeyData: nil when the key opens, else its error message.
-    func keyError(_ data: Data, _ passphrase: String?) -> String? {
+    enum KeyProblem { case encryptedKeyUnsupported, wrongPassphrase, invalidFormat }
+
+    /// Stand-in for SSHKeyCheck: nil when the key opens, else what is wrong with it.
+    func keyProblem(_ data: Data, _ passphrase: String?) -> KeyProblem? {
         let text = String(decoding: data, as: UTF8.self)
         if text.hasPrefix("PLAIN") { return nil }
         if text.hasPrefix("ENC:") {
-            if passphrase == nil { return "This private key is encrypted. Enter its passphrase and try again." }
+            if passphrase == nil { return .encryptedKeyUnsupported }
             // The key's KDF reads the passphrase's UTF-8 bytes, not a canonical form.
-            return passphrase.map { Data($0.utf8) } == Data(text.dropFirst(4).utf8) ? nil : "Incorrect passphrase."
+            return passphrase.map { Data($0.utf8) } == Data(text.dropFirst(4).utf8) ? nil : .wrongPassphrase
         }
-        return "Unsupported private key format."
+        return .invalidFormat
     }
-    func keyOpens(_ data: Data, _ passphrase: String?) -> Bool { keyError(data, passphrase) == nil }
+    func keyOpens(_ data: Data, _ passphrase: String?) -> Bool { keyProblem(data, passphrase) == nil }
 
     let demoID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
 
@@ -193,19 +195,13 @@ struct ServerDetailPersistenceTests {
             }
         }
 
-        /// .fileImporter: validated with the passphrase in the field; an encrypted key is kept
-        /// with a prompt for its passphrase; any other failure imports nothing.
+        /// ServerDetailView.importKey: checked with the passphrase in the field; an encrypted key is kept
+        /// with a prompt for its passphrase; any other problem imports nothing.
         func importKey(_ data: Data) {
             let passphrase = form.sshKeyPassphrase.isEmpty ? nil : form.sshKeyPassphrase
-            guard let error = keyError(data, passphrase) else {
-                form.keyData = data
-                form.keyPicked = true
-                return
-            }
-            if error.localizedCaseInsensitiveContains("encrypted") {
-                form.keyData = data
-                form.keyPicked = true
-            }
+            if let problem = keyProblem(data, passphrase), problem != .encryptedKeyUnsupported { return }
+            form.keyData = data
+            form.keyPicked = true
         }
 
         /// passphraseFieldBinding
@@ -351,6 +347,17 @@ struct ServerDetailPersistenceTests {
                 screen.typePassphrase("pp")
                 env.leave(screen)
                 print("unlockedKey:\\(state(env, id))")
+            }
+
+            // A file that is no private key, for example the .pub file beside it, is not taken for an encrypted key.
+            do {
+                let env = Env(context: context)
+                let id = try passwordServer(env)
+                let screen = env.open(id)
+                screen.choose(.sshKey)
+                screen.importKey(Data("ssh-ed25519 AAAA".utf8))
+                print("publicKeyFile:picked=\\(screen.form.keyPicked),loaded=\\(screen.form.keyData != nil)")
+                env.leave(screen)
             }
 
             // Round 1, finding 3: imported key-file server. Untouched visits keep the passphrase;
@@ -1101,6 +1108,7 @@ struct ServerDetailPersistenceTests {
         "demo:saved=false,host=demo.nodex.app,secrets=0,serversAfterExit=0",
         "lockedKey:auth=password,item=hunter2,passphrase=nil",
         "unlockedKey:auth=key,item=ENC:pp,passphrase=pp",
+        "publicKeyFile:picked=false,loaded=false",
         "keyFile:kept=file-pass,afterWrong=file-pass,afterClear=file-pass,auth=true",
         "keyFilePlain:afterClear=nil",
         "keyFileMissing:kept=old-pass",
@@ -1316,7 +1324,9 @@ struct ServerDetailPersistenceTests {
         #expect(persistBody.contains("keyPicked: keyPicked"))
         #expect(persistBody.contains("passphraseEdited: passphraseEdited"))
         #expect(persistBody.contains("storedAuth: storedAuth"))
-        #expect(persistBody.contains("keyOpens: { data, passphrase in (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil }"))
+        // The answer of the background check counts only for the same key and passphrase; else the key is opened here.
+        #expect(persistBody.contains("if let keyCheck, keyCheck.isFor(data, passphrase: passphrase) { return keyCheck.problem == nil }"))
+        #expect(persistBody.contains("return (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil"))
         #expect(persistBody.contains("readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }"))
         #expect(persistBody.contains("setup.saveSettingsEdit(edit)"))
         #expect(persistBody.contains("storedAuth = ServerDetailStoredAuth(server: result.server"))
@@ -1332,12 +1342,27 @@ struct ServerDetailPersistenceTests {
         let onChange = Self.section(text, from: ".onChange(of: authChoice)", to: ".fileImporter(")
         #expect(onChange.contains("keyPicked = false"))
         #expect(onChange.contains("passphraseEdited = false"))
-        #expect(text.components(separatedBy: "keyPicked = true").count - 1 == 3)
+        #expect(text.components(separatedBy: "keyPicked = true").count - 1 == 2)
         #expect(text.contains("text: passphraseFieldBinding"))
         #expect(!text.contains("text: $sshKeyPassphrase"))
         let binding = Self.section(text, from: "private var passphraseFieldBinding: Binding<String>", to: "private func normalizedSSHKeyPassphrase")
         #expect(binding.contains("passphraseEdited = true"))
         #expect(binding.contains("ServerDetailAuthPolicy.sameBytes(newValue, sshKeyPassphrase)"))
+    }
+
+    /// Both screens keep a file that did not open only when its passphrase is missing, and decide that by the
+    /// typed problem: the text for an unsupported file contains the word "unencrypted".
+    @Test
+    func importScreensKeepOnlyAKeyWhosePassphraseIsMissing() throws {
+        let detail = Self.section(try Self.viewSource(), from: "private func importKey(", to: "private func checkEditedPassphrase")
+        let onboarding = Self.section(
+            try SourceHarness.text("Nodex/UI/Screens/Onboarding/OnboardingView.swift"),
+            from: "private func importKeyData(", to: "private func finishAndConnect")
+        for body in [detail, onboarding] {
+            #expect(body.contains("SSHKeyCheck.run("))
+            #expect(body.contains("problem != .encryptedKeyUnsupported"))
+            #expect(!body.contains("localizedCaseInsensitiveContains"))
+        }
     }
 
     /// Finding 6 and round 1: every editing card and the favourite toggle are locked for the demo server.

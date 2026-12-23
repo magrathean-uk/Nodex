@@ -73,7 +73,7 @@ struct KeychainAccessibilityChecksTests {
     func everySecItemAddOrUpdateUsesWhenUnlockedThisDeviceOnly() throws {
         let text = try SourceHarness.text("Nodex/Models/Models.swift")
 
-        // The helper currently has 1 SecItemAdd and 1 SecItemUpdate. Each
+        // The helper currently has 1 SecItemAdd and 2 SecItemUpdate. Each
         // must appear within a query block that includes the strict tier.
         // Heuristic: count occurrences of each call and require an equal-
         // or-greater count of the accessibility flag in the same file.
@@ -107,7 +107,7 @@ struct KeychainAccessibilityChecksTests {
             of: "kSecAttrSynchronizable as String: kCFBooleanFalse",
             in: text
         )
-        #expect(synchronizableFalseCount == 7, "expected synchronizable=false exactly 7 times (every SecItem* query); found \(synchronizableFalseCount)")
+        #expect(synchronizableFalseCount == 9, "expected synchronizable=false exactly 9 times (every SecItem* query); found \(synchronizableFalseCount)")
     }
 
     @Test

@@ -45,9 +45,25 @@ public struct RSAKeyMaterial: Sendable, Hashable {
         self.prime2 = prime2
         self.coefficient = coefficient
     }
+
+    /// The same numbers without leading zero bytes, so that a length says how large a number is.
+    var withoutLeadingZeros: RSAKeyMaterial {
+        func trimmed(_ data: Data) -> Data { Data(data.drop(while: { $0 == 0 })) }
+        return RSAKeyMaterial(
+            modulus: trimmed(modulus),
+            publicExponent: trimmed(publicExponent),
+            privateExponent: privateExponent.map(trimmed),
+            prime1: prime1.map(trimmed),
+            prime2: prime2.map(trimmed),
+            coefficient: coefficient.map(trimmed)
+        )
+    }
 }
 
 public enum RSAKeySupport {
+    /// 2048 bits, the smallest key that swift-crypto signs with.
+    static let minimumModulusBytes = 2048 / 8
+
     public static func registerAlgorithms() {
         NIOSSHAlgorithms.register(
             publicKey: RSAPublicKey<RSASHA1Algorithm>.self,
@@ -72,17 +88,13 @@ public enum RSAKeySupport {
         NIOSSHPrivateKey(custom: RSAPrivateKey<RSASHA1Algorithm>(material: material))
     }
 
-    public static func sign(data: Data, material: RSAKeyMaterial, algorithm: RSAKeyAlgorithm) throws
-        -> Data
-    {
-        switch algorithm {
-        case .sshRsa:
-            return try rsaSign(data: data, material: material, algorithm: RSASHA1Algorithm.self)
-        case .rsaSha256:
-            return try rsaSign(data: data, material: material, algorithm: RSASHA256Algorithm.self)
-        case .rsaSha512:
-            return try rsaSign(data: data, material: material, algorithm: RSASHA512Algorithm.self)
-        }
+    /// Whether the key signs and its own public half accepts the signature: false for numbers that do not
+    /// belong together.
+    static func canSign(_ material: RSAKeyMaterial) -> Bool {
+        let probe = Data("nodex".utf8)
+        guard let signature = try? rsaSign(data: probe, material: material, algorithm: RSASHA256Algorithm.self)
+        else { return false }
+        return rsaVerify(data: probe, signature: signature, material: material, algorithm: RSASHA256Algorithm.self)
     }
 
     public static func verify(
@@ -120,6 +132,7 @@ public enum RSAKeySupport {
 enum RSAKeySupportError: Error {
     case invalidKey
     case missingPrivateComponents
+    case keyTooSmall
     case keyCreationFailed
 }
 
@@ -263,8 +276,8 @@ private func rsaSign<Algorithm: RSAAlgorithm>(
         throw RSAKeySupportError.missingPrivateComponents
     }
 
-    guard material.modulus.count >= 256 else {
-        throw RSAKeySupportError.missingPrivateComponents
+    guard material.modulus.count >= RSAKeySupport.minimumModulusBytes else {
+        throw RSAKeySupportError.keyTooSmall
     }
 
     let privateKey = try _RSA.Signing.PrivateKey(
@@ -285,7 +298,7 @@ private func rsaVerify<Algorithm: RSAAlgorithm>(
     material: RSAKeyMaterial,
     algorithm: Algorithm.Type
 ) -> Bool {
-    guard material.modulus.count >= 256 else { return false }
+    guard material.modulus.count >= RSAKeySupport.minimumModulusBytes else { return false }
     do {
         let publicKey = try _RSA.Signing.PublicKey(n: material.modulus, e: material.publicExponent)
         let digest = Algorithm.digest(data: data)

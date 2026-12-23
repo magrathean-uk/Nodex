@@ -13,6 +13,7 @@ struct ConnectionAuthStep: View {
     @Binding var preflightReport: OnboardingPreflightReport?
     @Binding var isDocumentPickerPresented: Bool
     @Binding var keyImportError: String?
+    let isCheckingKey: Bool
     @Binding var sshDiagLog: String?
     @Binding var authTask: Task<Void, Never>?
     /// The diagnostic log of the server the running test captured, not the edited draft's (D75).
@@ -291,11 +292,9 @@ struct ConnectionAuthStep: View {
             Button {
                 onImportKey()
             } label: {
-                Label(
-                    draft.keyData == nil ? "Import Private Key" : "Replace Key",
-                    systemImage: "key.fill"
-                )
+                Label(importKeyTitle, systemImage: "key.fill")
             }
+            .disabled(isCheckingKey)
             .accessibilityIdentifier("onboarding.importKey")
 
             Button {
@@ -305,16 +304,14 @@ struct ConnectionAuthStep: View {
             }
             .accessibilityIdentifier("onboarding.chooseKeyLibrary")
             .sheet(isPresented: $showKeyLibraryPicker) {
-                KeyLibraryPickerSheet { record in
-                    if let data = SSHKeyStore.shared.keyData(for: record) {
-                        draft.keyData = data
-                        draft.sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
-                        keyImportError = nil
-                        testPassed = false
-                        preflightReport = nil
-                        authTestStatus = nil
-                        authTestSucceeded = false
-                    }
+                KeyLibraryPickerSheet { data, passphrase in
+                    draft.keyData = data
+                    draft.sshKeyPassphrase = passphrase
+                    keyImportError = nil
+                    testPassed = false
+                    preflightReport = nil
+                    authTestStatus = nil
+                    authTestSucceeded = false
                     showKeyLibraryPicker = false
                 }
             }
@@ -329,6 +326,11 @@ struct ConnectionAuthStep: View {
             Text("Credentials can be added later in Settings.")
                 .foregroundStyle(DS.textSecondary)
         }
+    }
+
+    private var importKeyTitle: String {
+        if isCheckingKey { return "Checking Key…" }
+        return draft.keyData == nil ? "Import Private Key" : "Replace Key"
     }
 
     private func cleanStatusText(_ text: String) -> String {
