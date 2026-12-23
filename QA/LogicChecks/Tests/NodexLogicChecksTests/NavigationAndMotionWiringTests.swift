@@ -25,7 +25,16 @@ struct NavigationAndMotionWiringTests {
     @Test func tabsUseSharedDestinationWording() throws {
         let tab = try source("Nodex/UI/Navigation/RootTab.swift")
         #expect(tab.contains("RootDestination"))
-        #expect(!tab.contains("gearshape"))
+        let written = try SourceScan.stripComments(SourceHarness.text("Nodex/UI/Navigation/RootTab.swift"))
+        #expect(!Self.namesASymbol(written))
+    }
+
+    /// The names and symbols of the tabs come from `RootDestination`, not from strings of the app's own.
+    private static func namesASymbol(_ code: String) -> Bool { code.contains("gearshape") }
+
+    @Test func aSymbolNamedInTheTabsIsFound() throws {
+        let old = try SourceScan.stripComments("case .settings: return \"gearshape.fill\"")
+        #expect(Self.namesASymbol(old))
     }
 
     @Test func overviewOrderComesFromThePolicyAndShowsReadingsFirst() throws {

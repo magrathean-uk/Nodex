@@ -39,11 +39,25 @@ enum SourceScan {
     /// Handles line and nested block comments, plain, multi-line and raw (`#"..."#`)
     /// strings, and skips balanced `\(...)` interpolations.
     static func stripCommentsAndStrings(_ source: String) -> String {
+        strip(source, keepsStrings: false).code
+    }
+
+    /// The same for comments alone: string literals stay as written, for a check on what they say. Throws when a
+    /// comment or a string is still open at the end, because everything after its start went unread.
+    static func stripComments(_ source: String) throws -> String {
+        let result = strip(source, keepsStrings: true)
+        guard result.isClosed else { throw SourceScanError.unterminated }
+        return result.code
+    }
+
+    private static func strip(_ source: String, keepsStrings: Bool) -> (code: String, isClosed: Bool) {
         let c = Array(source.unicodeScalars)
+        var isClosed = true
         var out = String.UnicodeScalarView()
         var i = 0
         let n = c.count
         func blank(_ ch: Unicode.Scalar) { out.append(ch == "\n" ? "\n" : " ") }
+        func literal(_ ch: Unicode.Scalar) { if keepsStrings { out.append(ch) } else { blank(ch) } }
 
         while i < n {
             let ch = c[i]
@@ -53,12 +67,13 @@ enum SourceScan {
             }
             if ch == "/", i + 1 < n, c[i + 1] == "*" {
                 var depth = 0
+                isClosed = false
                 while i < n {
                     if c[i] == "/", i + 1 < n, c[i + 1] == "*" {
                         depth += 1; out.append(" "); out.append(" "); i += 2
                     } else if c[i] == "*", i + 1 < n, c[i + 1] == "/" {
                         depth -= 1; out.append(" "); out.append(" "); i += 2
-                        if depth == 0 { break }
+                        if depth == 0 { isClosed = true; break }
                     } else {
                         blank(c[i]); i += 1
                     }
@@ -72,8 +87,9 @@ enum SourceScan {
             if j < n, c[j] == "\"" {
                 let triple = j + 2 < n && c[j + 1] == "\"" && c[j + 2] == "\""
                 let quoteLen = triple ? 3 : 1
-                for _ in i..<(j + quoteLen) { out.append(" ") }
+                for idx in i..<(j + quoteLen) { literal(c[idx]) }
                 i = j + quoteLen
+                isClosed = false
                 while i < n {
                     // Closing delimiter: quote(s) then the same number of hashes.
                     if c[i] == "\"" {
@@ -83,8 +99,9 @@ enum SourceScan {
                         var h = 0
                         while k < n, h < hashes, c[k] == "#" { h += 1; k += 1 }
                         if q == quoteLen, h == hashes {
-                            for _ in i..<k { out.append(" ") }
+                            for idx in i..<k { literal(c[idx]) }
                             i = k
+                            isClosed = true
                             break
                         }
                     }
@@ -105,19 +122,19 @@ enum SourceScan {
                             } else {
                                 k += 1
                             }
-                            for idx in i..<k { blank(c[idx]) }
+                            for idx in i..<k { literal(c[idx]) }
                             i = k
                             continue
                         }
                     }
-                    blank(c[i]); i += 1
+                    literal(c[i]); i += 1
                 }
                 continue
             }
             out.append(ch)
             i += 1
         }
-        return String(out)
+        return (String(out), isClosed)
     }
 
     /// Forbidden code shapes in one source text: `try!`, `as!` and `!!`
@@ -134,8 +151,10 @@ enum SourceScan {
 
 enum SourceScanError: Error, CustomStringConvertible {
     case emptyRoot(String)
+    case unterminated
     var description: String {
         switch self {
+        case .unterminated: return "a comment or a string is still open at the end of the source; the scan did not read the rest"
         case .emptyRoot(let root): return "source scan root \(root) is missing or holds no Swift files"
         }
     }
@@ -148,6 +167,8 @@ enum TrackedPathGuard {
     static let forbiddenSuffixes = [
         ".mobileprovision", ".p12", ".p8", ".pem", ".key", ".log", ".xcuserstate",
     ]
+    /// The names ssh-keygen gives a key. The public half counts too: its comment names an account and a computer.
+    static let forbiddenPrefixes = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
 
     /// Reason the path must not be tracked, or nil when it is fine.
     static func violation(for path: String) -> String? {
@@ -157,7 +178,9 @@ enum TrackedPathGuard {
             return "\(path) is generated or local state under \(dir)/"
         }
         let lower = name.lowercased()
-        if lower == ".env" || lower.hasPrefix(".env.") || forbiddenSuffixes.contains(where: { lower.hasSuffix($0) }) {
+        if lower == ".env" || lower.hasPrefix(".env.") || forbiddenSuffixes.contains(where: { lower.hasSuffix($0) })
+            || forbiddenPrefixes.contains(where: { lower.hasPrefix($0) })
+        {
             return "\(path) is secret or runtime output"
         }
         return nil

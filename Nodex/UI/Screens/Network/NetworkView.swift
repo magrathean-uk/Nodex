@@ -237,6 +237,7 @@ private extension NetworkView {
                         NetworkInterfaceRow(
                             interface: iface, addressesReported: viewModel.hasInterfaceAddresses)
                     }
+                    .accessibilityIdentifier("network.interface")
                 }
             }
         }

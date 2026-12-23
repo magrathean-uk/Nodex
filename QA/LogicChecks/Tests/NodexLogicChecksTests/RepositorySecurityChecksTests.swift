@@ -2,19 +2,33 @@ import Foundation
 import Testing
 
 struct RepositorySecurityChecksTests {
-    @Test
-    func uiTestsDoNotEmbedOpenSSHPrivateKeyBlocks() throws {
-        let files = [
-            "NodexUITests/NodexUITests.swift",
-            "NodexUITests/MarketingScreenshotTests.swift",
-        ]
+    /// The files that hold private key markers on purpose, with an invented body or none, and the throwaway seeds of
+    /// the parser fuzzers. The same list as in `QA/fast-checks.sh`.
+    private static let keyMarkerFiles = "^(" + [
+        #"Nodex/Services/SSH/Encryption/OpenSSHKeyParser\.swift"#,
+        #"QA/LogicChecks/Tests/NodexLogicChecksTests/(RedactionPropertyTests|SourceRedactionChecksTests)\.swift"#,
+        #"QA/SSHRuntimeChecks/Tests/SSHRuntimeChecksTests/OpenSSHKeyHeaderBoundsTests\.swift"#,
+        #"fuzz/(seeds|crashes-smoke|dicts)/.*"#,
+        #"fuzz/Sources/openssh-key/Harness\.swift"#,
+    ].joined(separator: "|") + ")$"
 
-        for file in files {
-            let text = try SourceHarness.text(file)
+    @Test
+    func trackedFilesHoldNoPrivateKeys() throws {
+        let matches = try gitGrep("-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
+        let files = Set(matches.compactMap { $0.split(separator: ":").first.map(String.init) })
+        #expect(
+            files.contains("Nodex/Services/SSH/Encryption/OpenSSHKeyParser.swift"),
+            "git grep missed a known marker; the guard would be vacuous")
+        for file in files.sorted() {
             #expect(
-                !text.contains("BEGIN OPENSSH PRIVATE KEY"),
-                "\(file) still embeds private key material"
-            )
+                file.range(of: Self.keyMarkerFiles, options: .regularExpression) != nil,
+                "\(file) holds private key text")
+            guard file.hasSuffix(".swift") else { continue }
+            // A line of a real key has 64 characters or more; the invented bodies are shorter.
+            let text = try String(contentsOf: SourceHarness.repoFile(file), encoding: .utf8)
+            #expect(
+                text.range(of: "[A-Za-z0-9+/]{64}", options: .regularExpression) == nil,
+                "\(file) holds what looks like a line of a real key")
         }
     }
 
