@@ -12,10 +12,8 @@ public struct ParsedCapabilities: Equatable, Sendable {
     public var passwordlessSudo = false
     /// Raw `PACKAGE_MANAGER=` value; the app maps it onto its own enum.
     public var packageManager: String?
-    public var hasSysstat = false
     public var hasSensors = false
     public var hasNvme = false
-    public var hasEthtool = false
     public var hasDocker = false
     public var dockerNeedsSudo = false
     public var isPodman = false
@@ -51,14 +49,10 @@ public enum CapabilityProbeParser {
                 caps.passwordlessSudo = true
             case "PACKAGE_MANAGER" where trimmed.contains("="):
                 caps.packageManager = String(trimmed.dropFirst("PACKAGE_MANAGER=".count))
-            case "HAS_SYSSTAT":
-                caps.hasSysstat = true
             case "HAS_SENSORS":
                 caps.hasSensors = true
             case "HAS_NVME":
                 caps.hasNvme = true
-            case "HAS_ETHTOOL":
-                caps.hasEthtool = true
             case "HAS_TMUX":
                 caps.hasTmux = true
             case "TMUX_WORKS":

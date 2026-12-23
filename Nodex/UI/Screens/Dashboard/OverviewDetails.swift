@@ -29,6 +29,40 @@ extension AppViewModel {
         MetricReadingPolicy.aged(
             reading, observedAt: lastUpdated, now: now, pollInterval: configuredPollInterval)
     }
+
+    /// What stands in the place of a reading that has not arrived.
+    var pendingReadingText: String {
+        MonitoringContextPolicy.pendingReadingText(kind: monitoringConnectionKind)
+    }
+}
+
+// MARK: - Inspection
+
+/// The way from a reading to the inspection tool that explains it. The tool runs as it opens: the tap asked for it.
+struct InspectionLink: View {
+    let kind: MonitorToolKind
+    var processSort: NodexCore.ProcessSort = .cpu
+
+    var body: some View {
+        NavigationLink {
+            InspectionScreen(kind: kind, processSort: processSort)
+        } label: {
+            CardRow(
+                title: kind.title, subtitle: kind.subtitle, leadingIcon: kind.icon, leadingIconColor: DS.textSecondary)
+        }
+    }
+}
+
+private struct InspectionScreen: View {
+    @Environment(AppViewModel.self) private var viewModel
+    let kind: MonitorToolKind
+    let processSort: NodexCore.ProcessSort
+
+    var body: some View {
+        MonitorToolView(
+            kind: kind, settings: SettingsState(viewModel: viewModel),
+            initialAutoRun: viewModel.connectionState == .connected, initialProcessSort: processSort)
+    }
 }
 
 /// Moves a screen's idea of "now" with each poll and every 15 seconds between polls. Without it a screen whose
@@ -78,9 +112,11 @@ struct CpuDetailView: View {
             if snapshot.cpuTemperature != nil {
                 temperatureSection
             }
+            Card { InspectionLink(kind: .processes, processSort: .cpu) }
             coreSection
         }
         .monitoringTitle("CPU Detail")
+        .toolbarTitleDisplayMode(.inline)
         .readingClock($now)
     }
 
@@ -131,7 +167,7 @@ struct CpuDetailView: View {
     private var coreSection: some View {
         Card(title: "Per Core") {
             if snapshot.cpuCores.isEmpty {
-                Text(snapshot.cpuIsWaiting ? "Waiting" : "Per-core data not reported")
+                Text(snapshot.cpuIsWaiting ? viewModel.pendingReadingText : "Per-core data not reported")
                     .foregroundStyle(DS.textSecondary)
             } else {
                 ForEach(snapshot.cpuCores) { core in
@@ -143,7 +179,7 @@ struct CpuDetailView: View {
 
     private func loadStat(label: String, value: Double?) -> some View {
         LabeledContent(label) {
-            Text(value.map { String(format: "%.2f", $0) } ?? (snapshot.cpuIsWaiting ? "Waiting" : "Unavailable"))
+            Text(value.map { String(format: "%.2f", $0) } ?? (snapshot.cpuIsWaiting ? viewModel.pendingReadingText : "Unavailable"))
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .animation(DS.valueChange, value: value)
@@ -153,7 +189,7 @@ struct CpuDetailView: View {
     private var usageText: String {
         switch usage {
         case .value(let percent), .stale(let percent, _): String(format: "%.1f%%", percent)
-        case .waiting: "Waiting"
+        case .waiting: viewModel.pendingReadingText
         case .unavailable, .absent: "Unavailable"
         }
     }
@@ -219,8 +255,10 @@ struct MemoryDetailView: View {
     var body: some View {
         ScreenScaffold {
             memorySection
+            Card { InspectionLink(kind: .processes, processSort: .memory) }
         }
         .monitoringTitle("Memory Detail")
+        .toolbarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder
@@ -299,8 +337,10 @@ struct DiskDetailView: View {
             VolumesCard(
                 title: "Volumes", volumes: volumesSorted, observedAt: snapshot.volumesObservedAt,
                 isIncomplete: snapshot.volumesIncomplete, now: now)
+            Card { InspectionLink(kind: .storage) }
         }
         .monitoringTitle("Disk Detail")
+        .toolbarTitleDisplayMode(.inline)
         .readingClock($now)
     }
 

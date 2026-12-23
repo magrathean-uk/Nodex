@@ -2,15 +2,26 @@
 //  SudoSuggestionBanner.swift
 //  Nodex
 
+import Foundation
+import NodexCore
 import SwiftUI
 
 /// A compact inline suggestion shown when sudo access is not configured.
 /// Uses the warning palette since unconfigured sudo measurably degrades
 /// what the app can read (services, journal, full process stats).
+/// "Not for this server" ends it for good there; the tools card on Overview still leads to the settings.
 struct SudoSuggestionBanner: View {
+    let serverID: UUID
     /// The measurements limited without sudo, when the capability check has confirmed them.
-    var limitedMeasurements: [String] = []
+    let limitedMeasurements: [String]
     let onGoToSettings: () -> Void
+    @AppStorage(SudoSuggestionPolicy.declinedKey) private var declined = ""
+
+    init(serverID: UUID, limitedMeasurements: [String] = [], onGoToSettings: @escaping () -> Void) {
+        self.serverID = serverID
+        self.limitedMeasurements = limitedMeasurements
+        self.onGoToSettings = onGoToSettings
+    }
 
     var body: some View {
         Section {
@@ -31,6 +42,9 @@ struct SudoSuggestionBanner: View {
                     Image(systemName: "lock.shield")
                         .foregroundStyle(DS.warning)
                 }
+            }
+            Button("Not for this server") {
+                declined = SudoSuggestionPolicy.declining(serverID, in: declined)
             }
         }
     }

@@ -205,6 +205,11 @@ struct MonitoringTruthTests {
         #expect(board.coverage.fresh == 1 && board.coverage.notConnected == 1 && board.coverage.stale == 0)
         #expect(!board.coverage.isMissingPolledReading)
         #expect(board.notConnected.map(\.lastSampleAt) == [t0.addingTimeInterval(-7200)])
+        #expect(board.notConnected.first?.worst == nil, "a reading two hours old says nothing about now")
+        index.setReadings(readings(age: 60), for: other.id)
+        let checked = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [open.id]).total
+        #expect(checked.notConnected.first?.worst == FleetWorstReading(kind: .disk, value: 30))
+        index.setReadings(readings(age: 7200), for: other.id)
 
         // After a switch the cached summary must not keep the earlier answer.
         let switched = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [other.id]).total

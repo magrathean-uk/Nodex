@@ -127,6 +127,7 @@ struct ServiceDetailView: View {
             }
         }
         .screenTitle(openedService.name, subtitle: serverName)
+        .toolbarTitleDisplayMode(.inline)
         // The next server can have a unit of the same name, so the page closes instead of moving to it.
         .onChange(of: isOnSelectedServer, initial: true) { _, isSelected in
             guard !isSelected else { return }

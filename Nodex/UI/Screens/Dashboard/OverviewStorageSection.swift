@@ -21,6 +21,7 @@ extension OverviewView {
 /// The volumes of Overview and of the disk detail. The list outlives polls that could not read it, so once it
 /// is old it says when it was measured and drops the condition colours.
 struct VolumesCard: View {
+    @Environment(AppViewModel.self) private var viewModel
     let title: String
     let volumes: [DiskVolume]
     let observedAt: Date?
@@ -32,7 +33,10 @@ struct VolumesCard: View {
             if isIncomplete {
                 IncompleteVolumesNote()
             } else if volumes.isEmpty {
-                Text("No volumes reported yet. Storage appears after the first full poll.")
+                Text(
+                    MonitoringContextPolicy.awaitsReadings(viewModel.monitoringConnectionKind)
+                        ? "No volumes reported yet. Storage appears after the first full poll."
+                        : "Volumes not read yet. Connect to see them.")
                     .foregroundStyle(DS.textSecondary)
             }
             if let age = ReadingAge.note(observedAt: observedAt, now: now) {

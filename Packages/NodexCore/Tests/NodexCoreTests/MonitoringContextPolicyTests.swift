@@ -23,15 +23,30 @@ final class MonitoringContextPolicyTests: XCTestCase {
         XCTAssertEqual(text(.offline, nil).detail, "Not connected to the selected server.")
     }
 
-    func testSubtitleNamesServerAndAge() {
+    /// A long line is cut at its end, so the state and the age stand before the name.
+    func testSubtitlePutsStateAndAgeBeforeTheServer() {
         XCTAssertEqual(
             MonitoringContextPolicy.subtitle(
                 serverName: "alpha", kind: .connected, lastUpdatedAge: 3, expectedInterval: 5),
-            "alpha · Live · updated 3s ago")
+            "Live · 3s ago · alpha")
         XCTAssertEqual(
             MonitoringContextPolicy.subtitle(
                 serverName: "alpha", kind: .offline, lastUpdatedAge: 90, expectedInterval: 5),
-            "alpha · Offline · last reading 1m ago")
+            "Offline · last reading 1m ago · alpha")
+        XCTAssertEqual(
+            MonitoringContextPolicy.subtitle(
+                serverName: nil, kind: .connected, lastUpdatedAge: 0.2, expectedInterval: 5),
+            "Live · just now")
+    }
+
+    func testNothingIsAwaitedWithoutAConnection() {
+        for kind in [MonitoringConnectionKind.connected, .connecting, .reconnecting] {
+            XCTAssertEqual(MonitoringContextPolicy.pendingReadingText(kind: kind), "Waiting")
+        }
+        for kind in [MonitoringConnectionKind.offline, .failed(message: "refused")] {
+            XCTAssertEqual(MonitoringContextPolicy.pendingReadingText(kind: kind), "Not read yet")
+            XCTAssertFalse(MonitoringContextPolicy.awaitsReadings(kind))
+        }
     }
 
     func testBoundariesComeFromTheLocalClock() throws {

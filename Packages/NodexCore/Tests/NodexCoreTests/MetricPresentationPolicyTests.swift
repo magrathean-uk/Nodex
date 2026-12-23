@@ -38,6 +38,15 @@ struct MetricPresentationPolicyTests {
         #expect(MetricFormatPolicy.detailPercent(46.94) == "46.9%")
     }
 
+    @Test func uptimeNamesItsTwoLargestUnits() {
+        #expect(MetricFormatPolicy.uptime(seconds: 0) == nil)
+        #expect(MetricFormatPolicy.uptime(seconds: 42) == "Under a minute")
+        #expect(MetricFormatPolicy.uptime(seconds: 3_600) == "1 hour")
+        #expect(MetricFormatPolicy.uptime(seconds: 3_600 * 2 + 60) == "2 hours, 1 minute")
+        #expect(MetricFormatPolicy.uptime(seconds: 86_400 * 3 + 3_600 * 5 + 59) == "3 days, 5 hours")
+        #expect(MetricFormatPolicy.uptime(seconds: .max) != nil)
+    }
+
     @Test func dfMountPointKeepsSpaces() {
         let line = "/dev/sdb1 ext4 1000 400 600 40% /mnt/My Backup Disk"
         let fields = DFLineParser.parse(line)

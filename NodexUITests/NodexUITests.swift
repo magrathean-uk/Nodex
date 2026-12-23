@@ -25,7 +25,7 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(waitForRootTab("Containers", in: app, timeout: 2).exists)
         XCTAssertTrue(waitForRootTab("Settings", in: app, timeout: 2).exists)
 
-        XCTAssertTrue(app.staticTexts["Live"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForLiveReadings(in: app, timeout: 10))
         app.swipeDown()
         openRootTab("Network", in: app)
         app.swipeDown()
@@ -33,7 +33,7 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["nginx-proxy"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["redis-cache"].exists)
         openRootTab("Overview", in: app)
-        XCTAssertTrue(app.staticTexts["Live"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForLiveReadings(in: app, timeout: 5))
         XCTAssertFalse(app.staticTexts["Negotiating SSH session."].exists)
     }
 
@@ -617,6 +617,14 @@ final class NodexUITests: XCTestCase {
         scrollIntoViewIfNeeded(usernameField, in: app)
         usernameField.clearAndTypeText(username)
         dismissKeyboardIfPresent(in: app)
+    }
+
+    /// While readings arrive, the line under Overview's title starts with "Live"; no card repeats it.
+    @MainActor
+    private func waitForLiveReadings(in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Live · '"))
+            .firstMatch.waitForExistence(timeout: timeout)
     }
 
     @MainActor
