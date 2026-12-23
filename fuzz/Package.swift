@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 //
 // Fuzz-only package for Nodex parser code. It never ships; nothing in the app depends on it.
 //

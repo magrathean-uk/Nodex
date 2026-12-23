@@ -17,11 +17,15 @@ JOBS=$(( ${HOSTMAN_JOBS:-8} / 2 ))
 [ "$JOBS" -ge 1 ] || JOBS=1
 TARGETS="${FUZZ_TARGETS:-openssh-key nodex-parsers nodex-core-output nodex-core-input}"
 
-# --- toolchain: use a Swift 6.x already on PATH (container), else the shared swift.org install ---
-have_swift6() { command -v swiftc >/dev/null 2>&1 && swiftc --version 2>&1 | grep -Eq 'Swift version 6\.[2-9]'; }
+# --- toolchain: use a Swift 6.4 or newer 6.x already on PATH (container), else the shared swift.org install ---
+have_swift6() { command -v swiftc >/dev/null 2>&1 && swiftc --version 2>&1 | grep -Eq 'Swift version 6\.([4-9]|[1-9][0-9])'; }
 if ! have_swift6; then
+  export SWIFT_VERSION="${SWIFT_VERSION:-6.4.3}"
+  printf '%s\n' "$SWIFT_VERSION" | grep -Eq '^6\.([4-9]|[1-9][0-9])(\.|$)' ||
+    { echo "SWIFT_VERSION=$SWIFT_VERSION is too old: the package needs Swift 6.4 or a newer 6.x" >&2; exit 1; }
   FUZZ_SWIFT_ROOT="${FUZZ_SWIFT_ROOT:-/work/fuzz-swift-toolchain}" bash "$HERE/install-toolchain.sh"
-  export PATH="${FUZZ_SWIFT_ROOT:-/work/fuzz-swift-toolchain}/current/usr/bin:$PATH"
+  # That release by its own folder: `current` is shared and may point to another one.
+  export PATH="${FUZZ_SWIFT_ROOT:-/work/fuzz-swift-toolchain}/$SWIFT_VERSION/usr/bin:$PATH"
   # If a shared library were missing, `apt-get download <pkg>` + `dpkg -x` into $FUZZ_SWIFT_ROOT/deps and set this:
   if [ -d "${FUZZ_SWIFT_ROOT:-/work/fuzz-swift-toolchain}/deps/usr/lib" ]; then
     export LD_LIBRARY_PATH="${FUZZ_SWIFT_ROOT:-/work/fuzz-swift-toolchain}/deps/usr/lib/$(uname -m)-linux-gnu:${LD_LIBRARY_PATH:-}"
