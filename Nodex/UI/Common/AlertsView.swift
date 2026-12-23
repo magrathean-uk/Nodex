@@ -227,6 +227,12 @@ struct AlertsView: View {
                 title: "Services unavailable",
                 subtitle: error
             )
+        } else if viewModel.services.isEmpty && !viewModel.hasServiceListing {
+            EmptyStateCard(
+                icon: "bolt.horizontal",
+                title: "Loading services…",
+                subtitle: "Waiting for the first listing"
+            )
         } else if filteredServiceUnits.isEmpty {
             EmptyStateCard(
                 icon: "tray",

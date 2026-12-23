@@ -65,7 +65,7 @@ extension AppViewModel {
                     timestamp: Date(),
                     category: .system,
                     severity: .info,
-                    message: "Started \(service) service",
+                    message: "Started \(service)",
                     sourceService: "system"
                 ),
                 LogEvent(
@@ -91,17 +91,21 @@ extension AppViewModel {
         if isDemoMode {
             // The state follows the simulated row, so the repeated detail reads never contradict it.
             let row = services.first { $0.name == serviceName }
+            let isRunning = row?.state != .stopped
+            // Newest first, so the first enable or disable is the one in force.
+            let lastEnablement = recentActionTranscripts(for: serviceName, serverID: hostConfig.id, limit: 100)
+                .first { ["service.enable", "service.disable"].contains($0.feature) }
             return SystemdServiceDetails(
                 unit: serviceName,
-                description: "Demo service",
+                description: row?.description ?? "Demo service",
                 loadState: "loaded",
                 activeState: row?.activeState ?? "active",
                 subState: row?.subState ?? "running",
-                unitFileState: "enabled",
+                unitFileState: lastEnablement?.feature == "service.disable" ? "disabled" : "enabled",
                 result: "success",
-                mainPID: 1234,
-                execMainStatus: 0,
-                execMainCode: "exited",
+                mainPID: isRunning ? 1234 : nil,
+                execMainStatus: isRunning ? nil : 0,
+                execMainCode: isRunning ? nil : "exited",
                 fragmentPath: "/usr/lib/systemd/system/\(serviceName)",
                 user: "root",
                 activeEnterTimestamp: "Sat 2026-05-31 12:00:00 UTC",
@@ -171,7 +175,8 @@ extension AppViewModel {
     @discardableResult
     func refreshServices() async -> FeaturePollCoordinator.PollResult {
         if isDemoMode {
-            // Demo listings are simulated: the rows count as listed now.
+            // Demo listings are simulated: the rows count as listed now, once the demo has filled them in.
+            guard !services.isEmpty else { return .skipped }
             lastServicesListed = Date()
             lastServicesUpdated = lastServicesListed
             hasServiceListing = true
@@ -181,7 +186,7 @@ extension AppViewModel {
             servicesError = nil
             return .skipped
         }
-        servicesError = nil
+        // An earlier error stays until this attempt answers: old rows, or no rows, must not look checked meanwhile.
         let host = hostConfig
         do {
             let fetchedServices = try await monitoringService.fetchServices(host: host)

@@ -217,7 +217,7 @@ extension AppViewModel {
 
         let inWindow = events.filter { window.contains($0.timestamp) }
         let actionEntries = recentActionTranscripts(for: containerID, serverID: host.id, window: window, limit: 12)
-        let entries = ContainerIncidentTimelinePolicy.merge(
+        let timeline = ContainerIncidentTimelinePolicy.merge(
             events: inWindow.map {
                 ContainerIncidentEvent(
                     timestamp: $0.timestamp,
@@ -231,7 +231,7 @@ extension AppViewModel {
             window: window,
             maxEntries: 24
         )
-        return DockerActivityResult(events: inWindow, outcome: .loaded(entries))
+        return DockerActivityResult(events: inWindow, outcome: .loaded(timeline))
     }
 }
 

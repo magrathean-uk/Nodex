@@ -16,6 +16,9 @@ private struct ServiceActionLogEntry: Identifiable {
     var output: String?
     var finishedAt: Date?
 
+    /// The check worked, and its output is the answer: "failed" there must not stand in green.
+    var isStatusAnswer: Bool { action == .status && status == .success }
+
     var outputText: String {
         if let output, !output.isEmpty {
             return output
@@ -41,8 +44,16 @@ private struct PendingServiceConfirmation {
 struct ServiceDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.scenePhase) private var scenePhase
-    let service: ServiceInfo
+    @Environment(\.dismiss) private var dismiss
+    /// The row the detail was opened from. What is shown comes from the live list; this is the identity.
+    let openedService: ServiceInfo
+    /// The server the detail was opened for. Every read and action stays bound to it, because the next server
+    /// can have a unit of the same name.
+    let serverID: UUID
 
+    /// The last listed row and the time of that listing, for a unit that has left the list.
+    @State private var lastListedRow: ServiceInfo?
+    @State private var lastListedAt: Date?
     @State private var details: SystemdServiceDetails?
     /// When `details` were read. A failed reload keeps both, so the age shown stays true.
     @State private var detailsReadAt: Date?
@@ -66,16 +77,66 @@ struct ServiceDetailView: View {
     @State private var timelineModel = ActivityTimelineModel()
     private let maxActionHistory = 12
 
+    init(service: ServiceInfo, serverID: UUID) {
+        self.openedService = service
+        self.serverID = serverID
+    }
+
+    private var isOnSelectedServer: Bool { viewModel.hostConfig.id == serverID }
+
+    /// The row in the current list, or nil when the unit is not in it.
+    private var listedService: ServiceInfo? {
+        guard isOnSelectedServer else { return nil }
+        return viewModel.services.first { $0.id == openedService.id }
+    }
+
+    private var service: ServiceInfo { listedService ?? lastListedRow ?? openedService }
+
+    /// When the row in `service` was listed.
+    private var rowListedAt: Date? {
+        listedService == nil ? lastListedAt : viewModel.lastServicesListed
+    }
+
+    /// A listing was read and the unit is not in it. Without a listing nothing is known about that.
+    private var hasLeftTheList: Bool {
+        isOnSelectedServer && viewModel.hasServiceListing && listedService == nil
+    }
+
+    private var serverName: String {
+        (viewModel.servers.first { $0.id == serverID } ?? viewModel.hostConfig).displayName
+    }
+
     var body: some View {
         ScreenScaffold {
-            statusSection
-            // Actions come before the facts and the timeline, whose length grows with a failing service.
-            quickActionsSection
-            commandOutputSection
-            detailFactsSection
-            activityTimelineSection
+            if isOnSelectedServer {
+                statusSection
+                // Actions come before the facts and the timeline, whose length grows with a failing service.
+                quickActionsSection
+                commandOutputSection
+                detailFactsSection
+                activityTimelineSection
+            } else {
+                EmptyStateCard(
+                    icon: "server.rack",
+                    title: "Another server is selected",
+                    subtitle: "This page belongs to \(serverName)."
+                )
+            }
         }
-        .navigationTitle(service.name)
+        .screenTitle(openedService.name, subtitle: serverName)
+        // The next server can have a unit of the same name, so the page closes instead of moving to it.
+        .onChange(of: isOnSelectedServer, initial: true) { _, isSelected in
+            guard !isSelected else { return }
+            pendingActionConfirmation = nil
+            shortcutActionConfirmation = nil
+            showPasswordPrompt = false
+            dismiss()
+        }
+        .onChange(of: viewModel.lastServicesListed, initial: true) { _, listedAt in
+            guard let listedService else { return }
+            lastListedRow = listedService
+            lastListedAt = listedAt
+        }
         // The list releases the services poll once this screen covers it, so the detail holds the poll itself.
         .onAppear { viewModel.requestServicesPolling(owner: servicesPollOwner) }
         .onDisappear { viewModel.releaseServicesPolling(owner: servicesPollOwner) }
@@ -91,7 +152,7 @@ struct ServiceDetailView: View {
             await loadDetails()
         }
         // Every selection change (including a repeat refresh) reads its own frozen interval; the newest wins.
-        .task(id: TimelineLoadKey(serviceID: service.id, selection: timelineSelection)) {
+        .task(id: TimelineLoadKey(serviceID: openedService.id, selection: timelineSelection)) {
             await loadTimeline()
         }
         // A repeated Shortcut for a detail that is already open sets a new route: arm it again.
@@ -156,7 +217,7 @@ struct ServiceDetailView: View {
 
     private var detailRefreshKey: DetailRefreshKey {
         DetailRefreshKey(
-            serviceID: service.id,
+            serviceID: openedService.id,
             isSceneActive: scenePhase == .active,
             isConnected: viewModel.connectionState == .connected)
     }
@@ -164,6 +225,14 @@ struct ServiceDetailView: View {
     private var statusSection: some View {
         Card(title: "Status") {
             CardRow(title: "Name", value: service.name)
+            if hasLeftTheList {
+                CardRow(
+                    title: "No longer listed",
+                    subtitle: "The latest listing of this server does not hold this service. The last known state is shown.",
+                    leadingIcon: "exclamationmark.triangle",
+                    leadingIconColor: DS.warning
+                )
+            }
             CardRow(title: "Load", accessory: {
                 DSChip(text: effectiveDetails?.loadState ?? service.loadState, style: stateChipStyle(effectiveDetails?.loadState ?? service.loadState))
             })
@@ -208,7 +277,7 @@ struct ServiceDetailView: View {
                 detailRow("Unit File", value: details.unitFileState)
                 detailRow("Result", value: details.result)
                 detailRow("Main PID", value: details.mainPID.map(String.init))
-                detailRow("Exit", value: execStatusSummary)
+                detailRow("Exit", value: details.exitSummary)
                 detailRow("User", value: details.user)
                 detailRow("Unit Path", value: details.fragmentPath, multiline: true)
                 detailRow("Active Since", value: details.activeEnterTimestamp, multiline: true)
@@ -219,6 +288,12 @@ struct ServiceDetailView: View {
                     icon: "exclamationmark.triangle.fill",
                     title: "Unit facts unavailable",
                     subtitle: detailsError
+                )
+            } else {
+                EmptyStateCard(
+                    icon: "wifi.slash",
+                    title: "Unit facts not read",
+                    subtitle: "They are read while the server is connected."
                 )
             }
         }
@@ -253,6 +328,8 @@ struct ServiceDetailView: View {
                     leadingIcon: "exclamationmark.triangle",
                     leadingIconColor: DS.warning
                 )
+            case .unreadable:
+                journalAccessNotice
             case .empty:
                 CardRow(
                     title: "No activity in this period",
@@ -261,6 +338,7 @@ struct ServiceDetailView: View {
                     leadingIconColor: DS.textSecondary
                 )
             default:
+                if shown.logWasUnreadable { journalAccessNotice }
                 if shown.isCachedAfterFailure {
                     CardRow(
                         title: "Showing an earlier read",
@@ -288,8 +366,25 @@ struct ServiceDetailView: View {
         }
     }
 
+    /// The journal answered with a notice and no entry, as it does for an account that may not read it.
+    @ViewBuilder
+    private var journalAccessNotice: some View {
+        CardRow(
+            title: "The journal could not be read",
+            subtitle: "The server returned a notice and no entries. This account may not be allowed to read the system journal, so this is not a quiet period.",
+            leadingIcon: "exclamationmark.triangle",
+            leadingIconColor: DS.warning
+        )
+        NavigationLink {
+            AlertsView()
+        } label: {
+            Label("Journal Access in Alerts", systemImage: "doc.text")
+        }
+    }
+
     private func timelineFooter(_ shown: ActivityTimelineModel.Presentation) -> String {
-        timelineSummary(shown.shownWindow ?? shown.requestedWindow ?? timelineSelection.window(now: Date()))
+        let summary = timelineSummary(shown.shownWindow ?? shown.requestedWindow ?? timelineSelection.window(now: Date()))
+        return shown.isCut ? "\(summary). \(ActivityTimelineContent.cutNotice)" : summary
     }
 
     @ViewBuilder
@@ -385,7 +480,7 @@ struct ServiceDetailView: View {
                     .font(DS.rowSubtitleFont)
                     .foregroundStyle(DS.textTertiary)
                 Spacer()
-                actionStatusIndicator(entry.status)
+                actionStatusIndicator(entry)
                     .animation(DS.springSnappy, value: entry.status)
             }
             Text(entry.command)
@@ -395,20 +490,22 @@ struct ServiceDetailView: View {
                 .truncationMode(.middle)
             Text(entry.outputText)
                 .font(DS.codeFont)
-                .foregroundStyle(statusColor(entry.status))
+                .foregroundStyle(entry.isStatusAnswer ? DS.textSecondary : statusColor(entry.status))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(DS.microFade, value: entry.status)
         }
     }
 
     @ViewBuilder
-    private func actionStatusIndicator(_ status: ServiceActionLogEntry.Status) -> some View {
-        switch status {
+    private func actionStatusIndicator(_ entry: ServiceActionLogEntry) -> some View {
+        switch entry.status {
         case .running:
             ProgressView()
                 .controlSize(.small)
         case .success:
-            DSChip(text: "Success", style: .statusSuccess)
+            DSChip(
+                text: entry.isStatusAnswer ? "Checked" : "Success",
+                style: entry.isStatusAnswer ? .statusNeutral : .statusSuccess)
         case .failure:
             DSChip(text: "Failed", style: .statusDanger)
         }
@@ -426,7 +523,7 @@ struct ServiceDetailView: View {
     }
 
     private var recordedEvidence: [ActionTranscriptEntry] {
-        viewModel.recentActionTranscripts(for: service.name, serverID: viewModel.hostConfig.id)
+        viewModel.recentActionTranscripts(for: service.name, serverID: serverID)
     }
 
     private func recordedEvidenceRow(_ entry: ActionTranscriptEntry) -> some View {
@@ -464,7 +561,7 @@ struct ServiceDetailView: View {
     
     /// Stop and disable only ask here; every other action starts at once. The Shortcut route uses the same gate.
     private func handleActionTap(_ action: ServiceAction) {
-        let serverID = viewModel.hostConfig.id  // captured now, not when the user confirms
+        // `serverID` is the server this page was opened for, never the one selected now.
         switch serviceRoute(for: action) {
         case .confirm(let confirmation):
             pendingActionConfirmation = PendingServiceConfirmation(action: action, confirmation: confirmation, serverID: serverID)
@@ -475,8 +572,7 @@ struct ServiceDetailView: View {
 
     private func serviceRoute(for action: ServiceAction) -> ActionConfirmationPolicy.Route {
         ActionConfirmationPolicy.serviceRoute(
-            action: action.rawValue, service: service.name,
-            server: viewModel.hostConfig.displayName)
+            action: action.rawValue, service: service.name, server: serverName)
     }
 
     /// Runs the action; reached only from a one-tap action or after a confirmation.
@@ -564,13 +660,13 @@ struct ServiceDetailView: View {
     /// due), this is nil and the status chips show the list row instead.
     private var effectiveDetails: SystemdServiceDetails? {
         guard let detailsReadAt else { return nil }
-        if let listed = viewModel.lastServicesListed, listed > detailsReadAt { return nil }
+        if let rowListedAt, rowListedAt > detailsReadAt { return nil }
         return details
     }
 
     /// When the state in the status chips was read.
     private var stateReadAt: Date? {
-        effectiveDetails == nil ? viewModel.lastServicesListed : detailsReadAt
+        effectiveDetails == nil ? rowListedAt : detailsReadAt
     }
 
     /// True while a newer listing disagrees with the detail facts, until a read catches up.
@@ -587,17 +683,6 @@ struct ServiceDetailView: View {
         return text.isEmpty ? "—" : text
     }
 
-    private var execStatusSummary: String? {
-        guard let details else { return nil }
-        if let code = details.execMainCode, let status = details.execMainStatus {
-            return "\(code) (\(status))"
-        }
-        if let status = details.execMainStatus {
-            return String(status)
-        }
-        return details.execMainCode
-    }
-
     @ViewBuilder
     private func detailRow(_ title: String, value: String?, multiline: Bool = false) -> some View {
         if let value, !value.isEmpty {
@@ -611,13 +696,15 @@ struct ServiceDetailView: View {
 
     @MainActor
     private func loadDetails() async {
+        // Without a connection no request reaches the server, so there is no failed read to report either.
+        guard isOnSelectedServer, viewModel.connectionState == .connected else { return }
         detailsRequest += 1
         let request = detailsRequest
         isLoadingDetails = true
         defer { if request == detailsRequest { isLoadingDetails = false } }
         do {
             let read = try await viewModel.fetchServiceDetails(serviceName: service.name)
-            guard request == detailsRequest else { return }
+            guard request == detailsRequest, isOnSelectedServer else { return }
             details = read
             detailsReadAt = Date()
             detailsError = nil
@@ -669,6 +756,7 @@ struct ServiceDetailView: View {
     }
 
     private func loadTimeline() async {
+        guard isOnSelectedServer else { return }
         let window = timelineSelection.window(now: Date())
         let request = timelineModel.begin(window: window)
         let outcome = await viewModel.fetchServiceTimeline(serviceName: service.name, window: window)
@@ -682,7 +770,7 @@ struct ServiceDetailView: View {
 
     @MainActor
     private func armPendingShortcutActionIfNeeded() {
-        guard let pending = viewModel.pendingServiceRoute else { return }
+        guard isOnSelectedServer, let pending = viewModel.pendingServiceRoute else { return }
         guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
         guard pending.serviceID == service.id || pending.serviceID == service.name else { return }
         guard let actionIdentifier = pending.actionIdentifier,
@@ -696,14 +784,15 @@ struct ServiceDetailView: View {
             handleActionTap(action)  // the same confirmation gate as a tap
         case .run:
             shortcutActionConfirmation = action
-            shortcutConfirmationServerID = viewModel.hostConfig.id
+            shortcutConfirmationServerID = serverID
         }
     }
 
     private func appendActionHistory(for action: ServiceAction, sudoPassword: String?) -> UUID {
-        let command = action.command(for: service.name)
-        let displayCommand =
-            (action.requiresSudo && (sudoPassword?.isEmpty == false)) ? "sudo \(command)" : command
+        let command = try? action.command(for: service.name)
+        let displayCommand = command.map {
+            action.requiresSudo && sudoPassword?.isEmpty == false ? "sudo \($0)" : $0
+        } ?? "No command for this name"
         let entry = ServiceActionLogEntry(
             id: UUID(),
             action: action,
