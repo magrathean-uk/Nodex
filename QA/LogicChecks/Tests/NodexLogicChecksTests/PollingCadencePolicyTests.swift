@@ -3,10 +3,10 @@ import Testing
 @testable import NodexLogicChecks
 
 /// `PollingCadencePolicy` had only 3 sanity asserts in `HardeningPolicyTests`.
-/// The policy drives every poll cadence in the app — thermal throttling, low
-/// power mode, scene background, latency-adaptive factors, and per-feature
-/// visibility gates. Each axis below is a regression guard against silent
-/// changes to the cadence contract.
+/// The policy drives every poll cadence in the app: thermal throttling, low
+/// power mode, scene background, latency-adaptive factors, and the polls of
+/// services, alerts and containers. Each axis below is a regression guard
+/// against silent changes to the cadence contract.
 struct PollingCadencePolicyTests {
 
     // MARK: - coreInterval
@@ -47,10 +47,9 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.coreInterval(input) == 6)
     }
 
-    @Test func coreIntervalSeriousThermalDoesNotLowerFasterPolls() {
-        // Already 8s poll — `.serious` floor is 6, must not drop below 8.
+    @Test func coreIntervalSeriousThermalDoublesAboveTheFloor() {
         let input = PollingPolicyInput(serverPollIntervalSeconds: 8, thermalState: .serious)
-        #expect(PollingCadencePolicy.coreInterval(input) == 8)
+        #expect(PollingCadencePolicy.coreInterval(input) == 16)
     }
 
     @Test func coreIntervalCriticalThermalRaisesTo10() {
@@ -58,9 +57,9 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.coreInterval(input) == 10)
     }
 
-    @Test func coreIntervalCriticalThermalDoesNotLowerFasterPolls() {
+    @Test func coreIntervalCriticalThermalTriplesAboveTheFloor() {
         let input = PollingPolicyInput(serverPollIntervalSeconds: 15, thermalState: .critical)
-        #expect(PollingCadencePolicy.coreInterval(input) == 15)
+        #expect(PollingCadencePolicy.coreInterval(input) == 45)
     }
 
     @Test func coreIntervalLowPowerRaisesTo5() {
@@ -68,9 +67,9 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.coreInterval(input) == 5)
     }
 
-    @Test func coreIntervalLowPowerDoesNotLowerFasterPolls() {
+    @Test func coreIntervalLowPowerDoublesAboveTheFloor() {
         let input = PollingPolicyInput(serverPollIntervalSeconds: 8, lowPowerMode: true)
-        #expect(PollingCadencePolicy.coreInterval(input) == 8)
+        #expect(PollingCadencePolicy.coreInterval(input) == 16)
     }
 
     @Test func coreIntervalSceneInactiveRaisesTo30() {
@@ -130,95 +129,62 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.coreInterval(input) == 30)
     }
 
-    // MARK: - featureInterval
+    // MARK: - Saving power
 
-    @Test func featureIntervalOverviewMatchesCore() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 5)
-        #expect(PollingCadencePolicy.featureInterval(.overview, input: input) == 5)
+    @Test func theDefaultIntervalSlowsDownInLowPowerModeAndHeat() {
+        func interval(_ thermal: NodexThermalState = .nominal, lowPower: Bool = false, setting: Int = 10) -> TimeInterval {
+            PollingCadencePolicy.coreInterval(
+                PollingPolicyInput(serverPollIntervalSeconds: setting, thermalState: thermal, lowPowerMode: lowPower))
+        }
+        #expect(interval() == 10)
+        #expect(interval(lowPower: true) == 20)
+        #expect(interval(.serious) == 20)
+        #expect(interval(.critical) == 30)
+        // The reasons do not add up.
+        #expect(interval(.serious, lowPower: true) == 20)
+        // Two minutes is the longest stretch.
+        #expect(interval(.critical, setting: 60) == 120)
+        #expect(interval(.critical, setting: 120) == 120)
+        // A longer interval than that is the user's own and is never shortened.
+        #expect(interval(lowPower: true, setting: 300) == 300)
     }
 
-    @Test func featureIntervalServicesActiveFloorIsTen() {
-        // core=2 → max(10, 2*4=8) = 10 in active scene.
+    // MARK: - Services, alerts and containers
+
+    @Test func featuresKeepTheirOwnFloorsAtAShortInterval() {
         let input = PollingPolicyInput(serverPollIntervalSeconds: 2)
-        #expect(PollingCadencePolicy.featureInterval(.services, input: input) == 10)
+        #expect(PollingCadencePolicy.servicesInterval(input) == 30)
+        #expect(PollingCadencePolicy.alertsInterval(input) == 60)
+        #expect(PollingCadencePolicy.containersInterval(input) == 10)
     }
 
-    @Test func featureIntervalServicesInactiveFloorIsSixty() {
-        // sceneActive=false → core forced to 30; max(60, 30*4=120) = 120.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, sceneActive: false)
-        #expect(PollingCadencePolicy.featureInterval(.services, input: input) == 120)
+    @Test func featuresFollowALongInterval() {
+        let input = PollingPolicyInput(serverPollIntervalSeconds: 90)
+        #expect(PollingCadencePolicy.servicesInterval(input) == 90)
+        #expect(PollingCadencePolicy.alertsInterval(input) == 180)
+        #expect(PollingCadencePolicy.containersInterval(input) == 180)
     }
 
-    @Test func featureIntervalAlertsCollapsedActiveFloorIsThirty() {
-        // core=2 → max(30, 2*8=16) = 30 in active+collapsed scene.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, alertExpanded: false)
-        #expect(PollingCadencePolicy.featureInterval(.alerts, input: input) == 30)
+    @Test func featuresSlowDownToSavePower() {
+        let lowPower = PollingPolicyInput(serverPollIntervalSeconds: 10, lowPowerMode: true)
+        #expect(PollingCadencePolicy.servicesInterval(lowPower) == 60)
+        #expect(PollingCadencePolicy.alertsInterval(lowPower) == 120)
+        #expect(PollingCadencePolicy.containersInterval(lowPower) == 40)
+        let critical = PollingPolicyInput(serverPollIntervalSeconds: 10, thermalState: .critical)
+        #expect(PollingCadencePolicy.servicesInterval(critical) == 90)
+        #expect(PollingCadencePolicy.alertsInterval(critical) == 120)
+        #expect(PollingCadencePolicy.containersInterval(critical) == 60)
     }
 
-    @Test func featureIntervalAlertsExpandedActiveFloorIsTen() {
-        // expanded gets the faster `core * 4` formula like services.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, alertExpanded: true)
-        #expect(PollingCadencePolicy.featureInterval(.alerts, input: input) == 10)
-    }
-
-    @Test func featureIntervalAlertsInactiveFloorIs120() {
-        // sceneActive=false ignores expanded — both routes go through core*8.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, sceneActive: false, alertExpanded: true)
-        // sceneActive=false → core=30; max(120, 30*8=240) = 240.
-        #expect(PollingCadencePolicy.featureInterval(.alerts, input: input) == 240)
-    }
-
-    @Test func featureIntervalDockerListInactiveIsNil() {
-        // Docker list paused entirely when scene is in background.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, sceneActive: false)
-        #expect(PollingCadencePolicy.featureInterval(.dockerList, input: input) == nil)
-    }
-
-    @Test func featureIntervalDockerListActiveFloorIsFifteen() {
-        // core=2 → max(15, 2*5=10) = 15.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2)
-        #expect(PollingCadencePolicy.featureInterval(.dockerList, input: input) == 15)
-    }
-
-    @Test func featureIntervalDockerStatsRequiresVisibleStatsOrList() {
-        // Hidden → nil.
-        let hidden = PollingPolicyInput(serverPollIntervalSeconds: 2, visibleFeature: .overview)
-        #expect(PollingCadencePolicy.featureInterval(.dockerStats, input: hidden) == nil)
-
-        // Visible stats screen → max(3, 2*1.5=3) = 3.
-        let stats = PollingPolicyInput(serverPollIntervalSeconds: 2, visibleFeature: .dockerStats)
-        #expect(PollingCadencePolicy.featureInterval(.dockerStats, input: stats) == 3)
-
-        // List drilldown also unlocks stats polling.
-        let list = PollingPolicyInput(serverPollIntervalSeconds: 2, visibleFeature: .dockerList)
-        #expect(PollingCadencePolicy.featureInterval(.dockerStats, input: list) == 3)
-    }
-
-    @Test func featureIntervalPublicIPInactiveIsNil() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, sceneActive: false)
-        #expect(PollingCadencePolicy.featureInterval(.publicIP, input: input) == nil)
-    }
-
-    @Test func featureIntervalPublicIPActiveFloorIs300() {
-        // core=2 → max(300, 2*60=120) = 300; this is an explicit "5 minute" floor.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2)
-        #expect(PollingCadencePolicy.featureInterval(.publicIP, input: input) == 300)
-    }
-
-    @Test func featureIntervalNetworkStreamingRequiresVisibleStreaming() {
-        // Visible streaming → 1s tick; otherwise nil.
-        let visible = PollingPolicyInput(serverPollIntervalSeconds: 2, visibleFeature: .networkStreaming)
-        #expect(PollingCadencePolicy.featureInterval(.networkStreaming, input: visible) == 1)
-
-        let hidden = PollingPolicyInput(serverPollIntervalSeconds: 2, visibleFeature: .overview)
-        #expect(PollingCadencePolicy.featureInterval(.networkStreaming, input: hidden) == nil)
-
-        // Even on the streaming screen, background scene must shut it down.
-        let inactive = PollingPolicyInput(
-            serverPollIntervalSeconds: 2,
-            sceneActive: false,
-            visibleFeature: .networkStreaming
-        )
-        #expect(PollingCadencePolicy.featureInterval(.networkStreaming, input: inactive) == nil)
+    /// The polls take their intervals from the policy tested here, and from nowhere else.
+    @Test func theAppPollsAtTheseIntervals() throws {
+        for (path, name) in [
+            ("Nodex/App/AppViewModel+Services.swift", "services"), ("Nodex/App/AppViewModel+Alerts.swift", "alerts"),
+            ("Nodex/App/AppViewModel+Docker.swift", "containers"),
+        ] {
+            let text = SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
+            #expect(
+                text.contains("interval: { PollingCadencePolicy.\(name)Interval(self.pollingPolicyInput) }"), "\(path)")
+        }
     }
 }

@@ -88,6 +88,7 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/Models/Stores/ServerPersistenceStore.swift", "enum ServerFieldChange"),
         ("Nodex/UI/Screens/Onboarding/ServerSetupCoordinator.swift", "enum ServerReconnectPolicy"),
         ("Nodex/UI/Screens/Onboarding/ServerDraft.swift", "enum ServerInputNormalizer {"),
+        ("Nodex/App/AppViewModel+Polling.swift", "extension FeaturePollCoordinator.PollResult {"),
     ]
 
     static let output: Result<[String], any Error> = Result {
@@ -139,6 +140,22 @@ struct ConnectionLifecycleRuntimeTests {
             "svc-state=Host key changed. Verify the fingerprint before reconnecting.",
             "svc-everything=stopped",
         ])
+    }
+
+    /// Overview and the poll loop both ask for the capabilities of a new connection. They share one probe, so a
+    /// second one cannot fail after the first succeeded, and a teardown leaves none behind to join.
+    @Test(.timeLimit(.minutes(5)))
+    func capabilityCheckRunsOncePerConnection() throws {
+        try Self.expectLines([
+            "caps-shared-probes=1 ready=true error=none running=false",
+            "caps-shared-after-teardown=dropped error=none",
+        ])
+    }
+
+    /// The feedback of a refresh on Services says how its own listing went.
+    @Test(.timeLimit(.minutes(5)))
+    func refreshFeedbackFollowsTheReadItMade() throws {
+        try Self.expectLines(["feedback-listed=succeeded failed=failed offline=failed"])
     }
 
     /// #8 (2): no distro probe after a failed connect (it could raise a second prompt or alert beside
@@ -557,7 +574,6 @@ struct ConnectionLifecycleRuntimeTests {
         case connected
         case error(message: String)
     }
-    enum ConnectionQuality { case unknown }
     enum HapticEvent { case warning }
     enum SSHCommand { case detectDistro }
     extension SSHCommand {
@@ -568,10 +584,6 @@ struct ConnectionLifecycleRuntimeTests {
     struct SSHDiagnostic {
         let userMessage: String
         static func from(_ error: Error) -> SSHDiagnostic { SSHDiagnostic(userMessage: "SSH connection failed.") }
-    }
-    struct SSHLogEntry {
-        enum Direction { case error }
-        init(timestamp: Date, direction: Direction, command: String, content: String, duration: TimeInterval, error: String?) {}
     }
     final class BackgroundSessionKeeper {
         static let shared = BackgroundSessionKeeper()
@@ -727,6 +739,7 @@ struct ConnectionLifecycleRuntimeTests {
         var servicesOutcomes: [Error?] = []
         private(set) var polls = 0
         private(set) var capabilityProbes: [String] = []
+        var capabilityOutcomes: [Error?] = []
         var holdNextPoll = false
         private var heldPoll: CheckedContinuation<Error?, Never>?
         var isHoldingPoll: Bool { heldPoll != nil }
@@ -775,6 +788,7 @@ struct ConnectionLifecycleRuntimeTests {
         func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
             try await reach(host, "capabilities")
             capabilityProbes.append(host.hostname)
+            if !capabilityOutcomes.isEmpty, let error = capabilityOutcomes.removeFirst() { throw error }
             return ServerCapabilities(isPodman: host.hostname == "a.example", hasDocker: true)
         }
         func fetchFastPollDirect(
@@ -871,9 +885,8 @@ struct ConnectionLifecycleRuntimeTests {
         var capabilities: ServerCapabilities?
         var capabilitiesReady = false
         var capabilityDetectionError: String?
-        var capabilitiesCheckInFlight = false
+        var capabilitiesCheck: (token: UUID, serverID: UUID, task: Task<Void, Never>)?
         var temperatures = SystemTemperatures()
-        var connectionQuality: ConnectionQuality = .unknown
         var isReconnecting = false
         var reconnectDeadline: Date?
         var reconnectAttempt = 0
@@ -905,13 +918,13 @@ struct ConnectionLifecycleRuntimeTests {
         var distroDetectionAttempted = false
         var previousCPUSummary: Double?
         var lastFastPollDate: Date?
-        var latencyHistory: [TimeInterval] = []
         var hasConnectedOnce = false
         var isDemoMode = false
         static let demoServerConfig = HostConfig(hostname: "demo.example")
         static let backgroundGraceSeconds: TimeInterval = 45
         static func createDefaultServer() -> HostConfig { HostConfig() }
         var configuredPollInterval: TimeInterval { 2 }
+        var pollingPolicyInput: PollingPolicyInput { PollingPolicyInput(serverPollIntervalSeconds: 30) }
 
         var featureRuns: [ServerMonitorFeature: Int] = [:]
         var surfaceRefreshes = 0
@@ -938,7 +951,6 @@ struct ConnectionLifecycleRuntimeTests {
         func scheduleBackgroundHealthCheck() {}
         func updateSystemSurfaceCatalog() { surfaceRefreshes += 1 }
         func updateServiceShortcutCatalog(for id: UUID, services: [String]) {}
-        func appendSSHLog(_ entry: SSHLogEntry) {}
         func applyFastPollResult(
             for serverID: UUID, snapshot: Int, cpuSummary: Double, tempReading: Double?,
             netDevRaw: String, fastStart: Date
@@ -1129,6 +1141,46 @@ struct ConnectionLifecycleRuntimeTests {
         await pause()
         print("d32-rediscovered-on=\(model.monitoringService.capabilityProbes.dropFirst(probes).joined(separator: ","))")
         print("d32-runtime=\(model.hostConfig.capabilities?.isPodman == true ? "podman" : "docker")")
+    }
+
+    /// The first probe waits inside the transport while a second caller asks. A second probe would fail.
+    @MainActor func capabilityCheckIsShared() async {
+        let model = makeModel("caps-shared")
+        model.monitoringService.capabilityOutcomes = [nil, SSHError.timeout]
+        model.connectionState = .connected
+        await model.sshClient.base.holdNext("capabilities", beforeContact: true)
+        let first = Task { await model.refreshCapabilities() }  // the poll loop, after its first poll
+        await waitFor(2) { await model.sshClient.base.isHoldingCommand }
+        let second = Task { await model.refreshCapabilities() }  // Overview, once connected
+        await pause()
+        await model.sshClient.base.releaseCommand()
+        await first.value
+        await second.value
+        print("caps-shared-probes=\(model.monitoringService.capabilityProbes.count) ready=\(model.capabilitiesReady)"
+            + " error=\(model.capabilityDetectionError ?? "none") running=\(model.capabilitiesCheck != nil)")
+        // A teardown ends the running check, so the next connection does not join it.
+        await model.sshClient.base.holdNext("capabilities", beforeContact: true)
+        let third = Task { await model.refreshCapabilities() }
+        await waitFor(2) { await model.sshClient.base.isHoldingCommand }
+        model.cancelAllTasks()
+        let joined = model.capabilitiesCheck != nil
+        await model.sshClient.base.releaseCommand()
+        await third.value
+        print("caps-shared-after-teardown=\(joined ? "kept" : "dropped") error=\(model.capabilityDetectionError ?? "none")")
+    }
+
+    /// What a refresh returns follows the read it made, not a core poll that landed in the meantime.
+    @MainActor func refreshFeedbackFollowsItsRead() async {
+        let model = makeModel("feedback")
+        model.connectionState = .connected
+        let listed = await model.refreshNow(scope: .services)
+        model.monitoringService.servicesOutcomes = [SSHError.timeout]
+        let refresh = Task { await model.refreshNow(scope: .services) }
+        model.lastUpdated = Date()
+        let failed = await refresh.value
+        model.connectionState = .disconnected
+        let offline = await model.refreshNow(scope: .services)
+        print("feedback-listed=\(listed) failed=\(failed) offline=\(offline)")
     }
 
     @MainActor func unchangedDistro() async {
@@ -1634,6 +1686,8 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await featurePollsResume() }
             group.addTask { await hostnameChange() }
             group.addTask { await unchangedDistro() }
+            group.addTask { await capabilityCheckIsShared() }
+            group.addTask { await refreshFeedbackFollowsItsRead() }
             group.addTask { await rejectedKeyThenServices() }
             group.addTask { await overviewRefreshMeetsChangedKey() }
             group.addTask { await lateChangedKeyAfterSwitch() }

@@ -152,9 +152,10 @@ struct ServiceDetailView: View {
             armPendingShortcutActionIfNeeded()
             await reloadDetailsOnCadence()
         }
-        .hapticRefreshable {
-            await viewModel.refreshServices()
+        .outcomeRefreshable {
+            let list = await viewModel.refreshServices().refreshFeedback
             await loadDetails()
+            return .combined([list, detailsError == nil ? .skipped : .failed])
         }
         // Every selection change (including a repeat refresh) reads its own frozen interval; the newest wins.
         .task(id: TimelineLoadKey(serviceID: openedService.id, selection: timelineSelection)) {
@@ -724,8 +725,7 @@ struct ServiceDetailView: View {
     @MainActor
     private func reloadDetailsOnCadence() async {
         while !Task.isCancelled {
-            let interval = ServicesListingPolicy.expectedInterval(
-                serverPollInterval: viewModel.hostConfig.pollIntervalSeconds)
+            let interval = PollingCadencePolicy.servicesInterval(viewModel.pollingPolicyInput)
             try? await Task.sleep(for: .seconds(interval))
             guard !Task.isCancelled, viewModel.connectionState == .connected else { return }
             await loadDetails()

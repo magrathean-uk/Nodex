@@ -1133,42 +1133,6 @@ struct SystemSnapshot: Equatable, Sendable {
     let interfaces: [NetworkInterfaceSample]
 }
 
-// MARK: - SSH Logging & Connection Quality
-
-struct SSHLogEntry: Identifiable, Equatable, Sendable {
-    let id = UUID()
-    let timestamp: Date
-    let direction: Direction
-    let command: String
-    let content: String
-    let duration: TimeInterval?
-    let error: String?
-
-    enum Direction: String, Equatable {
-        case sent = "TX"
-        case received = "RX"
-        case error = "ERR"
-    }
-}
-
-enum ConnectionQuality: String, Equatable, Sendable {
-    case excellent = "Excellent"
-    case good = "Good"
-    case fair = "Fair"
-    case poor = "Poor"
-    case unknown = "Unknown"
-
-    var color: String {
-        switch self {
-        case .excellent: return "green"
-        case .good: return "green"
-        case .fair: return "orange"
-        case .poor: return "red"
-        case .unknown: return "gray"
-        }
-    }
-}
-
 // MARK: - Action Types
 
 enum QuickActionResult: Sendable {

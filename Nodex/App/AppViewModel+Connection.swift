@@ -74,7 +74,6 @@ extension AppViewModel {
             connectionState = .error(message: displayErrorMessage(refusal))
             return
         }
-        monitorSession.bind(to: target)
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         isManuallyDisconnected = false
@@ -117,7 +116,6 @@ extension AppViewModel {
         switch primeResult {
         case .success:
             connectionState = .connected
-            monitorSession.markConnected()
             backgroundSignInWorked(for: target.id)
             if !assumeConnected {
                 hasConnectedOnce = true
@@ -159,7 +157,6 @@ extension AppViewModel {
         }
         resetConnectionState(preservingPrefetch: preservePrefetch)
         connectionState = .disconnected
-        monitorSession.markDisconnected()
 
         scheduleDisconnectTeardown(for: target)
     }
@@ -223,8 +220,6 @@ extension AppViewModel {
         reconnectAttempt = 0
         isReconnecting = false
         reconnectDeadline = nil
-        latencyHistory = []
-        connectionQuality = .unknown
         if !preservingPrefetch {
             hasConnectedOnce = false
             previousCPUSummary = nil
@@ -301,7 +296,6 @@ extension AppViewModel {
                     self.servicesError = nil
                     self.lastServicesUpdated = Date()
                     self.lastServicesListed = self.lastServicesUpdated
-                    self.featurePollCoordinator.recordSuccess(.services, at: self.lastServicesUpdated ?? .now)
                 }
             } catch {
                 await MainActor.run {
@@ -309,11 +303,6 @@ extension AppViewModel {
                     self.servicesError = error.localizedDescription
                     self.hasServiceListing = false
                     self.lastServicesUpdated = Date()
-                    self.featurePollCoordinator.recordError(
-                        .services,
-                        message: error.localizedDescription,
-                        at: self.lastServicesUpdated ?? .now
-                    )
                 }
             }
         }
@@ -354,11 +343,13 @@ extension AppViewModel {
         inFlightPollOnceTask?.cancel()
         inFlightPollOnceTask = nil
         inFlightPollOnceToken = UUID()
+        // The next connection asks for itself instead of joining a check that this teardown makes fail.
+        capabilitiesCheck?.task.cancel()
+        capabilitiesCheck = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
         cancelReconnectAttempt()
         featurePollCoordinator.cancelAll()
-        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
         seedTask?.cancel()
         seedTask = nil
         seedTaskToken = UUID()

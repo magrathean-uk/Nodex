@@ -93,19 +93,10 @@ extension AppViewModel {
                 guard !Task.isCancelled, selectedServerID == target.id else { return }
                 if connectionState == .connected, let latency = await sshClient.roundTrip(for: target) {
                     guard !Task.isCancelled, selectedServerID == target.id else { return }
-                    updateConnectionQuality(latency: latency)
+                    lastPingLatency = latency
                 }
             }
         }
-    }
-
-    func updateConnectionQuality(latency: TimeInterval) {
-        lastPingLatency = latency
-        latencyHistory.append(latency)
-        if latencyHistory.count > 10 { latencyHistory.removeFirst() }
-        let avg = latencyHistory.reduce(0, +) / Double(latencyHistory.count)
-        connectionQuality =
-            avg < 0.2 ? .excellent : (avg < 0.5 ? .good : (avg < 1.0 ? .fair : .poor))
     }
 
     /// Notes the latest readings of a core poll and stores a history row when enough changed. Only what this

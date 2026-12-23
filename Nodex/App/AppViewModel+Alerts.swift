@@ -8,18 +8,15 @@ extension AppViewModel {
         let serverID = hostConfig.id
         featurePollCoordinator.start(
             feature: .alerts,
-            configuredPollInterval: { self.configuredPollInterval },
-            serverPollInterval: { self.hostConfig.pollIntervalSeconds },
+            interval: { PollingCadencePolicy.alertsInterval(self.pollingPolicyInput) },
             canContinue: { self.featurePollMayContinue(.alerts, on: serverID) },
-            poll: { await self.refreshAlertsForPolling() }
+            poll: { _ = await self.refreshAlertsForPolling() }
         )
-        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     func stopAlertsPolling() {
         monitorSession.withdrawFeature(.alerts)
         featurePollCoordinator.stop(feature: .alerts)
-        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     /// A screen wants live alerts (the Overview disclosure or the full list). The poll runs while any
@@ -38,11 +35,7 @@ extension AppViewModel {
 
     /// The time between two reads of the journal while alerts are on screen.
     private var alertsReadInterval: TimeInterval {
-        FeaturePollScheduler().baseInterval(
-            for: .alerts,
-            configuredPollInterval: configuredPollInterval,
-            serverPollInterval: hostConfig.pollIntervalSeconds
-        )
+        PollingCadencePolicy.alertsInterval(pollingPolicyInput)
     }
 
     /// Scrolling restarts the poll of a list section. A poll due soon after another read leaves that one standing.
@@ -201,7 +194,6 @@ extension AppViewModel {
             if let listingFailure {
                 applyAlertOverridesForSelectedServer()
                 alertsCheck.failure = listingFailure
-                featurePollCoordinator.recordError(.alerts, message: listingFailure)
                 return .failure(listingFailure)
             }
             alertsCheck.lastSuccess = Date()
@@ -210,13 +202,11 @@ extension AppViewModel {
             alertsCheck.gaps = gaps
             settleAlertOverrides(for: serverID, now: now)
             applyAlertOverridesForSelectedServer()
-            featurePollCoordinator.recordSuccess(.alerts)
             return .success()
         } catch {
             guard mayApplyResult(for: serverID) else { return .skipped }
             let failure = listingFailure ?? error.localizedDescription
             alertsCheck.failure = failure
-            featurePollCoordinator.recordError(.alerts, message: failure)
             return .failure(failure)
         }
     }

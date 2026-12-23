@@ -36,9 +36,12 @@ final class MonitoringContextPolicyTests: XCTestCase {
 
     func testBoundariesComeFromTheLocalClock() throws {
         let toDelayed = try XCTUnwrap(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 2, expectedInterval: 5))
-        XCTAssertEqual(toDelayed, 5.55, accuracy: 0.01)
-        let toStale = try XCTUnwrap(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 10, expectedInterval: 5))
-        XCTAssertEqual(toStale, 5.05, accuracy: 0.01)
+        XCTAssertEqual(toDelayed, 8.05, accuracy: 0.01)
+        let toStale = try XCTUnwrap(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 12, expectedInterval: 5))
+        XCTAssertEqual(toStale, 8.05, accuracy: 0.01)
+        // The timer fires when the shown state really changes.
+        XCTAssertEqual(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 2 + toDelayed, expectedInterval: 5), .delayed)
+        XCTAssertEqual(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 12 + toStale, expectedInterval: 5), .stale)
         XCTAssertNil(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 100, expectedInterval: 5))
         XCTAssertNil(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: nil, expectedInterval: 5))
     }
@@ -92,11 +95,9 @@ final class MonitoringContextPolicyTests: XCTestCase {
     }
 
     func testRefreshFeedbackSeparatesSuccessFromSkippedAndFailed() {
-        let t0 = Date(timeIntervalSince1970: 1_000)
-        let t1 = t0.addingTimeInterval(5)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: true, updatedBefore: t0, updatedAfter: t1), .succeeded)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: true, updatedBefore: t0, updatedAfter: t0), .skipped)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: false, updatedBefore: t0, updatedAfter: t0), .failed)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: false, isConnected: false, updatedBefore: nil, updatedAfter: nil), .failed)
+        XCTAssertEqual(RefreshFeedback.combined([.succeeded, .skipped]), .succeeded)
+        XCTAssertEqual(RefreshFeedback.combined([.succeeded, .failed]), .failed)
+        XCTAssertEqual(RefreshFeedback.combined([.skipped]), .skipped)
+        XCTAssertEqual(RefreshFeedback.combined([]), .skipped)
     }
 }

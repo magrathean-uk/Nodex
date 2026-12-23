@@ -41,8 +41,6 @@ final class AppViewModel {
     var network: [NetworkInterfaceSample] = []
     var services: [ServiceInfo] = []
     var alerts: [AlertItem] = []
-    var logEvents: [LogEvent] = []
-    var sshLogs: [SSHLogEntry] = []
     var actionTranscripts: [ActionTranscriptEntry] = []
     var lastUpdated: Date?
     var publicIP: String?
@@ -61,9 +59,9 @@ final class AppViewModel {
     var capabilities: ServerCapabilities?
     var capabilitiesReady: Bool = false
     var capabilityDetectionError: String?
-    /// A capability check is running now (a first check, a retry or a refresh).
-    var capabilitiesCheckInFlight = false
-    var connectionQuality: ConnectionQuality = .unknown
+    /// The capability check running now (a first check, a retry or a refresh); others for its server join it.
+    var capabilitiesCheck: (token: UUID, serverID: UUID, task: Task<Void, Never>)?
+    var capabilitiesCheckInFlight: Bool { capabilitiesCheck != nil }
     var lastPingLatency: TimeInterval?
     var isReconnecting: Bool = false
     /// When the next reconnect attempt starts; the retry countdown is derived from it.
@@ -213,7 +211,6 @@ final class AppViewModel {
     var consecutiveFailures = 0
     let maxConsecutiveFailures = 5
     let maxReconnectAttempts = 10
-    let maxSSHLogEntries = 500
     let maxActionTranscriptEntries = 100
     let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
     let userDefaultsServersKey = "com.nodex.servers"
@@ -232,13 +229,10 @@ final class AppViewModel {
     // Polling State Helpers
     var previousCPUSummary: CPUSummary?
     var lastFastPollDate: Date?
-    var lastJournalTimestamp: Date?
     var lastMetricPersistedAt: Date?
     var lastMetricPersistenceSnapshot: MetricPersistenceSnapshot?
-    var latencyHistory: [TimeInterval] = []
     var lastPollInterval: TimeInterval = 2.0
     let minimumPollInterval: TimeInterval = 2.0
-    let maxLatencyHistory = 10
     var alertHistoryByServerID: [UUID: [String: AlertItem]] = [:]
     var alertOverridesByServerID: [UUID: [String: AlertLocalState]] = [:]
     var savedLogSearchesByServerID: [UUID: [SavedLogSearch]] = [:]
@@ -402,19 +396,7 @@ final class AppViewModel {
         let age = lastServicesListed.map { max(0, now.timeIntervalSince($0)) }
         return ServicesListingPolicy.freshness(
             lastSuccessAge: age,
-            serverPollInterval: hostConfig.pollIntervalSeconds
-        )
-    }
-
-    func featureSnapshot(
-        for feature: ServerMonitorFeature,
-        now: Date = .now
-    ) -> FeaturePollSnapshot {
-        featurePollCoordinator.snapshot(
-            for: feature,
-            now: now,
-            configuredPollInterval: configuredPollInterval,
-            serverPollInterval: hostConfig.pollIntervalSeconds
+            input: pollingPolicyInput
         )
     }
 

@@ -12,18 +12,15 @@ extension AppViewModel {
         featurePollCoordinator.start(
             feature: .docker,
             runImmediately: true,
-            configuredPollInterval: { self.configuredPollInterval },
-            serverPollInterval: { self.hostConfig.pollIntervalSeconds },
+            interval: { PollingCadencePolicy.containersInterval(self.pollingPolicyInput) },
             canContinue: { self.featurePollMayContinue(.docker, on: serverID) },
-            poll: { await self.refreshDockerForPolling() }
+            poll: { _ = await self.refreshDockerForPolling() }
         )
-        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     func stopDockerPolling() {
         monitorSession.withdrawFeature(.docker)
         featurePollCoordinator.stop(feature: .docker)
-        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
     }
 
     func refreshDockerForPolling() async -> FeaturePollCoordinator.PollResult {
@@ -37,7 +34,6 @@ extension AppViewModel {
         if isDemoMode {
             refreshDemoContainers()
             updateContainerShortcutCatalog(for: host.id, containers: dockerContainers)
-            featurePollCoordinator.recordSuccess(.docker)
             return .success()
         }
         guard host.capabilities?.hasDocker == true else {
@@ -67,7 +63,6 @@ extension AppViewModel {
             guard mayApplyResult(for: host.id), dockerRefreshToken == refreshToken else { return .skipped }
             let message = containerErrorText(error)
             dockerError = message
-            featurePollCoordinator.recordError(.docker, message: message)
             // The socket refuses an account that the last check did not see refused, such as after an outage:
             // check again, so the next list goes through sudo.
             if ContainerRuntimeFailure(message: message) == .permissionDenied,
@@ -83,7 +78,6 @@ extension AppViewModel {
         if dockerTabActive, !featurePollCoordinator.isPaused {
             await refreshContainerStats(on: host)
         }
-        featurePollCoordinator.recordSuccess(.docker)
         return .success()
     }
 

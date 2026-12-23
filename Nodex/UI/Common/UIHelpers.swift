@@ -105,23 +105,6 @@ struct AppIconView: View {
     }
 }
 
-private struct HapticRefreshableModifier: ViewModifier {
-    let action: () async -> Void
-    @State private var impactTrigger = 0
-    @State private var successTrigger = 0
-
-    func body(content: Content) -> some View {
-        content
-            .refreshable {
-                impactTrigger += 1
-                await action()
-                successTrigger += 1
-            }
-            .sensoryFeedback(.impact(weight: .medium), trigger: impactTrigger)
-            .sensoryFeedback(.success, trigger: successTrigger)
-    }
-}
-
 private struct OutcomeRefreshableModifier: ViewModifier {
     let action: () async -> RefreshFeedback
     @State private var trigger = 0
@@ -138,10 +121,6 @@ private struct OutcomeRefreshableModifier: ViewModifier {
 }
 
 extension View {
-    func hapticRefreshable(action: @escaping () async -> Void) -> some View {
-        self.modifier(HapticRefreshableModifier(action: action))
-    }
-
     /// A pull to refresh whose feedback follows what the work did: success only for a new reading.
     func outcomeRefreshable(action: @escaping () async -> RefreshFeedback) -> some View {
         self.modifier(OutcomeRefreshableModifier(action: action))

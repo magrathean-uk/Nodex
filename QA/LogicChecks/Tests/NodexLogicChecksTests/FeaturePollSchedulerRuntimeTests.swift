@@ -13,17 +13,19 @@ struct FeaturePollSchedulerRuntimeTests {
 
             enum PollingLifecyclePolicy {
                 static func jitteredInterval(base: TimeInterval) -> TimeInterval { base }
-                static func freshnessWindow(forPollInterval interval: TimeInterval) -> TimeInterval { interval * 3 }
             }
 
             actor Gate {
                 private var continuation: CheckedContinuation<Void, Never>?
+                private var isReleased = false
 
                 func wait() async {
+                    if isReleased { return }
                     await withCheckedContinuation { continuation = $0 }
                 }
 
                 func release() {
+                    isReleased = true
                     continuation?.resume()
                     continuation = nil
                 }
@@ -33,52 +35,34 @@ struct FeaturePollSchedulerRuntimeTests {
                 let coordinator = FeaturePollCoordinator()
                 let gate = Gate()
                 var runs = 0
-                let poll: @MainActor () async -> FeaturePollCoordinator.PollResult = {
+                let poll: @MainActor () async -> Void = {
                     runs += 1
-                    if runs == 1 {
-                        await gate.wait()
-                        return .failure("cancelled poll failed")
-                    }
-                    return .success()
+                    if runs == 1 { await gate.wait() }
                 }
 
                 coordinator.start(
                     feature: .services,
                     runImmediately: true,
-                    configuredPollInterval: { 600 },
-                    serverPollInterval: { 600 },
+                    interval: { 600 },
                     canContinue: { true },
                     poll: poll
                 )
                 while runs == 0 { await Task.yield() }
 
-                coordinator.stop(feature: .services)
+                let cancelled = coordinator.stop(feature: .services)
                 coordinator.start(
                     feature: .services,
                     runImmediately: true,
-                    configuredPollInterval: { 600 },
-                    serverPollInterval: { 600 },
+                    interval: { 600 },
                     canContinue: { true },
                     poll: poll
                 )
                 while runs < 2 { await Task.yield() }
 
                 await gate.release()
-                // Once resumed, the cancelled task reaches its defer without
-                // another suspension. Yield a few turns so that cleanup has
-                // run before asserting ownership of the replacement.
-                for _ in 0..<3 { await Task.yield() }
-                let snapshot = coordinator.snapshot(
-                    for: .services,
-                    configuredPollInterval: 600,
-                    serverPollInterval: 600
-                )
-                print(
-                    coordinator.activeFeatures.contains(.services),
-                    snapshot.readiness,
-                    snapshot.errorMessage ?? "nil",
-                    separator: "|"
-                )
+                // Its cleanup has run once the cancelled task itself has ended.
+                await cancelled?.value
+                print(cancelled != nil, coordinator.activeFeatures.contains(.services), runs, separator: "|")
                 coordinator.cancelAll()
                 exit(0)
             }
@@ -86,7 +70,7 @@ struct FeaturePollSchedulerRuntimeTests {
             """
         )
 
-        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "true|ready|nil")
+        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "true|true|2")
     }
 
     @Test
@@ -100,7 +84,6 @@ struct FeaturePollSchedulerRuntimeTests {
 
             enum PollingLifecyclePolicy {
                 static func jitteredInterval(base: TimeInterval) -> TimeInterval { base }
-                static func freshnessWindow(forPollInterval interval: TimeInterval) -> TimeInterval { interval * 3 }
             }
 
             Task { @MainActor in
@@ -109,10 +92,9 @@ struct FeaturePollSchedulerRuntimeTests {
                 coordinator.start(
                     feature: .services,
                     runImmediately: true,
-                    configuredPollInterval: { 600 },
-                    serverPollInterval: { 600 },
+                    interval: { 600 },
                     canContinue: { true },
-                    poll: { runs += 1; return .success() }
+                    poll: { runs += 1 }
                 )
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 print(runs)
