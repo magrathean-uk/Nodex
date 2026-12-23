@@ -7,7 +7,8 @@ struct DockerCommandPolicyTests {
         #expect(DockerCommandAction(rawValue: "start") == .start)
         #expect(DockerCommandAction(rawValue: "stop") == .stop)
         #expect(DockerCommandAction(rawValue: "restart") == .restart)
-        #expect(DockerCommandAction(rawValue: "rm -f") == .removeForce)
+        #expect(DockerCommandAction(rawValue: "unpause") == .unpause)
+        #expect(DockerCommandAction(rawValue: "rm") == .remove)
     }
 
     @Test
@@ -38,7 +39,9 @@ struct DockerCommandPolicyTests {
         #expect(DockerCommandPolicy.validatedAction("start") == .start)
         #expect(DockerCommandPolicy.validatedAction("stop") == .stop)
         #expect(DockerCommandPolicy.validatedAction("restart") == .restart)
-        #expect(DockerCommandPolicy.validatedAction("rm -f") == .removeForce)
+        #expect(DockerCommandPolicy.validatedAction("rm") == .remove)
+        // A forced removal would kill a container that started since the last list was read.
+        #expect(DockerCommandPolicy.validatedAction("rm -f") == nil)
     }
 
     @Test
@@ -48,31 +51,5 @@ struct DockerCommandPolicyTests {
         #expect(DockerCommandPolicy.validatedAction("restart; whoami") == nil)
         #expect(DockerCommandPolicy.validatedAction("") == nil)
         #expect(DockerCommandPolicy.validatedAction("RM -F") == nil)  // case-sensitive
-    }
-
-    /// `sanitizedLogTail` clamps the requested log-line count into a
-    /// bounded range. Critical because the count flows directly into a
-    /// `journalctl --lines=<N>` command — without clamping, a caller
-    /// could accidentally request millions of lines.
-    @Test
-    func sanitizedLogTailClampsBelowMinimumToOne() {
-        #expect(DockerCommandPolicy.sanitizedLogTail(0) == 1)
-        #expect(DockerCommandPolicy.sanitizedLogTail(-100) == 1)
-        #expect(DockerCommandPolicy.sanitizedLogTail(.min) == 1)
-    }
-
-    @Test
-    func sanitizedLogTailPassesValueInRangeUnchanged() {
-        #expect(DockerCommandPolicy.sanitizedLogTail(1) == 1)
-        #expect(DockerCommandPolicy.sanitizedLogTail(50) == 50)
-        #expect(DockerCommandPolicy.sanitizedLogTail(500) == 500)
-        #expect(DockerCommandPolicy.sanitizedLogTail(2000) == 2000)
-    }
-
-    @Test
-    func sanitizedLogTailClampsAboveMaximum() {
-        #expect(DockerCommandPolicy.sanitizedLogTail(2001) == 2000)
-        #expect(DockerCommandPolicy.sanitizedLogTail(50_000) == 2000)
-        #expect(DockerCommandPolicy.sanitizedLogTail(.max) == 2000)
     }
 }

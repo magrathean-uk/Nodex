@@ -34,11 +34,13 @@ final class ServerConfigRecord {
     var journalUseRoot: Bool = false
 
     var createdAt: Date
+    /// Nothing sets or reads it. It stays until the next schema version, which can drop it with a migration.
     var lastConnectedAt: Date?
 
     // ServerCapabilities (inline)
     var kernel: String?
     var hasLsblk: Bool = false
+    /// No longer checked or read. They stay because removing a stored field changes the schema.
     var hasLsblkJSON: Bool = false
     var hasIPJSON: Bool = false
     var hasSystemctl: Bool = false
@@ -134,8 +136,6 @@ final class ServerConfigRecord {
         if let caps = config.capabilities {
             self.kernel = caps.kernel
             self.hasLsblk = caps.hasLsblk
-            self.hasLsblkJSON = caps.hasLsblkJSON
-            self.hasIPJSON = caps.hasIPJSON
             self.hasSystemctl = caps.hasSystemctl
             self.hasJournalctl = caps.hasJournalctl
             self.hasSudo = caps.hasSudo
@@ -179,8 +179,6 @@ final class ServerConfigRecord {
             capabilities = ServerCapabilities(
                 kernel: kernel,
                 hasLsblk: hasLsblk,
-                hasLsblkJSON: hasLsblkJSON,
-                hasIPJSON: hasIPJSON,
                 hasSystemctl: hasSystemctl,
                 hasJournalctl: hasJournalctl,
                 hasSudo: hasSudo,
@@ -260,10 +258,6 @@ final class KnownHostKeyRecord {
 
     static func makeKey(host: String, port: Int) -> String {
         "\(host.lowercased())|\(port)"
-    }
-
-    static func legacyKey(host: String, port: Int, username: String) -> String {
-        "\(host.lowercased())|\(port)|\(username.lowercased())"
     }
 }
 

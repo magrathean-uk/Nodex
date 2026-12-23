@@ -135,6 +135,54 @@ enum KeychainHelper {
         #endif
     }
 
+    /// The IDs of every stored item, or nil when the Keychain did not answer: "could not list" is not "none".
+    static func storedIDs() -> [String]? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        var result: AnyObject?
+        switch SecItemCopyMatching(query as CFDictionary, &result) {
+        case errSecSuccess:
+            return (result as? [[String: Any]])?.compactMap { $0[kSecAttrAccount as String] as? String }
+        case errSecItemNotFound:
+            return []
+        default:
+            return nil
+        }
+    }
+
+    private static let accessClassKey = "com.nodex.keychain.accessClass.v1"
+
+    /// The first App Store versions saved items that a locked phone can still read, and an item keeps the
+    /// access class it was saved with. Moves them all to the class that `save` uses, once per install. Only an
+    /// answer that covers every item counts as done, so a launch on a locked phone tries again next time.
+    static func tightenStoredItemsOnce(
+        defaults: UserDefaults = .standard,
+        update: () -> OSStatus = tightenStoredItems
+    ) {
+        guard !defaults.bool(forKey: accessClassKey) else { return }
+        let status = update()
+        if status == errSecSuccess || status == errSecItemNotFound {
+            defaults.set(true, forKey: accessClassKey)
+        }
+    }
+
+    private static func tightenStoredItems() -> OSStatus {
+        let everyItem: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        let attributes: [String: Any] = [
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        return SecItemUpdate(everyItem as CFDictionary, attributes as CFDictionary)
+    }
+
     enum KeychainError: Error {
         case saveFailed(OSStatus)
         case updateFailed(OSStatus)
@@ -419,26 +467,6 @@ enum DistroFamily: String, Codable, CaseIterable, Identifiable, Sendable {
             return .pacman
         }
     }
-
-    var group: DistroGroup {
-        switch self {
-        case .debian:
-            return .debian
-        case .fedora, .rhel:
-            return .redhat
-        case .suse, .opensuse:
-            return .suse
-        case .arch:
-            return .arch
-        }
-    }
-}
-
-enum DistroGroup: String, Sendable {
-    case debian = "Debian-based"
-    case redhat = "Red Hat-based"
-    case suse = "SUSE-based"
-    case arch = "Arch-based"
 }
 
 enum PackageManager: String, Codable, Hashable, Sendable {
@@ -446,19 +474,6 @@ enum PackageManager: String, Codable, Hashable, Sendable {
     case dnf = "dnf"
     case zypper = "zypper"
     case pacman = "pacman"
-
-    var updateCommand: String {
-        switch self {
-        case .apt:
-            return "apt-get update"
-        case .dnf:
-            return "dnf check-update || true"
-        case .zypper:
-            return "zypper refresh"
-        case .pacman:
-            return "pacman -Sy"
-        }
-    }
 }
 
 struct HostConfig: Identifiable, Codable, Equatable, Sendable {
@@ -475,7 +490,8 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
     var journalUseRoot: Bool = false
     var pollIntervalSeconds: Int
     var alertLookbackMinutes: Int
-    var publicIPEnabled: Bool = true
+    /// Off unless the user turns it on: the lookup makes the server call outside services.
+    var publicIPEnabled: Bool = false
     var distro: DistroFamily = .debian
     var capabilities: ServerCapabilities?
     var tmuxEnabled: Bool = false
@@ -495,7 +511,7 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
         journalUseRoot: Bool = false,
         pollIntervalSeconds: Int,
         alertLookbackMinutes: Int,
-        publicIPEnabled: Bool = true,
+        publicIPEnabled: Bool = false,
         distro: DistroFamily = .debian,
         capabilities: ServerCapabilities? = nil,
         tmuxEnabled: Bool = false,
@@ -546,6 +562,7 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
         journalUseRoot = try container.decodeIfPresent(Bool.self, forKey: .journalUseRoot) ?? false
         pollIntervalSeconds = try container.decode(Int.self, forKey: .pollIntervalSeconds)
         alertLookbackMinutes = try container.decode(Int.self, forKey: .alertLookbackMinutes)
+        // A server saved before the setting existed keeps the lookup it had.
         publicIPEnabled = try container.decodeIfPresent(Bool.self, forKey: .publicIPEnabled) ?? true
         distro = try container.decodeIfPresent(DistroFamily.self, forKey: .distro) ?? .debian
         capabilities = try container.decodeIfPresent(ServerCapabilities.self, forKey: .capabilities)
@@ -564,8 +581,6 @@ struct ServerGroupSection: Identifiable, Equatable, Sendable {
 struct ServerCapabilities: Codable, Hashable, Sendable {
     var kernel: String?
     var hasLsblk: Bool = false
-    var hasLsblkJSON: Bool = false
-    var hasIPJSON: Bool = false
     var hasSystemctl: Bool = false
     var hasJournalctl: Bool = false
     var hasSudo: Bool = false
@@ -585,8 +600,6 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     init(
         kernel: String? = nil,
         hasLsblk: Bool = false,
-        hasLsblkJSON: Bool = false,
-        hasIPJSON: Bool = false,
         hasSystemctl: Bool = false,
         hasJournalctl: Bool = false,
         hasSudo: Bool = false,
@@ -604,8 +617,6 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     ) {
         self.kernel = kernel
         self.hasLsblk = hasLsblk
-        self.hasLsblkJSON = hasLsblkJSON
-        self.hasIPJSON = hasIPJSON
         self.hasSystemctl = hasSystemctl
         self.hasJournalctl = hasJournalctl
         self.hasSudo = hasSudo
@@ -623,7 +634,7 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case kernel, hasLsblk, hasLsblkJSON, hasIPJSON
+        case kernel, hasLsblk
         case hasSystemctl, hasJournalctl, hasSudo, passwordlessSudo, packageManager
         case hasSysstat, hasSensors
         case hasNvme, hasEthtool, hasDocker, dockerNeedsSudo, isPodman, hasTmux, tmuxWorks
@@ -633,8 +644,6 @@ struct ServerCapabilities: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         kernel = try container.decodeIfPresent(String.self, forKey: .kernel)
         hasLsblk = try container.decodeIfPresent(Bool.self, forKey: .hasLsblk) ?? false
-        hasLsblkJSON = try container.decodeIfPresent(Bool.self, forKey: .hasLsblkJSON) ?? false
-        hasIPJSON = try container.decodeIfPresent(Bool.self, forKey: .hasIPJSON) ?? false
         hasSystemctl = try container.decodeIfPresent(Bool.self, forKey: .hasSystemctl) ?? false
         hasJournalctl = try container.decodeIfPresent(Bool.self, forKey: .hasJournalctl) ?? false
         hasSudo = try container.decodeIfPresent(Bool.self, forKey: .hasSudo) ?? false
@@ -696,35 +705,38 @@ struct DockerContainer: Identifiable, Sendable, Equatable {
     let command: String
     /// Nil when the container has no health check.
     var health: ContainerHealthCheck? = nil
+    /// Read from root's Podman, which is separate from the login user's: every command for it goes through sudo.
+    var runsAsRoot = false
+
+    /// The name with its owner, because root and the login user can each have a container of the same name. It is
+    /// what Shortcuts, routes and confirmations use; no container name holds a space, so it matches nothing else.
+    var ownedName: String { runsAsRoot ? "\(name) (root)" : name }
+
+    /// Whether a route means this container: by its ID, or by its name for one that was created again since.
+    func isMeant(by routeIdentifier: String?) -> Bool {
+        routeIdentifier == id || routeIdentifier == shortID || routeIdentifier == ownedName
+    }
 
     var isRunning: Bool { status.isRunning }
     /// A container that fails its health check still has the state "running".
     var isUnhealthy: Bool { isRunning && health == .unhealthy }
 }
 
+/// Nil is a value the runtime could not read, never 0.
 struct DockerContainerStats: Identifiable, Sendable {
     let id: String
     let name: String
-    let cpuPercent: Double
-    let memUsageBytes: Int64
-    let memLimitBytes: Int64
-    let memPercent: Double
-    let netRxBytes: Int64
-    let netTxBytes: Int64
-    let blockReadBytes: Int64
-    let blockWriteBytes: Int64
-    let pids: Int
+    let cpuPercent: Double?
+    let memUsageBytes: Int64?
+    let memLimitBytes: Int64?
+    let memPercent: Double?
+    let netRxBytes: Int64?
+    let netTxBytes: Int64?
+    let blockReadBytes: Int64?
+    let blockWriteBytes: Int64?
+    let pids: Int?
 
-    var memPercent0to100: Double { min(memPercent, 100) }
-}
-
-struct DockerImage: Identifiable, Sendable {
-    let id: String
-    let repository: String
-    let tag: String
-    let digest: String
-    let createdSince: String
-    let size: String
+    var memPercent0to100: Double? { memPercent.map { min($0, 100) } }
 }
 
 struct DockerContainerEvent: Identifiable, Sendable, Equatable {
@@ -744,55 +756,27 @@ struct TemperatureReading: Identifiable, Equatable, Sendable {
     let currentCelsius: Double
     let highCelsius: Double?
     let criticalCelsius: Double?
-
-    var temperatureStatus: TemperatureStatus {
-        if let critical = criticalCelsius, currentCelsius >= critical {
-            return .critical
-        }
-        if let high = highCelsius, currentCelsius >= high {
-            return .warning
-        }
-        if currentCelsius >= 80 {
-            return .warning
-        }
-        return .normal
-    }
-}
-
-enum TemperatureStatus: Sendable {
-    case normal
-    case warning
-    case critical
-
-    var color: String {
-        switch self {
-        case .normal: return "green"
-        case .warning: return "orange"
-        case .critical: return "red"
-        }
-    }
+    /// When it was read, which is when it is made. A reading kept over later polls keeps its time.
+    var observedAt = Date()
 }
 
 struct SystemTemperatures: Equatable, Sendable {
     var cpu: TemperatureReading?
     var gpu: TemperatureReading?
     var all: [TemperatureReading] = []
-
-    var averageCpuTemp: Double? {
-        cpu?.currentCelsius
-    }
 }
 
 struct OverviewMetrics: Equatable, Sendable {
     var timestamp: Date
 
     // CPU
-    var cpuUsagePercent: Double
+    /// Nil without a reading; `cpuIsWaiting` says whether one is on its way.
+    var cpuUsagePercent: Double?
     var cpuCores: [CpuCoreLoad]
     var cpuTemperature: TemperatureReading?
-    var load1: Double
-    var load5: Double
-    var load15: Double
+    var load1: Double?
+    var load5: Double?
+    var load15: Double?
 
     // Memory
     var memUsedBytes: Int64
@@ -806,21 +790,21 @@ struct OverviewMetrics: Equatable, Sendable {
     var swapUsedBytes: Int64
     var swapTotalBytes: Int64
 
-    // Root filesystem
-    var rootUsedBytes: Int64
-    var rootTotalBytes: Int64
-
-    // Other filesystems
+    // Filesystems, the root volume included
     var volumes: [DiskVolume]
 
     // Uptime
     var uptimeSeconds: Int64
 
     // Availability (#32). Defaults keep every existing initialiser valid.
-    /// True until a second counter sample exists; `cpuUsagePercent` is then not a reading.
+    /// True until a second counter sample exists, so there is no usage yet.
     var cpuIsWaiting: Bool = false
-    /// When `rootUsedBytes` and `rootTotalBytes` were measured; nil when never. Core polls leave it alone.
-    var rootObservedAt: Date?
+    /// When `volumes` were measured; nil when never. Core polls leave it alone.
+    var volumesObservedAt: Date?
+    /// The last check could not read every file system, so `volumes` can miss one or hold an old reading.
+    var volumesIncomplete: Bool = false
+
+    var rootVolume: DiskVolume? { volumes.first { $0.mountPoint == "/" } }
 }
 
 struct CpuCoreLoad: Identifiable, Equatable, Sendable {
@@ -859,10 +843,13 @@ struct LogEvent: Identifiable, Equatable, Sendable {
     var raw: String? = nil
 }
 
-extension LogEvent {
-    var eventDescription: String {
-        message
-    }
+/// One read of the journal: its entries, and what the read says it left out.
+struct JournalReading: Equatable, Sendable {
+    var events: [LogEvent] = []
+    /// Entries journalctl printed that could not be decoded.
+    var unreadableEntries = 0
+    /// journalctl said that this account does not see the system's messages.
+    var hiddenFromAccount = false
 }
 
 struct AlertItem: Identifiable, Equatable, Sendable {
@@ -887,18 +874,23 @@ struct AlertItem: Identifiable, Equatable, Sendable {
             return true
         case .other(let state):
             let lowered = state.lowercased()
-            return lowered == "active" || lowered == "exited" || lowered == "inactive"
+            return ["active", "exited", "inactive", "masked"].contains(lowered)
         case .failed:
             return false
         }
     }
 
+    /// Still open but snoozed: left out of the active list and counted apart. A recovered alert is listed as resolved.
+    var isSnoozedAway: Bool {
+        !isResolved && localState?.isSnoozed(now: .now) == true
+    }
+
     var statusLabel: String {
-        if localState?.isSnoozed(now: .now) == true {
+        if isSnoozedAway {
             return "Snoozed"
         }
         if localState?.isAcknowledged == true && !isResolved {
-            return "Acked"
+            return "Acknowledged"
         }
         if currentServiceState == .failed {
             return "Failed"
@@ -934,10 +926,15 @@ struct DiskVolume: Identifiable, Equatable, Sendable {
     var totalBytes: Int64
     var usedBytes: Int64
     var fsType: String?
+    /// df's capacity figure, as the health rules use it; nil when df gave none.
+    var usagePercent: Double?
+}
 
-    var usagePercent: Double {
-        guard totalBytes > 0 else { return 0 }
-        return (Double(usedBytes) / Double(totalBytes)) * 100
+extension DiskVolume {
+    init(mount: DiskMount) {
+        self.init(
+            mountPoint: mount.mountPoint, totalBytes: mount.totalBytes, usedBytes: mount.usedBytes,
+            fsType: mount.fsType, usagePercent: mount.usagePercent)
     }
 }
 
@@ -945,40 +942,22 @@ struct DiskVolume: Identifiable, Equatable, Sendable {
 
 struct CPUCoreSample: Identifiable, Equatable, Sendable {
     let id: Int
-    let user: Double
-    let system: Double
-    let idle: Double
-    let iowait: Double
     let totalUsage: Double
 }
 
 struct CPUSummary: Equatable, Sendable {
-    let totalUsage: Double
+    /// Nil when the counters were not readable or there is no earlier sample to compare them with.
+    let totalUsage: Double?
     let perCore: [CPUCoreSample]
-    let load1: Double
-    let load5: Double
-    let load15: Double
+    /// Nil when the server did not report its load.
+    let load1: Double?
+    let load5: Double?
+    let load15: Double?
     let uptimeSeconds: TimeInterval
-    var rawTotals: [String: CPUTickSnapshot] = [:]
-}
+    var rawTotals: [String: CPUTicks] = [:]
 
-struct CPUTickSnapshot: Equatable, Sendable {
-    let user: Double
-    let nice: Double
-    let system: Double
-    let idle: Double
-    let iowait: Double
-    let irq: Double
-    let softirq: Double
-    let steal: Double
-
-    var total: Double {
-        user + nice + system + idle + iowait + irq + softirq + steal
-    }
-
-    var idleTotal: Double {
-        idle + iowait
-    }
+    /// The counters were read, so the next sample gives a usage.
+    var isWaiting: Bool { totalUsage == nil && rawTotals["cpu"] != nil }
 }
 
 struct MemoryInfo: Equatable, Sendable {
@@ -999,16 +978,8 @@ struct DiskMount: Identifiable, Equatable, Sendable {
     let fsType: String
     let totalBytes: Int64
     let usedBytes: Int64
-}
-
-struct DiskDeviceStats: Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let readBytesPerSec: Double
-    let writeBytesPerSec: Double
-    let readIOPS: Double
-    let writeIOPS: Double
-    let utilPercent: Double
+    /// df's capacity figure; nil when it printed none.
+    let usagePercent: Double?
 }
 
 struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
@@ -1016,22 +987,21 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
     let name: String
     let ipv4: String?
     let ipv6: String?
-    let rxBytesPerSec: Double
-    let txBytesPerSec: Double
+    /// Nil until two readings of the counters exist.
+    let rxBytesPerSec: Double?
+    let txBytesPerSec: Double?
     let rxTotalBytes: Int64
     let txTotalBytes: Int64
     let isUp: Bool
     let isDefaultRoute: Bool
     let speed: String?
-    var rxHistory: [Double] = []
-    var txHistory: [Double] = []
     /// What the kernel reported for the link; `.notReported` when only the counters were read.
     var linkState: NetworkLinkState = .notReported
 
     var ipv4Address: String? { ipv4 }
     var ipv6Address: String? { ipv6 }
-    var rxRate: Double { rxBytesPerSec }
-    var txRate: Double { txBytesPerSec }
+    var rxRate: Double? { rxBytesPerSec }
+    var txRate: Double? { txBytesPerSec }
     var rxBytes: Int64 { rxTotalBytes }
     var txBytes: Int64 { txTotalBytes }
 
@@ -1044,7 +1014,6 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
 }
 
 typealias NetworkInterface = NetworkInterfaceSample
-typealias ServiceUnit = ServiceInfo
 
 enum ServiceState: Equatable, Sendable {
     case running
@@ -1063,16 +1032,6 @@ struct ServiceInfo: Identifiable, Equatable, Sendable {
     let state: ServiceState
 }
 
-struct ProcessInfo: Identifiable, Equatable, Sendable {
-    let id: Int
-    let pid: Int
-    let ppid: Int
-    let user: String
-    let cpuPercent: Double
-    let memPercent: Double
-    let command: String
-}
-
 struct PublicIPInfo: Equatable, Sendable {
     let ipv4: String?
 }
@@ -1081,44 +1040,7 @@ struct SystemSnapshot: Equatable, Sendable {
     let cpu: CPUSummary
     let memory: MemoryInfo
     let mounts: [DiskMount]
-    let disks: [DiskDeviceStats]
     let interfaces: [NetworkInterfaceSample]
-}
-
-// MARK: - SSH Logging & Connection Quality
-
-struct SSHLogEntry: Identifiable, Equatable, Sendable {
-    let id = UUID()
-    let timestamp: Date
-    let direction: Direction
-    let command: String
-    let content: String
-    let duration: TimeInterval?
-    let error: String?
-
-    enum Direction: String, Equatable {
-        case sent = "TX"
-        case received = "RX"
-        case error = "ERR"
-    }
-}
-
-enum ConnectionQuality: String, Equatable, Sendable {
-    case excellent = "Excellent"
-    case good = "Good"
-    case fair = "Fair"
-    case poor = "Poor"
-    case unknown = "Unknown"
-
-    var color: String {
-        switch self {
-        case .excellent: return "green"
-        case .good: return "green"
-        case .fair: return "orange"
-        case .poor: return "red"
-        case .unknown: return "gray"
-        }
-    }
 }
 
 // MARK: - Action Types
@@ -1126,6 +1048,10 @@ enum ConnectionQuality: String, Equatable, Sendable {
 enum QuickActionResult: Sendable {
     case success(String)
     case failure(String)
+    /// The command was sent, but its answer was lost: it may have worked.
+    case unknown(String)
+    /// sudo refused, so the command was not sent.
+    case sudoRefused(SudoPrimeFailure, String)
 }
 
 enum ServiceAction: String, CaseIterable, Equatable, Sendable {
@@ -1160,31 +1086,15 @@ enum ServiceAction: String, CaseIterable, Equatable, Sendable {
         self != .status
     }
 
-    func command(for serviceName: String) -> String {
-        guard let validated = try? SystemdUnitName(serviceName, requireService: true).rawValue,
-              let quoted = try? ShellArgument.quote(validated)
-        else { return "echo 'invalid service name'" }
+    /// Throws for a name that is not a service unit, so nothing is sent for it.
+    func command(for serviceName: String) throws -> String {
+        let quoted = try ShellArgument.quote(SystemdUnitName(serviceName, requireService: true).rawValue)
         switch self {
         case .status:
-            return "systemctl is-active \(quoted)"
+            // is-active exits with a status for every state but active; the word it prints is the answer.
+            return "systemctl is-active \(quoted) || true"
         default:
             return "systemctl \(rawValue) \(quoted)"
-        }
-    }
-}
-
-enum ProcessSignal: String, Equatable, Sendable {
-    case term = "SIGTERM"
-    case kill = "SIGKILL"
-    case hup = "SIGHUP"
-    case int = "SIGINT"
-
-    var flag: String {
-        switch self {
-        case .term: return "-15"
-        case .kill: return "-9"
-        case .hup: return "-1"
-        case .int: return "-2"
         }
     }
 }

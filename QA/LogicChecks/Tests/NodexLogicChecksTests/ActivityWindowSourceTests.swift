@@ -6,7 +6,7 @@ import Testing
 /// Issue #51: service and container activity read a frozen interval once and show only the newest request.
 struct ActivityWindowSourceTests {
     private static func read(_ path: String) throws -> String {
-        try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        try SourceHarness.text(path)
     }
 
     @Test

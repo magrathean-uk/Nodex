@@ -8,16 +8,22 @@ private struct JournalRootPrompt: Identifiable {
     let serverName: String
 }
 
+/// A row that opened a sheet, with the server it came from: the selection can change while the sheet is open.
+private struct ServerBound<Item: Identifiable>: Identifiable {
+    let item: Item
+    let serverID: UUID
+    var id: Item.ID { item.id }
+}
+
 struct AlertsView: View {
     @Environment(AppViewModel.self) private var viewModel
     /// One per view: with two windows, closing one must not stop the poll of the other.
     @State private var pollOwner = UUID().uuidString
-    @State private var selectedAlert: AlertItem?
-    @State private var selectedService: ServiceInfo?
+    @State private var selectedAlert: ServerBound<AlertItem>?
+    @State private var selectedService: ServerBound<ServiceInfo>?
     @State private var searchText = ""
-    @State private var alertFilter: AlertFilter = .all
+    @State private var alertFilter: AlertsFilter = .all
     @State private var rootPrompt: JournalRootPrompt?
-    @State private var sudoPassword = ""
     @State private var showRootError = false
     @State private var rootErrorMessage = ""
     @State private var isEnablingRoot = false
@@ -28,37 +34,40 @@ struct AlertsView: View {
                 connectionBanner
             }
 
-            AppSegmentedControl(selection: $alertFilter, options: AlertFilter.allCases) { $0.label }
+            AppSegmentedControl(selection: $alertFilter, options: AlertsFilter.allCases) { $0.rawValue }
                 .plainListRow()
 
             alertsSection
+
+            snoozedSection
+
+            Card { InspectionLink(kind: .logs) }
 
             journalAccessCard
 
             serviceJournalSection
         }
-        .listStyle(.insetGrouped)
+        .screenList()
         .animation(DS.springSnappy, value: viewModel.connectionState)
         .animation(DS.springSnappy, value: alertFilter)
         .navigationTitle("Alerts")
         .searchable(text: $searchText, prompt: "Search services")
-        .sheet(item: $selectedAlert) { alert in
-            AlertDetailView(alert: alert)
+        .sheet(item: $selectedAlert) { selection in
+            AlertDetailView(alert: selection.item, serverID: selection.serverID)
         }
-        .sheet(item: $selectedService) { service in
-            ServiceJournalView(service: service)
+        .sheet(item: $selectedService) { selection in
+            ServiceJournalView(service: selection.item, serverID: selection.serverID)
         }
         .sheet(item: $rootPrompt) { prompt in
             PasswordPromptSheet(
                 title: "Enter Sudo Password",
                 message: "Use sudo on \(prompt.serverName) to read system journal entries for alerts and services.",
                 confirmTitle: "Enable",
-                password: $sudoPassword,
                 onConfirm: { password in
                     isEnablingRoot = true
                     Task {
                         let success = await viewModel.enableJournalRoot(
-                            password: password, expectedServerID: prompt.id)
+                            password: password, passwordIsTyped: true, expectedServerID: prompt.id)
                         if !success {
                             await MainActor.run {
                                 rootErrorMessage = viewModel.hostConfig.id == prompt.id
@@ -81,17 +90,15 @@ struct AlertsView: View {
         }
         .onChange(of: viewModel.selectedServerID) { _, _ in
             rootPrompt = nil
-            sudoPassword = ""
+            selectedAlert = nil
+            selectedService = nil
         }
         .alert("Sudo Error", isPresented: $showRootError) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(rootErrorMessage)
         }
-        .hapticRefreshable {
-            await viewModel.refreshAlertsNow()
-            await viewModel.refreshServices()
-        }
+        .outcomeRefreshable { await viewModel.refreshOrConnect(scope: .alerts) }
         .onAppear {
             viewModel.requestAlertsPolling(owner: pollOwner)
             viewModel.requestServicesPolling(owner: pollOwner)
@@ -150,22 +157,45 @@ struct AlertsView: View {
 
     private var alertsSection: some View {
         Card(title: "Alerts", footer: countsFooter) {
+            AlertsCheckNotices()
             if filteredAlerts.isEmpty {
-                ContentUnavailableView {
-                    Label {
-                        Text(emptyAlertsTitle)
-                    } icon: {
-                        Image(systemName: alertsCheckIsCurrent ? "checkmark.shield.fill" : "questionmark.circle")
-                            .foregroundStyle(alertsCheckIsCurrent ? DS.success : DS.textSecondary)
-                    }
-                } description: {
-                    Text(emptyAlertsSubtitle)
-                }
+                emptyAlertsView
             } else {
-                ForEach(filteredAlerts) { alert in
-                    AlertCard(alert: alert) { selectedAlert = alert }
-                }
+                alertCards(filteredAlerts)
             }
+        }
+    }
+
+    /// Snoozed alerts still count as open, and a snooze tapped by mistake can be cleared here.
+    @ViewBuilder
+    private var snoozedSection: some View {
+        let snoozed = viewModel.snoozedAlerts
+        if !snoozed.isEmpty {
+            Card(title: "Snoozed", footer: "Still open, but hidden on this device until the snooze ends. Open one to clear it.") {
+                alertCards(snoozed)
+            }
+        }
+    }
+
+    private func alertCards(_ alerts: [AlertItem]) -> some View {
+        ForEach(alerts) { alert in
+            AlertCard(alert: alert) {
+                selectedAlert = ServerBound(item: alert, serverID: viewModel.hostConfig.id)
+            }
+        }
+    }
+
+    private var emptyAlertsView: some View {
+        let state = emptyState
+        return ContentUnavailableView {
+            Label {
+                Text(state.title)
+            } icon: {
+                Image(systemName: state.isAllClear ? "checkmark.shield.fill" : "questionmark.circle")
+                    .foregroundStyle(state.isAllClear ? DS.success : DS.textSecondary)
+            }
+        } description: {
+            Text(state.subtitle)
         }
     }
 
@@ -198,7 +228,15 @@ struct AlertsView: View {
                     }
                 }
             )
+            if journalNeedsPassword, !isEnablingRoot {
+                CardRow(title: "Enter Sudo Password", leadingIcon: "key", action: { attemptEnableRootAccess() })
+            }
         }
+    }
+
+    /// Journal access is on, but sudo has no password that works, as after a new connection when none is saved.
+    private var journalNeedsPassword: Bool {
+        !isRootUser && viewModel.journalUseRoot && viewModel.alertsCheck.needsSudoPassword
     }
 
     // MARK: - Service Journal Section
@@ -229,6 +267,12 @@ struct AlertsView: View {
                 title: "Services unavailable",
                 subtitle: error
             )
+        } else if viewModel.services.isEmpty && !viewModel.hasServiceListing {
+            EmptyStateCard(
+                icon: "bolt.horizontal",
+                title: "Loading services…",
+                subtitle: "Waiting for the first listing"
+            )
         } else if filteredServiceUnits.isEmpty {
             EmptyStateCard(
                 icon: "tray",
@@ -239,7 +283,7 @@ struct AlertsView: View {
         } else {
             ForEach(filteredServiceUnits) { service in
                 ServiceJournalRow(service: service) {
-                    selectedService = service
+                    selectedService = ServerBound(item: service, serverID: viewModel.hostConfig.id)
                 }
             }
         }
@@ -248,34 +292,21 @@ struct AlertsView: View {
     // MARK: - Computed Properties
 
     private var countsFooter: String? {
-        guard viewModel.alertsCheck.lastSuccess != nil else { return nil }
-        let counts = AlertsDisclosurePolicy.counts(resolvedFlags: viewModel.alerts.map(\.isResolved))
+        guard let lastSuccess = viewModel.alertsCheck.lastSuccess else { return nil }
+        let counts = AlertsDisclosurePolicy.counts(resolvedFlags: viewModel.listedAlerts.map(\.isResolved))
+        let snoozed = viewModel.snoozedAlerts.count
         return "\(counts.active) active, \(counts.resolved) resolved"
+            + (snoozed > 0 ? ", \(snoozed) snoozed" : "")
+            + ". Checked \(lastSuccess.formatted(date: .omitted, time: .shortened))."
     }
 
-    /// An earlier reading does not vouch for a check that has failed since.
-    private var alertsCheckIsCurrent: Bool {
-        viewModel.alertsCheck.lastSuccess != nil && viewModel.alertsCheck.failure == nil
-    }
-
-    private var emptyAlertsTitle: String {
-        if alertsCheckIsCurrent { return "No Active Alerts" }
-        return viewModel.alertsCheck.isChecking ? "Checking…" : "Not Checked"
-    }
-
-    private var emptyAlertsSubtitle: String {
-        guard alertsCheckIsCurrent else {
-            // The last failure stays stored until a check succeeds, so a running check comes first.
-            if viewModel.alertsCheck.isChecking { return "Checking the server journal…" }
-            if let failure = viewModel.alertsCheck.failure { return "Alerts could not be checked: \(failure)" }
-            return "Alerts have not been checked yet."
-        }
-        switch alertFilter {
-        case .all: return "Nothing found in the checked window."
-        case .critical: return "No critical alerts detected"
-        case .warning: return "No warnings at this time"
-        case .resolved: return "No resolved alerts found"
-        }
+    private var emptyState: AlertsEmptyState {
+        AlertsEmptyState(
+            filter: alertFilter,
+            check: viewModel.alertsCheck,
+            active: viewModel.listedAlerts.filter { !$0.isResolved }.count,
+            snoozed: viewModel.snoozedAlerts.count
+        )
     }
 
     private var isRootUser: Bool {
@@ -293,6 +324,9 @@ struct AlertsView: View {
         if isEnablingRoot {
             return "Enabling sudo access…"
         }
+        if journalNeedsPassword {
+            return "Sudo needs its password before the journal can be read"
+        }
         return viewModel.journalUseRoot
             ? "Using sudo for journal access"
             : "Enable to read system journal entries"
@@ -306,12 +340,11 @@ struct AlertsView: View {
         Task {
             if let saved = await viewModel.getSudoPassword() {
                 let success = await viewModel.enableJournalRoot(
-                    password: saved, expectedServerID: prompt.id)
+                    password: saved, passwordIsTyped: false, expectedServerID: prompt.id)
                 await viewModel.refreshAlertsNow()
                 await MainActor.run {
                     isEnablingRoot = false
                     if !success, viewModel.hostConfig.id == prompt.id {
-                        sudoPassword = ""
                         rootPrompt = prompt
                     }
                 }
@@ -325,17 +358,12 @@ struct AlertsView: View {
     }
 
     private var filteredAlerts: [AlertItem] {
-        viewModel.alerts.filter { alert in
-            switch alertFilter {
-            case .all:
-                return true
-            case .critical:
-                return alert.severity == .critical
-            case .warning:
-                return alert.severity == .warning
-            case .resolved:
-                return alert.isResolved
-            }
+        viewModel.listedAlerts.filter { alert in
+            alertFilter.includes(
+                isCritical: alert.severity == .critical,
+                isWarning: alert.severity == .warning,
+                isResolved: alert.isResolved
+            )
         }
         .sorted { $0.lastSeen > $1.lastSeen }
     }
@@ -348,17 +376,6 @@ struct AlertsView: View {
                 || $0.description.localizedStandardContains(searchText)
         }
     }
-}
-
-// MARK: - AlertFilter
-
-private enum AlertFilter: String, CaseIterable {
-    case all = "All"
-    case critical = "Critical"
-    case warning = "Warning"
-    case resolved = "Resolved"
-
-    var label: String { rawValue }
 }
 
 // MARK: - AlertCard
@@ -390,7 +407,7 @@ private struct AlertCard: View {
         if alert.isResolved {
             return "checkmark.circle.fill"
         }
-        if alert.localState?.isSnoozed(now: .now) == true {
+        if alert.isSnoozedAway {
             return "moon.zzz.fill"
         }
         if alert.localState?.isAcknowledged == true {
@@ -407,7 +424,7 @@ private struct AlertCard: View {
         if alert.isResolved {
             return DS.success
         }
-        if alert.localState?.isSnoozed(now: .now) == true {
+        if alert.isSnoozedAway {
             return DS.textSecondary
         }
         if alert.localState?.isAcknowledged == true {
@@ -421,7 +438,7 @@ private struct AlertCard: View {
     }
 
     private var statusChipStyle: DSChipStyle {
-        if alert.localState?.isSnoozed(now: .now) == true {
+        if alert.isSnoozedAway {
             return .statusNeutral
         }
         if alert.localState?.isAcknowledged == true && !alert.isResolved {
@@ -440,6 +457,7 @@ private struct AlertCard: View {
 
 private struct AlertDetailView: View {
     let alert: AlertItem
+    let serverID: UUID
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.dismiss) private var dismiss
 
@@ -467,7 +485,7 @@ private struct AlertDetailView: View {
     }
 
     private var localActionsAvailable: Bool {
-        viewModel.selectedServerID != nil
+        viewModel.selectedServerID == serverID
     }
 
     private var header: some View {
@@ -506,17 +524,17 @@ private struct AlertDetailView: View {
     private var localStateSection: some View {
         Card(title: "Local actions") {
             CardRow(title: "State", value: localStateSummary)
-            localActionRow(title: "Acknowledge", subtitle: "Keep visible, stop shouting.", icon: "hand.thumbsup") {
+            localActionRow(title: "Acknowledge", subtitle: "Keep it listed as seen until it recovers, or for 7 days.", icon: "hand.thumbsup") {
                 acknowledgeAlert()
             }
-            localActionRow(title: "Snooze 1h", subtitle: "Hide for one hour on this phone.", icon: "moon.zzz") {
+            localActionRow(title: "Snooze 1h", subtitle: "Hide for one hour on this device.", icon: "moon.zzz") {
                 snoozeAlert(for: 3600)
             }
-            localActionRow(title: "Snooze 24h", subtitle: "Hide for one day on this phone.", icon: "moon.zzz") {
+            localActionRow(title: "Snooze 24h", subtitle: "Hide for one day on this device.", icon: "moon.zzz") {
                 snoozeAlert(for: 86_400)
             }
             if alert.localState != nil {
-                localActionRow(title: "Clear", subtitle: "Remove local ack or snooze.", icon: "arrow.counterclockwise") {
+                localActionRow(title: "Clear", subtitle: "Remove the acknowledgement or snooze.", icon: "arrow.counterclockwise") {
                     clearAlertOverride()
                 }
             }
@@ -570,7 +588,7 @@ private struct AlertDetailView: View {
     }
 
     private var statusStyle: DSChipStyle {
-        if alert.localState?.isSnoozed(now: .now) == true {
+        if alert.isSnoozedAway {
             return .statusNeutral
         }
         if alert.localState?.isAcknowledged == true && !alert.isResolved {
@@ -597,17 +615,17 @@ private struct AlertDetailView: View {
     }
 
     private func acknowledgeAlert() {
-        viewModel.acknowledgeAlert(alert)
+        viewModel.acknowledgeAlert(alert, expectedServerID: serverID)
         dismiss()
     }
 
     private func snoozeAlert(for duration: TimeInterval) {
-        viewModel.snoozeAlert(alert, duration: duration)
+        viewModel.snoozeAlert(alert, duration: duration, expectedServerID: serverID)
         dismiss()
     }
 
     private func clearAlertOverride() {
-        viewModel.clearAlertOverride(alert)
+        viewModel.clearAlertOverride(alert, expectedServerID: serverID)
         dismiss()
     }
 }
@@ -633,221 +651,5 @@ extension AlertItem {
         case .stopped: return "Stopped"
         case .other(let text): return text.capitalized
         }
-    }
-}
-
-// MARK: - ServiceJournalRow
-
-private struct ServiceJournalRow: View {
-    let service: ServiceInfo
-    let onSelect: () -> Void
-
-    var body: some View {
-        CardRow(
-            title: service.name,
-            subtitle: service.description.isEmpty ? nil : service.description,
-            action: onSelect,
-            accessory: {
-                DSChip(text: statusLabel, style: statusStyle)
-            }
-        )
-    }
-
-    private var statusLabel: String {
-        switch service.state {
-        case .running: return "Running"
-        case .failed: return "Failed"
-        case .stopped: return "Stopped"
-        case .other(let state): return state.capitalized
-        }
-    }
-
-    private var statusStyle: DSChipStyle {
-        switch service.state {
-        case .running: return .statusSuccess
-        case .failed: return .statusDanger
-        case .stopped: return .statusNeutral
-        case .other: return .statusNeutral
-        }
-    }
-}
-
-// MARK: - JournalLineRow
-
-private struct JournalLineRow: View {
-    let line: String
-
-    var body: some View {
-        Text(line)
-            .font(DS.codeFont)
-            .foregroundStyle(DS.textSecondary)
-            .textSelection(.enabled)
-    }
-}
-
-// MARK: - ServiceJournalView
-
-private struct ServiceJournalView: View {
-    let service: ServiceInfo
-    @Environment(AppViewModel.self) private var viewModel
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var logs: [String] = []
-    @State private var isLoading = false
-    @State private var errorMessage: String?
-    @State private var windowMinutes = 120
-    @State private var windowEnd: Date?
-
-    var body: some View {
-        NavigationStack {
-            ScreenScaffold {
-                header
-                journalSection
-            }
-            .navigationTitle(service.name)
-#if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-#endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }
-                }
-            }
-            .task(id: service.name) {
-                await refresh()
-            }
-            .hapticRefreshable {
-                await refresh()
-            }
-        }
-    }
-
-    private var header: some View {
-        Card(footer: service.description.isEmpty ? nil : service.description) {
-            LabeledContent {
-                DSChip(text: statusLabel, style: statusStyle)
-            } label: {
-                Text(windowSummary)
-                    .monospacedDigit()
-            }
-        }
-    }
-
-    private var journalSection: some View {
-        Card(title: "Journal") {
-            pagingControls
-            if isLoading {
-                LabeledContent("Loading logs…") {
-                    ProgressView()
-                }
-            } else if let errorMessage {
-                EmptyStateCard(
-                    icon: "exclamationmark.triangle.fill",
-                    title: "Unable to load logs",
-                    subtitle: errorMessage
-                )
-            } else if logs.isEmpty {
-                EmptyStateCard(
-                    icon: "doc.text.magnifyingglass",
-                    title: "No recent logs",
-                    subtitle: "No journal entries found for this service."
-                )
-            } else {
-                ForEach(logs.indices, id: \.self) { index in
-                    JournalLineRow(line: logs[index])
-                }
-            }
-        }
-    }
-
-    private var pagingControls: some View {
-        HStack(spacing: AppSpacing.s) {
-            Button("Older") {
-                Task { await loadOlder() }
-            }
-            .disabled(isLoading)
-
-            Button("Latest") {
-                Task { await jumpToLatest() }
-            }
-            .disabled(isLoading || windowEnd == nil)
-
-            Button("Newer") {
-                Task { await loadNewer() }
-            }
-            .disabled(isLoading || windowEnd == nil)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-    }
-
-    private var statusLabel: String {
-        switch service.state {
-        case .running: return "Running"
-        case .failed: return "Failed"
-        case .stopped: return "Stopped"
-        case .other(let state): return state.capitalized
-        }
-    }
-
-    private var statusStyle: DSChipStyle {
-        switch service.state {
-        case .running: return .statusSuccess
-        case .failed: return .statusDanger
-        case .stopped: return .statusNeutral
-        case .other: return .statusNeutral
-        }
-    }
-
-    @MainActor
-    private func refresh() async {
-        isLoading = true
-        errorMessage = nil
-        do {
-            logs = try await viewModel.fetchServiceJournal(
-                serviceName: service.name,
-                lines: 200,
-                minutesBack: windowMinutes,
-                windowEnd: windowEnd
-            )
-        } catch {
-            logs = []
-            errorMessage = error.localizedDescription
-        }
-        isLoading = false
-    }
-
-    private var windowSummary: String {
-        let end = effectiveWindowEnd
-        let start = end.addingTimeInterval(-Double(windowMinutes * 60))
-        return "\(timeLabel(start)) to \(timeLabel(end))"
-    }
-
-    private var effectiveWindowEnd: Date {
-        windowEnd ?? Date()
-    }
-
-    private func timeLabel(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
-    }
-
-    @MainActor
-    private func loadOlder() async {
-        windowEnd = effectiveWindowEnd.addingTimeInterval(-Double(windowMinutes * 60))
-        await refresh()
-    }
-
-    @MainActor
-    private func jumpToLatest() async {
-        windowEnd = nil
-        await refresh()
-    }
-
-    @MainActor
-    private func loadNewer() async {
-        guard let windowEnd else { return }
-        let candidate = windowEnd.addingTimeInterval(Double(windowMinutes * 60))
-        self.windowEnd = candidate >= Date() ? nil : candidate
-        await refresh()
     }
 }

@@ -26,6 +26,26 @@
       "cmd": "swift test -j 4 --package-path QA/SSHRuntimeChecks",
       "reason": "Compiles app files that import CommonCrypto, CryptoKit and os"
     },
+    "ssh-hybrid-kex-tests": {
+      "host": "mac",
+      "cmd": "swift test -j 4 --package-path Packages/SSHHybridKEX",
+      "reason": "Hybrid key exchange needs CryptoKit"
+    },
+    "swift-nio-ssh-tests": {
+      "host": "mac",
+      "cmd": "swift test -j 4 --package-path Packages/swift-nio-ssh",
+      "reason": "Covers the hybrid key exchange, which needs CryptoKit"
+    },
+    "stats-tests": {
+      "host": "mac",
+      "cmd": "swift test -j 4 --package-path Packages/magrathean-stats",
+      "reason": "Checked only on Apple platforms, which the package declares"
+    },
+    "telemetry-tests": {
+      "host": "mac",
+      "cmd": "swift test -j 4 --package-path Packages/magrathean-telemetry",
+      "reason": "Links the Sentry framework, which is built for Apple platforms"
+    },
     "ios-sim-build": {
       "host": "mac",
       "cmd": "xcodebuild -project Nodex.xcodeproj -scheme 'Nodex Dev' -jobs 4 -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build",

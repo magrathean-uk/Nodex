@@ -7,17 +7,13 @@ struct CapabilityProbeParserTests {
     private static let fullProbe = """
         6.1.0-18-amd64
         HAS_LSBLK
-        HAS_LSBLK_JSON
-        HAS_IP_JSON
         HAS_SYSTEMCTL
         HAS_JOURNALCTL
         HAS_SUDO
         PASSWORDLESS_SUDO
         PACKAGE_MANAGER=apt
-        HAS_SYSSTAT
         HAS_SENSORS
         HAS_NVME
-        HAS_ETHTOOL
         HAS_TMUX
         TMUX_WORKS
         HAS_DOCKER
@@ -31,17 +27,13 @@ struct CapabilityProbeParserTests {
         let caps = CapabilityProbeParser.parse(Self.fullProbe)
         #expect(caps.kernel == "6.1.0-18-amd64")
         #expect(caps.hasLsblk)
-        #expect(caps.hasLsblkJSON)
-        #expect(caps.hasIPJSON)
         #expect(caps.hasSystemctl)
         #expect(caps.hasJournalctl)
         #expect(caps.hasSudo)
         #expect(caps.passwordlessSudo)
         #expect(caps.packageManager == "apt")
-        #expect(caps.hasSysstat)
         #expect(caps.hasSensors)
         #expect(caps.hasNvme)
-        #expect(caps.hasEthtool)
         #expect(caps.hasTmux)
         #expect(caps.tmuxWorks)
         #expect(caps.hasDocker)
@@ -50,17 +42,9 @@ struct CapabilityProbeParserTests {
     }
 
     @Test
-    func lsblkWithoutJSONDoesNotSetJSONFlag() {
-        let caps = CapabilityProbeParser.parse("5.15.0\nHAS_LSBLK\n")
-        #expect(caps.hasLsblk)
-        #expect(!caps.hasLsblkJSON)
-    }
-
-    @Test
-    func lsblkJSONAloneDoesNotImplyPlainLsblk() {
-        let caps = CapabilityProbeParser.parse("5.15.0\nHAS_LSBLK_JSON\n")
-        #expect(caps.hasLsblkJSON)
-        #expect(!caps.hasLsblk)
+    func aLongerMarkerDoesNotSetTheShorterOne() {
+        #expect(CapabilityProbeParser.parse("5.15.0\nHAS_LSBLK\n").hasLsblk)
+        #expect(!CapabilityProbeParser.parse("5.15.0\nHAS_LSBLK_JSON\n").hasLsblk)
     }
 
     @Test
@@ -93,8 +77,8 @@ struct CapabilityProbeParserTests {
 
     @Test
     func surroundingWhitespaceAndCRLFAreTolerated() {
-        let caps = CapabilityProbeParser.parse("  6.8.0  \r\n HAS_LSBLK_JSON \r\nHAS_LSBLK\r\n")
+        let caps = CapabilityProbeParser.parse("  6.8.0  \r\n HAS_SENSORS \r\nHAS_LSBLK\r\n")
         #expect(caps.kernel == "6.8.0")
-        #expect(caps.hasLsblk && caps.hasLsblkJSON)
+        #expect(caps.hasLsblk && caps.hasSensors)
     }
 }

@@ -23,24 +23,30 @@ final class MonitoringContextPolicyTests: XCTestCase {
         XCTAssertEqual(text(.offline, nil).detail, "Not connected to the selected server.")
     }
 
-    func testSubtitleNamesServerAndAge() {
+    /// A long line is cut at its end, so the state and the age stand before the name.
+    func testSubtitlePutsStateAndAgeBeforeTheServer() {
         XCTAssertEqual(
             MonitoringContextPolicy.subtitle(
                 serverName: "alpha", kind: .connected, lastUpdatedAge: 3, expectedInterval: 5),
-            "alpha · Live · updated 3s ago")
+            "Live · 3s ago · alpha")
         XCTAssertEqual(
             MonitoringContextPolicy.subtitle(
                 serverName: "alpha", kind: .offline, lastUpdatedAge: 90, expectedInterval: 5),
-            "alpha · Offline · last reading 1m ago")
+            "Offline · last reading 1m ago · alpha")
+        XCTAssertEqual(
+            MonitoringContextPolicy.subtitle(
+                serverName: nil, kind: .connected, lastUpdatedAge: 0.2, expectedInterval: 5),
+            "Live · just now")
     }
 
-    func testBoundariesComeFromTheLocalClock() throws {
-        let toDelayed = try XCTUnwrap(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 2, expectedInterval: 5))
-        XCTAssertEqual(toDelayed, 5.55, accuracy: 0.01)
-        let toStale = try XCTUnwrap(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 10, expectedInterval: 5))
-        XCTAssertEqual(toStale, 5.05, accuracy: 0.01)
-        XCTAssertNil(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: 100, expectedInterval: 5))
-        XCTAssertNil(MonitoringContextPolicy.secondsUntilFreshnessChange(lastUpdatedAge: nil, expectedInterval: 5))
+    func testNothingIsAwaitedWithoutAConnection() {
+        for kind in [MonitoringConnectionKind.connected, .connecting, .reconnecting] {
+            XCTAssertEqual(MonitoringContextPolicy.pendingReadingText(kind: kind), "Waiting")
+        }
+        for kind in [MonitoringConnectionKind.offline, .failed(message: "refused")] {
+            XCTAssertEqual(MonitoringContextPolicy.pendingReadingText(kind: kind), "Not read yet")
+            XCTAssertFalse(MonitoringContextPolicy.awaitsReadings(kind))
+        }
     }
 
     func testRetryCountdownFollowsTheDeadline() {
@@ -85,18 +91,19 @@ final class MonitoringContextPolicyTests: XCTestCase {
         XCTAssertEqual(
             InitialSyncPolicy.optionalStep(succeededAt: start.addingTimeInterval(-5), failed: false, attemptStart: start), .pending)
         XCTAssertEqual(
-            InitialSyncPolicy.optionalStep(succeededAt: start.addingTimeInterval(2), failed: true, attemptStart: start), .done)
+            InitialSyncPolicy.optionalStep(succeededAt: start.addingTimeInterval(2), failed: false, attemptStart: start), .done)
+        // The latest check failed: an earlier success does not tick the step.
+        XCTAssertEqual(
+            InitialSyncPolicy.optionalStep(succeededAt: start.addingTimeInterval(2), failed: true, attemptStart: start), .failed)
         let progress = InitialSyncPolicy.progress([.done, .failed, .pending])
         XCTAssertEqual(progress.done, 1)
         XCTAssertEqual(progress.total, 3)
     }
 
     func testRefreshFeedbackSeparatesSuccessFromSkippedAndFailed() {
-        let t0 = Date(timeIntervalSince1970: 1_000)
-        let t1 = t0.addingTimeInterval(5)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: true, updatedBefore: t0, updatedAfter: t1), .succeeded)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: true, updatedBefore: t0, updatedAfter: t0), .skipped)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: true, isConnected: false, updatedBefore: t0, updatedAfter: t0), .failed)
-        XCTAssertEqual(RefreshFeedback.outcome(wasConnected: false, isConnected: false, updatedBefore: nil, updatedAfter: nil), .failed)
+        XCTAssertEqual(RefreshFeedback.combined([.succeeded, .skipped]), .succeeded)
+        XCTAssertEqual(RefreshFeedback.combined([.succeeded, .failed]), .failed)
+        XCTAssertEqual(RefreshFeedback.combined([.skipped]), .skipped)
+        XCTAssertEqual(RefreshFeedback.combined([]), .skipped)
     }
 }

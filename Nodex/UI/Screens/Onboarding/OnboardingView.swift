@@ -8,7 +8,8 @@ import NodexCore
 struct OnboardingFlow: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var onComplete: (ServerSetupResult) -> Void
+    /// Adds the server. False when it could not be saved: the flow then stays open for another try.
+    var onComplete: (ServerSetupResult) -> Bool
     /// Set when the flow is a dismissible sheet (Add Server); the first-run flow has nothing to cancel to.
     var onCancel: (() -> Void)?
     private let hasExistingServers: Bool
@@ -16,24 +17,25 @@ struct OnboardingFlow: View {
 
     @State private var step: Step
     @State private var draft = ServerDraft.prefilled()
-    @State private var portText = "22"
-    @State private var authTestStatus: String?
-    @State private var authTestRunning = false
-    @State private var testPassed = false
-    @State private var authTestSucceeded = false
-    @State private var sshDiagLog: String?
+    @State private var portText = "\(ServerInputNormalizer.defaultPort)"
+    /// Everything shown about the running or last test; `clearTest` empties it as one.
+    @State private var test = OnboardingTestResult()
     @State private var authTask: Task<Void, Never>?
+    /// The running test. A test that was cancelled or replaced no longer matches and applies nothing.
+    @State private var authTestID: UUID?
     /// The server the running or last test connects to, whatever the draft says since (D75).
     @State private var authTestConfig: HostConfig?
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
+    @State private var isCheckingKey = false
+    /// The imported key is encrypted, so its passphrase is still to be entered.
+    @State private var keyNeedsPassphrase = false
     @State private var didCompleteOnboarding = false
     @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
     @State private var onboardingPrefetchKey: String?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
     @State private var testedCapabilities: ServerCapabilities?
     @State private var testedIdentity: ServerSetupTestIdentity?
-    @State private var preflightReport: OnboardingPreflightReport?
 
     private enum Step: Int, CaseIterable {
         case welcome
@@ -42,7 +44,7 @@ struct OnboardingFlow: View {
     }
 
     init(
-        onComplete: @escaping (ServerSetupResult) -> Void,
+        onComplete: @escaping (ServerSetupResult) -> Bool,
         onCancel: (() -> Void)? = nil,
         hasExistingServers: Bool
     ) {
@@ -77,6 +79,10 @@ struct OnboardingFlow: View {
                 }
             }
             .hostKeyPromptPresentation()
+            .onDisappear {
+                // The sheet can also be swiped away. A finished setup keeps its readings for the first screen.
+                if !didCompleteOnboarding { clearTest() }
+            }
     }
 
     @ToolbarContentBuilder
@@ -84,7 +90,7 @@ struct OnboardingFlow: View {
         if let onCancel {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Cancel") {
-                    authTask?.cancel()
+                    clearTest()
                     onCancel()
                 }
                 .accessibilityIdentifier("onboarding.cancel")
@@ -138,9 +144,7 @@ struct OnboardingFlow: View {
                 animationTrigger: step.rawValue,
                 draft: $draft,
                 portText: $portText,
-                authTestStatus: $authTestStatus,
-                authTestSucceeded: $authTestSucceeded,
-                testPassed: $testPassed,
+                onEdit: clearTest,
                 onContinue: {
                     withAnimation(stepAnimation) { step = .connectionAuth }
                 }
@@ -149,20 +153,13 @@ struct OnboardingFlow: View {
             ConnectionAuthStep(
                 animationTrigger: step.rawValue,
                 draft: $draft,
-                authTestRunning: $authTestRunning,
-                authTestStatus: $authTestStatus,
-                authTestSucceeded: $authTestSucceeded,
-                testPassed: $testPassed,
-                preflightReport: $preflightReport,
-                isDocumentPickerPresented: $isDocumentPickerPresented,
+                test: $test,
                 keyImportError: $keyImportError,
-                sshDiagLog: $sshDiagLog,
-                authTask: $authTask,
+                isCheckingKey: isCheckingKey,
+                keyNeedsPassphrase: $keyNeedsPassphrase,
+                onEdit: clearTest,
                 cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dump(for: $0) } ?? "" },
-                onTest: {
-                    authTask?.cancel()
-                    authTask = Task { await testAuthentication() }
-                },
+                onTest: startTest,
                 onImportKey: {
                     beginKeyImport()
                 },
@@ -194,61 +191,87 @@ struct OnboardingFlow: View {
         draft.sshKeyPassphrase.isEmpty ? nil : draft.sshKeyPassphrase
     }
 
-    private func testAuthentication() async {
-        if viewModel.isDemoMode {
-            authTestRunning = true
-            authTestStatus = "Demo mode: connection simulated"
-            authTestSucceeded = false
-            testPassed = false
-            defer { authTestRunning = false }
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            authTestStatus = "Demo connection ready"
-            testPassed = true
-            authTestSucceeded = true
-            viewModel.triggerHaptic(.success)
-            return
+    private func startTest() {
+        clearTest()
+        let testID = UUID()
+        authTestID = testID
+        test.isRunning = true
+        authTask = Task { await testAuthentication(testID) }
+    }
+
+    /// Ends the running test and forgets the last one, with the connection it opened. Every edit of the draft
+    /// comes here, so no result, limit or log stays beside details it was not read for.
+    private func clearTest() {
+        authTask?.cancel()
+        authTask = nil
+        authTestID = nil
+        test = OnboardingTestResult()
+        testedCapabilities = nil
+        testedIdentity = nil
+        onboardingPrefetchTask?.cancel()
+        onboardingPrefetchTask = nil
+        onboardingPrefetch = nil
+        onboardingPrefetchKey = nil
+    }
+
+    /// Whether the test may still show and record a result: it is the running one, and the draft is still the
+    /// connection it started on.
+    private func isCurrent(_ testID: UUID, _ identity: ServerSetupTestIdentity) -> Bool {
+        authTestID == testID && setup.testStillCurrent(identity, for: draft)
+    }
+
+    private func showTestFailure(_ message: String, log: String? = nil, haptic: AppViewModel.HapticEvent) {
+        test.status = message
+        test.tone = .error
+        test.passed = false
+        test.preflightReport = nil
+        test.log = log
+        viewModel.triggerHaptic(haptic)
+    }
+
+    private func simulateDemoTest(_ testID: UUID) async {
+        test.status = "Demo mode: connection simulated"
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        guard authTestID == testID else { return }
+        test.status = "Demo connection ready"
+        test.tone = .success
+        test.passed = true
+        viewModel.triggerHaptic(.success)
+    }
+
+    private func testAuthentication(_ testID: UUID) async {
+        guard authTestID == testID else { return }
+        defer {
+            if authTestID == testID {
+                authTestID = nil
+                test.isRunning = false
+            }
         }
 
-        if draft.authChoice == .sshKey && draft.keyData == nil {
-            authTestStatus = "Select a private key before testing."
-            authTestSucceeded = false
-            testPassed = false
-            preflightReport = nil
-            viewModel.triggerHaptic(.warning)
+        if viewModel.isDemoMode {
+            await simulateDemoTest(testID)
             return
         }
 
         if let issue = setup.validationIssue(for: draft, requireCredentials: true) {
-            authTestStatus = issue
-            authTestSucceeded = false
-            testPassed = false
-            preflightReport = nil
-            viewModel.triggerHaptic(.warning)
+            showTestFailure(issue, haptic: .warning)
             return
         }
 
-        let testMaterial: ServerSetupAuthenticationTest?
+        let prepared: ServerSetupAuthenticationTest?
         do {
-            testMaterial = try setup.prepareAuthenticationTest(from: draft)
+            prepared = try setup.prepareAuthenticationTest(from: draft)
         } catch {
-            authTestStatus = "✗ Setup failed: \(error.localizedDescription)"
+            showTestFailure("Setup failed: \(error.localizedDescription)", haptic: .error)
             return
         }
-        guard let testMaterial else { return }
+        guard let testMaterial = prepared else { return }
+        defer { setup.clearTemporaryCredentials(testMaterial) }
         let config = testMaterial.config
         authTestConfig = config
         let testIdentity = ServerSetupTestIdentity(draft: draft)
 
-        authTestRunning = true
-        authTestStatus = OnboardingStatusPolicy.checkingHeadline
-        authTestSucceeded = false
-        testPassed = false
-        preflightReport = nil
-
-        defer {
-            setup.clearTemporaryCredentials(testMaterial)
-            authTestRunning = false
-        }
+        test.status = OnboardingStatusPolicy.checkingHeadline
         // The user's explicit test of this host: its first trust prompt shows even while a saved server
         // for it is held (D37).
         viewModel.allowHostKeyPromptForUserTest(of: config)
@@ -262,67 +285,64 @@ struct OnboardingFlow: View {
                 timeout: 12,
                 maxRetries: 1
             )
-            // Every result below is applied only while the draft is still the connection this test started on.
-            guard setup.testStillCurrent(testIdentity, for: draft) else { return }
-
-            var connectedHeadline = "Connected"
-            // Detect distro (best-effort)
-            if let osRelease = try? await SSHClient.shared.executeDirect(
-                on: config, command: .detectDistro, timeout: 10)
-            {
-                guard setup.testStillCurrent(testIdentity, for: draft) else { return }
-                switch detectDistro(from: osRelease) {
-                case .supported(let detected):
-                    draft.distro = detected
-                    connectedHeadline = "Connected to \(detected.displayName)"
-                case .unsupported(let name):
-                    authTestStatus =
-                        "Connected to \(name). This Linux distro isn't supported yet."
-                    authTestSucceeded = false
-                    testPassed = false
-                    viewModel.triggerHaptic(.error)
-                    return
-                case .unknown:
-                    break
-                }
-            }
-
-            authTestStatus = OnboardingStatusPolicy.checkingToolsHeadline
-            let caps = try await viewModel.monitoringService.fetchCapabilities(host: config)
-            guard setup.testStillCurrent(testIdentity, for: draft) else { return }
-            testedCapabilities = caps
-            testedIdentity = testIdentity
-            let report = OnboardingPreflightPolicy.report(
-                capabilities: preflightCapabilities(from: caps),
-                tmuxEnabled: draft.tmuxEnabled,
-                hasSudoPassword: !draft.sudoPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                passwordlessSudo: caps.passwordlessSudo
-            )
-            preflightReport = report
-            let presentation = OnboardingStatusPolicy.checked(connectedHeadline: connectedHeadline, report: report)
-            if report.blockingItem != nil {
-                authTestStatus = presentation.headline
-                authTestSucceeded = false
-                testPassed = false
-                viewModel.triggerHaptic(.error)
-                return
-            }
-
-            authTestStatus = presentation.headline
-
-            testPassed = true
-            authTestSucceeded = true
-            sshDiagLog = nil
-            startPrefetch(for: config)
-            viewModel.triggerHaptic(.success)
+            // Every result below is applied only while this test is the running one and the draft is unchanged.
+            guard isCurrent(testID, testIdentity) else { return }
+            try await checkServer(config, testID: testID, identity: testIdentity)
         } catch {
-            guard setup.testStillCurrent(testIdentity, for: draft) else { return }
-            authTestStatus = "Failed: \(authErrorMessage(from: error))"
-            sshDiagLog = SSHDiagnosticLog.shared.dump(for: config)
-            authTestSucceeded = false
-            preflightReport = nil
-            viewModel.triggerHaptic(.error)
+            guard isCurrent(testID, testIdentity) else { return }
+            showTestFailure(
+                "Failed: \(authErrorMessage(from: error))",
+                log: SSHDiagnosticLog.shared.dump(for: config),
+                haptic: .error
+            )
         }
+    }
+
+    /// Reads the distribution and the tools on one private connection. A passed check hands that connection to
+    /// the prefetch, which closes it; on every other path it closes here.
+    private func checkServer(_ config: HostConfig, testID: UUID, identity: ServerSetupTestIdentity) async throws {
+        let session = try await SSHClient.shared.openPrivateSession(on: config)
+        var isHandedOver = false
+        defer { if !isHandedOver { session.close() } }
+
+        // Best effort: monitoring does not depend on the distribution.
+        let osRelease = try? await session.executeDirect(on: config, command: .detectDistro, timeout: 10)
+        guard isCurrent(testID, identity) else { return }
+        let detected = osRelease.map { LinuxDistroDetection.detect(osRelease: $0) }
+        let family = detected?.family.flatMap { DistroFamily(rawValue: $0.rawValue) }
+        draft.distro = family ?? ServerDraft.prefilled().distro
+        let distroName = family?.displayName ?? detected?.name
+
+        test.status = OnboardingStatusPolicy.checkingToolsHeadline
+        let monitoring = MonitoringService(sshClient: session)
+        let caps = try await monitoring.fetchCapabilities(host: config)
+        guard isCurrent(testID, identity) else { return }
+        testedCapabilities = caps
+        testedIdentity = identity
+        let report = OnboardingPreflightPolicy.report(
+            capabilities: preflightCapabilities(from: caps),
+            tmuxEnabled: draft.tmuxEnabled,
+            hasSudoPassword: !draft.sudoPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            passwordlessSudo: caps.passwordlessSudo,
+            unlistedDistro: family == nil ? distroName : nil
+        )
+        let presentation = OnboardingStatusPolicy.checked(
+            connectedHeadline: distroName.map { "Connected to \($0)" } ?? "Connected",
+            report: report
+        )
+        test.preflightReport = report
+        test.status = presentation.headline
+        test.tone = presentation.tone
+        guard report.blockingItem == nil else {
+            viewModel.triggerHaptic(.error)
+            return
+        }
+
+        test.passed = true
+        keyImportError = nil
+        isHandedOver = true
+        startPrefetch(for: config, on: session, using: monitoring, capabilities: caps)
+        viewModel.triggerHaptic(.success)
     }
 
     private func preflightCapabilities(from capabilities: ServerCapabilities) -> OnboardingPreflightCapabilities {
@@ -337,72 +357,6 @@ struct OnboardingFlow: View {
             hasTmux: capabilities.hasTmux,
             tmuxWorks: capabilities.tmuxWorks
         )
-    }
-
-    private enum DistroDetection {
-        case supported(DistroFamily)
-        case unsupported(String)
-        case unknown
-    }
-
-    private func detectDistro(from output: String) -> DistroDetection {
-        let lines = output.split(separator: "\n")
-        var props: [String: String] = [:]
-        var propsLower: [String: String] = [:]
-
-        for line in lines {
-            let parts = line.split(separator: "=", maxSplits: 1).map {
-                $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
-            }
-            if parts.count == 2 {
-                let key = parts[0]
-                let value = parts[1]
-                props[key] = value
-                propsLower[key] = value.lowercased()
-            }
-        }
-
-        // 1. Try primary ID first (highest accuracy)
-        if let id = propsLower["ID"] {
-            if id.contains("ubuntu") { return .supported(.debian) }
-            if id.contains("debian") { return .supported(.debian) }
-            if id.contains("almalinux") || id.contains("rocky") || id.contains("centos")
-                || id.contains("rhel")
-            {
-                return .supported(.rhel)
-            }
-            if id.contains("fedora") { return .supported(.fedora) }
-            if id.contains("opensuse") { return .supported(.opensuse) }
-            if id.contains("suse") || id.contains("sled") { return .supported(.suse) }
-            if id.contains("manjaro") { return .supported(.arch) }
-            if id.contains("arch") { return .supported(.arch) }
-            if id.contains("pop") || id.contains("mint") || id.contains("elementary") {
-                return .supported(.debian)
-            }
-        }
-
-        // 2. Fallback to ID_LIKE or full string search
-        let lower = output.lowercased()
-        if lower.contains("ubuntu") { return .supported(.debian) }
-        if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") {
-            return .supported(.rhel)
-        }
-        if lower.contains("fedora") { return .supported(.fedora) }
-        if lower.contains("debian") { return .supported(.debian) }
-        if lower.contains("rhel") || lower.contains("red hat") { return .supported(.rhel) }
-        if lower.contains("opensuse") { return .supported(.opensuse) }
-        if lower.contains("suse") || lower.contains("sled") { return .supported(.suse) }
-        if lower.contains("manjaro") { return .supported(.arch) }
-        if lower.contains("arch") { return .supported(.arch) }
-        if lower.contains("pop") || lower.contains("mint") || lower.contains("elementary") {
-            return .supported(.debian)
-        }
-
-        if let name = props["NAME"] ?? props["ID"] {
-            return .unsupported(name)
-        }
-
-        return .unknown
     }
 
     private func authErrorMessage(from error: Error) -> String {
@@ -438,6 +392,8 @@ struct OnboardingFlow: View {
                 return "Host key changed. Verify the server fingerprint before continuing."
             case .hostKeyNotTrusted:
                 return "Host key was not trusted."
+            case .hostKeyStoreFailed(let message):
+                return message
             }
         }
         let lower = error.localizedDescription.lowercased()
@@ -456,30 +412,37 @@ struct OnboardingFlow: View {
         return "\(host)|\(ServerInputNormalizer.clampedPort(config.port))|\(user)"
     }
 
-    private func startPrefetch(for config: HostConfig) {
+    /// Reads the first screen's data while the user finishes, then closes the test's connection.
+    private func startPrefetch(
+        for config: HostConfig,
+        on session: PrivateSSHSession,
+        using monitoring: MonitoringService,
+        capabilities: ServerCapabilities
+    ) {
         let key = prefetchKey(for: config)
         onboardingPrefetchKey = key
         onboardingPrefetch = nil
-        onboardingPrefetchTask?.cancel()
         onboardingPrefetchTask = Task {
-            let prefetch = await viewModel.prefetchOnboardingData(for: config)
-            await MainActor.run {
-                guard onboardingPrefetchKey == key else { return }
-                onboardingPrefetch = prefetch
-                if let prefetch,
-                    let selectedID = viewModel.selectedServerID,
-                    let selected = viewModel.servers.first(where: { $0.id == selectedID }),
-                    prefetchKey(for: selected) == key
-                {
-                    viewModel.applyOnboardingPrefetch(prefetch)
-                }
+            defer { session.close() }
+            let prefetch = await viewModel.prefetchOnboardingData(
+                for: config, using: monitoring, capabilities: capabilities)
+            guard !Task.isCancelled, onboardingPrefetchKey == key else { return }
+            onboardingPrefetch = prefetch
+            // Continue came first: the server is already saved and selected.
+            if didCompleteOnboarding,
+                let prefetch,
+                let selectedID = viewModel.selectedServerID,
+                let selected = viewModel.servers.first(where: { $0.id == selectedID }),
+                prefetchKey(for: selected) == key
+            {
+                viewModel.applyOnboardingPrefetch(prefetch)
             }
         }
     }
 
     private func beginKeyImport() {
         if let fixture = UITestBootstrap.keyFixture {
-            importKeyData(Data(fixture.text.utf8), sourceName: fixture.name)
+            Task { await importKeyData(Data(fixture.text.utf8), sourceName: fixture.name) }
             return
         }
         isDocumentPickerPresented = true
@@ -493,11 +456,9 @@ struct OnboardingFlow: View {
                     defer {
                         if accessGranted { url.stopAccessingSecurityScopedResource() }
                     }
-                    return try Data(contentsOf: url)
+                    return try PrivateKeyFileReader.read(from: url)
                 }.value
-                await MainActor.run {
-                    importKeyData(data, sourceName: url.lastPathComponent)
-                }
+                await importKeyData(data, sourceName: url.lastPathComponent)
             } catch {
                 await MainActor.run {
                     keyImportError = "Invalid private key: \(error.localizedDescription)"
@@ -506,35 +467,24 @@ struct OnboardingFlow: View {
         }
     }
 
-    private func importKeyData(_ data: Data, sourceName: String?) {
+    /// Keeps the file as the key when it opens, or when only its passphrase is missing.
+    private func importKeyData(_ data: Data, sourceName: String?) async {
         let passphrase = normalizedSSHKeyPassphrase()
-
-        do {
-            try validatePrivateKeyData(data, passphrase: passphrase)
-            draft.keyData = data
-            if passphrase == nil {
-                draft.sshKeyPassphrase = ""
-            }
-            keyImportError = nil
-            testPassed = false
-            authTestStatus = nil
-            authTestSucceeded = false
-        } catch let sshError as SSHError {
-            let message = sshError.localizedDescription
-            if message.localizedCaseInsensitiveContains("encrypted") {
-                draft.keyData = data
-                keyImportError = "Encrypted private key imported. Enter its passphrase to continue."
-                testPassed = false
-                authTestStatus = nil
-                authTestSucceeded = false
-            } else {
-                let prefix = sourceName.map { "\($0): " } ?? ""
-                keyImportError = "Invalid private key: \(prefix)\(message)"
-            }
-        } catch {
+        isCheckingKey = true
+        defer { isCheckingKey = false }
+        let problem = await SSHKeyCheck.run(data, passphrase: passphrase).problem
+        if let problem, problem != .encryptedKeyUnsupported {
             let prefix = sourceName.map { "\($0): " } ?? ""
-            keyImportError = "Invalid private key: \(prefix)\(error.localizedDescription)"
+            keyImportError = "Invalid private key: \(prefix)\(problem.localizedDescription)"
+            return
         }
+        draft.keyData = data
+        if problem == nil, passphrase == nil {
+            draft.sshKeyPassphrase = ""
+        }
+        keyImportError = nil
+        keyNeedsPassphrase = problem != nil
+        clearTest()
     }
 
     private func finishAndConnect() {
@@ -556,30 +506,35 @@ struct OnboardingFlow: View {
                 draft: draft,
                 testedCapabilities: testedCapabilities,
                 testedFor: testedIdentity,
-                testPassed: testPassed
+                testPassed: test.passed
             )
-            if result.shouldConnect {
-                startPrefetch(for: result.server)
+            if !completeOnboarding(with: result) {
+                // The row was refused, so nothing would ever name these credentials again.
+                setup.discardCredentials(of: result.server)
+                test.status = "The server could not be saved. Check that this device has free storage, then try again."
+                test.tone = .error
             }
-            completeOnboarding(with: result)
         } catch {
             Logger.ui.error("Failed to save server setup: \(error)")
-            authTestStatus = error.localizedDescription
-            authTestSucceeded = false
-            testPassed = false
-            viewModel.triggerHaptic(.warning)
+            showTestFailure(error.localizedDescription, haptic: .warning)
         }
     }
 
-    private func completeOnboarding(with result: ServerSetupResult) {
-        guard !didCompleteOnboarding else { return }
+    /// False when the server could not be saved; a passed test and its readings stay for the next try.
+    @discardableResult
+    private func completeOnboarding(with result: ServerSetupResult) -> Bool {
+        guard !didCompleteOnboarding else { return true }
         didCompleteOnboarding = true
-        onComplete(result)
+        guard onComplete(result) else {
+            didCompleteOnboarding = false
+            return false
+        }
         if let prefetch = onboardingPrefetch,
             onboardingPrefetchKey == prefetchKey(for: result.server)
         {
             viewModel.applyOnboardingPrefetch(prefetch)
         }
+        return true
     }
 }
 
@@ -587,7 +542,7 @@ struct OnboardingFlow: View {
 
 struct OnboardingView: View {
     @Environment(AppViewModel.self) private var viewModel
-    let onComplete: (ServerSetupResult) -> Void
+    let onComplete: (ServerSetupResult) -> Bool
     var onCancel: (() -> Void)?
 
     var body: some View {

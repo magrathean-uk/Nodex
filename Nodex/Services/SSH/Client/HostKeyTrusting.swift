@@ -19,6 +19,12 @@ protocol HostKeyTrustRecordPersisting: Sendable {
     @MainActor
     func recordRejected(host: String, port: Int, username: String, info: HostKeyInfo) throws
 
+    /// A key refused without asking the user.
+    @MainActor
+    func recordRefused(
+        host: String, port: Int, username: String, info: HostKeyInfo, reason: HostKeyAutomaticRefusal
+    ) throws
+
     @MainActor
     func recordMismatch(
         host: String,
@@ -60,6 +66,14 @@ struct SwiftDataHostKeyTrustRecordAdapter: HostKeyTrustRecordPersisting {
     }
 
     @MainActor
+    func recordRefused(
+        host: String, port: Int, username: String, info: HostKeyInfo, reason: HostKeyAutomaticRefusal
+    ) throws {
+        try KnownHostsStore.shared.recordRefused(
+            host: host, port: port, username: username, info: info, reason: reason)
+    }
+
+    @MainActor
     func recordMismatch(
         host: String,
         port: Int,
@@ -91,32 +105,53 @@ struct HostKeyPromptCenterAdapter: HostKeyPrompting {
     }
 }
 
+/// Whether the caller's connection may show the user something. A background check runs without the user, so it
+/// binds false: an unknown key then fails at once, with no prompt, hold or "rejected" entry.
+enum HostKeyTrustMode {
+    @TaskLocal static var mayPrompt: Bool = true
+}
+
 struct KnownHostsTrustAdapter: HostKeyTrusting {
     private let records: any HostKeyTrustRecordPersisting
     private let prompts: any HostKeyPrompting
+    private let mayPrompt: Bool
 
     init(
         records: any HostKeyTrustRecordPersisting = SwiftDataHostKeyTrustRecordAdapter(),
-        prompts: any HostKeyPrompting = HostKeyPromptCenterAdapter()
+        prompts: any HostKeyPrompting = HostKeyPromptCenterAdapter(),
+        mayPrompt: Bool = true
     ) {
         self.records = records
         self.prompts = prompts
+        self.mayPrompt = mayPrompt
     }
 
     @MainActor
     func validate(host: String, port: Int, username: String, info: HostKeyInfo) async throws {
+        let saved: [KnownHostRecordSnapshot]
+        do {
+            saved = try records.snapshots(host: host, port: port, username: username)
+        } catch {
+            SSHDiagnosticLog.shared.log("HostKeyVerification: saved host keys could not be read: \(error)")
+            throw SSHError.hostKeyStoreFailed(HostKeyConfirmationText.storeReadFailure)
+        }
         let result = HostKeyTrustLogic.evaluate(
             host: host,
             port: port,
             username: username,
             presentedKeyType: info.keyType,
             presentedFingerprint: info.fingerprint,
-            records: try records.snapshots(host: host, port: port, username: username)
+            records: saved
         )
 
         switch result {
         case .trusted:
-            try records.markSeen(host: host, port: port, username: username)
+            // The key matched. A last-seen date that cannot be saved (storage full) is no reason to refuse it.
+            do {
+                try records.markSeen(host: host, port: port, username: username)
+            } catch {
+                SSHDiagnosticLog.shared.log("HostKeyVerification: last-seen date not saved: \(error)")
+            }
             SSHDiagnosticLog.shared.log("HostKeyVerification: known host matched — succeeding")
 
         case .mismatch(let known):
@@ -137,12 +172,16 @@ struct KnownHostsTrustAdapter: HostKeyTrusting {
                 oldFingerprint: known.fingerprint,
                 newFingerprint: info.fingerprint
             )
-            prompts.reportMismatch(mismatch)
+            if mayPrompt { prompts.reportMismatch(mismatch) }
             throw SSHError.hostKeyMismatch(
                 host: host,
                 oldFingerprint: known.fingerprint,
                 newFingerprint: info.fingerprint
             )
+
+        case .promptRequired where !mayPrompt:
+            SSHDiagnosticLog.shared.log("HostKeyVerification: unknown host, and nobody to ask")
+            throw SSHError.hostKeyNotTrusted(host: host)
 
         case .promptRequired:
             SSHDiagnosticLog.shared.log("HostKeyVerification: unknown host — requesting user trust")
@@ -163,13 +202,25 @@ struct KnownHostsTrustAdapter: HostKeyTrusting {
             case .withdrawn:
                 throw CancellationError()
             case .trusted:
-                try records.upsert(host: host, port: port, username: username, info: info)
+                do {
+                    try records.upsert(host: host, port: port, username: username, info: info)
+                } catch {
+                    // An unsaved key would raise the same question at every connect, so nothing goes on without it.
+                    SSHDiagnosticLog.shared.log("HostKeyVerification: trusted host key not saved: \(error)")
+                    throw SSHError.hostKeyStoreFailed(HostKeyConfirmationText.storeWriteFailure(host: host))
+                }
                 SSHDiagnosticLog.shared.log("HostKeyVerification: user TRUSTED host key — succeeding")
             case .rejected:
                 // The user's decision holds the server now, even if the connection that asked has closed (D40).
                 HostKeyHoldCheck.userRejected?(.hostKeyNotTrusted(host: host))
                 try? records.recordRejected(host: host, port: port, username: username, info: info)
                 SSHDiagnosticLog.shared.log("HostKeyVerification: user REJECTED host key")
+                throw SSHError.hostKeyNotTrusted(host: host)
+            case .refused(let reason):
+                // Fails closed and holds the server like a rejection, but the user was not asked.
+                HostKeyHoldCheck.userRejected?(.hostKeyNotTrusted(host: host))
+                try? records.recordRefused(host: host, port: port, username: username, info: info, reason: reason)
+                SSHDiagnosticLog.shared.log("HostKeyVerification: host key refused without a prompt (\(reason))")
                 throw SSHError.hostKeyNotTrusted(host: host)
             }
         }

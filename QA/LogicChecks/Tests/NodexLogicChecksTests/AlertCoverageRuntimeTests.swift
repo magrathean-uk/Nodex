@@ -50,6 +50,10 @@ struct AlertCoverageRuntimeTests {
         ], [mail])
         show("cron-session", [event("session-34.scope", .critical, "Nightly backup failed", priority: 2, program: "backup")], [mail])
         show("unlisted-critical", [event("backup.scope", .critical, "Disk full", priority: 2)], [mail])
+        let unloaded = ServiceInfo(
+            id: "report.service", name: "report.service", description: "", loadState: InstalledServiceUnit.loadState,
+            activeState: "inactive", subState: "dead", state: .stopped)
+        show("unloaded-critical", [event("report.service", .critical, "Report lost", priority: 2)], [mail, unloaded])
         show("noise", [event("kernel", .info, "Link up"), event("cron", .warning, "Late"), event("mail.service", .warning, "Slow")], [mail])
         """#
 
@@ -64,6 +68,8 @@ struct AlertCoverageRuntimeTests {
         #expect(lines.contains("kernel-critical Filesystem error/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("kernel-error Out of memory/warning/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("unlisted-critical Disk full/critical/-/logs=1/resolved=false"), "\(lines)")
+        // systemd forgot the unit after its run, so the entry is the only trace of the failure.
+        #expect(lines.contains("unloaded-critical Report lost/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("cron-session Nightly backup failed/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "noise" }, "\(lines)")
     }
@@ -77,15 +83,16 @@ struct AlertCoverageRuntimeTests {
         }
     }
 
-    /// Counters from the lowest to the highest Int64 in frames 0.1 s apart: neither the difference nor the rate traps.
+    /// Counters from the lowest to the highest Int64 in frames that the host sent half a second apart: neither the
+    /// difference nor the rate traps.
     @Test func hugeCounterJumpsDoNotTrapTheNetworkStream() throws {
         let original = "return AsyncThrowingStream { $0.finish() }"
         #expect(NetworkStreamGateRuntimeTests.prelude.contains(original))
         let frames = #"""
             return AsyncThrowingStream { continuation in
                 Task {
-                    for count in [Int64.min, 0, Int64.max] {
-                        continuation.yield("eth0: \(count) 0 0 0 0 0 0 0 \(count) 0\n\n__NDX_END__\n")
+                    for (index, count) in [Int64.min, 0, Int64.max].enumerated() {
+                        continuation.yield("\(100 + Double(index) / 2) 0.00\neth0: \(count) 0 0 0 0 0 0 0 \(count) 0\n\n__NDX_END__\n")
                         try? await Task.sleep(nanoseconds: 100_000_000)
                     }
                     continuation.finish()
@@ -112,12 +119,12 @@ struct AlertCoverageRuntimeTests {
 
     private static func code(_ path: String) throws -> String {
         DestructiveActionConfirmationSourceTests.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+            try SourceHarness.text(path))
     }
 
     @Test func alertsCheckReadsTheServiceListBeforeTheJournal() throws {
         let body = DestructiveActionConfirmationSourceTests.functionBody(
-            try Self.code("Nodex/App/AppViewModel+Services.swift"), "refreshAlertsNow")
+            try Self.code("Nodex/App/AppViewModel+Services.swift"), "readAlerts")
         let list = try #require(body.range(of: "switch await refreshServices()"))
         let journal = try #require(body.range(of: "fetchRecentLogs("))
         #expect(list.lowerBound < journal.lowerBound)
@@ -148,49 +155,42 @@ struct AlertCoverageRuntimeTests {
             of: #"onChange\(of: viewModel\.selectedServerID\)[^}]*rootPrompt = nil"#, options: .regularExpression) != nil)
     }
 
-    /// Runs the view's own empty-state text: a retry reads as a running check, not as the failure before it.
-    @Test func theEmptyAlertsListSaysWhenACheckIsRunning() throws {
-        let path = "Nodex/UI/Common/AlertsView.swift"
-        let filter = try ConnectionLifecycleRuntimeTests.declaration("private enum AlertFilter:", in: path)
-        let members = try [
-            "private var alertsCheckIsCurrent: Bool {", "private var emptyAlertsTitle: String {",
-            "private var emptyAlertsSubtitle: String {",
-        ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: path) }
-        let program = "import Foundation\nimport NodexCore\n" + filter + #"""
-
-            struct ViewModel { let alertsCheck: AlertsCheckStatus }
-            private struct EmptyState {
-                let viewModel: ViewModel
-                let alertFilter = AlertFilter.all
-                func show(_ label: String) { print("\(label): \(emptyAlertsTitle) | \(emptyAlertsSubtitle)") }
-
-            """# + members.joined(separator: "\n") + #"""
-
-            }
-            func show(_ label: String, _ status: AlertsCheckStatus) {
-                EmptyState(viewModel: ViewModel(alertsCheck: status)).show(label)
-            }
-            let earlier = Date()
-            show("unchecked", AlertsCheckStatus())
-            show("first", AlertsCheckStatus(isChecking: true))
-            show("failed", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, failure: "Timed out"))
-            show("retry", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, failure: "Timed out", isChecking: true))
-            show("clear", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60))
-            show("refresh", AlertsCheckStatus(lastSuccess: earlier, windowMinutes: 60, isChecking: true))
-            """#
-        let lines = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
-            .split(whereSeparator: \.isNewline).map(String.init)
-        for expected in [
-            "unchecked: Not Checked | Alerts have not been checked yet.",
-            "first: Checking… | Checking the server journal…",
-            "failed: Not Checked | Alerts could not be checked: Timed out",
-            "retry: Checking… | Checking the server journal…",
-            "clear: No Active Alerts | Nothing found in the checked window.",
-            "refresh: No Active Alerts | Nothing found in the checked window.",
+    /// The texts themselves are tested in NodexCore (`AlertsEmptyStateTests`); the view must show them and no others.
+    @Test func theEmptyAlertsListShowsTheDecidedState() throws {
+        let code = try Self.code("Nodex/UI/Common/AlertsView.swift")
+        for required in [
+            "check: viewModel.alertsCheck", "snoozed: viewModel.snoozedAlerts.count", "Text(state.title)",
+            "Text(state.subtitle)", "AlertsCheckNotices()",
         ] {
-            #expect(lines.contains(expected), "missing \(expected) in \(lines)")
+            #expect(code.contains(required), "missing \(required)")
         }
-        #expect(try Self.code(path).contains("Text(emptyAlertsTitle)"))
+        #expect(code.components(separatedBy: "DS.success : DS.textSecondary").count - 1 == 1)
+        #expect(code.contains("state.isAllClear ? DS.success : DS.textSecondary"))
+    }
+
+    /// A sheet that is still open after a Shortcut switched servers must not act on the new one.
+    @Test func alertAndJournalSheetsAreBoundToTheirServer() throws {
+        let overrides = DestructiveActionConfirmationSourceTests.functionBody(
+            try Self.code("Nodex/App/AppViewModel+Helpers.swift"), "mutateAlertOverride")
+        #expect(overrides.contains("guard selectedServerID == expectedServerID else { return }"))
+
+        let journal = DestructiveActionConfirmationSourceTests.functionBody(
+            try Self.code("Nodex/App/AppViewModel+Services.swift"), "fetchServiceJournal")
+        let target = try #require(journal.range(of: "let host = hostConfig"))
+        let check = try #require(
+            journal.range(of: "PowerExecutionGuard.allows(expected: expectedServerID, active: host.id)"))
+        let read = try #require(journal.range(of: "monitoringService.fetchServiceJournal("))
+        #expect(target.lowerBound < check.lowerBound && check.lowerBound < read.lowerBound)
+        #expect(journal[read.lowerBound...].contains("host: host,"))
+
+        let view = try Self.code("Nodex/UI/Common/AlertsView.swift")
+        // Acknowledge, snooze, clear and the journal read.
+        #expect(view.components(separatedBy: "expectedServerID: serverID").count - 1 == 4)
+        for sheet in ["selectedAlert", "selectedService"] {
+            #expect(view.range(
+                of: #"onChange\(of: viewModel\.selectedServerID\)[^}]*"# + sheet + " = nil",
+                options: .regularExpression) != nil)
+        }
     }
 
     @Test func theFullAlertsListIsReachableWithFewAlerts() throws {

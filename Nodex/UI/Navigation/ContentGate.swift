@@ -94,10 +94,16 @@ struct ContentGate: View {
                 break
             }
         }
+        .onChange(of: appLock.isCovered) { _, isCovered in
+            // Nothing signs in to the other servers behind the cover.
+            if isCovered { viewModel.cancelFleetCheck() }
+        }
         .onChange(of: appLockEnabled) { _, enabled in
-            // The settings screen stores true only after the user authenticated, so this never asks again.
+            // The settings screen stores a change only after the user authenticated, so this never asks again.
             appLock.setEnabled(enabled, at: .now)
             if !enabled { appLockError = nil }
+            // The lock decides whether Siri and Shortcuts may list any names.
+            NodexAppShortcuts.phraseNamesDidChange()
         }
         .onAppear {
             if appLock.isLocked {
@@ -115,7 +121,7 @@ struct ContentGate: View {
     private var onboardingFlow: some View {
         OnboardingFlow(
             onComplete: { result in
-                viewModel.addServer(result.server)
+                guard viewModel.addServer(result.server) else { return false }
                 hasCompletedOnboarding = true
                 let connectionIssue = viewModel.connectionIssue(for: result.server)
                 let decision = ServerAddFlowPolicy.decision(
@@ -133,6 +139,7 @@ struct ContentGate: View {
                 }
 
                 runPendingConnectIfNeeded()
+                return true
             },
             hasExistingServers: viewModel.hasAnyServers
         )
@@ -241,6 +248,17 @@ enum DeviceOwnerCheck {
         }
     }
 
+    /// The symbol of the method that will be asked for. Without usable biometrics that is the passcode.
+    static var symbolName: String {
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return "lock.open" }
+        switch context.biometryType {
+        case .faceID: return "faceid"
+        case .touchID: return "touchid"
+        default: return "lock.open"
+        }
+    }
+
     /// `completion` gets nil after a success. It always runs later, never before this returns, so a switch that
     /// was refused moves back in an update of its own.
     @MainActor
@@ -282,7 +300,7 @@ private struct AppLockCover: View {
                     if isAuthenticating {
                         ProgressView()
                     } else {
-                        Label("Unlock", systemImage: "faceid")
+                        Label("Unlock", systemImage: DeviceOwnerCheck.symbolName)
                     }
                 }
                 .buttonStyle(.glassProminent)
@@ -428,6 +446,7 @@ struct StoreUnavailableView: View {
                 }
                 .accessibilityIdentifier("storeUnavailable.startNew")
             }
+            ContactSupportLink()
         }
         .confirmationDialog(
             "Start with empty data?",

@@ -14,7 +14,7 @@ struct CommandFallbackRuntimeTests {
 
     /// Every declaration in `path` that starts with `start`, each through its matching closing brace.
     static func declarations(_ start: String, in path: String) throws -> [String] {
-        let text = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        let text = try SourceHarness.text(path)
         var found: [String] = []
         var searchFrom = text.startIndex
         while let range = text.range(of: start, range: searchFrom..<text.endIndex) {
@@ -68,7 +68,9 @@ struct CommandFallbackRuntimeTests {
             let callers = try Self.callers.map {
                 try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Stores/Stores.swift")
             }
-            program += remoteChannel + "\n" + callerPrelude + "\nextension MonitoringService {\n"
+            let runtimes = try ConnectionLifecycleRuntimeTests.declaration(
+                "extension HostConfig {", in: "Nodex/Models/Stores/Stores.swift")
+            program += remoteChannel + "\n" + runtimes + "\n" + callerPrelude + "\nextension MonitoringService {\n"
                 + callers.joined(separator: "\n\n") + "\n}\n"
             sources.append("Nodex/Services/SSH/Parsers/SSHCommands.swift")
         }
@@ -85,21 +87,20 @@ struct CommandFallbackRuntimeTests {
     static let callers = [
         "func fetchCapabilities(host: HostConfig)",
         "func fetchSupportBundleBase64(",
-        "func fetchServiceLogs(",
+        "private func journalPlan(",
         "func fetchRecentLogs(",
         "func fetchServiceJournal(",
         "func fetchServiceDetails(",
         "func fetchLogExplorer(",
         "func fetchDockerStats(",
-        "private func runtimeBinary(for host: HostConfig)",
     ]
 
     static let callerPrelude = #"""
-        struct LogEvent: Sendable {}
+        struct JournalReading: Sendable {}
         struct DockerContainerStats: Sendable {}
         enum Parsers {
             static func parseCapabilities(from raw: String) -> ServerCapabilities { ServerCapabilities() }
-            static func parseJournalEvents(from raw: String) throws -> [LogEvent] { [] }
+            static func parseJournal(from raw: String) throws -> JournalReading { JournalReading() }
             static func parseDockerStats(raw: String) -> [DockerContainerStats] { [] }
         }
         actor MonitoringService {
@@ -112,8 +113,6 @@ struct CommandFallbackRuntimeTests {
     /// Each read loses its command on the shell (a timeout). The plans are built by the app's own callers.
     static let callerScenarios = #"""
         let monitor = MonitoringService(sshClient: client)
-        var sudoDocker = host
-        sudoDocker.capabilities = ServerCapabilities(dockerNeedsSudo: true)
         var rootUser = host
         rootUser.username = "root"
         func lost(_ label: String, _ call: (SSHClient) async throws -> String) async {
@@ -124,11 +123,7 @@ struct CommandFallbackRuntimeTests {
         let stats = RemoteCommandPlan.shell("docker stats --no-stream", timeout: 15, privilege: .sudo, readOnly: true)
         await lost("sudo-plan") { try await $0.execute(on: host, plan: stats) }
         await lost("root-sudo-plan") { try await $0.execute(on: rootUser, plan: stats) }
-        await lost("sudo-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: sudoDocker); return "parsed" }
-        await lost("root-service-logs") { _ in
-            _ = try await monitor.fetchServiceLogs(host: host, service: "nginx.service", lines: 50, useRoot: true)
-            return "parsed"
-        }
+        await lost("sudo-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host, access: .sudo(password: nil)); return "parsed" }
         await lost("root-recent-logs") { _ in
             _ = try await monitor.fetchRecentLogs(host: host, minutesBack: 30, useRoot: true)
             return "parsed"
@@ -144,12 +139,38 @@ struct CommandFallbackRuntimeTests {
         await lost("root-log-explorer") { _ in
             try await monitor.fetchLogExplorer(host: host, request: LogExplorerRequest(minutesBack: 30, lines: 100), useRoot: true)
         }
-        await lost("user-service-logs") { _ in
-            _ = try await monitor.fetchServiceLogs(host: host, service: "nginx.service", lines: 50, useRoot: false)
+        await lost("user-service-journal") { _ in
+            _ = try await monitor.fetchServiceJournal(host: host, serviceName: "nginx.service", lines: 50, useRoot: false)
             return "parsed"
         }
-        await lost("user-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host); return "parsed" }
+        await lost("user-docker-stats") { _ in _ = try await monitor.fetchDockerStats(host: host, access: .loginUser); return "parsed" }
         """#
+
+    /// sudo keeps its ticket per terminal, so the password goes to the shell that runs the read.
+    static let journalPasswordScenarios = #"""
+        let monitor = MonitoringService(sshClient: client)
+        await client.requireSudoPassword()
+        _ = try await monitor.fetchRecentLogs(host: host, minutesBack: 30, useRoot: true, sudoPassword: "hunter2")
+        _ = try await monitor.fetchServiceJournal(
+            host: host, serviceName: "nginx.service", lines: 50, useRoot: true, sudoPassword: "hunter2")
+        _ = try await monitor.fetchLogExplorer(
+            host: host, request: LogExplorerRequest(minutesBack: 30, lines: 100), useRoot: true, sudoPassword: "hunter2")
+        let primed = await client.primed
+        print("primed=\(primed.joined(separator: " "))")
+        let sent = await client.shellSends
+        let wrapped = sent.filter { $0.hasPrefix("sudo -n sh -c ") }.count
+        let leaked = sent.contains { $0.contains("hunter2") }
+        print("sent=\(sent.count) wrapped=\(wrapped) leaked=\(leaked)")
+        """#
+
+    /// Journal access must survive a new connection: every root read brings the password to its own shell.
+    @Test(.timeLimit(.minutes(5)))
+    func rootJournalReadsUnlockSudoOnTheirOwnShell() throws {
+        Self.expect(try Self.run(Self.journalPasswordScenarios, withCallers: true), [
+            "primed=ops:hunter2 ops:hunter2 logs:hunter2",
+            "sent=3 wrapped=3 leaked=false",
+        ])
+    }
 
     static let callerLines: Result<[String], any Error> = Result {
         try run(callerScenarios, withCallers: true)
@@ -193,6 +214,11 @@ struct CommandFallbackRuntimeTests {
             enum CommandChannel { case fast, ops, logs }
             private(set) var shellSends: [String] = []
             private(set) var directSends: [String] = []
+            let sudoSessions = SudoSessionCache()
+            /// While set, sudo has no ticket and takes any password; each one taken is recorded with its channel.
+            var sudoAsksForPassword = false
+            private(set) var primed: [String] = []
+            func requireSudoPassword() { sudoAsksForPassword = true }
             private var shellFailure: Error?
             func script(_ failure: Error?) {
                 shellFailure = failure
@@ -208,23 +234,27 @@ struct CommandFallbackRuntimeTests {
                 FakeRunner(client: self)
             }
             func authFailureError(for server: HostConfig) -> SSHError? { nil }
-            func resetRunner(for server: HostConfig, channel: CommandChannel) async {}
+            func resetRunner(_ failed: FakeRunner, for server: HostConfig, channel: CommandChannel) async {}
             func resolveConnection(for server: HostConfig) async throws -> Int { 0 }
             func runDirectCommand(_ command: String, using connection: Int, timeout: TimeInterval) async throws -> String {
                 directSends.append(command)
                 return "direct-ok"
             }
-            func recordCommandMetric(label: String, started: Date, output: String?, error: Error?, fallbackUsed: Bool) {}
+            func recordCommandMetric(for server: HostConfig, label: String, started: Date, output: String?, error: Error?, fallbackUsed: Bool) {}
             func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws -> String {
                 directSends.append(rawCommand)
                 return "direct-ok"
             }
-            /// The sudo ticket check (`sudo -n true`) passes; it is not a send of the action.
+            /// The sudo ticket check (`sudo -n true`) and the password line; neither is a send of the action.
             func executeWithStatus(
                 on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10,
                 channel: CommandChannel = .ops, input: String? = nil, readOnly: Bool = false
             ) async throws -> PTYCommandResult {
-                PTYCommandResult(output: "", exitCode: 0)
+                if let input {
+                    primed.append("\(channel):\(input)")
+                    return PTYCommandResult(output: "", exitCode: 0)
+                }
+                return PTYCommandResult(output: "", exitCode: sudoAsksForPassword ? 1 : 0)
             }
         }
         extension SSHClient.CommandChannel {
@@ -281,7 +311,8 @@ struct CommandFallbackRuntimeTests {
             shellFails: SSHError.commandFailed("Exit 1: printf: __nodex_tmp: invalid number")
         ) { try await $0.execute(on: host, plan: restart) }
         await scenario("sudo-timeout", shellFails: SSHError.timeout) {
-            try await $0.execute(on: host, plan: restart.requiringSudo(), sudoPassword: "pw")
+            let plan = RemoteCommandPlan.shell("systemctl restart nginx", timeout: 30, privilege: .sudo)
+            return try await $0.execute(on: host, plan: plan, sudoPassword: "pw")
         }
         print("sudo-sent=\(await client.shellSends.first ?? "none")")
         await scenario("raw-timeout", shellFails: SSHError.timeout) {
@@ -354,21 +385,19 @@ struct CommandFallbackRuntimeTests {
         ])
     }
 
-    /// D46 blocker 3: a privileged command never falls back, whether sudo comes from the plan (SudoSession,
-    /// also for a root login) or sits in the command text (root journal, service-log, service-detail and log
-    /// explorer reads). The same reads without root keep their fallback.
+    /// D46 blocker 3: a privileged command never falls back, also for a root login. The root journal, service-journal,
+    /// service-detail and log explorer reads are such plans; the same reads without root keep their fallback.
     @Test(.timeLimit(.minutes(5)))
     func privilegedReadsNeverFallBack() throws {
         Self.expect(try Self.callerLines.get(), [
             "sudo-plan shell=1 direct=0 result=outcome-unknown",
             "root-sudo-plan shell=1 direct=0 result=outcome-unknown",
             "sudo-docker-stats shell=1 direct=0 result=outcome-unknown",
-            "root-service-logs shell=1 direct=0 result=outcome-unknown",
             "root-recent-logs shell=1 direct=0 result=outcome-unknown",
             "root-service-journal shell=1 direct=0 result=outcome-unknown",
             "root-service-details shell=1 direct=0 result=outcome-unknown",
             "root-log-explorer shell=1 direct=0 result=outcome-unknown",
-            "user-service-logs shell=1 direct=1 result=ok:parsed",
+            "user-service-journal shell=1 direct=1 result=ok:parsed",
             "user-docker-stats shell=1 direct=1 result=ok:parsed",
         ])
     }

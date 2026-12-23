@@ -55,17 +55,24 @@ public enum MetricFormatPolicy {
         return scaled(bytesPerSecond, suffix: "/s")
     }
 
+    /// How long the server has been up, in its two largest units: "3 days, 5 hours". Nil when the server reported
+    /// none, which reads as 0.
+    public static func uptime(seconds: Int64) -> String? {
+        guard seconds > 0 else { return nil }
+        func text(_ count: Int64, _ unit: String) -> String { "\(count) \(unit)\(count == 1 ? "" : "s")" }
+        let minutes = seconds / 60 % 60
+        let hours = seconds / 3_600 % 24
+        let days = seconds / 86_400
+        if days > 0 { return hours > 0 ? "\(text(days, "day")), \(text(hours, "hour"))" : text(days, "day") }
+        if hours > 0 { return minutes > 0 ? "\(text(hours, "hour")), \(text(minutes, "minute"))" : text(hours, "hour") }
+        return minutes > 0 ? text(minutes, "minute") : "Under a minute"
+    }
+
     /// Compact places (rows, chips) show whole numbers.
     public static func compactPercent(_ value: Double) -> String {
         guard value.isFinite else { return "–" }
         // A server can report a used size far above the total; Int() traps on what does not fit.
         return "\(Int(min(max(value.rounded(), -999_999), 999_999)))%"
-    }
-
-    /// Detail screens show one decimal.
-    public static func detailPercent(_ value: Double) -> String {
-        guard value.isFinite else { return "–" }
-        return String(format: "%.1f%%", value)
     }
 
     private static func scaled(_ raw: Double, suffix: String) -> String {
@@ -85,20 +92,25 @@ public enum MetricFormatPolicy {
     }
 }
 
-/// Splits one `df -B1 -PT` line into its seven fields. The mount point is the rest of the line, so it may contain spaces.
+/// Splits one `df -P` line into its fields. The mount point is the rest of the line, so it may contain spaces.
 public enum DFLineParser {
     public struct Fields: Equatable, Sendable {
         public var device: String
         public var fsType: String
         public var totalBytes: Int64
         public var usedBytes: Int64
+        /// df's own capacity figure, which leaves out the blocks reserved for the system: it says when ordinary
+        /// users run out of space, and the rules judge it. Nil when df prints none.
+        public var usedPercent: Int?
         public var mountPoint: String
     }
 
-    public static func parse(_ line: String) -> Fields? {
+    /// `hasType` is false for output of df without `-T`; the type is then empty.
+    public static func parse(_ line: String, hasType: Bool = true) -> Fields? {
         var rest = Substring(line)
         var head: [Substring] = []
-        while head.count < 6 {
+        let sizes = hasType ? 2 : 1
+        while head.count < sizes + 4 {
             rest = rest.drop(while: { $0.isWhitespace })
             guard let end = rest.firstIndex(where: { $0.isWhitespace }) else { return nil }
             head.append(rest[rest.startIndex..<end])
@@ -107,12 +119,13 @@ public enum DFLineParser {
         let mount = rest.drop(while: { $0.isWhitespace })
         guard !mount.isEmpty else { return nil }
         let mountPoint = String(mount).trimmingCharacters(in: .whitespacesAndNewlines)
-        let total = Int64(head[2]) ?? 0
-        let used = Int64(head[3]) ?? 0
+        let total = Int64(head[sizes]) ?? 0
+        let used = Int64(head[sizes + 1]) ?? 0
         guard total >= 0, used >= 0 else { return nil }
         return Fields(
-            device: String(head[0]), fsType: String(head[1]),
+            device: String(head[0]), fsType: hasType ? String(head[1]) : "",
             totalBytes: total, usedBytes: used,
+            usedPercent: percentValue(String(head[sizes + 3])).map { min(max($0, 0), 100) },
             mountPoint: mountPoint)
     }
 }

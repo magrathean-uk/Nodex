@@ -8,7 +8,7 @@ earlier releases unchanged.
 
 ## Release proof interface
 
-Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and all three SwiftPM suites):
+Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and all seven SwiftPM suites):
 
 - See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for the build commands, and use four compiler jobs.
 - Run `swift test --package-path Packages/NodexCore`.
@@ -66,7 +66,7 @@ Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and
 - `MarketingScreenshotTests` saves nine named PNG attachments in the test result
   bundle. Export them to a folder outside the repository with
   `xcrun xcresulttool export attachments --path <run.xcresult> --output-path <screenshots-directory> --filter '*.png'`.
-- Track only the final App Store set, under `artifacts/`; other captures stay outside the repository.
+- Track only the framed images that `README.md` shows, in `artifacts/screenshots`; captures, upload sets and preview videos stay outside the repository.
 - Re-check deployment target and release metadata before archiving.
 - Run `asc metadata validate --dir marketing/app-store/<version>/metadata`. Check the description, “What's New,” and support, marketing, and privacy URLs before applying metadata in ASC.
 - Build and export a signed Release archive before upload. Upload the verified build to App Store Connect, then confirm its version, build number, and processing state there. Upload does not imply submission for review.
@@ -81,9 +81,13 @@ failure as a blocker.
   - `CommandSafetyClampedTests`; `BoundedRemoteInt.clamped` and
     `TmuxSessionName.defaultName` round-trip safely.
   - `MetricPersistencePolicyTests`; `shouldPersist` interval/delta
-    semantics + `HistoryDecimationPolicy` bucket boundaries.
+    semantics.
+  - `HistoryRetentionPolicyTests`; what metric history keeps: the newest
+    24 hours whole, then per 5 minutes the first sample and its peak, for
+    7 days. `StoreFailureSurfacingTests` and `StoreIsolationTests` in
+    QA/LogicChecks check the same rule in memory and on disk.
   - `SSHConnectTimingLogicTests`; connect-phase timing aggregator
-    (used when `NODEX_SSH_CONNECT_TIMING=1`).
+    (used in a debug build with `NODEX_SSH_CONNECT_TIMING=1`).
 - QA/LogicChecks suites:
   - `SSHRuntimePolicyLogicTests`; shell-runner reset + sudo-wrap
     formula; `-S`/`-A`/`--password` must never appear in wrapped
@@ -94,11 +98,10 @@ failure as a blocker.
   - `KeychainAccessibilityChecksTests`; single-surface Keychain
     access in Models.swift, strict accessibility tier, iCloud-sync
     disabled, no weaker tier anywhere.
-  - `AgentForwardingScopeChecksTests`; agent forwarding is dormant;
-    zero `AgentServerHandler` instantiations or pipeline wiring.
-  - `NIOSSHAlgorithmAllowlistTests`; vendored NIOSSH bundles only
-    modern AEAD ciphers + elliptic-curve KEX. Tripwire on a vendored
-    checkout bump that adds a weak scheme.
+  - `NIOSSHAlgorithmAllowlistTests`; vendored NIOSSH bundles exactly
+    the listed AES-GCM and AES-CTR (encrypt-then-MAC) schemes,
+    elliptic-curve and hybrid key exchanges and host key algorithms.
+    Tripwire on a vendored checkout bump that adds a weak scheme.
   - `SSHStatusMarkerCheckTests`; producer (`SSHDirectCommandRunner`)
     and consumer (`CommandStatusParser`) marker shape stay in sync.
 - Code-shape invariants:
@@ -108,10 +111,16 @@ failure as a blocker.
   - Enforced by `CodeShapeTests`: the `#Index` above is present, and
     `Nodex/` has no `try!`, `as!` or `!!` outside comments and strings.
   - Manual review, not enforced: `MetricsStore` bulk deletes use
-    `context.delete(model:)` (whole table, allowed in reset paths such as
-    `clearAllRecords` / `resetAll`) or `delete(model:where:)` for partial
-    eviction, never fetch + loop-delete (O(1) Swift-side memory on long
-    histories).
+    `context.delete(model:)` (whole table, allowed in a reset path such as
+    `resetAll`) or `delete(model:where:)` for partial eviction, not
+    fetch + loop-delete (O(1) Swift-side memory on long histories). The one
+    exception is `thinPersistedRows`, whose choice depends on the values: it
+    reads the rows of one server between 24 hours and 7 days old, at most
+    once per 5 minutes.
+
+## Legal texts
+
+- With the network off, open Settings > Third-Party Notices. The summary, the list of components and the Apache License are all there, without a warning at the top.
 
 ## Background alerts
 
@@ -128,10 +137,11 @@ failure as a blocker.
 - After a background check, the result and the check time match what the app shows for that server.
 - When every check is more than an hour old, the widget says "Out of date", never "All clear".
 - When some servers are unchecked, out of date, or only partly checked, a clear result says "Clear, incomplete".
-- Turn alerts off for a server, and the widget no longer counts it. Delete another that has alerts on: its result goes at once, and after the next background check the widget no longer counts it as unchecked.
+- Turn alerts off for a server, and the widget no longer counts it. Delete another that has alerts on: its result goes at once, and the widget does not count it as unchecked.
 
 ## Telemetry
 
+- Confirm that the symbols of the release archive are listed on the crash server ([release workflow](../docs/development/release.md#archive-and-upload)).
 - Install a build of the release commit on a simulator and crash it without a debugger attached: `SIMCTL_CHILD_MAGRATHEAN_TELEMETRY_TEST=crash xcrun simctl launch booted <bundle ID>`. Launch it again without the variable and confirm that the crash report arrives with the right version and build.
 - Open some tabs, then open the app again the next day and confirm that the usage events arrive. They become due at a random time one to seven hours after midnight UTC and go out when the app next comes to the foreground.
 - Read both on the server: they hold no server name, address, user name, service name, or command output, and match the list in [SECURITY.md](../.github/SECURITY.md#telemetry).

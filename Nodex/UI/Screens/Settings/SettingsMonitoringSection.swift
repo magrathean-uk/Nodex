@@ -26,7 +26,7 @@ extension SettingsView {
     private func serverMonitoringCard(for active: HostConfig) -> some View {
         Card(
             title: SettingsScopeLabel.serverTitle(active.displayName),
-            footer: SettingsScopeLabel.serverFooter(active.displayName)
+            footer: SettingsScopeLabel.serverFooter(active.displayName) + " " + PollingCadencePolicy.settingExplanation
         ) {
                 Stepper(
                     value: monitoringField(of: active, \.pollIntervalSeconds, ServerFieldChange.pollIntervalSeconds),
@@ -57,7 +57,16 @@ extension SettingsView {
                 .pickerStyle(.menu)
 
                 Toggle(isOn: monitoringField(of: active, \.publicIPEnabled, ServerFieldChange.publicIPEnabled)) {
-                    Label("Public IP lookup", systemImage: "network")
+                    Label {
+                        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                            Text("Public IP lookup")
+                            Text(PublicIPPolicy.lookupExplanation)
+                                .font(.subheadline)
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                    } icon: {
+                        Image(systemName: "network")
+                    }
                 }
         }
     }

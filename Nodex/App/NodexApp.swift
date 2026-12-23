@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftData
 import SwiftUI
 @main
@@ -5,10 +6,15 @@ import SwiftUI
 struct NodexApp: App {
     @State private var storeController: PersistentStoreController
     @State private var viewModel: AppViewModel
+    /// Of all windows together: active while any of them is.
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         UITestBootstrap.prepareProcess()
         NodexTelemetry.start()
+        // Reports and exports of an earlier run have been shared or given up.
+        ExportFolder.temporary.removeAll()
+        ExportFolder.temporary.removeLooseExports()
 
         let viewModel = AppViewModel()
         _viewModel = State(initialValue: viewModel)
@@ -29,9 +35,14 @@ struct NodexApp: App {
         UITestBootstrap.resetPersistentStateIfNeeded(using: container)
 
         viewModel.setModelContext(context)
+        viewModel.removeSettingsOfMissingServers()
         MetricsStore.shared.setModelContext(context)
         KnownHostsStore.shared.configure(context: context)
         SSHKeyStore.shared.configure(context: context)
+        // After both lists are loaded, and before any screen can write a new item.
+        KeychainHousekeeping.run(
+            servers: viewModel.servers, serversLoadFailed: viewModel.serversLoadFailed, keyStore: SSHKeyStore.shared)
+        ServerSetupCoordinator().removeInterruptedTestCredentials()
     }
 
     private func retryStoreLoad() {
@@ -55,6 +66,11 @@ struct NodexApp: App {
                     .environment(viewModel)
                     .environment(HostKeyPromptCenter.shared)
                     .modelContainer(container)
+                    .onOpenURL { url in
+                        // Without a server there is nothing to list, and onboarding is on screen.
+                        guard HealthWidgetLink.opensBackgroundChecks(url), viewModel.hasAnyServers else { return }
+                        NodexIntentRouteStore.queue(.backgroundChecks)
+                    }
             case .unavailable(let message):
                 StoreUnavailableView(
                     message: message,
@@ -64,6 +80,15 @@ struct NodexApp: App {
                 )
             case .notLoaded:
                 ProgressView()
+            }
+        }
+        // Here and not in the window: closing one iPad window must not stop monitoring in the others. A window
+        // reports its own return (RootTabView), because App Lock may still cover it.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: viewModel.sceneDidEnterBackground()
+            case .inactive: viewModel.sceneDidBecomeInactive()
+            default: break
             }
         }
         .backgroundTask(.appRefresh(AppViewModel.backgroundHealthCheckTaskID)) { @MainActor in

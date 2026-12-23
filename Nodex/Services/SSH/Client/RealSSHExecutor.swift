@@ -23,20 +23,39 @@ actor SSHClient {
     let sharedEventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
 
 
-    private var connections: [SSHServerID: SSHActiveConnection] = [:]
-    private var authTrackers: [SSHServerID: AuthAttemptTracker] = [:]
-    private var shellRunners: [SSHServerID: [CommandChannel: PTYCommandRunner]] = [:]
+    // The four below are also read by RealSSHExecutor+ShellSession.swift.
+    var connections: [SSHServerID: SSHActiveConnection] = [:]
+    var authTrackers: [SSHServerID: AuthAttemptTracker] = [:]
+    var shellRunners: [SSHServerID: [CommandChannel: PTYCommandRunner]] = [:]
+    /// Replaced after they lost a command, but still at work on others.
+    var retiredRunners: [SSHServerID: [PTYCommandRunner]] = [:]
     private let sudoSessions = SudoSessionCache()
     private var commandMetricsRecorder = CommandMetricsRecorder(maxEntries: 200)
 
     // MARK: - Sudo Password Caching
 
-    func cacheSudoPassword(for server: HostConfig, password: String) async {
-        await sudoSessions.cachePassword(password, for: SSHServerID(server))
-    }
-
     func getCachedSudoPassword(for server: HostConfig) async -> String? {
         await sudoSessions.cachedPassword(for: SSHServerID(server))
+    }
+
+    /// Forgets what is known about the server's sudo password, after it was changed or with the server. The tickets
+    /// it gave the open shells end as well, as soon as no command relies on them: sudo would go on without a password,
+    /// and the next one typed would be neither checked nor kept.
+    func clearCachedSudoPassword(for server: HostConfig) async {
+        let id = SSHServerID(server)
+        let runners = (shellRunners[id] ?? [:]).values
+        await sudoSessions.credentialsChanged(for: id)
+        for runner in runners {
+            Task {
+                await sudoSessions.waitUntilTicketsAreUnused(on: id)
+                await runner.endSudoTicket()
+            }
+        }
+    }
+
+    /// Whether sudo rejected this password, on this connection or an earlier one.
+    func sudoRejected(_ password: String, for server: HostConfig) async -> Bool {
+        await sudoSessions.wasRejected(password, for: SSHServerID(server))
     }
 
     func commandMetricsSnapshot() -> [CommandMetricSample] {
@@ -53,49 +72,6 @@ actor SSHClient {
     ) async throws -> String {
         return try await execute(
             on: server, rawCommand: command.raw, timeout: timeout, channel: channel)
-    }
-
-    /// Execute a command with automatic retry on transient failures.
-    /// Uses exponential backoff between attempts.
-    func executeWithRetry(
-        on server: HostConfig,
-        rawCommand: String,
-        maxRetries: Int = 2,
-        timeout: TimeInterval = 10,
-        channel: CommandChannel = .ops
-    ) async throws -> String {
-        var lastError: Error?
-        for attempt in 0...maxRetries {
-            try Task.checkCancellation()
-            do {
-                return try await execute(
-                    on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
-            } catch let error as SSHError {
-                lastError = error
-
-                // Don't retry auth failures or parse errors
-                switch error {
-                case .authenticationFailed:
-                    throw error
-                case .parseError:
-                    throw error
-                case .timeout, .connectionFailed, .commandFailed:
-                    // These are retriable
-                    if attempt < maxRetries {
-                        let delay = pow(2.0, Double(attempt)) * 0.5  // 0.5s, 1s, 2s...
-                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                    }
-                default:
-                    throw error
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
-                throw error
-            }
-        }
-        throw lastError ?? SSHError.commandFailed("Max retries exceeded")
     }
 
     /// A command sent this way is treated as mutating: the shell losing it is never followed by a re-send.
@@ -124,7 +100,7 @@ actor SSHClient {
         do {
             let output = try await runner.run(command: rawCommand, timeout: timeout)
             recordCommandMetric(
-                label: "shell.\(channel.metricLabel)",
+                for: server, label: "shell.\(channel.metricLabel)",
                 started: started,
                 output: output,
                 error: nil,
@@ -134,7 +110,7 @@ actor SSHClient {
         } catch {
             if let authError = authFailureError(for: server) {
                 recordCommandMetric(
-                    label: "shell.\(channel.metricLabel)",
+                    for: server, label: "shell.\(channel.metricLabel)",
                     started: started,
                     output: nil,
                     error: authError,
@@ -143,12 +119,14 @@ actor SSHClient {
                 throw authError
             }
             if SSHRuntimePolicy.shouldFallback(for: error, command: rawCommand, readOnly: readOnly) {
-                await resetRunner(for: server, channel: channel)
+                await resetRunner(runner, for: server, channel: channel)
                 let connection = try await resolveConnection(for: server)
                 do {
-                    let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
+                    // Without the shell runner the account's own login shell reads the command.
+                    let output = try await runDirectCommand(
+                        LoginShellPolicy.portableScript(rawCommand), using: connection, timeout: timeout)
                     recordCommandMetric(
-                        label: "shell.\(channel.metricLabel)",
+                        for: server, label: "shell.\(channel.metricLabel)",
                         started: started,
                         output: output,
                         error: nil,
@@ -157,7 +135,7 @@ actor SSHClient {
                     return output
                 } catch {
                     recordCommandMetric(
-                        label: "shell.\(channel.metricLabel)",
+                        for: server, label: "shell.\(channel.metricLabel)",
                         started: started,
                         output: nil,
                         error: error,
@@ -167,10 +145,10 @@ actor SSHClient {
                 }
             }
             if SSHRuntimePolicy.shouldResetRunner(for: error) {
-                await resetRunner(for: server, channel: channel)
+                await resetRunner(runner, for: server, channel: channel)
             }
             recordCommandMetric(
-                label: "shell.\(channel.metricLabel)",
+                for: server, label: "shell.\(channel.metricLabel)",
                 started: started,
                 output: nil,
                 error: error,
@@ -188,16 +166,37 @@ actor SSHClient {
         plan: RemoteCommandPlan,
         sudoPassword: String? = nil
     ) async throws -> String {
+        try await execute(on: server, plan: plan, sudoPassword: sudoPassword, passwordIsTyped: false)
+    }
+
+    /// `passwordIsTyped`: the user has just entered the password, so it is tried even when sudo rejected it before.
+    func execute(
+        on server: HostConfig,
+        plan: RemoteCommandPlan,
+        sudoPassword: String?,
+        passwordIsTyped: Bool
+    ) async throws -> String {
         if plan.privilege == .sudo {
-            let session = sudoSession(for: server)
-            if let sudoPassword {
-                try await session.prime(password: sudoPassword, channel: plan.sudoChannel)
+            let id = SSHServerID(server)
+            await sudoSessions.beginTicketUse(on: id)
+            let result: Result<String, any Error>
+            do {
+                let session = sudoSession(for: server)
+                if let sudoPassword {
+                    try await sudoSessions.prime(
+                        session, password: sudoPassword, typed: passwordIsTyped, for: id, channel: plan.sudoChannel)
+                }
+                result = .success(
+                    try await session.run(
+                        rawCommand: plan.rawCommand,
+                        timeout: plan.timeout,
+                        transport: plan.transport
+                    ))
+            } catch {
+                result = .failure(error)
             }
-            return try await session.run(
-                rawCommand: plan.rawCommand,
-                timeout: plan.timeout,
-                transport: plan.transport
-            )
+            await sudoSessions.endTicketUse(on: id)
+            return try result.get()
         }
 
         switch plan.transport {
@@ -237,7 +236,7 @@ actor SSHClient {
         do {
             let output = try await runDirectCommand(rawCommand, using: connection, timeout: timeout)
             recordCommandMetric(
-                label: "direct",
+                for: server, label: "direct",
                 started: started,
                 output: output,
                 error: nil,
@@ -246,7 +245,7 @@ actor SSHClient {
             return output
         } catch {
             recordCommandMetric(
-                label: "direct",
+                for: server, label: "direct",
                 started: started,
                 output: nil,
                 error: error,
@@ -254,46 +253,6 @@ actor SSHClient {
             )
             throw error
         }
-    }
-
-    func executeDirectWithRetry(
-        on server: HostConfig,
-        rawCommand: String,
-        maxRetries: Int = 1,
-        timeout: TimeInterval = 10
-    ) async throws -> String {
-        var lastError: Error?
-        for attempt in 0...maxRetries {
-            try Task.checkCancellation()
-            do {
-                return try await executeDirect(
-                    on: server, rawCommand: rawCommand, timeout: timeout)
-            } catch let error as SSHError {
-                lastError = error
-                try Task.checkCancellation()
-                switch error {
-                case .authenticationFailed, .parseError, .hostKeyMismatch, .hostKeyNotTrusted:
-                    throw error
-                default:
-                    await disconnect(server: server)
-                    if attempt < maxRetries {
-                        continue
-                    }
-                    throw error
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
-                await disconnect(server: server)
-                try Task.checkCancellation()
-                if attempt < maxRetries {
-                    continue
-                }
-                throw error
-            }
-        }
-        throw lastError ?? SSHError.commandFailed("Max retries exceeded")
     }
 
     func executeWithStatus(
@@ -318,7 +277,7 @@ actor SSHClient {
                 throw authError
             }
             if SSHRuntimePolicy.shouldFallback(for: error, command: rawCommand, readOnly: readOnly, input: input) {
-                await resetRunner(for: server, channel: channel)
+                await resetRunner(runner, for: server, channel: channel)
                 return try await runWithStatusFallback(
                     on: server,
                     rawCommand: rawCommand,
@@ -326,7 +285,7 @@ actor SSHClient {
                 )
             }
             if SSHRuntimePolicy.shouldResetRunner(for: error) {
-                await resetRunner(for: server, channel: channel)
+                await resetRunner(runner, for: server, channel: channel)
             }
             throw error
         }
@@ -350,24 +309,21 @@ actor SSHClient {
     func primeSudoTicket(
         on server: HostConfig,
         password: String,
+        passwordIsTyped: Bool,
         channel: CommandChannel = .ops
     ) async throws {
         try await sudoSessions.prime(
-            sudoSession(for: server), password: password, for: SSHServerID(server), channel: channel)
+            sudoSession(for: server), password: password, typed: passwordIsTyped, for: SSHServerID(server),
+            channel: channel)
     }
 
     func disconnect(server: HostConfig) async {
         let id = SSHServerID(server)
-        let runners = shellRunners.removeValue(forKey: id)
         let connection = connections.removeValue(forKey: id)
         authTrackers.removeValue(forKey: id)
 
-        await sudoSessions.clear(for: id)
-        if let runners {
-            for runner in runners.values {
-                await runner.close()
-            }
-        }
+        await sudoSessions.connectionEnded(for: id)
+        await closeRunners(for: id)
         if let connection {
             await connection.close()
         }
@@ -498,49 +454,6 @@ actor SSHClient {
         }
     }
 
-    private func runner(for server: HostConfig, channel: CommandChannel) async throws
-        -> PTYCommandRunner
-    {
-        let id = SSHServerID(server)
-        if let runner = shellRunners[id]?[channel] {
-            return runner
-        }
-
-        let runner = PTYCommandRunner { [weak self] in
-            guard let self else {
-                throw SSHError.connectionFailed("SSH client unavailable")
-            }
-            return try await self.openShellSession(for: server)
-        }
-
-        var runners = shellRunners[id] ?? [:]
-        runners[channel] = runner
-        shellRunners[id] = runners
-        return runner
-    }
-
-    /// Open the .fast and .ops channels in parallel so the first poll has no cold-start delay.
-    func prewarmChannels(for server: HostConfig) async {
-        async let fastRunner = try? runner(for: server, channel: .fast)
-        async let opsRunner = try? runner(for: server, channel: .ops)
-        _ = await (fastRunner, opsRunner)
-    }
-
-    private func resetRunner(for server: HostConfig, channel: CommandChannel) async {
-        let id = SSHServerID(server)
-        guard var runners = shellRunners[id],
-            let runner = runners.removeValue(forKey: channel)
-        else {
-            return
-        }
-        if runners.isEmpty {
-            shellRunners.removeValue(forKey: id)
-        } else {
-            shellRunners[id] = runners
-        }
-        await runner.close()
-    }
-
     private func authFailureError(for server: HostConfig) -> SSHError? {
         let id = SSHServerID(server)
         guard let tracker = authTrackers[id],
@@ -554,7 +467,7 @@ actor SSHClient {
     }
 
     private func recordCommandMetric(
-        label: String,
+        for server: HostConfig, label: String,
         started: Date,
         output: String?,
         error: Error?,
@@ -568,7 +481,7 @@ actor SSHClient {
         }
         commandMetricsRecorder.record(
             CommandMetricSample(
-                label: label,
+                serverID: server.id, label: label,
                 duration: Date().timeIntervalSince(started),
                 outputBytes: output?.utf8.count ?? 0,
                 timedOut: timedOut,
@@ -579,15 +492,6 @@ actor SSHClient {
     }
 
 
-    /// NIO wraps the failure of each address it tried in one opaque error; the user needs the socket's own.
-    /// A refusal comes first: only it shows that the host answered.
-    private static func connectCause(_ error: Error) -> Error {
-        guard let failed = error as? NIOConnectionError else { return error }
-        let causes = failed.connectionErrors.map(\.error)
-        return causes.first { ($0 as? IOError)?.errnoCode == ECONNREFUSED } ?? causes.first
-            ?? SSHError.connectionFailed("The server name could not be looked up.")
-    }
-
     func performConnect(
         to server: HostConfig,
         group: MultiThreadedEventLoopGroup,
@@ -595,36 +499,52 @@ actor SSHClient {
     ) async throws -> Channel {
         // This server's lines only: another server's connect keeps its own (D74).
         let diagnostics = SSHDiagnosticLog.shared.begin(for: server)
-        diagnostics.log("performConnect: \(server.username)@\(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
+        diagnostics.log("performConnect: \(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authAttempts = SSHAuthPromiseBox()
-        let timing = SSHConnectTimingRecorder()
+        let timing = SSHConnectTimingRecorder.makeIfRequested()
         // Stops the auth timeout during host-key checks (the trust prompt); cancels a pending one on exit (D74).
         let authPause = SSHTimeoutPause()
         defer { authPause.finish() }
         let userRejected = HostKeyHoldCheck.userRejected  // the calling gate's, for a trust prompt (D40)
+        // A server with several host keys presents the first type the client lists: ask for the trusted one first,
+        // or a key added beside it would look like a changed one.
+        let savedKeyType = await KnownHostsStore.shared.savedKeyType(
+            host: server.hostname, port: server.port, username: server.username)
+
+        // Off the event loop and off this actor: decrypting a key can take seconds, and every connection would
+        // wait for it. Once for the connect, not once for each address NIO tries.
+        let signIn: SSHSignInOffers
+        do {
+            signIn = try await Task.detached(priority: .userInitiated) {
+                try SSHAuthenticationCoordinator.loadOffers(for: server, diagnostics: diagnostics)
+            }.value
+        } catch {
+            diagnostics.log("performConnect: credentials not ready: \(error)")
+            throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
+        }
+        try Task.checkCancellation()
+        try HostKeyHoldCheck.verify()  // a hold can have been set meanwhile
+        let trust = KnownHostsTrustAdapter(mayPrompt: HostKeyTrustMode.mayPrompt)
 
         let bootstrap = ClientBootstrap(group: group)
             .connectTimeout(.seconds(30))
             // TCP-level keepalive: tells the OS to probe and detect dead connections.
-            // The app's 60s heartbeat prevents NAT timeouts; SO_KEEPALIVE ensures OS-level detection.
+            // The core poll prevents NAT timeouts; SO_KEEPALIVE ensures OS-level detection.
             .channelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .channelInitializer { channel in
-                let authDelegate: NIOSSHClientUserAuthenticationDelegate
-                do {
-                    authDelegate = try SSHAuthenticationCoordinator.createDelegate(
-                        for: server, tracker: authTracker, diagnostics: diagnostics)
-                    diagnostics.log("performConnect: authDelegate created OK — \(type(of: authDelegate))")
-                } catch {
-                    diagnostics.log("performConnect: createAuthDelegate FAILED — \(error)")
-                    return channel.eventLoop.makeFailedFuture(error)
-                }
-
-                let serverAuth = HostKeyVerifier(server: server, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
+                let authDelegate = signIn.makeDelegate(tracker: authTracker, diagnostics: diagnostics)
+                let serverAuth = HostKeyVerifier(server: server, trust: trust, timing: timing, userRejected: userRejected, pause: authPause, diagnostics: diagnostics)
+                var configuration = SSHClientConfiguration(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)
+                configuration.preferredHostKeyAlgorithms = savedKeyType.map { [$0] } ?? []
                 let handler = NIOSSHHandler(
-                    role: .client(
-                        .init(userAuthDelegate: authDelegate, serverAuthDelegate: serverAuth)),
+                    role: .client(configuration),
                     allocator: channel.allocator,
-                    inboundChildChannelInitializer: nil
+                    // A client refuses channels that the server opens (RFC 4254, 6.1). Without this NIOSSH accepts
+                    // each one, so a hostile server could open them until the app runs out of memory.
+                    inboundChildChannelInitializer: { inbound, _ in
+                        inbound.eventLoop.makeFailedFuture(
+                            SSHError.connectionFailed("Nodex accepts no channel from the server."))
+                    }
                 )
 
                 do {
@@ -639,13 +559,13 @@ actor SSHClient {
         let channel: Channel
         do {
             diagnostics.log("performConnect: TCP connecting...")
-            timing.markStart(.tcp)
+            timing?.markStart(.tcp)
             channel = try await bootstrap.connect(host: server.hostname, port: server.port).get()
-            timing.markEnd(.tcp, andStart: .auth)
+            timing?.markEnd(.tcp, andStart: .auth)
             diagnostics.log("performConnect: TCP connected, waiting for SSH auth...")
         } catch {
             diagnostics.log("performConnect: TCP connect FAILED — \(error)")
-            throw SSHConnectionErrorMapper.map(Self.connectCause(error), server: server, authTracker: authTracker)
+            throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
         }
 
         // The authentication of the attempt that won the connection race, never another attempt's (D42).
@@ -660,7 +580,7 @@ actor SSHClient {
                 pause: authPause,
                 onCancel: { channel.close(promise: nil) }
             )
-            timing.markEnd(.auth)
+            timing?.markEnd(.auth)
             diagnostics.log("performConnect: SSH auth SUCCEEDED")
         } catch {
             diagnostics.log("performConnect: SSH auth FAILED — \(error)")
@@ -668,7 +588,7 @@ actor SSHClient {
             throw SSHConnectionErrorMapper.map(error, server: server, authTracker: authTracker)
         }
 
-        timing.emitIfEnabled(to: diagnostics)
+        timing?.emit(to: diagnostics)
         return channel
     }
 

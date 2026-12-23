@@ -19,7 +19,7 @@ struct SensorsPollRuntimeTests {
         }
         let members = try Self.members.map { try decl($0.1, in: $0.0) }.joined(separator: "\n\n")
         let models = try [
-            "enum TemperatureStatus", "struct TemperatureReading", "struct SystemTemperatures",
+            "struct TemperatureReading", "struct SystemTemperatures",
         ].map { try decl($0, in: "Nodex/Models/Models.swift") }.joined(separator: "\n\n")
         let reset = try decl("func reset() {", in: "Nodex/App/PollingService.swift")
         let program = prelude(models: models, reset: reset) + "\nextension AppViewModel {\n" + members + "\n}\n" + scenarios
@@ -35,13 +35,11 @@ struct SensorsPollRuntimeTests {
         struct HostConfig: Equatable, Sendable { var id = UUID() }
         struct OverviewMetrics { var cpuTemperature: TemperatureReading? }
         struct CPUSummary {}
-        enum ConnectionQuality { case unknown }
         struct StubClient { func isHeld(_ id: UUID) -> Bool { false } }
 
         @MainActor final class PollingState {
             var previousCPUSummary: CPUSummary?
             var previousNetDevRaw: String?
-            var previousDiskstatsRaw: String?
             var lastSlowPollDate: Date?
             var lastPublicIPUpdated: Date?
             var sensorsFallbackSettledServerID: UUID?
@@ -72,8 +70,7 @@ struct SensorsPollRuntimeTests {
             var reconnectAttempt = 0
             var isReconnecting = false
             var reconnectDeadline: Date?
-            var latencyHistory: [TimeInterval] = []
-            var connectionQuality: ConnectionQuality = .unknown
+            var lastPingLatency: TimeInterval?
             var hasConnectedOnce = false
             var previousCPUSummary: CPUSummary?
             var lastFastPollDate: Date?
@@ -82,9 +79,9 @@ struct SensorsPollRuntimeTests {
             var capabilityDetectionError: String?
             var storedTemperatures: [Double] = []
             func persistSlowReadings(
-                rootUsed: Int64?, rootTotal: Int64?, temperature: Double?, now: Date = Date(), serverID: UUID
+                disk: Double?, temperature: Double?, now: Date = Date(), serverID: UUID
             ) {
-                guard selectedServerID == serverID, rootUsed == nil, rootTotal == nil, let temperature else { return }
+                guard selectedServerID == serverID, disk == nil, let temperature else { return }
                 storedTemperatures.append(temperature)
             }
         }
@@ -266,7 +263,7 @@ struct SensorsPollRuntimeTests {
     @Test
     func slowPollCallsTheSensorsFallbackAfterTheStaticResult() throws {
         func code(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
                 .split(separator: "\n", omittingEmptySubsequences: false)
                 .map { line -> String in
                     var s = String(line)

@@ -41,9 +41,9 @@ final class AppViewModel {
     var network: [NetworkInterfaceSample] = []
     var services: [ServiceInfo] = []
     var alerts: [AlertItem] = []
-    var logEvents: [LogEvent] = []
-    var sshLogs: [SSHLogEntry] = []
     var actionTranscripts: [ActionTranscriptEntry] = []
+    /// The service, container and power actions that wait for their outcome, also after their screen was closed.
+    var runningActions = RunningActions()
     var lastUpdated: Date?
     var publicIP: String?
     /// When a services listing last finished, whether it worked or not (drives initial sync).
@@ -61,22 +61,31 @@ final class AppViewModel {
     var capabilities: ServerCapabilities?
     var capabilitiesReady: Bool = false
     var capabilityDetectionError: String?
-    /// A capability check is running now (a first check, a retry or a refresh).
-    var capabilitiesCheckInFlight = false
-    var connectionQuality: ConnectionQuality = .unknown
+    /// The capability check running now (a first check, a retry or a refresh); others for its server join it.
+    var capabilitiesCheck: (token: UUID, serverID: UUID, task: Task<Void, Never>)?
+    var capabilitiesCheckInFlight: Bool { capabilitiesCheck != nil }
     var lastPingLatency: TimeInterval?
     var isReconnecting: Bool = false
+    /// The short readings of the servers the app is not connected to (the Fleet Board).
+    var fleetCheck = FleetCheckTracker()
+    /// The one run of those readings, whichever screen asked for it.
+    @ObservationIgnored var fleetCheckTask: Task<Void, Never>?
     /// When the next reconnect attempt starts; the retry countdown is derived from it.
     var reconnectDeadline: Date?
     var reconnectAttempt: Int = 0
     var temperatures: SystemTemperatures = SystemTemperatures()
 
-    /// Set by RootTabView when the Alerts tab becomes active/inactive.
-    /// Controls journal fetch depth: 400 lines when visible, 50 in background.
-    var alertsExpanded: Bool = false
     /// What the last journal check for the selected server really did (#33).
     var alertsCheck = AlertsCheckStatus()
     var alertsChecksInFlight = 0
+    /// The journal read in progress, which a second request for the same server joins.
+    struct AlertsRead {
+        let id: UUID
+        let serverID: UUID
+        let useRoot: Bool
+        let task: Task<FeaturePollCoordinator.PollResult, Never>
+    }
+    @ObservationIgnored var alertsRead: AlertsRead?
     var alertsPollOwners = PollOwnerSet()
     /// Screens that hold the services poll.
     var servicesPollOwners = PollOwnerSet()
@@ -89,14 +98,34 @@ final class AppViewModel {
     var dockerError: String? = nil
     /// True once a container list has been read for the selected server, so an empty list is not a first load.
     var dockerContainersLoaded = false
+    /// When the list on screen was asked for: a failed refresh keeps the list, and an action is judged by it.
+    var dockerListedAt: Date?
+    /// Whether the list covers root's containers, which Podman keeps apart from the login user's.
+    var dockerRootListing: ContainerRootListing = .sharedDaemon
     /// When the retained `dockerStats` were read; shown dated if a later refresh fails.
     var dockerStatsUpdatedAt: Date?
+    /// The last statistics read failed. The list can be fresh all the same.
+    var dockerStatsError: String?
+    /// The hash of the sudo password that the server refused, so polling does not send it again and lock the account.
+    var dockerRefusedSudoPassword: Int?
+    /// Sudo worked for the containers on this connection without a password, so there is none to keep.
+    var dockerSudoNeedsNoPassword = false
 
     var journalUseRoot: Bool = false
+    /// Raised when saved credentials change, so that the views ask the Keychain again.
+    var savedCredentialsRevision = 0
+    /// What the Keychain said about each saved sudo password, so that not every view update reads it.
+    @ObservationIgnored var sudoPasswordPresence: [String: SecureItemPresence] = [:]
     /// The live stream was requested. Whether it is delivering is `lastNetworkFrameAt`, never this flag alone.
     var isNetworkStreaming: Bool = false
+    /// The server the user switched the live stream on for. It outlives an interruption of the stream.
+    @ObservationIgnored var networkStreamServerID: UUID?
     /// When the live stream last delivered a valid frame; nil until the first one.
     var lastNetworkFrameAt: Date?
+    /// When the live stream was switched on, so a start that brings nothing is told from a slow one.
+    var networkStreamRequestedAt: Date?
+    /// The screens that show the live stream: the Network list and an interface's detail.
+    @ObservationIgnored var networkStreamScreens = PollOwnerSet()
     /// The last public address lookups: the cached address, its age, and whether the newest attempt failed.
     var publicIPRecord = PublicIPRecord()
     var hapticTrigger: Int = 0
@@ -110,7 +139,7 @@ final class AppViewModel {
         let publicIP: String?
         let capabilities: ServerCapabilities?
         let netDevRaw: String?
-        let diskstatsRaw: String?
+        /// When the poll behind these values started, as for `lastFastPollDate`.
         let timestamp: Date
     }
 
@@ -125,10 +154,8 @@ final class AppViewModel {
         var identifier: String
         var autoRun: Bool
         var includeDocker: Bool
-
-        var id: String {
-            "\(identifier)-\(autoRun)-\(includeDocker)"
-        }
+        /// One per Shortcut run, so the same Shortcut run again is a new route and not an equal one.
+        let id = UUID()
     }
 
     struct IntentRouteNotice: Equatable, Identifiable, Sendable {
@@ -173,13 +200,14 @@ final class AppViewModel {
     var heartbeatTask: Task<Void, Never>?
     var reconnectTask: Task<Void, Never>?
     var reconnectTaskToken = UUID()
+    var networkReturnWatch: NetworkReturnWatch?
     var connectionAttemptToken = UUID()
     /// The connect attempt running now and its server: Retry is not offered for it meanwhile (D37).
     var connectAttemptInFlight: (token: UUID, serverID: UUID)?
-    var seedTask: Task<Void, Never>?
-    var seedTaskToken = UUID()
     /// The latest tmux send; the next one awaits it so a send's text and Enter stay together (D61).
     var tmuxSendTail: Task<Void, Never>?
+    /// Servers whose workspace got a text without Enter since: it may still be on the command line there.
+    var tmuxInsertedServerIDs: Set<UUID> = []
     var servicesSeedTask: Task<Void, Never>?
     var servicesSeedTaskToken = UUID()
     var publicIPTask: Task<Void, Never>?
@@ -193,8 +221,6 @@ final class AppViewModel {
 
     var consecutiveFailures = 0
     let maxConsecutiveFailures = 5
-    let maxReconnectAttempts = 10
-    let maxSSHLogEntries = 500
     let maxActionTranscriptEntries = 100
     let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
     let userDefaultsServersKey = "com.nodex.servers"
@@ -209,17 +235,17 @@ final class AppViewModel {
     var favoriteServerIDs: Set<UUID> = []
     /// The last shortcut catalogue written, so a routine refresh that changes none of it writes nothing (issue #63).
     @ObservationIgnored var surfaceCatalogGate = PublishGate<SurfaceCatalogPayload>()
+    /// The same for the services and containers last written for each server.
+    @ObservationIgnored var serviceCatalogGates: [UUID: PublishGate<[NodexShortcutServiceCatalogEntry]>] = [:]
+    @ObservationIgnored var containerCatalogGates: [UUID: PublishGate<[NodexShortcutContainerCatalogEntry]>] = [:]
 
     // Polling State Helpers
     var previousCPUSummary: CPUSummary?
     var lastFastPollDate: Date?
-    var lastJournalTimestamp: Date?
     var lastMetricPersistedAt: Date?
     var lastMetricPersistenceSnapshot: MetricPersistenceSnapshot?
-    var latencyHistory: [TimeInterval] = []
     var lastPollInterval: TimeInterval = 2.0
     let minimumPollInterval: TimeInterval = 2.0
-    let maxLatencyHistory = 10
     var alertHistoryByServerID: [UUID: [String: AlertItem]] = [:]
     var alertOverridesByServerID: [UUID: [String: AlertLocalState]] = [:]
     var savedLogSearchesByServerID: [UUID: [SavedLogSearch]] = [:]
@@ -237,7 +263,7 @@ final class AppViewModel {
     static let demoServerConfig = HostConfig(
         id: UUID(uuidString: "00000000-0000-0000-0000-000000000000") ?? UUID(),
         displayName: "Demo Server",
-        hostname: "demo.nodex.app",
+        hostname: DemoServer.hostname,
         port: 22,
         username: "demo",
         authMethod: .none,
@@ -281,10 +307,14 @@ final class AppViewModel {
     }
 
     /// True if sudo commands can be attempted (either passwordless or password is saved or journal root already granted).
+    /// The demo simulates every sudo action with success, so nothing is limited there.
     var hasSudoAccess: Bool {
         // Use self.journalUseRoot (the live @Observable property) not hostConfig.journalUseRoot
         // so the banner dismisses immediately when enableJournalRoot() is called.
-        hostConfig.passwordlessSudo || hostConfig.sudoKeychainID != nil || journalUseRoot
+        isDemoMode
+            || SudoPasswordPolicy.hasAccess(
+                passwordlessSudo: hostConfig.passwordlessSudo, savedPassword: savedSudoPasswordPresence(),
+                journalUsesSudo: journalUseRoot)
     }
 
     /// What the capability check means for the Enhanced tools section, from confirmed facts only.
@@ -292,13 +322,12 @@ final class AppViewModel {
         let facts: CapabilityToolFacts?
         if isDemoMode {
             facts = CapabilityToolFacts(
-                hasSystemctl: true, hasJournalctl: true, hasSudo: true, hasSysstat: true, hasSensors: true,
-                hasNvme: true, hasEthtool: true, tmuxWorks: true)
+                hasSystemctl: true, hasJournalctl: true, hasSudo: true, hasSensors: true,
+                hasNvme: true, tmuxWorks: true)
         } else if capabilitiesReady, let caps = capabilities {
             facts = CapabilityToolFacts(
                 hasSystemctl: caps.hasSystemctl, hasJournalctl: caps.hasJournalctl, hasSudo: caps.hasSudo,
-                hasSysstat: caps.hasSysstat, hasSensors: caps.hasSensors, hasNvme: caps.hasNvme,
-                hasEthtool: caps.hasEthtool, tmuxWorks: caps.tmuxWorks)
+                hasSensors: caps.hasSensors, hasNvme: caps.hasNvme, tmuxWorks: caps.tmuxWorks)
         } else {
             facts = nil
         }
@@ -342,14 +371,6 @@ final class AppViewModel {
         )
     }
 
-    func overviewFreshnessPresentation(now: Date = .now) -> PollingFreshnessPresentation {
-        let age = lastUpdated.map { max(0, now.timeIntervalSince($0)) }
-        return PollingFreshnessPresentationPolicy.presentation(
-            lastUpdatedAge: age,
-            expectedInterval: configuredPollInterval
-        )
-    }
-
     /// The connection as monitoring screens word it, apart from how old the readings are (#38).
     var monitoringConnectionKind: MonitoringConnectionKind {
         switch connectionState {
@@ -360,10 +381,10 @@ final class AppViewModel {
         }
     }
 
-    /// The selected server with its connection and reading age, for navigation subtitles.
-    func monitoringSubtitle(now: Date = .now) -> String {
+    /// The connection and reading age, with the selected server's name unless the title shows it.
+    func monitoringSubtitle(now: Date = .now, namesServer: Bool = true) -> String {
         MonitoringContextPolicy.subtitle(
-            serverName: hostConfig.displayName,
+            serverName: namesServer ? hostConfig.displayName : nil,
             kind: monitoringConnectionKind,
             lastUpdatedAge: lastUpdated.map { max(0, now.timeIntervalSince($0)) },
             expectedInterval: configuredPollInterval
@@ -383,19 +404,7 @@ final class AppViewModel {
         let age = lastServicesListed.map { max(0, now.timeIntervalSince($0)) }
         return ServicesListingPolicy.freshness(
             lastSuccessAge: age,
-            serverPollInterval: hostConfig.pollIntervalSeconds
-        )
-    }
-
-    func featureSnapshot(
-        for feature: ServerMonitorFeature,
-        now: Date = .now
-    ) -> FeaturePollSnapshot {
-        featurePollCoordinator.snapshot(
-            for: feature,
-            now: now,
-            configuredPollInterval: configuredPollInterval,
-            serverPollInterval: hostConfig.pollIntervalSeconds
+            input: pollingPolicyInput
         )
     }
 

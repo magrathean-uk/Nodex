@@ -16,13 +16,29 @@ public struct MonitoringStatusText: Equatable, Sendable {
 
 /// Wording that keeps the selected server, the connection and the age of the last reading apart (#38).
 public enum MonitoringContextPolicy {
-    /// A navigation subtitle: the selected server first, then the reading's state and age.
+    /// A navigation subtitle: the reading's state and age first, because a long line is cut at its end, then the
+    /// selected server. `serverName` is nil where the title is already that name.
     public static func subtitle(
-        serverName: String, kind: MonitoringConnectionKind, lastUpdatedAge: TimeInterval?, expectedInterval: TimeInterval
+        serverName: String?, kind: MonitoringConnectionKind, lastUpdatedAge: TimeInterval?, expectedInterval: TimeInterval
     ) -> String {
         let status = statusText(
             kind: kind, lastUpdatedAge: lastUpdatedAge, expectedInterval: expectedInterval, retryRemaining: nil)
-        return "\(serverName) · \(status.title) · \(shortDetail(kind: kind, lastUpdatedAge: lastUpdatedAge, expectedInterval: expectedInterval))"
+        let detail = shortDetail(kind: kind, lastUpdatedAge: lastUpdatedAge, expectedInterval: expectedInterval)
+        return [status.title, detail, serverName].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// What stands in the place of a reading that has not arrived. Without a connection nothing is on its way, so
+    /// nothing is being waited for.
+    public static func pendingReadingText(kind: MonitoringConnectionKind) -> String {
+        awaitsReadings(kind) ? "Waiting" : "Not read yet"
+    }
+
+    /// Whether a reading can still arrive without the user doing anything.
+    public static func awaitsReadings(_ kind: MonitoringConnectionKind) -> Bool {
+        switch kind {
+        case .connected, .connecting, .reconnecting: return true
+        case .offline, .failed: return false
+        }
     }
 
     private static func shortDetail(
@@ -33,7 +49,7 @@ public enum MonitoringContextPolicy {
         if kind == .connected,
             PollingLifecyclePolicy.freshnessState(lastUpdatedAge: age, expectedInterval: expectedInterval) == .live
         {
-            return "updated \(text)"
+            return text
         }
         return "last reading \(text)"
     }
@@ -66,20 +82,6 @@ public enum MonitoringContextPolicy {
         case .failed(let message):
             return .init(title: "Error", detail: last.map { "\(message) Last reading \($0)." } ?? message)
         }
-    }
-
-    /// Seconds until the reading's state next changes (live to delayed to stale), or nil when it cannot change.
-    /// A screen schedules one local timer for it; nothing is fetched.
-    public static func secondsUntilFreshnessChange(
-        lastUpdatedAge: TimeInterval?, expectedInterval: TimeInterval
-    ) -> TimeInterval? {
-        guard let lastUpdatedAge else { return nil }
-        let interval = max(1, expectedInterval)
-        let age = max(0, lastUpdatedAge)
-        for limit in [interval * 1.5, interval * 3] where age <= limit {
-            return limit - age + 0.05
-        }
-        return nil
     }
 
     /// Seconds until the next age label changes: each second under a minute, then each minute.
@@ -131,10 +133,12 @@ public enum InitialSyncPolicy {
         hasFailed || elapsed >= stallAfter
     }
 
-    /// An optional step is ticked only by a success observed in this attempt; a failure is shown as failed.
+    /// An optional step is ticked only by a success observed in this attempt. `failed` is the outcome of the
+    /// latest check, so it counts before an earlier success.
     public static func optionalStep(succeededAt: Date?, failed: Bool, attemptStart: Date) -> InitialSyncStepState {
-        if let succeededAt, succeededAt >= attemptStart { return .done }
-        return failed ? .failed : .pending
+        if failed { return .failed }
+        guard let succeededAt, succeededAt >= attemptStart else { return .pending }
+        return .done
     }
 
     /// Observed progress: finished steps over all steps.
@@ -149,13 +153,9 @@ public enum RefreshFeedback: Equatable, Sendable {
     case skipped
     case failed
 
-    public static func outcome(
-        wasConnected: Bool, isConnected: Bool, updatedBefore: Date?, updatedAfter: Date?
-    ) -> RefreshFeedback {
-        if !wasConnected { return isConnected ? .succeeded : .failed }
-        guard isConnected else { return .failed }
-        guard let updatedAfter else { return .failed }
-        if let updatedBefore, updatedAfter <= updatedBefore { return .skipped }
-        return .succeeded
+    /// The outcome of a refresh that read several things: a success only when nothing failed and something is new.
+    public static func combined(_ parts: [RefreshFeedback]) -> RefreshFeedback {
+        if parts.contains(.failed) { return .failed }
+        return parts.contains(.succeeded) ? .succeeded : .skipped
     }
 }

@@ -5,10 +5,7 @@ import Testing
 struct SourceRedactionChecksTests {
     @Test
     func keychainAccessibilityUsesWhenUnlockedThisDeviceOnly() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/Models/Models.swift")
 
         #expect(text.contains("kSecAttrAccessibleWhenUnlockedThisDeviceOnly"))
         #expect(!text.contains("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly"))
@@ -29,17 +26,19 @@ struct SourceRedactionChecksTests {
 
     @Test
     func sshLoggingRoutesThroughRedaction() throws {
-        let diagnosticLog = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHDiagnosticLog.swift"),
-            encoding: .utf8
-        )
-        let diagnostic = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHDiagnostic.swift"),
-            encoding: .utf8
-        )
+        let diagnosticLog = try SourceHarness.text("Nodex/Services/SSH/Client/SSHDiagnosticLog.swift")
+        let diagnostic = try SourceHarness.text("Nodex/Services/SSH/Client/SSHDiagnostic.swift")
 
         #expect(diagnosticLog.contains("redactedSSHLogMessage("))
         #expect(diagnostic.contains("redactedSSHLogMessage("))
+        // The report and the system log both get the connect line: no login name in it, and nothing about a
+        // server in the system log as public text.
+        let connect = try ConnectionLifecycleRuntimeTests.declaration(
+            "func performConnect(", in: "Nodex/Services/SSH/Client/RealSSHExecutor.swift")
+        let logged = connect.components(separatedBy: .newlines).filter { $0.contains("diagnostics.log(") }
+        #expect(!logged.isEmpty)
+        for line in logged { #expect(!line.contains("username"), "\(line)") }
+        #expect(!diagnosticLog.contains("privacy: .public"))
     }
 
     @Test
@@ -58,36 +57,20 @@ struct SourceRedactionChecksTests {
 
     @Test
     func trustCopyUsesAuditLanguageAndKnownHostsStatusRow() throws {
-        let prompt = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift"),
-            encoding: .utf8
-        )
-        let settingsTools = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Settings/SettingsToolsSection.swift"),
-            encoding: .utf8
-        )
-        let onboarding = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Onboarding/OnboardingView.swift"),
-            encoding: .utf8
-        )
-        let hostKeyPresentation = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/HostKeyPromptPresentation.swift"),
-            encoding: .utf8
-        )
-        let diagnostics = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHDiagnostic.swift"),
-            encoding: .utf8
-        )
+        let prompt = try SourceHarness.text("Nodex/UI/Screens/Settings/HostKeyTrustPromptView.swift")
+        let settingsTools = try SourceHarness.text("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
+        let onboarding = try SourceHarness.text("Nodex/UI/Screens/Onboarding/OnboardingView.swift")
+        let hostKeyPresentation = try SourceHarness.text("Nodex/UI/Navigation/HostKeyPromptPresentation.swift")
+        let diagnostics = try SourceHarness.text("Nodex/Services/SSH/Client/SSHDiagnostic.swift")
 
         // Host key wording is shared by onboarding and reconnect (#53) and lives in NodexCore.
-        let confirmation = try String(
-            contentsOf: SourceHarness.repoFile("Packages/NodexCore/Sources/NodexCore/OnboardingStatusPolicy.swift"),
-            encoding: .utf8
-        )
+        let confirmation = try SourceHarness.text("Packages/NodexCore/Sources/NodexCore/OnboardingStatusPolicy.swift")
         #expect(prompt.contains("HostKeyConfirmationText.newIdentityTitle"))
         #expect(prompt.contains("HostKeyConfirmationText.verification"))
         #expect(confirmation.contains("before trusting it."))
-        #expect(settingsTools.contains("Known Hosts"))
+        // The row, its screen and the prompt's hint use one constant for the place (its text is tested in NodexCore).
+        #expect(settingsTools.contains("title: SettingsPlace.knownHostsTitle"))
+        #expect(prompt.contains("SettingsPlace.knownHosts"))
         #expect(settingsTools.contains("Trusted host keys"))
         #expect(onboarding.contains(".hostKeyPromptPresentation()"))
         #expect(confirmation.contains("no longer matches what was trusted"))
@@ -100,25 +83,13 @@ struct SourceRedactionChecksTests {
 
     @Test
     func sshCoreHasFocusedRuntimeBoundaries() throws {
-        let executor = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor.swift"),
-            encoding: .utf8
-        )
-        let auth = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift"),
-            encoding: .utf8
-        )
-        let hostKey = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/HostKeyVerifier.swift"),
-            encoding: .utf8
-        )
-        let commandRunner = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift"),
-            encoding: .utf8
-        )
+        let executor = try SourceHarness.text("Nodex/Services/SSH/Client/RealSSHExecutor.swift")
+        let auth = try SourceHarness.text("Nodex/Services/SSH/Client/SSHAuthenticationCoordinator.swift")
+        let hostKey = try SourceHarness.text("Nodex/Services/SSH/Client/HostKeyVerifier.swift")
+        let commandRunner = try SourceHarness.text("Nodex/Services/SSH/Client/SSHDirectCommandRunner.swift")
 
         #expect(executor.split(separator: "\n").count < 650)
-        #expect(executor.contains("SSHAuthenticationCoordinator.createDelegate"))
+        #expect(executor.contains("SSHAuthenticationCoordinator.loadOffers"))
         #expect(executor.contains("HostKeyVerifier(server:"))
         #expect(auth.contains("final class AuthAttemptTracker"))
         #expect(hostKey.contains("final class HostKeyVerifier"))
@@ -127,18 +98,9 @@ struct SourceRedactionChecksTests {
 
     @Test
     func rootNavigationShellHasDedicatedComponents() throws {
-        let root = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/RootTabView.swift"),
-            encoding: .utf8
-        )
-        let shell = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/RootTabShell.swift"),
-            encoding: .utf8
-        )
-        let overlay = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/UI/Navigation/InitialSyncOverlay.swift"),
-            encoding: .utf8
-        )
+        let root = try SourceHarness.text("Nodex/UI/Navigation/RootTabView.swift")
+        let shell = try SourceHarness.text("Nodex/UI/Navigation/RootTabShell.swift")
+        let overlay = try SourceHarness.text("Nodex/UI/Navigation/InitialSyncOverlay.swift")
 
         // Raised from 180 for the server-bound intent routing (#35) and the first-connection attempt handling (#39).
         #expect(root.split(separator: "\n").count < 250)
@@ -151,18 +113,9 @@ struct SourceRedactionChecksTests {
 
     @Test
     func knownHostsAuditUsesSwiftDataPersistence() throws {
-        let persistentModels = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Data/PersistentModels.swift"),
-            encoding: .utf8
-        )
-        let dataContainer = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Data/DataContainer.swift"),
-            encoding: .utf8
-        )
-        let trustStore = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/HostKeyTrustStore.swift"),
-            encoding: .utf8
-        )
+        let persistentModels = try SourceHarness.text("Nodex/Models/Data/PersistentModels.swift")
+        let dataContainer = try SourceHarness.text("Nodex/Models/Data/DataContainer.swift")
+        let trustStore = try SourceHarness.text("Nodex/Models/Stores/HostKeyTrustStore.swift")
 
         #expect(persistentModels.contains("KnownHostTrustEventRecord"))
         #expect(dataContainer.contains("KnownHostTrustEventRecord.self"))

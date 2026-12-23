@@ -1,49 +1,14 @@
 import Foundation
 import NodexCore
 
-struct ServerMonitorSessionSnapshot: Equatable, Sendable {
-    let serverID: UUID?
-    let activeFeatures: Set<ServerMonitorFeature>
-    let featureSnapshots: [ServerMonitorFeature: FeaturePollSnapshot]
-    let connectedAt: Date?
-    let lastUpdated: Date?
-    let lastServicesUpdated: Date?
-}
-
 @MainActor
 @Observable
 final class ServerMonitorSession {
-    private(set) var serverID: UUID?
-    private(set) var connectedAt: Date?
-    private(set) var activeFeatures: Set<ServerMonitorFeature> = []
     /// Feature polls a mounted screen asked for (onAppear) and has not given up (onDisappear).
     /// Cancelling their tasks on background, reconnect, retry or a server switch keeps these, so
     /// startPolling() can restart them: TabView keeps a tab mounted and does not run its onAppear
     /// again (#16).
     private(set) var requestedFeatures: Set<ServerMonitorFeature> = []
-
-    func bind(to server: HostConfig) {
-        if serverID != server.id {
-            serverID = server.id
-            connectedAt = nil
-            activeFeatures.removeAll()
-        }
-    }
-
-    func markConnected(at date: Date = .now) {
-        if connectedAt == nil {
-            connectedAt = date
-        }
-    }
-
-    func markDisconnected() {
-        connectedAt = nil
-        activeFeatures.removeAll()
-    }
-
-    func setActiveFeatures(_ features: Set<ServerMonitorFeature>) {
-        activeFeatures = features
-    }
 
     func requestFeature(_ feature: ServerMonitorFeature) {
         requestedFeatures.insert(feature)
@@ -51,21 +16,6 @@ final class ServerMonitorSession {
 
     func withdrawFeature(_ feature: ServerMonitorFeature) {
         requestedFeatures.remove(feature)
-    }
-
-    func snapshot(
-        featureSnapshots: [ServerMonitorFeature: FeaturePollSnapshot],
-        lastUpdated: Date?,
-        lastServicesUpdated: Date?
-    ) -> ServerMonitorSessionSnapshot {
-        ServerMonitorSessionSnapshot(
-            serverID: serverID,
-            activeFeatures: activeFeatures,
-            featureSnapshots: featureSnapshots,
-            connectedAt: connectedAt,
-            lastUpdated: lastUpdated,
-            lastServicesUpdated: lastServicesUpdated
-        )
     }
 }
 
@@ -100,7 +50,8 @@ enum HostKeyHoldCheck {
 /// that comes back after a hold was set is discarded (HostKeyHoldRefusal), so no screen, poll or later
 /// step of a refresh can raise another trust prompt or mismatch alert (#8). Only the user's Connect or
 /// Retry for the server releases a hold (connect(releasingHoldFor:)), just before its own attempt,
-/// whose handshake is the trust flow. The presenter and the main-actor apply sites enforce what the user
+/// whose handshake is the trust flow, or their edit of its host or port, because a hold belongs to the
+/// address that was asked. The presenter and the main-actor apply sites enforce what the user
 /// sees on top of this (D36): HostKeyPromptCenter shows no alert or prompt for a held host, and
 /// AppViewModel.mayApplyResult drops a held server's late result.
 final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
@@ -176,8 +127,10 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     /// the same check immediately before it opens a connection or sends a command; and an answer (result
     /// or error) that comes back after a hold was set is replaced by the refusal, so nothing flips to
     /// Connected and no late error counts as a new host-key failure (D35).
-    private func gated<T: Sendable>(_ server: HostConfig, _ call: () async throws -> T) async throws -> T {
+    func gated<T: Sendable>(_ server: HostConfig, _ call: () async throws -> T) async throws -> T {
         let serverID = server.id
+        // Whatever a demo screen forgets to simulate ends here instead of dialling the made-up host.
+        guard server.hostname != DemoServer.hostname else { throw SSHError.connectionFailed(DemoServer.refusal) }
         let generation = try admit(serverID)
         let check: @Sendable () throws -> Void = { [self] in
             try recheck(serverID, admittedAt: generation)
@@ -202,6 +155,15 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         try await gated(server) { try await base.execute(on: server, plan: plan, sudoPassword: sudoPassword) }
     }
 
+    func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String?, passwordIsTyped: Bool)
+        async throws -> String
+    {
+        try await gated(server) {
+            try await base.execute(
+                on: server, plan: plan, sudoPassword: sudoPassword, passwordIsTyped: passwordIsTyped)
+        }
+    }
+
     func execute(
         on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10,
         channel: SSHClient.CommandChannel = .ops
@@ -217,6 +179,14 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     ) async throws -> String {
         try await gated(server) {
             try await base.execute(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
+        }
+    }
+
+    func execute(on server: HostConfig, rawCommand: String, input: String, timeout: TimeInterval = 10) async throws
+        -> String
+    {
+        try await gated(server) {
+            try await base.execute(on: server, rawCommand: rawCommand, input: input, timeout: timeout)
         }
     }
 
@@ -248,14 +218,22 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         try await gated(server) { try await base.executeStream(on: server, command: command) }
     }
 
-    func primeSudoTicket(on server: HostConfig, password: String, channel: SSHClient.CommandChannel = .ops)
-        async throws
-    {
-        try await gated(server) { try await base.primeSudoTicket(on: server, password: password, channel: channel) }
+    func primeSudoTicket(
+        on server: HostConfig, password: String, passwordIsTyped: Bool, channel: SSHClient.CommandChannel = .ops
+    ) async throws {
+        try await gated(server) {
+            try await base.primeSudoTicket(
+                on: server, password: password, passwordIsTyped: passwordIsTyped, channel: channel)
+        }
     }
 
     func prewarmChannels(for server: HostConfig) async {
         _ = try? await gated(server) { await base.prewarmChannels(for: server) }
+    }
+
+    /// What the transport measured on the last core poll; it contacts nothing.
+    func roundTrip(for server: HostConfig) async -> TimeInterval? {
+        await base.roundTrip(for: server)
     }
 
     /// Closing a connection and the local caches never contact the host.
@@ -267,11 +245,16 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
         await base.commandMetricsSnapshot()
     }
 
-    func cacheSudoPassword(for server: HostConfig, password: String) async {
-        await base.cacheSudoPassword(for: server, password: password)
-    }
-
     func getCachedSudoPassword(for server: HostConfig) async -> String? {
         await base.getCachedSudoPassword(for: server)
+    }
+
+    /// Reaches only shells that are open already, to end their sudo tickets.
+    func clearCachedSudoPassword(for server: HostConfig) async {
+        await base.clearCachedSudoPassword(for: server)
+    }
+
+    func sudoRejected(_ password: String, for server: HostConfig) async -> Bool {
+        await base.sudoRejected(password, for: server)
     }
 }

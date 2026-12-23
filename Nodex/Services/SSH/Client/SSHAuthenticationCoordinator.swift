@@ -13,12 +13,17 @@ enum AuthOfferKind {
 enum AuthFailureReason {
     case badCredentials
     case unsupportedMethod
+    /// The server accepted the credential and asks for another sign-in step.
+    case furtherStepRequired
+    /// The credential went out and no answer came in time.
+    case noAnswer
 }
 
 final class AuthAttemptTracker: @unchecked Sendable {
     let offerKind: AuthOfferKind
     private let failureBox = NIOLockedValueBox<AuthFailureReason?>(nil)
     private let offeredBox = NIOLockedValueBox(false)
+    private let acceptedBox = NIOLockedValueBox(false)
 
     init(offerKind: AuthOfferKind) {
         self.offerKind = offerKind
@@ -31,13 +36,46 @@ final class AuthAttemptTracker: @unchecked Sendable {
     /// Whether a credential went to the server on the current socket; each socket starts with none (D40).
     var credentialOffered: Bool { offeredBox.withLockedValue { $0 } }
     func markOffered() { offeredBox.withLockedValue { $0 = true } }
-    func beginSocket() { offeredBox.withLockedValue { $0 = false } }
+    /// Whether the server accepted a credential on the current socket. What fails later is not the sign-in.
+    var credentialAccepted: Bool { acceptedBox.withLockedValue { $0 } }
+    func markAccepted() { acceptedBox.withLockedValue { $0 = true } }
+    func beginSocket() {
+        offeredBox.withLockedValue { $0 = false }
+        acceptedBox.withLockedValue { $0 = false }
+    }
+
+    /// The sign-in ran out of time. Once a credential went out that is an outcome of its own: another try would
+    /// offer the credential again, which can mean another approval prompt or another counted failure.
+    func signInTimedOut() {
+        if credentialOffered { markFailure(.noAnswer) }
+    }
 
     func markFailure(_ reason: AuthFailureReason) {
         failureBox.withLockedValue { value in
             if value == nil {
                 value = reason
             }
+        }
+    }
+}
+
+/// What one connect signs in with, read and decrypted once. NIO can try several addresses, and each attempt gets
+/// its own delegate. Never changed after it is made; NIOSSH does not mark its offers as Sendable.
+struct SSHSignInOffers: @unchecked Sendable {
+    fileprivate enum Kind {
+        case password(NIOSSHUserAuthenticationOffer)
+        case keys([NIOSSHUserAuthenticationOffer])
+    }
+    fileprivate let kind: Kind
+
+    func makeDelegate(
+        tracker: AuthAttemptTracker?, diagnostics: SSHDiagnosticAttempt = .unscoped
+    ) -> NIOSSHClientUserAuthenticationDelegate {
+        switch kind {
+        case .password(let offer):
+            return SSHAuthDelegate(offer: offer, tracker: tracker, diagnostics: diagnostics)
+        case .keys(let offers):
+            return SSHMultiOfferAuthDelegate(offers: offers, tracker: tracker, diagnostics: diagnostics)
         }
     }
 }
@@ -70,6 +108,12 @@ enum SSHAuthenticationCoordinator {
             return "Wrong username or password."
         case (.key, .badCredentials):
             return "Wrong username or private key."
+        case (.password, .furtherStepRequired):
+            return "The server accepted the password but asks for a further sign-in step, which Nodex does not support."
+        case (.key, .furtherStepRequired):
+            return "The server accepted the key but asks for a further sign-in step, which Nodex does not support."
+        case (.password, .noAnswer), (.key, .noAnswer):
+            return "The server did not answer the sign-in in time. Nodex does not try again by itself."
         case (.none, _):
             return "Authentication failed."
         }
@@ -92,6 +136,15 @@ enum SSHAuthenticationCoordinator {
         tracker: AuthAttemptTracker?,
         diagnostics: SSHDiagnosticAttempt = .unscoped
     ) throws -> NIOSSHClientUserAuthenticationDelegate {
+        try loadOffers(for: host, diagnostics: diagnostics).makeDelegate(tracker: tracker, diagnostics: diagnostics)
+    }
+
+    /// Reads the credential and, for an encrypted key, derives its decryption key. That can take seconds, so call
+    /// it off the event loop, which all connections share.
+    static func loadOffers(
+        for host: HostConfig,
+        diagnostics: SSHDiagnosticAttempt = .unscoped
+    ) throws -> SSHSignInOffers {
         diagnostics.log("createAuthDelegate: username=\(host.username) authMethod=\(host.authMethod.diagnosticDescription)")
         let credentials: any CredentialVault = AppCredentialStore.live
         switch host.authMethod {
@@ -100,24 +153,21 @@ enum SSHAuthenticationCoordinator {
             guard resolution.hasAuthSecret, let pwd = credentials.readString(id: id) else {
                 throw SSHError.connectionFailed("Password not found in Keychain")
             }
-            return SSHAuthDelegate(
-                offer: NIOSSHUserAuthenticationOffer(
+            return SSHSignInOffers(kind: .password(
+                NIOSSHUserAuthenticationOffer(
                     username: host.username,
                     serviceName: "ssh-connection",
                     offer: .password(.init(password: pwd))
-                ),
-                tracker: tracker,
-                diagnostics: diagnostics
-            )
+                )
+            ))
         case .keyFile(let path):
             diagnostics.log("createAuthDelegate: loading key file")
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
             let passphrase = credentials.readString(id: CredentialIdentifiers.authPassphrase(for: host.id))
-            return try delegateForKeyData(
+            return try offersForKeyData(
                 data,
                 username: host.username,
                 passphrase: passphrase,
-                tracker: tracker,
                 diagnostics: diagnostics
             )
         case .keyData(let id):
@@ -128,11 +178,10 @@ enum SSHAuthenticationCoordinator {
             }
             let passphrase = credentials.readString(id: CredentialIdentifiers.passphraseCompanion(for: id))
             diagnostics.log("createAuthDelegate: key data read OK")
-            return try delegateForKeyData(
+            return try offersForKeyData(
                 keyData,
                 username: host.username,
                 passphrase: passphrase,
-                tracker: tracker,
                 diagnostics: diagnostics
             )
         case .none:
@@ -140,14 +189,13 @@ enum SSHAuthenticationCoordinator {
         }
     }
 
-    private static func delegateForKeyData(
+    private static func offersForKeyData(
         _ data: Data,
         username: String,
         passphrase: String?,
-        tracker: AuthAttemptTracker?,
         diagnostics: SSHDiagnosticAttempt
-    ) throws -> NIOSSHClientUserAuthenticationDelegate {
-        diagnostics.log("delegateForKeyData: parsing key material")
+    ) throws -> SSHSignInOffers {
+        diagnostics.log("offersForKeyData: parsing key material")
         let keys: [NIOSSHPrivateKey]
         do {
             keys = try SSHKeyMaterialParser.parseKeyVariants(data, passphrase: passphrase)
@@ -156,12 +204,12 @@ enum SSHAuthenticationCoordinator {
                 "This private key is encrypted. Enter its passphrase and try again."
             )
         } catch {
-            diagnostics.log("delegateForKeyData: parse failed")
+            diagnostics.log("offersForKeyData: parse failed")
             throw SSHError.connectionFailed(
                 "Could not parse SSH key: \(error.localizedDescription)"
             )
         }
-        diagnostics.log("delegateForKeyData: parsed \(keys.count) key variant(s)")
+        diagnostics.log("offersForKeyData: parsed \(keys.count) key variant(s)")
         guard !keys.isEmpty else {
             throw SSHError.connectionFailed("No valid SSH key found in the imported file.")
         }
@@ -172,7 +220,7 @@ enum SSHAuthenticationCoordinator {
                 offer: .privateKey(.init(privateKey: key))
             )
         }
-        return SSHMultiOfferAuthDelegate(offers: offers, tracker: tracker, diagnostics: diagnostics)
+        return SSHSignInOffers(kind: .keys(offers))
     }
 }
 
@@ -181,6 +229,7 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
     private let tracker: AuthAttemptTracker?
     private let diagnostics: SSHDiagnosticAttempt
     private var didOffer = false
+    private var needsFurtherStep = false
 
     init(offer: NIOSSHUserAuthenticationOffer, tracker: AuthAttemptTracker?, diagnostics: SSHDiagnosticAttempt = .unscoped) {
         self.offer = offer
@@ -194,6 +243,12 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
     ) {
         self.diagnostics.log("SSHAuthDelegate.nextAuth: didOffer=\(self.didOffer) available=\(availableMethods.rawValue)")
         nextChallengePromise.futureResult.eventLoop.execute {
+            if self.needsFurtherStep {
+                self.diagnostics.log("SSHAuthDelegate.nextAuth: accepted, but a further step is required, ending the attempt")
+                SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .furtherStepRequired)
+                return
+            }
+
             // The first call always lists every method; the server's own list comes with its rejection.
             if !self.supports(availableMethods) {
                 self.diagnostics.log("SSHAuthDelegate.nextAuth: method not supported, ending the attempt")
@@ -214,6 +269,10 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
         }
     }
 
+    func lastOfferWasPartiallySuccessful() {
+        needsFurtherStep = true
+    }
+
     private func supports(_ methods: NIOSSHAvailableUserAuthenticationMethods) -> Bool {
         switch offer.offer {
         case .password:
@@ -230,6 +289,7 @@ final class SSHAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked 
 
 final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
     private var remainingOffers: [NIOSSHUserAuthenticationOffer]
+    private var needsFurtherStep = false
     private let tracker: AuthAttemptTracker?
     private let diagnostics: SSHDiagnosticAttempt
 
@@ -245,6 +305,11 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
     ) {
         self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: remaining=\(self.remainingOffers.count) available=\(availableMethods.rawValue)")
         nextChallengePromise.futureResult.eventLoop.execute {
+            if self.needsFurtherStep {
+                self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: accepted, but a further step is required, ending the attempt")
+                SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .furtherStepRequired)
+                return
+            }
             guard availableMethods.contains(.publicKey) else {
                 self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: .publicKey NOT available, ending the attempt")
                 SSHAuthenticationCoordinator.endAttempt(nextChallengePromise, tracker: self.tracker, reason: .unsupportedMethod)
@@ -257,9 +322,19 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
             }
             let offer = self.remainingOffers.removeFirst()
             self.tracker?.markOffered()
-            self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: offering key (remaining after=\(self.remainingOffers.count))")
+            self.diagnostics.log("SSHMultiOfferDelegate.nextAuth: offering key \(Self.algorithm(of: offer)) (remaining after=\(self.remainingOffers.count))")
             nextChallengePromise.succeed(offer)
         }
+    }
+
+    func lastOfferWasPartiallySuccessful() {
+        needsFurtherStep = true
+    }
+
+    /// The signature algorithm an offer uses, for the log.
+    private static func algorithm(of offer: NIOSSHUserAuthenticationOffer) -> String {
+        guard case .privateKey(let key) = offer.offer else { return "unknown" }
+        return key.publicKey.algorithmName
     }
 }
 
@@ -270,7 +345,8 @@ final class SSHMultiOfferAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @
 final class SSHAuthPromiseBox: @unchecked Sendable {
     private let attempts = NIOLockedValueBox<[(channel: Channel, promise: EventLoopPromise<Void>)]>([])
 
-    /// One attempt's pipeline: the SSH handler, then the attempt's own SSHAuthCompletionHandler.
+    /// One attempt's pipeline: the SSH handler, then the attempt's own SSHAuthCompletionHandler, which leaves after
+    /// the sign-in, and the SSHConnectionFaultHandler, which stays.
     func installHandlers(
         _ sshHandler: NIOSSHHandler,
         on channel: Channel,
@@ -281,6 +357,7 @@ final class SSHAuthPromiseBox: @unchecked Sendable {
         do {
             try channel.pipeline.syncOperations.addHandler(sshHandler)
             try channel.pipeline.syncOperations.addHandler(SSHAuthCompletionHandler(promise: promise, tracker: tracker, diagnostics: diagnostics))
+            try channel.pipeline.syncOperations.addHandler(SSHConnectionFaultHandler())
         } catch {
             promise.fail(error)
             throw error
@@ -291,6 +368,20 @@ final class SSHAuthPromiseBox: @unchecked Sendable {
     /// The authentication result of the attempt whose channel this is; nil for a channel set up elsewhere.
     func authenticationResult(for channel: Channel) -> EventLoopFuture<Void>? {
         attempts.withLockedValue { attempts in attempts.first { $0.channel === channel }?.promise.futureResult }
+    }
+}
+
+/// Remembers that the SSH library ended the connection because of what the server sent. A connection that the network
+/// or the server ended reports an error of the socket, or none.
+final class SSHConnectionFaultHandler: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = Any
+
+    private let fault = NIOLockedValueBox(false)
+    var hasFault: Bool { fault.withLockedValue { $0 } }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        if !(error is IOError) && !(error is ChannelError) { fault.withLockedValue { $0 = true } }
+        context.fireErrorCaught(error)
     }
 }
 
@@ -315,6 +406,7 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
         if event is UserAuthSuccessEvent {
             guard !completed else { return }
             completed = true
+            tracker?.markAccepted()
             self.diagnostics.log("SSHAuthCompletionHandler: AUTH SUCCESS — fulfilling promise")
             promise.succeed(())
             _ = context.pipeline.syncOperations.removeHandler(self)
@@ -331,7 +423,7 @@ final class SSHAuthCompletionHandler: ChannelInboundHandler, RemovableChannelHan
         completed = true
         // A read error (ECONNRESET) ends the attempt as a close does (D40); a host-key failure keeps its own.
         switch error as? SSHError {
-        case .hostKeyMismatch?, .hostKeyNotTrusted?: promise.fail(error)
+        case .hostKeyMismatch?, .hostKeyNotTrusted?, .hostKeyStoreFailed?: promise.fail(error)
         default: promise.fail(rejection() ?? error)
         }
         context.fireErrorCaught(error)

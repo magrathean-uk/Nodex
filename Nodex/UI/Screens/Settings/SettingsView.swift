@@ -16,7 +16,8 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ScreenScaffold(title: "Settings") {
+        // The same two lines as on the monitoring tabs; the tools below act on this server.
+        ScreenScaffold(title: "Settings", subtitle: selectedServer?.displayName ?? "") {
             if settings.isDemoMode {
                 demoModeBanner
             }
@@ -45,12 +46,14 @@ struct SettingsView: View {
             }
         }
         .navigationDestination(item: $toolRoute) { route in
+            // A Shortcut run again while its tool is open starts the tool anew instead of leaving the old result.
             SettingsToolRouteDestination(route: route, settings: settings)
+                .id(route.id)
         }
         .sheet(isPresented: $showingOnboarding) {
             OnboardingView(
                 onComplete: { result in
-                let decision = settings.addServer(result)
+                guard let decision = settings.addServer(result) else { return false }
                 if decision.shouldConnect {
                     Task {
                         await settings.connect(
@@ -60,6 +63,7 @@ struct SettingsView: View {
                     }
                 }
                 showingOnboarding = false
+                return true
             },
                 onCancel: { showingOnboarding = false }
             )

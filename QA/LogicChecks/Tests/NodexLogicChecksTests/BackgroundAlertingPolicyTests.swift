@@ -351,7 +351,7 @@ struct AlertDeliveryPolicyTests {
         #expect(decision.newFiring.keys.contains(f.id))
     }
 
-    @Test func snoozedRuleIsSuppressedAndExcludedFromFiring() {
+    @Test func faultFirstSeenDuringASnoozeIsSuppressedAndNotFiring() {
         let f = finding()
         let overrides = [
             f.ruleID: AlertLocalOverridePolicy.snooze(current: nil, duration: 3600, now: now)
@@ -415,8 +415,8 @@ struct AlertDeliveryPolicyTests {
     }
 
     @Test func snoozedButStillFiringAlertIsNotReportedRecovered() {
-        // Snooze hides the finding from firing state, but it is still present
-        // this cycle — it must not be announced as "recovered".
+        // Snooze silences the finding, but it is still present this cycle: it
+        // must not be announced as "recovered".
         let f = finding()
         let prior = [f.id: FiringAlert(ruleID: f.ruleID, title: f.title, severity: .warning)]
         let overrides = [
@@ -705,6 +705,7 @@ struct UnevaluatedRuleStateTests {
             ],
             overrides: [cpuRule.id: AlertLocalOverridePolicy.acknowledge(current: nil, now: now)],
             skippedRuleIDs: evaluation.skippedRuleIDs,
+            configuredRuleIDs: Set(rules.map(\.id)).union([BackgroundReachabilityRule.ruleID]),
             now: now
         )
     }
@@ -728,11 +729,12 @@ struct UnevaluatedRuleStateTests {
     @Test func evaluatedRuleThatClearedIsStillRecovered() {
         let decision = cycle(sshReachable: true, onHostFacts: HealthFacts(cpuUsage: 10))
         #expect(decision.recovered.keys.contains(priorFinding.id))
+        #expect(decision.silentRecoveryIDs.isEmpty)
         #expect(decision.newFiring[priorFinding.id] == nil)
         #expect(decision.newOverrides[cpuRule.id] == nil)
     }
 
-    @Test func snoozedSkippedRuleLeavesFiringStateSoItCanNotifyAfterSnooze() {
+    @Test func snoozedSkippedRuleKeepsItsFiringState() {
         let rules = [cpuRule]
         let evaluation = BackgroundCheckEvaluator.evaluate(
             serverDisplayName: "web-01",
@@ -752,7 +754,8 @@ struct UnevaluatedRuleStateTests {
             now: now
         )
         #expect(decision.recovered.isEmpty)
-        #expect(decision.newFiring[priorFinding.id] == nil)
+        // Without the entry nothing would show later that the fault ended.
+        #expect(decision.newFiring[priorFinding.id]?.severity == .critical)
     }
 
     /// Cycle for `cpuRule` that was firing (critical), with a snooze that ran out a
@@ -833,9 +836,11 @@ struct UnevaluatedRuleStateTests {
     }
 
     @Test func removedRuleIsRecoveredEvenWithoutFacts() {
-        // A deleted or disabled rule is not "skipped": its stale state clears.
+        // A deleted or disabled rule is not "skipped": its stale state clears, but without a note,
+        // because nobody measured that the fault is gone.
         let decision = cycle(sshReachable: true, onHostFacts: nil, ruleStillConfigured: false)
         #expect(decision.recovered.keys.contains(priorFinding.id))
+        #expect(decision.silentRecoveryIDs == [priorFinding.id])
         #expect(decision.newOverrides[cpuRule.id] == nil)
     }
 }
@@ -887,7 +892,10 @@ struct HealthRuleStoreTests {
         try withDefaults { defaults in
             let legacy: [HealthRule] = [.gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true)]
             defaults.set(try JSONEncoder().encode(legacy), forKey: "com.nodex.healthRules")
-            #expect(HealthRuleStore.load(for: UUID(), defaults: defaults) == legacy)
+            // With the rule for failed services, which those versions did not have.
+            let loaded = HealthRuleStore.load(for: UUID(), defaults: defaults)
+            #expect(loaded.first == legacy.first)
+            #expect(loaded.dropFirst().map(\.subject) == ["anyService"])
         }
     }
 
@@ -934,10 +942,16 @@ struct HealthRuleStoreTests {
                 .portClosed(id: UUID(), port: 443, severity: .warning, enabled: false),
             ]
             defaults.set(try JSONEncoder().encode([a: rules]), forKey: HealthRuleStore.key)
-            #expect(HealthRuleStore.load(for: a, defaults: defaults) == rules)
+            // Read once, the saved rules gain the default for failed services.
+            let serviceDefault = HealthRulePackPolicy.pack(id: .baseline).rules.filter {
+                if case .anyServiceFailed = $0 { true } else { false }
+            }
+            #expect(serviceDefault.count == 1)
+            let upgraded = rules + serviceDefault
+            #expect(HealthRuleStore.load(for: a, defaults: defaults) == upgraded)
             HealthRuleStore.save(rules, for: [b], defaults: defaults)
             let data = try #require(defaults.data(forKey: HealthRuleStore.key))
-            #expect(try JSONDecoder().decode([UUID: [HealthRule]].self, from: data) == [a: rules, b: rules])
+            #expect(try JSONDecoder().decode([UUID: [HealthRule]].self, from: data) == [a: upgraded, b: rules])
         }
     }
 
@@ -1062,24 +1076,42 @@ struct ServerBoundStateWiringTests {
         #expect(reset.contains("distroDetectionAttempted = false"))
     }
 
-    @Test func deletingAServerRemovesItsHealthRulesOnceTheRowIsGone() throws {
+    @Test func deletingAServerRemovesItsRulesChecksAndSearchesOnceTheRowIsGone() throws {
         let delete = try code("func deleteServer(", in: Self.helpers)
         #expect(try isOrdered("guard serverStore.delete(", "HealthRuleStore.remove(id)", in: delete))
+        #expect(try isOrdered("guard serverStore.delete(", "ExportFolder.temporary.remove(serverID: id)", in: delete))
+        #expect(try isOrdered("guard serverStore.delete(", "UptimeCheckStore.remove(id)", in: delete))
+        #expect(try isOrdered("guard serverStore.delete(", "removeSavedLogSearches(of: id)", in: delete))
+    }
+
+    /// What an earlier version left behind goes only after the server list was read in full: a failed load, a
+    /// pending migration or a store that was set aside may still name the server.
+    @Test func leftoverSettingsGoOnlyWhenEveryServerIsKnown() throws {
+        let cleanup = try code("func removeSettingsOfMissingServers()", in: Self.helpers)
+        for check in ["!serversLoadFailed", "DataMigration.isComplete", "!DataContainer.hasStoreSetAside("] {
+            #expect(try isOrdered(check, "HealthRuleStore.keepOnly(", in: cleanup), "\(check)")
+        }
+        #expect(try isOrdered("else { return }", "HealthRuleStore.keepOnly(", in: cleanup))
+        let attach = try code("private static func attach(", in: "Nodex/App/NodexApp.swift")
+        #expect(try isOrdered("viewModel.setModelContext(context)", "viewModel.removeSettingsOfMissingServers()", in: attach))
     }
 
     /// One server's tool output is cleared on a switch, and a result still on its way is dropped.
     @Test func toolResultsStayWithTheServerTheyWereReadFrom() throws {
         for (view, cleared) in [
-            ("private struct TmuxWorkspaceView: View", "outputAt = nil"),
-            ("private struct DiagnosticsToolView: View", "clearReport()"),
-            ("private struct MonitorToolView: View", "outputAt = nil"),
+            ("struct TmuxWorkspaceView: View", "outputAt = nil"),
+            ("struct DiagnosticsToolView: View", "clearReport()"),
+            ("struct MonitorToolView: View", "outputAt = nil"),
         ] {
             let source = try code(view, in: Self.tools)
             let change = try #require(source.range(of: ".onChange(of: settings.selectedServerID)"), "\(view)")
             #expect(source[change.upperBound...].prefix(600).contains(cleared), "\(view)")
         }
         let sameServer = "serverID == settings.selectedServerID else { return }"
-        #expect(try isOrdered(sameServer, "output = message", in: code("private func runAction(", in: Self.tools)))
+        #expect(try code("private func resultForShownServer(", in: Self.tools)
+            .contains("serverID == settings.selectedServerID else { return nil }"))
+        #expect(try isOrdered(
+            "await resultForShownServer", "output = text", in: code("private func capture(", in: Self.tools)))
         #expect(try isOrdered(sameServer, "report = output", in: code("private func generate()", in: Self.tools)))
     }
 
@@ -1087,6 +1119,7 @@ struct ServerBoundStateWiringTests {
     @Test func onlyTheLatestMonitorRunShowsItsResult() throws {
         let run = try code("private func run() async", in: Self.tools)
         #expect(try isOrdered("requests.begin(serverID: settings.selectedServerID)", "switch kind", in: run))
-        #expect(try isOrdered("guard requests.isCurrent(token)", "output = result", in: run))
+        #expect(try isOrdered("guard requests.isCurrent(token)", "output = text", in: run))
+        #expect(try isOrdered("guard requests.isCurrent(token)", "failure = message", in: run))
     }
 }

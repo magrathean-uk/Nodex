@@ -67,17 +67,12 @@ struct NetworkReadinessRuntimeTests {
     func sample(_ rx: Double, speed: String?) -> NetworkInterfaceSample {
         NetworkInterfaceSample(
             id: "eth0", name: "eth0", ipv4: nil, ipv6: nil, rxBytesPerSec: rx, txBytesPerSec: rx,
-            rxTotalBytes: Int64(rx), txTotalBytes: Int64(rx), isUp: true, isDefaultRoute: false, speed: speed,
-            rxHistory: [rx])
+            rxTotalBytes: Int64(rx), txTotalBytes: Int64(rx), isUp: true, isDefaultRoute: false, speed: speed)
     }
     let streamed = [sample(900, speed: nil)]
     let polled = [sample(100, speed: "1000")]
     let merged = PollingService.keepingRates(of: streamed, in: polled)
-    // Rate-only polls keep no per-interface history: nothing reads it (issue #63).
-    var rolling = withState
-    for _ in 0..<5 { rolling = PollingService.rateAwareNetwork(from: noState, previous: rolling) }
-    print("rateHistory rx=\(rolling.map { $0.rxHistory.count }.reduce(0, +)) tx=\(rolling.map { $0.txHistory.count }.reduce(0, +))")
-    print("merge rx=\(merged[0].rxBytesPerSec) speed=\(merged[0].speed ?? "nil") history=\(merged[0].rxHistory)")
+    print("merge rx=\(merged[0].rxBytesPerSec ?? -1) speed=\(merged[0].speed ?? "nil")")
     """#
 
     @Test func linkStateComesFromReportedOperstate() throws {
@@ -95,17 +90,12 @@ struct NetworkReadinessRuntimeTests {
 
     @Test func corePollDuringStreamingKeepsNewerRatesAndTakesMetadata() throws {
         let lines = try Self.output.get()
-        #expect(lines.contains("merge rx=900.0 speed=1000 history=[900.0]"))
-    }
-
-    @Test func ratePollsDoNotAccumulateUnreadHistory() throws {
-        let lines = try Self.output.get()
-        #expect(lines.contains("rateHistory rx=0 tx=0"))
+        #expect(lines.contains("merge rx=900.0 speed=1000"))
     }
 
     @Test func routineRefreshesReuseCataloguesOrderAndRows() throws {
         func text(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
         }
         let fast = try ConnectionLifecycleRuntimeTests.declaration(
             "func applyFastPollResult(", in: "Nodex/App/AppViewModel+Polling.swift")
@@ -122,31 +112,37 @@ struct NetworkReadinessRuntimeTests {
     }
 
     @Test func streamOnlyCountsFramesWithAReadableInterface() throws {
-        let source = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Stores/Stores.swift"), encoding: .utf8)
-        let body = try ConnectionLifecycleRuntimeTests.declaration("private func processSnapshot(", in: "Nodex/Models/Stores/Stores.swift")
-        #expect(!source.isEmpty)
-        #expect(body.contains("guard sawInterface else { return }"))
+        // The meter answers nil for a frame without an interface (NetworkStreamRateMeterTests).
+        let body = try ConnectionLifecycleRuntimeTests.declaration(
+            "private func monitorLoop(", in: "Nodex/Models/Stores/Stores.swift")
+        #expect(body.contains(
+            "guard let rates = meter.rates(from: frame, receivedAt: Date()) else { continue }"))
     }
 
     @Test func guidanceAndStreamStateAreWiredThroughTheViews() throws {
         func text(_ path: String) throws -> String {
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            try SourceHarness.text(path)
         }
         let network = try text("Nodex/UI/Screens/Network/NetworkView.swift")
         #expect(network.contains("NetworkStreamPolicy.status("))
         #expect(network.contains("PublicIPPolicy.display("))
         #expect(network.contains("InterfaceDetailResolution.resolve("))
-        #expect(network.contains(".onDisappear"))
+        // The list and an interface's detail both keep the live stream; leaving both ends it.
+        for screen in ["list", "interface"] {
+            #expect(network.contains("viewModel.networkStreamScreenAppeared(\"\(screen)\")"))
+            #expect(network.contains("viewModel.networkStreamScreenDisappeared(\"\(screen)\")"))
+        }
         let grid = try text("Nodex/UI/Screens/Dashboard/OverviewMetricsGrid.swift")
         #expect(grid.contains("viewModel.capabilityGuidance"))
         let banner = try text("Nodex/UI/Common/SudoSuggestionBanner.swift")
         #expect(banner.contains("limitedMeasurements"))
-        for path in ["Nodex/UI/Screens/Network/NetworkView.swift", "Nodex/UI/Screens/Services/ServicesView.swift",
-                     "Nodex/UI/Screens/Dashboard/OverviewView.swift"] {
+        for path in ["Nodex/UI/Screens/Services/ServicesView.swift", "Nodex/UI/Screens/Dashboard/OverviewView.swift"] {
             let view = try text(path)
             #expect(view.contains("openSelectedServerSettings()"), "\(path) must keep the selected server")
+            #expect(view.contains("SudoSuggestionPolicy.shouldShow("), "\(path) must respect a declined suggestion")
         }
+        // Network readings need no sudo, so that tab does not ask for it.
+        #expect(!network.contains("SudoSuggestionBanner"))
         let polling = try text("Nodex/App/AppViewModel+Polling.swift")
         let refresh = try ConnectionLifecycleRuntimeTests.declaration("func refreshCapabilities() async {", in: "Nodex/App/AppViewModel+Polling.swift")
         #expect(!polling.isEmpty)

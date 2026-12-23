@@ -63,37 +63,62 @@ struct OnboardingTestedCapabilitiesTests {
     ]
 
     /// Items 1 and 2 (the SwiftUI view and the real transport cannot be built here, so these are
-    /// comment- and string-stripped source checks): the onboarding test closes the pooled connection for
-    /// the draft's host, port and user before it connects, and applies a result only while the draft still
-    /// matches the identity the test started with.
+    /// comment- and string-stripped source checks): the onboarding test runs every command on private
+    /// connections, never on the shared pool, and applies a result only while it is the running test and the draft
+    /// still matches the identity it started with.
     @Test
-    func onboardingTestClosesThePoolAndDropsStaleResults() throws {
+    func onboardingTestStaysOutOfThePoolAndDropsStaleResults() throws {
         let view = SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile("Nodex/UI/Screens/Onboarding/OnboardingView.swift"), encoding: .utf8))
-        let test = try #require(view.range(of: "private func testAuthentication() async {"))
+            try SourceHarness.text("Nodex/UI/Screens/Onboarding/OnboardingView.swift"))
+        let test = try #require(view.range(of: "private func testAuthentication(_ testID: UUID) async {"))
         let end = try #require(view.range(of: "private func preflightCapabilities("))
         let body = String(view[test.upperBound..<end.lowerBound])
         func index(_ needle: String) throws -> String.Index { try #require(body.range(of: needle)?.lowerBound, "missing \(needle)") }
-        // The test never touches the shared pool: no disconnect of the saved server's session, no pooled
-        // request before the private one proves the draft credential.
-        #expect(!body.contains("disconnect(server:"), "the test must not tear down a saved server's session")
-        let close = try index("SSHClient.shared.executeOnPrivateConnection(")
-        #expect(!body.contains("executeDirectWithRetry("))
-        for pooled in ["executeDirect(", "fetchCapabilities(", "detectDistro"] {
-            #expect(close < (try index(pooled)), "\(pooled) must come after the private echo")
-        }
-        let caps = try index("testedCapabilities = caps")
-        let check = "setup.testStillCurrent(testIdentity, for: draft)"
+        // No disconnect of the saved server's session, no command and no reading through the pool anywhere in the
+        // flow: a pooled connection would stay open after the user cancels.
+        #expect(!view.contains("disconnect(server:"), "the test must not tear down a saved server's session")
+        #expect(!view.contains("SSHClient.shared.executeDirect"))
+        #expect(!view.contains("viewModel.monitoringService"))
+        let echo = try index("SSHClient.shared.executeOnPrivateConnection(")
+        let session = try index("SSHClient.shared.openPrivateSession(on: config)")
+        #expect(echo < session, "the credential is proved before anything is read")
+        #expect(body.contains("defer { if !isHandedOver { session.close() } }"))
+        #expect(body.contains("MonitoringService(sshClient: session)"))
+        // The identity rule is one function, which also knows a cancelled or replaced test.
+        let current = try #require(view.range(of: "private func isCurrent("))
+        #expect(view[current.upperBound...].prefix(200)
+            .contains("authTestID == testID && setup.testStillCurrent(identity, for: draft)"))
         // After the echo, after the distro probe, after the capability probe, and in the failure path.
-        #expect(body.components(separatedBy: check).count - 1 == 4, "each result path must check the identity")
-        #expect(try index(check) > close)
-        // The success path checks after the capability probe and before it records anything.
+        #expect(body.components(separatedBy: "guard isCurrent(testID,").count - 1 == 4, "each result path must check the test")
+        let caps = try index("testedCapabilities = caps")
         let probe = try index("fetchCapabilities(host: config)")
-        let firstCheckAfterProbe = try #require(body[probe...].range(of: check)?.lowerBound)
+        let firstCheckAfterProbe = try #require(body[probe...].range(of: "guard isCurrent(")?.lowerBound)
         #expect(firstCheckAfterProbe < caps)
         // The failure path checks before it writes the failure state.
         let catchRange = try #require(body.range(of: "} catch {", options: .backwards))
-        #expect(body[catchRange.upperBound...].prefix(80).contains(check))
+        #expect(body[catchRange.upperBound...].prefix(80).contains("guard isCurrent("))
+    }
+
+    /// Cancel, the swiped sheet, every edit and a new test drop the last test whole, with its connection.
+    @Test
+    func anEndedTestLeavesNoResultAndNoConnection() throws {
+        let view = SourceScan.stripCommentsAndStrings(
+            try SourceHarness.text("Nodex/UI/Screens/Onboarding/OnboardingView.swift"))
+        let start = try #require(view.range(of: "private func clearTest() {"))
+        let end = try #require(view.range(of: "private func isCurrent("))
+        let clear = view[start.upperBound..<end.lowerBound]
+        for reset in ["authTask?.cancel()", "authTestID = nil", "test = OnboardingTestResult()", "onboardingPrefetchTask?.cancel()"] {
+            #expect(clear.contains(reset), "missing \(reset)")
+        }
+        #expect(view.contains("if !didCompleteOnboarding { clearTest() }"))
+        #expect(view.components(separatedBy: "onEdit: clearTest").count - 1 == 2, "both steps clear on an edit")
+        let session = SourceScan.stripCommentsAndStrings(
+            try SourceHarness.text("Nodex/Services/SSH/Client/PrivateSSHSession.swift"))
+        for pooled in ["connections[", "authTrackers", "shellRunners", "resolveConnection(", "disconnect("] {
+            #expect(!session.contains(pooled), "a private session must not touch \(pooled)")
+        }
+        #expect(session.contains("KnownHostsStore.shared.isAvailable"))
+        #expect(session.components(separatedBy: "HostKeyHoldCheck.verify()").count - 1 == 3)
     }
 
     /// The private connection method keeps out of the pool: it never reads or writes `connections`,
@@ -101,7 +126,7 @@ struct OnboardingTestedCapabilitiesTests {
     @Test
     func privateConnectionNeverEntersThePool() throws {
         let source = SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile("Nodex/Services/SSH/Client/RealSSHExecutor+PrivateConnection.swift"), encoding: .utf8))
+            try SourceHarness.text("Nodex/Services/SSH/Client/RealSSHExecutor+PrivateConnection.swift"))
         let start = try #require(source.range(of: "func executeOnPrivateConnection("))
         let body = String(source[start.lowerBound...])
         for pooled in ["connections", "authTrackers", "shellRunners", "resolveConnection(", "disconnect("] {

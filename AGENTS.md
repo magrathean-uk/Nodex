@@ -1,6 +1,6 @@
 # Nodex
 
-Nodex is a free iPhone and iPad app that monitors Linux servers over SSH. It is agentless: it signs in with the user's own credentials, runs ordinary commands and reads what they print. A widget and background checks show the health of the servers, and a few actions (services, containers, power, tmux) change them after a confirmation.
+Nodex is a free iPhone and iPad app that monitors Linux servers over SSH. It is agentless: it signs in with the user's own credentials, runs ordinary commands and reads what they print. A widget and background checks show the health of the servers, and a few actions (services, containers, power, tmux) change them, the ones that can do harm after a confirmation.
 
 ## Layout
 
@@ -27,18 +27,19 @@ Xcode 27 and Swift 6; the deployment target is iOS 26. There is no lint or forma
 ```bash
 QA/fast-checks.sh --guards-only                          # seconds: no retired or secret files are tracked
 swift test --package-path Packages/NodexCore             # policies and parsers
-swift test --package-path QA/LogicChecks                 # app logic; needs the v6.1.0 tag and its history
+swift test --package-path QA/LogicChecks                 # app logic; needs three release tags, see below
 swift test --package-path QA/SSHRuntimeChecks            # SSH, keys, sign-in, host keys
-QA/fast-checks.sh                                        # the guards and the three suites above
-swift test --package-path Packages/SSHHybridKEX          # not in fast-checks
-swift test --package-path Packages/swift-nio-ssh         # not in fast-checks
+swift test --package-path Packages/swift-nio-ssh         # the vendored SSH library
+swift test --package-path Packages/SSHHybridKEX          # the hybrid key exchange; needs a Mac
+QA/fast-checks.sh                                        # the guards, these suites and those of the two telemetry packages
 xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-- Start with the smallest check that covers the change: one package, or one `--filter`. A policy change needs `NodexCore`; a change under `Nodex/Services/SSH` needs `SSHRuntimeChecks` as well.
-- The three suites do not prove that the app compiles, so build the `Nodex Dev` scheme after changes under `Nodex/` or `NodexWidgets/`.
-- `LogicChecks` reads the old data models from the `v6.1.0` tag for the migration test. In a shallow clone, fetch that tag first.
+- Start with the smallest check that covers the change: one package, or one `--filter`. A policy change needs `NodexCore`; a change under `Nodex/Services/SSH` needs `SSHRuntimeChecks` as well, and one in `Packages/swift-nio-ssh` needs its own suite and `SSHRuntimeChecks`.
+- Termex has a sibling copy of `Packages/swift-nio-ssh`, `Packages/SSHHybridKEX` and the key code. A fix in one copy is checked against the other in the same task.
+- The suites do not prove that the app compiles, so build the `Nodex Dev` scheme after changes under `Nodex/` or `NodexWidgets/`.
+- `LogicChecks` reads the old data models from the tags `release-2026-05-06`, `v6.1.0` and `v2027.1.0` for the migration tests. In a shallow clone, fetch those tags first.
 - UI tests run through the `Nodex Dev` scheme. The ones that need a real server skip themselves without a configuration (`.github/CONTRIBUTING.md`). A skipped test is not evidence.
 
 ## Adding a file
@@ -49,7 +50,7 @@ xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
 
 ## What must stay true
 
-1. **Agentless.** Nothing is installed on a server and no server configuration changes, except an action that the user confirms. That is the promise of the product.
+1. **Agentless.** Nothing is installed on a server and no server configuration changes, except an action that the user asks for. That is the promise of the product.
 2. **The host key comes first.** No credential is sent before the key matched a stored one or the user accepted it, and a changed key stops the connection. Anything else hands the password to whoever answers.
 3. **One send per change.** A command that changes the server or uses sudo is never sent twice (`mayResend`). A lost answer is reported as "Outcome unknown", because a repeated restart or reboot does harm.
 4. **The action belongs to its server.** Capture the server ID when a prompt opens and check it again before sending. The selection can change in between, also through a Shortcut.
@@ -63,7 +64,7 @@ xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
 
 ## Data in tests, screenshots and reports
 
-Use synthetic hosts, demo mode and invented names. This repository is public, so no real host name, address, user name, terminal output or key goes into a test, a screenshot, a document or a commit message. The only tracked screenshots are store sets under `artifacts/` and `marketing/`; keep build archives, simulator results and other captures outside the repository.
+Use synthetic hosts, demo mode and invented names. This repository is public, so no real host name, address, user name, terminal output or key goes into a test, a screenshot, a document or a commit message. The only tracked screenshots are the images that `README.md` shows, in `artifacts/screenshots`; keep build archives, simulator results, store sets and other captures outside the repository.
 
 ## Needs separate approval
 

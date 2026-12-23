@@ -28,8 +28,32 @@ struct ScreenScaffold<Content: View>: View {
         List {
             content
         }
-        .listStyle(.insetGrouped)
+        .screenList()
         .modifier(ScreenTitleModifier(title: title, subtitle: subtitle))
+    }
+}
+
+/// The look every screen's list shares: inset groups close together, a small gap under the bar and, on a wide window,
+/// a readable width in the middle. The margins belong to the content, so the whole width still scrolls.
+private struct ScreenListModifier: ViewModifier {
+    @State private var width: CGFloat = 0
+
+    private var sideMargin: CGFloat { max(0, (width - DS.contentMaxWidth) / 2) }
+
+    /// Without room to spare no edge is named, and the system's own side margins stay.
+    private var sideEdges: Edge.Set { sideMargin > AppSpacing.xl ? .horizontal : [] }
+
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .contentMargins(.top, AppSpacing.s, for: .scrollContent)
+            .contentMargins(sideEdges, sideMargin, for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                width = newWidth
+            }
     }
 }
 
@@ -51,7 +75,7 @@ struct ScreenTitleModifier: ViewModifier {
     }
 }
 
-/// A monitoring screen's title with the selected server and the age of its last reading as the subtitle (#38).
+/// A monitoring screen's title with the age of its last reading and the selected server as the subtitle (#38).
 /// At regular width the tab bar takes the title's place in the bar, so the same line sits above the content instead.
 /// A local clock moves the age at each visible change; it adds no remote polling.
 struct MonitoringTitleModifier: ViewModifier {
@@ -61,8 +85,10 @@ struct MonitoringTitleModifier: ViewModifier {
     @State private var now = Date()
 
     func body(content: Content) -> some View {
-        let context = viewModel.monitoringSubtitle(now: now)
         let isRegular = sizeClass == .regular
+        // Overview's title is the server's name already, where the bar has room to show it.
+        let context = viewModel.monitoringSubtitle(
+            now: now, namesServer: isRegular || title != viewModel.hostConfig.displayName)
         content
             // Empty rather than nil: the view keeps one structure, so resizing never resets the content.
             .screenTitle(title, subtitle: isRegular ? "" : context)
@@ -72,8 +98,9 @@ struct MonitoringTitleModifier: ViewModifier {
                         .font(.subheadline)
                         .monospacedDigit()
                         .foregroundStyle(DS.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: DS.contentMaxWidth, alignment: .leading)
                         .scenePadding(.horizontal)
+                        .frame(maxWidth: .infinity)
                         .padding(.vertical, AppSpacing.xs)
                 }
             }
@@ -109,6 +136,11 @@ struct ServerSwitcherLabel: View {
 }
 
 extension View {
+    /// The shared style of a screen's list.
+    func screenList() -> some View {
+        modifier(ScreenListModifier())
+    }
+
     func monitoringTitle(_ title: String) -> some View {
         modifier(MonitoringTitleModifier(title: title))
     }
@@ -251,6 +283,16 @@ struct CardRow<Accessory: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+}
+
+/// Marks a tappable row that leads somewhere without a navigation link, whose arrow the system draws.
+struct RowChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.forward")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(DS.textTertiary)
+            .accessibilityHidden(true)
     }
 }
 

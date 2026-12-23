@@ -65,4 +65,24 @@ struct DockerContainerListParserTests {
         #expect(rows[1].composeProject == "q=r")
         #expect(rows[1].podName == "pod1")
     }
+
+    @Test func podmanPortMappingsReadLikeDockers() {
+        // Hand-written from the field names of Podman 4 and 5 (first row) and Podman 3 (second), not captured.
+        let raw = """
+        {"Id":"a","Ports":[{"host_ip":"","container_port":80,"host_port":8080,"range":1,"protocol":"tcp"},{"host_ip":"127.0.0.1","container_port":5000,"host_port":6000,"range":3,"protocol":"udp"},{"host_ip":"::1","container_port":443,"host_port":8443,"range":1,"protocol":"tcp"},{"container_port":9000,"host_port":0,"range":1,"protocol":"tcp"}]}
+        {"Id":"b","Ports":[{"hostPort":2222,"containerPort":22,"protocol":"tcp","hostIP":""}]}
+        {"Id":"c","Ports":null}
+        {"ID":"d","Ports":"0.0.0.0:80->80/tcp, 443/tcp"}
+        {"Id":"e","Ports":[{"container_port":65535,"host_port":65535,"range":9223372036854775807},{"container_port":-1}]}
+        """
+        let ports = DockerOutputParser.containers(raw: raw).map(\.ports)
+        #expect(ports.count == 5)
+        #expect(ports[0] == [
+            "0.0.0.0:8080->80/tcp", "127.0.0.1:6000-6002->5000-5002/udp", "[::1]:8443->443/tcp", "9000/tcp",
+        ])
+        #expect(ports[1] == ["0.0.0.0:2222->22/tcp"])
+        #expect(ports[2].isEmpty)
+        #expect(ports[3] == ["0.0.0.0:80->80/tcp", "443/tcp"])
+        #expect(ports[4] == ["0.0.0.0:65535-65535->65535-65535/tcp"])
+    }
 }

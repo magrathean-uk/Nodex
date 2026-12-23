@@ -16,6 +16,7 @@ enum SSHError: Error, Sendable {
     case timeout
     case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
     case hostKeyNotTrusted(host: String)
+    case hostKeyStoreFailed(String)
 }
 
 enum AuthMethod: Sendable {
@@ -72,11 +73,21 @@ final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
     func deleteAll() { items.withLockedValue { $0.removeAll() } }
 }
 
-/// SSHStreamSession.swift extends the transport actor; only its connection lookup is stood in for.
+/// What SSHDirectCommandRunner.swift returns for a command with a status.
+struct PTYCommandResult {
+    let output: String
+    let exitCode: Int
+}
+
+/// SSHStreamSession.swift and SSHDirectCommandRunner.swift extend the transport actor; only its pool is stood in for.
 actor SSHClient {
     func resolveConnection(for server: HostConfig) async throws -> SSHActiveConnection {
         throw SSHError.notImplemented
     }
+    func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval) async throws -> String {
+        throw SSHError.notImplemented
+    }
+    func dropUnanswering(_ connection: SSHActiveConnection, channel: Channel) {}
 }
 
 final class SSHActiveConnection: @unchecked Sendable {
@@ -85,16 +96,6 @@ final class SSHActiveConnection: @unchecked Sendable {
 
 enum AppCredentialStore {
     static let live = CredentialStore(secureStore: MemorySecureStore())
-}
-
-enum BcryptKDF {
-    /// The real KDF (Citadel's C bcrypt) is not in this package, so tests assert which round counts reach it.
-    static let requestedRounds = NIOLockedValueBox<[UInt32]>([])
-
-    static func deriveKey(password: Data, salt: Data, rounds: UInt32, length: Int) throws -> Data {
-        requestedRounds.withLockedValue { $0.append(rounds) }
-        throw OpenSSHKeyParserError.unsupportedCipher
-    }
 }
 
 func redactedSSHLogMessage(_ message: String) -> String {

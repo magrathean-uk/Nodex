@@ -64,68 +64,23 @@ extension MetricRecord {
 
 // MARK: - Retention (D66)
 
-/// One retention rule for metric history, used by the in-memory bucket and by both stores on disk
-/// (SwiftData and the UserDefaults fallback): everything from the newest 24 hours, then at most one
-/// sample of each reading per 5 minute window out to 7 days, nothing older. Core and slow readings arrive
-/// in separate rows, so a window normally keeps one row of each kind.
+/// The one retention rule for metric history (`HistoryRetentionPolicy`), used by the in-memory bucket and by
+/// both stores on disk (SwiftData and the UserDefaults fallback). Core and slow readings arrive in separate
+/// rows, so a thinned window normally keeps one row of each kind, and one more for a peak.
 enum MetricsRetention {
-    static let fullResolutionWindow: TimeInterval = 24 * 60 * 60
-    static let maxAge: TimeInterval = 7 * 24 * 60 * 60
-    static let thinningInterval: TimeInterval = 5 * 60
+    static let fullResolutionWindow = HistoryRetentionPolicy.fullResolutionWindow
+    static let thinningInterval = HistoryRetentionPolicy.thinningInterval
 
     static func cutoff(now: Date) -> Date {
-        now.addingTimeInterval(-maxAge)
+        now.addingTimeInterval(-HistoryRetentionPolicy.maxAge)
     }
 
-    private struct Fields: OptionSet {
-        let rawValue: Int
-        static let cpu = Fields(rawValue: 1 << 0)
-        static let memory = Fields(rawValue: 1 << 1)
-        static let disk = Fields(rawValue: 1 << 2)
-        static let temperature = Fields(rawValue: 1 << 3)
-        static let network = Fields(rawValue: 1 << 4)
-    }
-
-    private static func measuredFields(_ record: MetricRecord) -> Fields {
-        var fields: Fields = []
-        if record.cpuUsage?.isFinite == true { fields.insert(.cpu) }
-        if record.memoryUsage?.isFinite == true { fields.insert(.memory) }
-        if record.diskUsage?.isFinite == true { fields.insert(.disk) }
-        if record.cpuTemperature?.isFinite == true { fields.insert(.temperature) }
-        if record.networkRxBytes != nil || record.networkTxBytes != nil { fields.insert(.network) }
-        return fields
-    }
-
-    /// Returns the retained records oldest first. A thinned window keeps the earliest record that carries
-    /// each reading and never rewrites one, so a record's fate does not change as newer ones arrive and
-    /// applying this twice changes nothing.
+    /// Returns the retained records oldest first.
     static func apply(_ records: [MetricRecord], now: Date = Date()) -> [MetricRecord] {
-        let oldest = cutoff(now: now)
-        let fullResolutionStart = now.addingTimeInterval(-fullResolutionWindow)
-        var kept: [MetricRecord] = []
-        kept.reserveCapacity(records.count)
-        var lastWindow: Int64?
-        var covered: Fields = []
         // Stored history is normally ordered already, so only an out-of-order batch pays for a sort.
         let ordered = HistoryOrdering.isOrdered(records, by: \.timestamp)
             ? records : records.sorted(by: { $0.timestamp < $1.timestamp })
-        for record in ordered {
-            if record.timestamp < oldest { continue }
-            if record.timestamp >= fullResolutionStart {
-                kept.append(record)
-                continue
-            }
-            let window = Int64((record.timestamp.timeIntervalSince1970 / thinningInterval).rounded(.down))
-            if window != lastWindow {
-                lastWindow = window
-                covered = []
-            }
-            let fields = measuredFields(record)
-            if covered.isSuperset(of: fields) { continue }
-            covered.formUnion(fields)
-            kept.append(record)
-        }
-        return kept
+        return HistoryRetentionPolicy.retainedIndices(ordered.map(\.observation), now: now).map { ordered[$0] }
     }
 }
 
@@ -213,7 +168,7 @@ final class MetricsStore {
     private var recordsByServer: [UUID: [MetricRecord]] = [:]
     private var loadedServers: Set<UUID> = []
     /// Newest measured value per field per server. Small and separate from `recordsByServer`, so a fleet
-    /// summary never needs retained history. Filled live by `addRecord` and cold by `loadLatestReadings`.
+    /// summary never needs retained history. Filled live by every poll and cold by `loadLatestReadings`.
     private(set) var latestReadings: [UUID: FleetLatestReadings] = [:]
     private var latestLoaded: Set<UUID> = []
     
@@ -226,6 +181,12 @@ final class MetricsStore {
     /// prepared dataset until this moves.
     private(set) var historyRevisions: [UUID: Int] = [:]
     private var lastRetention: [UUID: Date] = [:]
+    /// How long queued samples wait for one common save.
+    @ObservationIgnored var saveDelay: Duration = .seconds(5)
+    /// Reads a server's stored rows. A property so that a test can let one read fail.
+    @ObservationIgnored var fetchRows: (ModelContext, FetchDescriptor<MetricRecordData>) throws -> [MetricRecordData] = {
+        try $0.fetch($1)
+    }
 
     func historyRevision(for serverId: UUID) -> Int { historyRevisions[serverId] ?? 0 }
 
@@ -236,7 +197,30 @@ final class MetricsStore {
     // MARK: - Add Records
     
     func addRecord(_ record: MetricRecord) {
+        recordLatestReading(
+            serverId: record.serverId, cpu: record.cpuUsage, memory: record.memoryUsage, disk: record.diskUsage,
+            diskObservedAt: record.diskObservedAt, timestamp: record.timestamp)
+        // A failed load leaves the server unloaded: the sample only waits in the queue, and the next load that
+        // succeeds adds it to the rows on disk. A bucket of new samples alone would pass for the whole history.
         ensureLoaded(record.serverId)
+        if loadedServers.contains(record.serverId) { insertIntoHistory(record) }
+        bumpRevision(record.serverId)
+        pendingRecords[record.id] = record
+
+        scheduleSave()
+    }
+
+    /// Notes what a poll measured, whether or not it also stores a history row: history is thinned, but the
+    /// fleet board must see that a quiet server still answers.
+    func recordLatestReading(
+        serverId: UUID, cpu: Double?, memory: Double?, disk: Double?, diskObservedAt: Date?, timestamp: Date
+    ) {
+        var latest = latestReadings[serverId] ?? FleetLatestReadings()
+        latest.record(timestamp: timestamp, cpu: cpu, memory: memory, disk: disk, diskObservedAt: diskObservedAt)
+        if latest != latestReadings[serverId] { latestReadings[serverId] = latest }
+    }
+
+    private func insertIntoHistory(_ record: MetricRecord) {
         var bucket = recordsByServer[record.serverId] ?? []
         let inOrder = HistoryOrdering.insert(record, into: &bucket, by: \.timestamp)
         // Retention runs at its boundaries, not on every append: the first sample for a server, an
@@ -251,16 +235,6 @@ final class MetricsStore {
             lastRetention[record.serverId] = now
         }
         recordsByServer[record.serverId] = bucket
-        bumpRevision(record.serverId)
-        loadedServers.insert(record.serverId)
-        var latest = latestReadings[record.serverId] ?? FleetLatestReadings()
-        latest.record(
-            timestamp: record.timestamp, cpu: record.cpuUsage, memory: record.memoryUsage,
-            disk: record.diskUsage, diskObservedAt: record.diskObservedAt)
-        if latest != latestReadings[record.serverId] { latestReadings[record.serverId] = latest }
-        pendingRecords[record.id] = record
-        
-        scheduleSave()
     }
     
     func addRecord(
@@ -315,20 +289,6 @@ final class MetricsStore {
             if bucket[mid].timestamp < date { low = mid + 1 } else { high = mid }
         }
         return Array(bucket[low...])
-    }
-
-    func latestRecord(for serverId: UUID) -> MetricRecord? {
-        ensureLoaded(serverId)
-        return recordsByServer[serverId]?.last
-    }
-
-    /// The newest value of one field per server, skipping samples where it was not measured, so slow
-    /// readings (disk) survive the core-only samples recorded after them. Servers with none are omitted.
-    func latestValues(for serverIDs: [UUID], _ value: (MetricRecord) -> Double?) -> [(serverId: UUID, value: Double)] {
-        serverIDs.compactMap { id in
-            ensureLoaded(id)
-            return recordsByServer[id]?.reversed().lazy.compactMap(value).first.map { (serverId: id, value: $0) }
-        }
     }
 
     /// Loads the latest-reading index for servers not yet in it, using four one-row queries per server
@@ -407,12 +367,6 @@ final class MetricsStore {
         return records(for: serverId, since: since)
     }
     
-    // MARK: - Export
-    
-    func exportCSV(for serverId: UUID, since date: Date) -> String {
-        HistoryCSVFormatter.render(historyObservations(for: serverId, since: date))
-    }
-
     /// Every qualifying observation as plain values, so a caller can format or reduce them off the main actor.
     func historyObservations(for serverId: UUID, since date: Date) -> [HistoryObservation] {
         records(for: serverId, since: date).map(\.observation)
@@ -420,7 +374,24 @@ final class MetricsStore {
     
     // MARK: - Cleanup
     
-    func clearRecords(for serverId: UUID) {
+    /// False when the stored rows could not be deleted; then nothing is dropped, so History keeps showing
+    /// what is still there and queued samples are not lost.
+    @discardableResult
+    func clearRecords(
+        for serverId: UUID, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) -> Bool {
+        if let context = modelContext {
+            let serverIdValue = serverId
+            let cleared = StorePersistence.commit(context, "Clear metric history", logger: .metrics, changes: { scratch in
+                try scratch.delete(
+                    model: MetricRecordData.self,
+                    where: #Predicate { $0.serverId == serverIdValue }
+                )
+            }, save: save)
+            guard cleared else { return false }
+        } else {
+            rewriteFallbackStore(excludingServerID: serverId)
+        }
         saveTask?.cancel()
         saveTask = nil
         recordsByServer.removeValue(forKey: serverId)
@@ -430,44 +401,12 @@ final class MetricsStore {
         latestReadings.removeValue(forKey: serverId)
         latestLoaded.remove(serverId)
         pendingRecords = pendingRecords.filter { $0.value.serverId != serverId }
-        if let context = modelContext {
-            let serverIdValue = serverId
-            StorePersistence.commit(context, "Clear metric history", logger: .metrics, changes: { scratch in
-                try scratch.delete(
-                    model: MetricRecordData.self,
-                    where: #Predicate { $0.serverId == serverIdValue }
-                )
-            })
-        } else {
-            rewriteFallbackStore(excludingServerID: serverId)
-        }
         if !pendingRecords.isEmpty {
             scheduleSave()
         }
+        return true
     }
     
-    func clearAllRecords() {
-        saveTask?.cancel()
-        saveTask = nil
-        for id in recordsByServer.keys { bumpRevision(id) }
-        lastRetention.removeAll()
-        recordsByServer.removeAll()
-        loadedServers.removeAll()
-        latestReadings.removeAll()
-        latestLoaded.removeAll()
-        pendingRecords.removeAll()
-        if let context = modelContext {
-            // C1: bulk delete via SQL — avoids materializing every row.
-            // Previously: fetch-all + loop-delete (O(N) memory for O(N) rows).
-            // Now: O(1) memory, single SQL DELETE under SwiftData.
-            StorePersistence.commit(context, "Clear all metric history", logger: .metrics, changes: { scratch in
-                try scratch.delete(model: MetricRecordData.self)
-            })
-        } else {
-            UserDefaults.standard.removeObject(forKey: storageKey)
-        }
-    }
-
     /// False when the stored rows could not be deleted.
     @discardableResult
     func resetAll() -> Bool {
@@ -482,7 +421,7 @@ final class MetricsStore {
         pendingRecords.removeAll()
 
         if let context = modelContext {
-            // C1: same bulk-delete optimization as `clearAllRecords`.
+            // One bulk delete, so the rows are never read into memory.
             return StorePersistence.commit(context, "Reset metric history", logger: .metrics, changes: { scratch in
                 try scratch.delete(model: MetricRecordData.self)
             })
@@ -496,8 +435,8 @@ final class MetricsStore {
 
     private func scheduleSave() {
         guard saveTask == nil else { return }
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 5 * 1_000_000_000)
+        saveTask = Task { [weak self, delay = saveDelay] in
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.saveTask = nil
             self?.flush()
@@ -515,7 +454,7 @@ final class MetricsStore {
         latestLoaded.removeAll()
     }
     
-    /// Writes the queued samples now; the 5 second timer calls this, and tests call it directly.
+    /// Writes the queued samples now; the `scheduleSave` timer calls this, and tests call it directly.
     func flush(save: (ModelContext) throws -> Void = { try $0.save() }) {
         guard let context = modelContext else {
             let cached = recordsByServer.values.flatMap { $0 }
@@ -536,8 +475,9 @@ final class MetricsStore {
         let now = Date()
         // Age prune: bulk delete by predicate on the timestamp index, O(1) Swift-side memory.
         let cutoff = MetricsRetention.cutoff(now: now)
-        // Thinning (D66): rows from 24 h to 7 d keep one sample of each reading per 5 minutes on disk too, so
-        // a cold fetch stays bounded. Per server at most once per thinning interval (always on the first save).
+        // Thinning (D66): rows from 24 h to 7 d keep one sample of each reading per 5 minutes, and its peak, on
+        // disk too, so a cold fetch stays bounded. Per server at most once per thinning interval (always on the
+        // first save).
         let toThin = Set(recordsToPersist.map(\.serverId)).filter { id in
             lastThinned[id].map { now.timeIntervalSince($0) >= MetricsRetention.thinningInterval } ?? true
         }
@@ -563,7 +503,8 @@ final class MetricsStore {
         }
     }
 
-    /// Deletes the rows between 24 h and 7 d old that MetricsRetention would thin away.
+    /// Deletes the rows between 24 h and 7 d old that MetricsRetention would thin away. The choice needs the
+    /// values, which no predicate can express, so this reads the rows of one server and deletes one by one.
     private static func thinPersistedRows(for serverId: UUID, in context: ModelContext, now: Date) throws {
         let oldest = MetricsRetention.cutoff(now: now)
         let dayStart = now.addingTimeInterval(-MetricsRetention.fullResolutionWindow)
@@ -612,31 +553,29 @@ final class MetricsStore {
 
     private func ensureLoaded(_ serverId: UUID) {
         guard !loadedServers.contains(serverId) else { return }
-        loadedServers.insert(serverId)
-        
-        guard let context = modelContext else {
-            if let data = UserDefaults.standard.data(forKey: storageKey),
-               let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) {
-                recordsByServer[serverId] = MetricsRetention.apply(decoded.filter { $0.serverId == serverId })
-            }
-            return
-        }
-        
-        let serverIdValue = serverId
         let now = Date()
-        let cutoff = MetricsRetention.cutoff(now: now)
-        let descriptor = FetchDescriptor<MetricRecordData>(
-            predicate: #Predicate { $0.serverId == serverIdValue && $0.timestamp >= cutoff },
-            sortBy: [SortDescriptor(\.timestamp)]
-        )
-
-        do {
-            let data = try context.fetch(descriptor)
-            recordsByServer[serverId] = MetricsRetention.apply(data.map { $0.toMetricRecord() }, now: now)
-        } catch {
-            Logger.metrics.error("Metric history fetch failed: \(error, privacy: .public)")
-            // Not loaded: the next read retries instead of treating an empty cache as empty history.
-            loadedServers.remove(serverId)
+        var stored: [MetricRecord] = []
+        if let context = modelContext {
+            let serverIdValue = serverId
+            let cutoff = MetricsRetention.cutoff(now: now)
+            let descriptor = FetchDescriptor<MetricRecordData>(
+                predicate: #Predicate { $0.serverId == serverIdValue && $0.timestamp >= cutoff },
+                sortBy: [SortDescriptor(\.timestamp)]
+            )
+            do {
+                stored = try fetchRows(context, descriptor).map { $0.toMetricRecord() }
+            } catch {
+                Logger.metrics.error("Metric history fetch failed: \(error, privacy: .public)")
+                // Not loaded: the next read retries instead of treating an empty cache as empty history.
+                return
+            }
+        } else if let data = UserDefaults.standard.data(forKey: storageKey),
+                  let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) {
+            stored = decoded.filter { $0.serverId == serverId }
         }
+        // Samples queued while the history could not be read are not on disk yet.
+        let queued = pendingRecords.values.filter { $0.serverId == serverId }
+        recordsByServer[serverId] = MetricsRetention.apply(stored + queued, now: now)
+        loadedServers.insert(serverId)
     }
 }

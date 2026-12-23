@@ -17,7 +17,8 @@ extension AppViewModel {
 
     // MARK: - Polling Loop
 
-    var configuredPollInterval: TimeInterval {
+    /// What decides how often the selected server is read now.
+    var pollingPolicyInput: PollingPolicyInput {
         let thermalState: NodexThermalState
         switch Foundation.ProcessInfo.processInfo.thermalState {
         case .critical:
@@ -29,7 +30,7 @@ extension AppViewModel {
         default:
             thermalState = .nominal
         }
-        let input = PollingPolicyInput(
+        return PollingPolicyInput(
             serverPollIntervalSeconds: hostConfig.pollIntervalSeconds,
             minimumInterval: minimumPollInterval,
             lastPingLatency: lastPingLatency,
@@ -37,7 +38,10 @@ extension AppViewModel {
             lowPowerMode: Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled,
             sceneActive: isSceneActive
         )
-        return PollingCadencePolicy.coreInterval(input)
+    }
+
+    var configuredPollInterval: TimeInterval {
+        PollingCadencePolicy.coreInterval(pollingPolicyInput)
     }
 
     func startPolling() {
@@ -67,6 +71,7 @@ extension AppViewModel {
                     consecutiveFailures = 0
                     if connectionState != .connected {
                         connectionState = .connected
+                        backgroundSignInWorked(for: serverID)
                     }
                     hasConnectedOnce = true
 
@@ -81,17 +86,13 @@ extension AppViewModel {
                     if stopForHostKeyFailure(error, serverID: serverID) { return }
                     handlePollError(error, serverID: serverID)
                     if consecutiveFailures >= maxConsecutiveFailures {
-                        await reconnectWithBackoff()
+                        await reconnectWithBackoff(after: displayErrorMessage(error))
                         return
                     }
                 }
             }
 
-            let interval = FeaturePollScheduler().interval(
-                for: .overview,
-                configuredPollInterval: configuredPollInterval,
-                serverPollInterval: hostConfig.pollIntervalSeconds
-            )
+            let interval = PollingLifecyclePolicy.jitteredInterval(base: configuredPollInterval)
             try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
         }
     }
@@ -120,15 +121,17 @@ extension AppViewModel {
     func pollOnce() async throws {
         let config = hostConfig
         let fastStart = Date()
-        let elapsed = fastStart.timeIntervalSince(lastFastPollDate ?? fastStart)
-        let interval = elapsed > 0 ? elapsed : configuredPollInterval
-        self.lastPollInterval = interval  // Set the property here
 
         // Always pull core metrics first so the Overview can paint ASAP.
         let fastRaw = try await monitoringService.fetchFastPollRaw(host: config)
-        let previousCPUSummary = self.previousCPUSummary
-        let previousNetDevRaw = self.pollingService.previousNetDevRaw
-        let lastPollInterval = self.lastPollInterval
+        // The earlier counters and their time are taken together, after the read, so they belong to each other.
+        // Counters from before a longer absence would give its average as the load now, so they are left out.
+        let baselineInterval = RateBaselinePolicy.interval(
+            since: lastFastPollDate, to: fastStart, pollInterval: configuredPollInterval)
+        let previousCPUSummary = baselineInterval == nil ? nil : self.previousCPUSummary
+        let previousNetDevRaw = baselineInterval == nil ? nil : self.pollingService.previousNetDevRaw
+        let lastPollInterval = baselineInterval ?? configuredPollInterval
+        self.lastPollInterval = lastPollInterval
         let monitoringService = self.monitoringService
         let res = await Task.detached(priority: .medium) {
             return await monitoringService.parseFastPoll(
@@ -145,8 +148,7 @@ extension AppViewModel {
             snapshot: res.0,
             cpuSummary: res.1,
             tempReading: res.2,
-            diskstatsRaw: res.4,
-            netDevRaw: res.5,
+            netDevRaw: res.4,
             fastStart: fastStart
         )
         guard mayApplyResult(for: config.id) else { return }
@@ -168,13 +170,14 @@ extension AppViewModel {
                 // A host-key decision must reach the poll loop, not vanish in a log line.
                 if let sshError = error as? SSHError {
                     switch sshError {
-                    case .hostKeyMismatch, .hostKeyNotTrusted:
+                    case .hostKeyMismatch, .hostKeyNotTrusted, .hostKeyStoreFailed:
                         throw error
                     default:
                         break
                     }
                 }
                 if error is HostKeyHoldRefusal { throw error }
+                if mayApplyResult(for: config.id) { overview.volumesIncomplete = true }
                 logger.warning("Static poll fetch failed: \(error.localizedDescription)")
             }
 
@@ -189,7 +192,7 @@ extension AppViewModel {
             let shouldFetchPublicIP = config.publicIPEnabled
                 && isSceneActive
                 && !lowPowerMode
-                && (publicIPAge ?? .infinity) >= 300
+                && (publicIPAge ?? .infinity) >= PublicIPPolicy.repeatInterval(after: publicIPRecord)
             if shouldFetchPublicIP {
                 publicIPTask?.cancel()
                 let token = UUID()
@@ -201,7 +204,7 @@ extension AppViewModel {
                             self.publicIPTask = nil
                         }
                     }
-                    let ip = try? await self.monitoringService.fetchPublicIP(host: config)
+                    let ip = try? await self.monitoringService.fetchPublicIPDirect(host: config)
                     guard self.mayApplyResult(for: config.id) else { return }
                     self.recordPublicIPResult(ip, at: Date())
                 }
@@ -211,25 +214,12 @@ extension AppViewModel {
 
     func applyStaticPollEnrichment(parsed: StaticPollResult, for serverID: UUID) {
         guard selectedServerID == serverID else { return }
-        let mounts = parsed.mounts
-        if !mounts.isEmpty {
-            let rootVolume = mounts.first(where: { $0.mountPoint == "/" })
-            let volumes = mounts.map {
-                DiskVolume(
-                    mountPoint: $0.mountPoint,
-                    totalBytes: $0.totalBytes,
-                    usedBytes: $0.usedBytes,
-                    fsType: $0.fsType
-                )
-            }
-
+        // Before the volumes, and also without any: those on screen are then the last ones that were read.
+        overview.volumesIncomplete = parsed.mountsIncomplete
+        if !parsed.mounts.isEmpty {
             var updated = overview
-            if let rootVolume {
-                updated.rootUsedBytes = rootVolume.usedBytes
-                updated.rootTotalBytes = rootVolume.totalBytes
-            }
-            updated.volumes = volumes
-            if rootVolume != nil { updated.rootObservedAt = Date() }
+            updated.volumes = parsed.mounts.map { DiskVolume(mount: $0) }
+            updated.volumesObservedAt = Date()
             overview = updated
         }
 
@@ -258,8 +248,6 @@ extension AppViewModel {
                     isUp: linkStates[iface.name].map { $0 == .up } ?? iface.isUp,
                     isDefaultRoute: mergedDefaultRoute,
                     speed: mergedSpeed,
-                    rxHistory: iface.rxHistory,
-                    txHistory: iface.txHistory,
                     linkState: linkStates[iface.name] ?? iface.linkState
                 )
             }
@@ -283,8 +271,7 @@ extension AppViewModel {
         // Slow readings are recorded when this poll observed them, with that time.
         let observedRoot = parsed.mounts.first(where: { $0.mountPoint == "/" })
         persistSlowReadings(
-            rootUsed: observedRoot?.usedBytes, rootTotal: observedRoot?.totalBytes,
-            temperature: parsed.thermalTemp, serverID: serverID)
+            disk: observedRoot?.usagePercent, temperature: parsed.thermalTemp, serverID: serverID)
     }
 
     func applyFastPollResult(
@@ -292,41 +279,26 @@ extension AppViewModel {
         snapshot: SystemSnapshot,
         cpuSummary: CPUSummary,
         tempReading: Double?,
-        diskstatsRaw: String,
         netDevRaw: String,
         fastStart: Date
     ) async {
         guard mayApplyResult(for: serverID) else { return }
         // A late startup result must not replace a newer one: order by observation time (#62).
         guard PublicationOrder.mayPublish(observedAt: fastStart, newestPublished: lastFastPollDate) else { return }
-        let interval = max(
-            fastStart.timeIntervalSince(lastFastPollDate ?? fastStart),
-            configuredPollInterval)
         let previousNetwork = network
-        let previousDiskstats = pollingService.previousDiskstatsRaw
-        let computed = await Task.detached(priority: .userInitiated) {
-            let updatedInterfaces = PollingService.rateAwareNetwork(
-                from: snapshot.interfaces,
-                previous: previousNetwork
-            )
-            let currentDiskstats = Parsers.parseDiskstats(
-                currentRaw: diskstatsRaw,
-                previousRaw: previousDiskstats,
-                intervalSeconds: interval
-            )
-            return (updatedInterfaces, currentDiskstats)
+        let updatedInterfaces = await Task.detached(priority: .userInitiated) {
+            PollingService.rateAwareNetwork(from: snapshot.interfaces, previous: previousNetwork)
         }.value
         guard mayApplyResult(for: serverID) else { return }
         // Another publication may have landed while the rates were computed.
         guard PublicationOrder.mayPublish(observedAt: fastStart, newestPublished: lastFastPollDate) else { return }
 
         // Only a result that is still the newest touches CPU state, so a late seed adds no duplicate point.
-        // The first CPU sample has no delta to compare with, so it is a waiting state, not a reading.
-        let cpuIsWaiting = previousCPUSummary == nil
         previousCPUSummary = cpuSummary
-        if !cpuIsWaiting {
+        // No usage (a first sample, a restarted server, unreadable counters) is a gap in the trend, not a zero.
+        if let cpuUsage = cpuSummary.totalUsage {
             cpuHistory = ChartSeriesPolicy.retained(
-                cpuHistory + [ChartSample(date: fastStart, value: cpuSummary.totalUsage)],
+                cpuHistory + [ChartSample(date: fastStart, value: cpuUsage)],
                 now: fastStart, window: 30 * 60, maxCount: 1800)
         }
 
@@ -334,12 +306,11 @@ extension AppViewModel {
         if NetworkStreamPolicy.streamOwnsRates(
             requested: isNetworkStreaming, lastFrameAt: lastNetworkFrameAt, now: Date())
         {
-            network = PollingService.keepingRates(of: network, in: computed.0)
+            network = PollingService.keepingRates(of: network, in: updatedInterfaces)
         } else {
-            network = computed.0
+            network = updatedInterfaces
         }
         pollingService.previousNetDevRaw = netDevRaw
-        pollingService.previousDiskstatsRaw = diskstatsRaw
         lastFastPollDate = fastStart
 
         if let temp = tempReading {
@@ -357,41 +328,36 @@ extension AppViewModel {
             cpu: snapshot.cpu,
             memory: snapshot.memory,
             mounts: snapshot.mounts,
-            disks: computed.1,
-            interfaces: computed.0
+            interfaces: updatedInterfaces
         )
 
-        var newOverview = overviewFromSnapshot(
-            fullSnapshot, cpuTemp: temperatures.cpu?.currentCelsius,
-            cpuIsWaiting: cpuIsWaiting
-        )
+        var newOverview = overviewFromSnapshot(fullSnapshot, cpuTemp: temperatures.cpu?.currentCelsius)
         // fastPollCore omits [DF], so mounts come only from the static poll every ~60s.
         // Preserve the last known volumes so the storage section never flickers empty.
         if fullSnapshot.mounts.isEmpty {
             newOverview.volumes = overview.volumes
-            newOverview.rootUsedBytes = overview.rootUsedBytes
-            newOverview.rootTotalBytes = overview.rootTotalBytes
             // Keep the age of the cached capacity: this poll did not measure it again.
-            newOverview.rootObservedAt = overview.rootObservedAt
+            newOverview.volumesObservedAt = overview.volumesObservedAt
+            newOverview.volumesIncomplete = overview.volumesIncomplete
         }
         overview = newOverview
         persistMetricSnapshot(
             fullSnapshot: fullSnapshot,
-            cpuUsage: cpuIsWaiting ? nil : cpuSummary.totalUsage,
+            cpuUsage: cpuSummary.totalUsage,
             freshTemperature: tempReading,
             now: fastStart,
             serverID: serverID
         )
         // No catalogue write here: a fast poll changes no shortcut metadata (issue #63).
         lastUpdated = fastStart
-        featurePollCoordinator.recordSuccess(.overview, at: fastStart)
     }
 
     /// A failed poll or refresh of `serverID`. A late failure from a server the user has since left
     /// says nothing about the selected one and changes nothing (D34).
     func handlePollError(_ error: Error, serverID: UUID) {
         if stopForHostKeyFailure(error, serverID: serverID) { return }
-        guard selectedServerID == serverID else { return }
+        // The user disconnected meanwhile: the error says nothing about a connection that is wanted.
+        guard selectedServerID == serverID, !isManuallyDisconnected else { return }
         consecutiveFailures += 1
         if !hasConnectedOnce {
             if connectionState != .connecting {
@@ -399,13 +365,7 @@ extension AppViewModel {
             }
             return
         }
-        let message = displayErrorMessage(error)
-        featurePollCoordinator.recordError(.overview, message: message)
-        connectionState = .error(message: message)
-        appendSSHLog(
-            SSHLogEntry(
-                timestamp: Date(), direction: .error, command: "Poll Loop", content: "",
-                duration: 0, error: error.localizedDescription))
+        connectionState = .error(message: displayErrorMessage(error))
     }
 
     func displayErrorMessage(_ error: Error) -> String {
@@ -423,8 +383,9 @@ extension AppViewModel {
                     return "SSH command failed. Tap to reconnect."
                 }
                 return sshError.localizedDescription
-            case .authenticationFailed:
-                return "Authentication failed. Tap to reconnect."
+            case .authenticationFailed(let message), .hostKeyStoreFailed(let message):
+                // Fixed texts of the app that name the cause: a rejection, a further step, no answer in time.
+                return message
             case .connectionFailed(let message):
                 let lower = message.lowercased()
                 if lower.contains("__nodex") || lower.contains("printf")
@@ -455,6 +416,8 @@ extension AppViewModel {
 
     // MARK: - Capabilities
 
+    /// Checks what the server offers, or joins the check that is already running for it: a second probe would
+    /// make services and containers wait on the same shell, and its failure could hide the first one's success.
     func refreshCapabilities() async {
         if isDemoMode {
             capabilitiesReady = true
@@ -464,23 +427,32 @@ extension AppViewModel {
 
         guard connectionState == .connected else { return }
         let config = hostConfig
-        capabilitiesCheckInFlight = true
-        defer { capabilitiesCheckInFlight = false }
-        do {
-            let caps = try await monitoringService.fetchCapabilities(host: config)
-            guard mayApplyResult(for: config.id) else { return }
-            capabilities = caps
-            // Only the capabilities, onto the row as saved now, never the copy taken before the await
-            // (a host or credential saved from Settings meanwhile must survive).
-            updateServerFields(config.id, [.capabilities(caps)])
-            capabilitiesReady = true
-            capabilityDetectionError = nil
-        } catch {
-            guard mayApplyResult(for: config.id) else { return }
-            // A failed check is not a finished one: the guidance shows the failure and a retry, no list. An
-            // earlier finished check on this connection stays valid.
-            capabilityDetectionError = error.localizedDescription
+        if let running = capabilitiesCheck, running.serverID == config.id {
+            await running.task.value
+            return
         }
+        let token = UUID()
+        let task = Task {
+            // A teardown, or a check of another server, may have taken its place meanwhile.
+            defer { if capabilitiesCheck?.token == token { capabilitiesCheck = nil } }
+            do {
+                let caps = try await monitoringService.fetchCapabilities(host: config)
+                guard mayApplyResult(for: config.id) else { return }
+                capabilities = caps
+                // Only the capabilities, onto the row as saved now, never the copy taken before the await
+                // (a host or credential saved from Settings meanwhile must survive).
+                updateServerFields(config.id, [.capabilities(caps)])
+                capabilitiesReady = true
+                capabilityDetectionError = nil
+            } catch {
+                guard mayApplyResult(for: config.id) else { return }
+                // A failed check is not a finished one: the guidance shows the failure and a retry, no list. An
+                // earlier finished check on this connection stays valid.
+                capabilityDetectionError = error.localizedDescription
+            }
+        }
+        capabilitiesCheck = (token, config.id, task)
+        await task.value
     }
 
     // MARK: - Distro Detection
@@ -497,56 +469,14 @@ extension AppViewModel {
             guard let detected = detectDistro(from: osRelease), detected != hostConfig.distro else { return }
             updateServerFields(config.id, [.distro(detected)])
         } catch {
-            // Best-effort; keep existing distro if detection fails.
+            // Best-effort; keep existing distro if detection fails, and ask again on the next connection.
+            if mayApplyResult(for: config.id) { distroDetectionAttempted = false }
         }
     }
 
+    /// Nil for a distribution without a family of its own; the caller keeps what it has.
     func detectDistro(from output: String) -> DistroFamily? {
-        let lines = output.split(separator: "\n")
-        var props: [String: String] = [:]
-
-        for line in lines {
-            let parts = line.split(separator: "=", maxSplits: 1).map {
-                $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
-            }
-            if parts.count == 2 {
-                props[parts[0]] = parts[1].lowercased()
-            }
-        }
-
-        if let id = props["ID"] {
-            if id.contains("debian") || id.contains("ubuntu") || id.contains("pop")
-                || id.contains("mint") || id.contains("elementary")
-            {
-                return .debian
-            }
-            if id.contains("almalinux") || id.contains("rocky") || id.contains("centos")
-                || id.contains("rhel")
-            {
-                return .rhel
-            }
-            if id.contains("fedora") { return .fedora }
-            if id.contains("opensuse") { return .opensuse }
-            if id.contains("suse") || id.contains("sled") { return .suse }
-            if id.contains("manjaro") || id.contains("arch") { return .arch }
-        }
-
-        let lower = output.lowercased()
-        if lower.contains("debian") || lower.contains("ubuntu") || lower.contains("pop")
-            || lower.contains("mint") || lower.contains("elementary")
-        {
-            return .debian
-        }
-        if lower.contains("almalinux") || lower.contains("rocky") || lower.contains("centos") {
-            return .rhel
-        }
-        if lower.contains("fedora") { return .fedora }
-        if lower.contains("rhel") || lower.contains("red hat") { return .rhel }
-        if lower.contains("opensuse") { return .opensuse }
-        if lower.contains("suse") || lower.contains("sled") { return .suse }
-        if lower.contains("manjaro") || lower.contains("arch") { return .arch }
-
-        return nil
+        LinuxDistroDetection.detect(osRelease: output).family.flatMap { DistroFamily(rawValue: $0.rawValue) }
     }
 
     // MARK: - Ad-hoc Refresh
@@ -560,53 +490,82 @@ extension AppViewModel {
         case all
     }
 
-    func refreshNow(scope: RefreshScope) async {
-        guard connectionState == .connected else { return }
+    /// Refresh in the toolbar and a pull to refresh. Without a connection there is nothing to read, so they connect.
+    func refreshOrConnect(scope: RefreshScope) async -> RefreshFeedback {
+        guard connectionState != .connected else { return await refreshNow(scope: scope) }
+        await connect()
+        return connectionState == .connected ? .succeeded : .failed
+    }
+
+    /// Reads again what `scope` shows, and returns what became of that, not of a poll that landed meanwhile.
+    @discardableResult
+    func refreshNow(scope: RefreshScope) async -> RefreshFeedback {
+        guard connectionState == .connected else { return .failed }
+        let serverID = hostConfig.id
+        var parts: [RefreshFeedback] = []
         switch scope {
         case .overview:
-            await refreshMetricsNow()
+            parts.append(await refreshMetricsNow())
             // An open Overview disclosure asked for alerts; refreshing the page refreshes them too.
-            if monitorSession.requestedFeatures.contains(.alerts) { await refreshAlertsNow() }
+            if monitorSession.requestedFeatures.contains(.alerts) {
+                parts.append(await refreshAlertsNow().refreshFeedback)
+            }
         case .network:
-            await refreshMetricsNow()
+            parts.append(await refreshMetricsNow())
         case .services:
-            await refreshServices()
+            parts.append(await refreshServices().refreshFeedback)
         case .alerts:
-            await refreshAlertsNow()
-            await refreshServices()
+            parts.append(await refreshAlertsNow().refreshFeedback)
+            parts.append(await refreshServices().refreshFeedback)
         case .docker:
             // No known runtime: look again first, so one installed since the last check is found. A check
             // already running answers this refresh too.
-            if !isDemoMode, hostConfig.capabilities?.hasDocker != true, !capabilitiesCheckInFlight {
+            if !isDemoMode, hostConfig.capabilities?.hasDocker != true {
                 await refreshCapabilities()
+                // That there is no runtime is an answer as well.
+                parts.append(capabilityDetectionError == nil ? .succeeded : .failed)
             }
-            await refreshDockerNow()
+            parts.append(await refreshDockerNow().refreshFeedback)
         case .all:
-            await refreshMetricsNow()
-            await refreshServices()
-            await refreshAlertsNow()
+            parts.append(await refreshMetricsNow())
+            parts.append(await refreshServices().refreshFeedback)
+            parts.append(await refreshAlertsNow().refreshFeedback)
         }
+        // Another server was selected meanwhile: what is on screen now was not refreshed.
+        guard hostConfig.id == serverID else { return .skipped }
+        return connectionState == .connected ? .combined(parts) : .failed
     }
 
-    func refreshMetricsNow() async {
+    @discardableResult
+    func refreshMetricsNow() async -> RefreshFeedback {
         if isDemoMode {
             await pollDemoOnce()
-            return
+            return .succeeded
         }
 
-        guard connectionState == .connected else { return }
+        guard connectionState == .connected else { return .failed }
         let config = hostConfig
+        let before = lastUpdated
+        let attempt = connectionAttemptToken
         do {
             try await performPollOnce()
-            guard mayApplyResult(for: config.id) else { return }
+            guard mayApplyResult(for: config.id) else { return .skipped }
+            let feedback: RefreshFeedback = lastUpdated == before ? .skipped : .succeeded
             if config.publicIPEnabled, publicIP == nil {
-                let ip = try? await monitoringService.fetchPublicIP(host: config)
-                guard mayApplyResult(for: config.id) else { return }
+                let ip = try? await monitoringService.fetchPublicIPDirect(host: config)
+                guard mayApplyResult(for: config.id) else { return .skipped }
                 recordPublicIPResult(ip, at: Date())
             }
+            return feedback
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled { return .skipped }
+            // The poll it joined was ended by a disconnect, the background or a new attempt: no connection failed.
+            if error is CancellationError || connectionAttemptToken != attempt {
+                stopForHostKeyFailure(error, serverID: config.id)
+                return .skipped
+            }
             handlePollError(error, serverID: config.id)
+            return .failed
         }
     }
 
@@ -634,7 +593,7 @@ extension AppViewModel {
             pollingService.sensorsSourceServerID = config.id
             // Read just now and the source, so it belongs in History; a reading kept from before does not.
             persistSlowReadings(
-                rootUsed: nil, rootTotal: nil, temperature: cpu.currentCelsius, serverID: config.id)
+                disk: nil, temperature: cpu.currentCelsius, serverID: config.id)
         } else {
             // No CPU reading in this result (GPU or other sensors only): merged once, it never clears a CPU
             // reading or becomes the source; a first such result settles the fallback.
@@ -647,27 +606,21 @@ extension AppViewModel {
         overview = updated
     }
 
-    func prefetchOnboardingData(for config: HostConfig) async -> OnboardingPrefetch? {
+    /// Reads the first screen's data for a server that is not saved yet, on the connection its test opened.
+    /// `capabilities` are the ones that test has just read.
+    func prefetchOnboardingData(
+        for config: HostConfig,
+        using monitoringService: MonitoringService,
+        capabilities: ServerCapabilities
+    ) async -> OnboardingPrefetch? {
         do {
-            let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
+            let started = Date()
+            let (snapshot, cpuSummary, tempReading, _, netDevRaw) =
                 try await monitoringService.fetchFastPollDirect(
                     host: config,
                     previousCPUSummary: nil,
                     previousNetDevRaw: nil
                 )
-            let interval = Double(max(1, config.pollIntervalSeconds))
-            let diskstats = Parsers.parseDiskstats(
-                currentRaw: diskstatsRaw,
-                previousRaw: nil,
-                intervalSeconds: interval
-            )
-            let fullSnapshot = SystemSnapshot(
-                cpu: snapshot.cpu,
-                memory: snapshot.memory,
-                mounts: snapshot.mounts,
-                disks: diskstats,
-                interfaces: snapshot.interfaces
-            )
             var temps = SystemTemperatures()
             if let temp = tempReading {
                 temps.cpu = TemperatureReading(
@@ -679,15 +632,13 @@ extension AppViewModel {
                     criticalCelsius: 100.0
                 )
             }
-            let overview = overviewFromSnapshot(
-                fullSnapshot, cpuTemp: temps.cpu?.currentCelsius, cpuIsWaiting: true)
+            let overview = overviewFromSnapshot(snapshot, cpuTemp: temps.cpu?.currentCelsius)
             let publicIP: String?
             if config.publicIPEnabled {
-                publicIP = try? await monitoringService.fetchPublicIP(host: config)
+                publicIP = try? await monitoringService.fetchPublicIPDirect(host: config)
             } else {
                 publicIP = nil
             }
-            let capabilities = try? await monitoringService.fetchCapabilities(host: config)
             return OnboardingPrefetch(
                 overview: overview,
                 network: snapshot.interfaces,
@@ -696,22 +647,23 @@ extension AppViewModel {
                 publicIP: publicIP,
                 capabilities: capabilities,
                 netDevRaw: netDevRaw,
-                diskstatsRaw: diskstatsRaw,
-                timestamp: Date()
+                timestamp: started
             )
         } catch {
             return nil
         }
     }
 
+    /// A prefetch that ends after the first live poll is older than what is on screen, so it is dropped.
     func applyOnboardingPrefetch(_ prefetch: OnboardingPrefetch) {
+        guard PublicationOrder.mayPublish(observedAt: prefetch.timestamp, newestPublished: lastFastPollDate)
+        else { return }
         overview = prefetch.overview
         network = prefetch.network
         temperatures = prefetch.temperatures
         cpuHistory = []  // the first CPU sample has no delta yet
         previousCPUSummary = prefetch.cpuSummary
         pollingService.previousNetDevRaw = prefetch.netDevRaw
-        pollingService.previousDiskstatsRaw = prefetch.diskstatsRaw
         lastFastPollDate = prefetch.timestamp
         if hostConfig.publicIPEnabled {
             recordPublicIPResult(prefetch.publicIP, at: prefetch.timestamp)
@@ -729,4 +681,14 @@ extension AppViewModel {
         lastUpdated = prefetch.timestamp
     }
 
+}
+
+extension FeaturePollCoordinator.PollResult {
+    var refreshFeedback: RefreshFeedback {
+        switch self {
+        case .success: .succeeded
+        case .failure: .failed
+        case .skipped: .skipped
+        }
+    }
 }

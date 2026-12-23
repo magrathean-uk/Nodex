@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: keeps the parser state while it waits for the version line.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: keeps the parser state while it waits for the version line, adds the AES-CTR schemes, and tells when connection messages must wait and when a disconnect can be sent; supports strict key exchange.
 
 import NIOCore
 
@@ -60,6 +60,10 @@ struct SSHConnectionStateMachine {
 
     class Attributes {
         var username: String? = nil
+
+        /// Whether both sides announced strict key exchange in their first key exchange messages. It then applies to the
+        /// whole connection, including every key re-exchange.
+        var usesStrictKeyExchange = false
     }
     
     /// The state of this state machine.
@@ -71,7 +75,13 @@ struct SSHConnectionStateMachine {
     var username: String? { attributes.username }
 
     static let bundledTransportProtectionSchemes: [NIOSSHTransportProtection.Type] = [
-        AES256GCMOpenSSHTransportProtection.self, AES128GCMOpenSSHTransportProtection.self,
+        AES256GCMOpenSSHTransportProtection.self,
+        AES128GCMOpenSSHTransportProtection.self,
+        // AES-CTR with HMAC-SHA2 in encrypt-then-MAC mode, for servers without GCM.
+        AES256CTRSHA256TransportProtection.self,
+        AES256CTRSHA512TransportProtection.self,
+        AES128CTRSHA256TransportProtection.self,
+        AES128CTRSHA512TransportProtection.self,
     ]
 
     init(role: SSHConnectionRole) {
@@ -190,7 +200,8 @@ struct SSHConnectionStateMachine {
                 self.state = .receivedDisconnect(state.role)
                 return .disconnect
             case .ignore, .debug:
-                // Ignore these
+                // Ignore these, unless the key exchange is strict
+                try state.receiveEmptyMessageDuringFirstKeyExchange()
                 self.state = .keyExchange(state)
                 return .noMessage
             case .unimplemented(let unimplemented):
@@ -242,7 +253,8 @@ struct SSHConnectionStateMachine {
                 self.state = .receivedDisconnect(state.role)
                 return .disconnect
             case .ignore, .debug:
-                // Ignore these
+                // Ignore these, unless the key exchange is strict
+                try state.receiveEmptyMessageDuringFirstKeyExchange()
                 self.state = .sentNewKeys(state)
                 return .noMessage
             case .unimplemented(let unimplemented):
@@ -1129,6 +1141,29 @@ extension SSHConnectionStateMachine {
              .rekeyingSentNewKeysState, .receivedDisconnect, .sentDisconnect:
             return true
         case .idle, .sentVersion, .keyExchange, .receivedNewKeys, .sentNewKeys, .userAuthentication:
+            return false
+        }
+    }
+
+    /// Whether messages of the connection protocol have to wait for a running key re-exchange. RFC 4253 section 7.1 forbids
+    /// them between our key exchange message and our newKeys message.
+    var mustHoldConnectionMessages: Bool {
+        switch self.state {
+        case .receivedKexInitWhenActive, .sentKexInitWhenActive, .rekeying, .rekeyingReceivedNewKeysState:
+            return true
+        case .idle, .sentVersion, .keyExchange, .receivedNewKeys, .sentNewKeys, .userAuthentication, .active,
+             .rekeyingSentNewKeysState, .receivedDisconnect, .sentDisconnect:
+            return false
+        }
+    }
+
+    /// Whether a disconnect message can be sent: the versions have been exchanged and nobody has disconnected yet.
+    var canSendDisconnect: Bool {
+        switch self.state {
+        case .keyExchange, .receivedNewKeys, .sentNewKeys, .userAuthentication, .active, .receivedKexInitWhenActive,
+             .sentKexInitWhenActive, .rekeying, .rekeyingReceivedNewKeysState, .rekeyingSentNewKeysState:
+            return true
+        case .idle, .sentVersion, .receivedDisconnect, .sentDisconnect:
             return false
         }
     }

@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: writes the packet header placeholder instead of moving the writer index past the capacity.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: writes the packet header placeholder instead of moving the writer index past the capacity; can restart the sequence number.
 
 import NIOCore
 
@@ -35,6 +35,11 @@ struct SSHPacketSerializer {
         case .initialized:
             preconditionFailure("Adding encryption in invalid state: \(self.state)")
         }
+    }
+
+    /// Strict key exchange counts the packets from zero again after every newKeys message.
+    mutating func resetSequenceNumber() {
+        self.sequenceNumber = 0
     }
 
     mutating func serialize(

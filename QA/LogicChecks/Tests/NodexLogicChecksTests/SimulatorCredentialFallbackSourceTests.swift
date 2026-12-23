@@ -5,10 +5,7 @@ import Testing
 struct SimulatorCredentialFallbackSourceTests {
     @Test
     func uiTestsUseInMemoryFallback() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"),
-            encoding: .utf8
-        )
+        let text = try SourceHarness.text("Nodex/Models/Models.swift")
 
         #expect(text.contains("SimulatorCredentialFallbackPolicy"))
         #expect(text.contains("isUITest"))

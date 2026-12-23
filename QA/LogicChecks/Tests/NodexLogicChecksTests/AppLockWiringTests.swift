@@ -4,7 +4,7 @@ import Testing
 /// Wiring guards for App Lock. The decisions are tested by calling NodexCore (`AppLockStateTests`).
 struct AppLockWiringTests {
     private func source(_ path: String) throws -> String {
-        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     private func body(of function: String, in code: String) throws -> String {
@@ -82,9 +82,9 @@ struct AppLockWiringTests {
         #expect(prompts.contains("if !appLock.isLocked { hostKeyPromptCenter.clearMismatch() }"))
     }
 
-    /// The switch stores true only after the device authenticated the user, so a device without a passcode can never
-    /// lock its owner out, and the gate does not ask a second time.
-    @Test func appLockTurnsOnOnlyAfterOneAuthentication() throws {
+    /// The switch stores either value only after the device authenticated the user: a device without a passcode can
+    /// never lock its owner out, nobody else can turn the lock off, and the gate does not ask a second time.
+    @Test func appLockChangesOnlyAfterOneAuthentication() throws {
         let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
         let request = try body(of: "request", in: gate)
         let check = try #require(request.range(of: "canEvaluatePolicy(.deviceOwnerAuthentication"))
@@ -93,16 +93,18 @@ struct AppLockWiringTests {
         #expect(request.contains("let failure = success ? nil : Failure("))
 
         let tools = try source("Nodex/UI/Screens/Settings/SettingsToolsSection.swift")
-        let turnOn = try body(of: "setAppLock", in: tools)
-        let asked = try #require(turnOn.range(of: "DeviceOwnerCheck.request("))
-        let confirmed = try #require(turnOn.range(of: "guard let failure else {", range: asked.upperBound..<turnOn.endIndex))
-        let on = try #require(turnOn.range(of: "enabled = true"))
-        #expect(confirmed.lowerBound < on.lowerBound)
+        let change = try body(of: "setAppLock", in: tools)
+        let asked = try #require(change.range(of: "DeviceOwnerCheck.request("))
+        let confirmed = try #require(
+            change.range(of: "guard let failure else {", range: asked.upperBound..<change.endIndex))
+        let stored = try #require(change.range(of: " enabled = newValue"))
+        #expect(confirmed.lowerBound < stored.lowerBound)
+        #expect(change.components(separatedBy: " enabled = ").count == 2)
         #expect(tools.contains("set: { setAppLock($0) }"))
 
-        let change = try #require(gate.range(of: ".onChange(of: appLockEnabled)"))
-        let end = try #require(gate.range(of: ".onAppear {", range: change.upperBound..<gate.endIndex))
-        let handler = gate[change.upperBound..<end.lowerBound]
+        let observed = try #require(gate.range(of: ".onChange(of: appLockEnabled)"))
+        let end = try #require(gate.range(of: ".onAppear {", range: observed.upperBound..<gate.endIndex))
+        let handler = gate[observed.upperBound..<end.lowerBound]
         #expect(handler.contains("appLock.setEnabled(enabled, at: .now)"))
         #expect(!handler.contains("authenticateAppLock()") && !handler.contains("unlock("))
     }

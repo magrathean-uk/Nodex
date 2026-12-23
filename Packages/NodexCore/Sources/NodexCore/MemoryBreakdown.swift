@@ -31,20 +31,14 @@ public struct MemoryBreakdown: Equatable, Sendable {
     }
 
     public var usedPercent: Double { Double(usedBytes) / Double(totalBytes) * 100 }
-
-    /// Cache and buffers together, as one detail line.
-    public var cacheAndBuffersBytes: Int64 { min(buffersBytes + cachedBytes, totalBytes) }
-
-    /// Ring sectors: used and available, summing exactly to the total.
-    public var ringBytes: [(label: String, bytes: Int64)] {
-        [("Used", usedBytes), ("Available", availableBytes)]
-    }
 }
 
 /// Orders publications for one server by observation time, so a delayed startup result cannot replace newer data.
+/// A published time that is still to come was noted before the clock was set back. It orders nothing any more, or
+/// every reading would be dropped until the clock has caught up.
 public enum PublicationOrder {
-    public static func mayPublish(observedAt: Date, newestPublished: Date?) -> Bool {
-        guard let newestPublished else { return true }
+    public static func mayPublish(observedAt: Date, newestPublished: Date?, now: Date = Date()) -> Bool {
+        guard let newestPublished, newestPublished <= now else { return true }
         return observedAt > newestPublished
     }
 }

@@ -15,8 +15,9 @@ extension AppViewModel {
 
     // MARK: - Connection Management
 
+    /// The simulated server has no credentials and needs none.
     var canConnectSelectedServer: Bool {
-        connectionIssue(for: hostConfig) == nil
+        (isDemoMode && selectedServerID == Self.demoServerConfig.id) || connectionIssue(for: hostConfig) == nil
     }
 
     func connectionIssue(for config: HostConfig) -> String? {
@@ -48,14 +49,18 @@ extension AppViewModel {
             if keyPath.isEmpty {
                 return "SSH key reference is missing. Re-import it in Settings."
             }
+            // Earlier versions saved the path from an imported ssh_config, which names a file on a computer.
+            if !FileManager.default.fileExists(atPath: keyPath) {
+                return "The SSH key file is not on this device. Add the key in Settings."
+            }
         }
 
         return nil
     }
 
     /// `releasingHoldFor` is set only by the user's Connect or Retry, to the server it was tapped for (its
-    /// handshake is the trust flow): the one thing that releases a host-key hold, and only that server's;
-    /// once another server is selected it does nothing (D36). Automatic callers (Auto-connect, the
+    /// handshake is the trust flow): besides an edit of its address the one thing that releases a host-key
+    /// hold, and only that server's; once another server is selected it does nothing (D36). Automatic callers (Auto-connect, the
     /// reconnect after an edit, Shortcuts) never release: for a held server they keep the message on screen
     /// and contact nothing, checked here when they run, not when they were queued (D35).
     func connect(assumeConnected: Bool = false, preservePrefetch: Bool = false, releasingHoldFor tapped: UUID? = nil)
@@ -70,7 +75,6 @@ extension AppViewModel {
             connectionState = .error(message: displayErrorMessage(refusal))
             return
         }
-        monitorSession.bind(to: target)
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         isManuallyDisconnected = false
@@ -113,11 +117,10 @@ extension AppViewModel {
         switch primeResult {
         case .success:
             connectionState = .connected
-            monitorSession.markConnected()
+            backgroundSignInWorked(for: target.id)
             if !assumeConnected {
                 hasConnectedOnce = true
             }
-            seedInitialSnapshotIfNeeded(for: target)
             seedServicesIfNeeded(for: target)
             seedPublicIPIfNeeded(for: target)
             startPolling()
@@ -125,7 +128,8 @@ extension AppViewModel {
             Task { await self.sshClient.prewarmChannels(for: target) }
             detectDistroOnce()
         case .failure(let error):
-            connectionState = .error(message: displayErrorMessage(error))
+            let reason = displayErrorMessage(error)
+            connectionState = .error(message: reason)
             if stopForHostKeyFailure(error, serverID: target.id) { return }
             if !isManuallyDisconnected {
                 if let sshError = error as? SSHError {
@@ -133,28 +137,56 @@ extension AppViewModel {
                     case .authenticationFailed, .hostKeyMismatch, .hostKeyNotTrusted:
                         break
                     default:
-                        await reconnectWithBackoff()
+                        await reconnectWithBackoff(after: reason)
                     }
                 } else {
-                    await reconnectWithBackoff()
+                    await reconnectWithBackoff(after: reason)
                 }
             }
         }
     }
 
-    func disconnect(markManual: Bool = true, preservePrefetch: Bool = false) {
-        let target = hostConfig
+    /// Auto-connect, at launch and on return to the app: a handshake that is already under way goes on, because
+    /// starting again would throw its progress away. Only the user's Connect and Retry do that.
+    func connectAutomatically(preservePrefetch: Bool = false) async {
+        guard !isHandshakeUnderWay else {
+            // Should it fail, the next attempt follows soon and not after the long wait of an earlier outage.
+            reconnectAttempt = 0
+            return
+        }
+        await connect(preservePrefetch: preservePrefetch)
+    }
+
+    /// connect() or a reconnect attempt is dialling the selected server now.
+    private var isHandshakeUnderWay: Bool {
+        hasCurrentConnectAttempt || (reconnectTask != nil && connectionState == .connecting)
+    }
+
+    /// The selected server has an open session, or one is being opened, also again after a failure.
+    var hasSessionWork: Bool {
+        connectionState == .connected || hasCurrentConnectAttempt || reconnectTask != nil
+    }
+
+    private var hasCurrentConnectAttempt: Bool {
+        guard let attempt = connectAttemptInFlight else { return false }
+        return attempt.token == connectionAttemptToken && attempt.serverID == selectedServerID
+    }
+
+    /// `previous` is the server as it was before an edit: its connection is the one to close, because the pool
+    /// knows a connection by host, port and user.
+    func disconnect(markManual: Bool = true, preservePrefetch: Bool = false, closing previous: HostConfig? = nil) {
+        let target = previous ?? hostConfig
         isManuallyDisconnected = markManual
         backgroundDisconnectTask?.cancel()
         backgroundDisconnectTask = nil
         BackgroundSessionKeeper.shared.end()
         cancelAllTasks()
+        runningActions.connectionEnded(on: target.id)
         if !preservePrefetch {
             resetLiveData()
         }
         resetConnectionState(preservingPrefetch: preservePrefetch)
         connectionState = .disconnected
-        monitorSession.markDisconnected()
 
         scheduleDisconnectTeardown(for: target)
     }
@@ -166,13 +198,23 @@ extension AppViewModel {
         await connect(releasingHoldFor: serverID)
     }
 
+    /// Retry on the first-connection screen. A connected server is asked for a reading now, or its running poll
+    /// is awaited: a new attempt would only discard the reading that is on its way.
+    func retryInitialSync(serverID: UUID) async {
+        guard serverID == hostConfig.id else { return }
+        if connectionState == .connected, pollTask != nil {
+            await refreshMetricsNow()
+        } else {
+            await connect(releasingHoldFor: serverID)
+        }
+    }
+
     /// Whether to offer Retry now (D37): the selected server shows an error and no connect attempt for it
     /// is running. Derived from current state, never from a change of the error, so a switch to a server
     /// with an identical message, or an attempt that ends where it started, still offers it.
     var offersConnectionRetry: Bool {
         guard case .error = connectionState else { return false }
-        guard let attempt = connectAttemptInFlight else { return true }
-        return attempt.token != connectionAttemptToken || attempt.serverID != selectedServerID
+        return !hasCurrentConnectAttempt
     }
 
     /// Onboarding's Test Connection, an explicit user action (D37): the host it tests may show a trust
@@ -184,7 +226,7 @@ extension AppViewModel {
 
     /// A deleted server's host-key holds go with it (D37): the gate's, and the presenter's for its host,
     /// so a server added later for the same host and port shows its first trust prompt. Only deletion
-    /// calls this.
+    /// calls this, also that of an address: an edit of the host or port drops the old one.
     func releaseHostKeyHolds(ofDeleted server: HostConfig) {
         sshClient.release(server.id)
         HostKeyPromptCenter.shared.releasePresentation(for: server.id, host: server.hostname, port: server.port)
@@ -201,13 +243,23 @@ extension AppViewModel {
     /// A Shortcuts or App Intents route (RootTabView): switch to its server or connect the selected one,
     /// then refresh once connected. Automatic: it never releases a host-key hold and connects at most
     /// once, so a run against a held server shows the host-key message and contacts nothing (D35).
+    /// A route to a server that is missing or could not be selected does nothing here: RootTabView says why.
     func performIntentRoute(serverID: UUID?, shouldConnect: Bool, shouldRefresh: Bool, scope: RefreshScope)
         async
     {
-        if let serverID, serverID != selectedServerID, servers.contains(where: { $0.id == serverID }) {
+        if let serverID, serverID != selectedServerID {
+            guard servers.contains(where: { $0.id == serverID }) else { return }
             await switchServerAndReconnect(serverID)
+            guard selectedServerID == serverID else { return }
         } else if shouldConnect, connectionState != .connected, canConnectSelectedServer {
             await connect()
+        }
+        if shouldConnect {
+            // Auto-connect, or a return to the app, can replace this route's attempt with one of its own. What the
+            // route opens needs the connection, so it waits for whichever attempt runs last.
+            while hasCurrentConnectAttempt, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
         }
         guard shouldRefresh, selectedServerID != nil, connectionState == .connected else { return }
         await refreshNow(scope: scope)
@@ -218,8 +270,8 @@ extension AppViewModel {
         reconnectAttempt = 0
         isReconnecting = false
         reconnectDeadline = nil
-        latencyHistory = []
-        connectionQuality = .unknown
+        // Measured on the connection that ends here, perhaps on another network.
+        lastPingLatency = nil
         if !preservingPrefetch {
             hasConnectedOnce = false
             previousCPUSummary = nil
@@ -236,52 +288,9 @@ extension AppViewModel {
     func primeConnection(for config: HostConfig) async -> Result<Void, Error> {
         do {
             _ = try await sshClient.executeDirect(on: config, rawCommand: "echo ok", timeout: 12)
-            Task {
-                _ = try? await self.sshClient.execute(
-                    on: config, plan: .shell("echo ok", timeout: 12, channel: .fast, readOnly: true))
-            }
-            Task {
-                _ = try? await self.sshClient.execute(
-                    on: config, plan: .shell("echo ok", timeout: 12, readOnly: true))
-            }
             return .success(())
         } catch {
             return .failure(error)
-        }
-    }
-
-    func seedInitialSnapshotIfNeeded(for config: HostConfig) {
-        guard seedTask == nil, lastUpdated == nil else { return }
-        let token = UUID()
-        seedTaskToken = token
-        seedTask = Task { [weak self] in
-            guard let self else { return }
-            defer {
-                if self.seedTaskToken == token {
-                    self.seedTask = nil
-                }
-            }
-            do {
-                let fastStart = Date()
-                let (snapshot, cpuSummary, tempReading, _, diskstatsRaw, netDevRaw) =
-                    try await self.monitoringService.fetchFastPollDirect(
-                        host: config,
-                        previousCPUSummary: self.previousCPUSummary,
-                        previousNetDevRaw: self.pollingService.previousNetDevRaw
-                    )
-                guard self.mayApplyResult(for: config.id) else { return }
-                await self.applyFastPollResult(
-                    for: config.id,
-                    snapshot: snapshot,
-                    cpuSummary: cpuSummary,
-                    tempReading: tempReading,
-                    diskstatsRaw: diskstatsRaw,
-                    netDevRaw: netDevRaw,
-                    fastStart: fastStart
-                )
-            } catch {
-                // Best-effort; poll loop will retry.
-            }
         }
     }
 
@@ -305,7 +314,6 @@ extension AppViewModel {
                     self.servicesError = nil
                     self.lastServicesUpdated = Date()
                     self.lastServicesListed = self.lastServicesUpdated
-                    self.featurePollCoordinator.recordSuccess(.services, at: self.lastServicesUpdated ?? .now)
                 }
             } catch {
                 await MainActor.run {
@@ -313,11 +321,6 @@ extension AppViewModel {
                     self.servicesError = error.localizedDescription
                     self.hasServiceListing = false
                     self.lastServicesUpdated = Date()
-                    self.featurePollCoordinator.recordError(
-                        .services,
-                        message: error.localizedDescription,
-                        at: self.lastServicesUpdated ?? .now
-                    )
                 }
             }
         }
@@ -358,14 +361,17 @@ extension AppViewModel {
         inFlightPollOnceTask?.cancel()
         inFlightPollOnceTask = nil
         inFlightPollOnceToken = UUID()
+        // The next connection asks for itself instead of joining a check that this teardown makes fail.
+        capabilitiesCheck?.task.cancel()
+        capabilitiesCheck = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
         cancelReconnectAttempt()
         featurePollCoordinator.cancelAll()
-        monitorSession.setActiveFeatures(featurePollCoordinator.activeFeatures)
-        seedTask?.cancel()
-        seedTask = nil
-        seedTaskToken = UUID()
+        // The read runs in a task of its own. Left alone it would send its command again after a disconnect, and
+        // sign in to the server the user has just left.
+        alertsRead?.task.cancel()
+        alertsRead = nil
         servicesSeedTask?.cancel()
         servicesSeedTask = nil
         servicesSeedTaskToken = UUID()
@@ -377,7 +383,8 @@ extension AppViewModel {
         }
     }
 
-    /// The one decision for a rejected or changed host key (#8), or a rejected credential (#18, D40):
+    /// The one decision for a rejected or changed host key (#8), a trust store that failed, or a rejected
+    /// credential (#18, D40):
     /// hold the server whose request failed
     /// (`serverID`), end every automatic attempt on it (poll loop, heartbeat, reconnect backoff, feature
     /// polls, seeds) and keep the message on screen. Until the user's Connect or Retry releases the
@@ -391,7 +398,7 @@ extension AppViewModel {
         if error is HostKeyHoldRefusal { return true }
         guard let sshError = error as? SSHError else { return false }
         switch sshError {
-        case .hostKeyMismatch, .hostKeyNotTrusted, .authenticationFailed:
+        case .hostKeyMismatch, .hostKeyNotTrusted, .hostKeyStoreFailed, .authenticationFailed:
             break
         default:
             return false
@@ -416,10 +423,27 @@ extension AppViewModel {
         if requested.contains(.services) { startServicesPolling() }
         if requested.contains(.alerts) { startAlertsPolling() }
         if requested.contains(.docker) { startDockerPolling() }
+        resumeNetworkStreaming()
+    }
+
+    /// A services read reached the server while the screens still showed an error. The metric polls ended when the
+    /// reconnect began, so they start again here; a retry that is still waiting would close this connection.
+    func recoverAfterServicesRead() {
+        guard case .error = connectionState else { return }
+        cancelReconnectAttempt()
+        connectionState = .connected
+        backgroundSignInWorked(for: hostConfig.id)
+        if pollTask == nil {
+            consecutiveFailures = 0
+            reconnectAttempt = 0
+            startPolling()
+        }
+        if heartbeatTask == nil { startHeartbeat() }
     }
 
     /// The distro probe runs once, after a connection succeeded: probing a host that just failed
-    /// could open a second trust prompt or mismatch alert beside the reconnect (#8).
+    /// could open a second trust prompt or mismatch alert beside the reconnect (#8). A probe that failed
+    /// clears the flag, so the next connection asks again.
     func detectDistroOnce() {
         guard !distroDetectionAttempted else { return }
         distroDetectionAttempted = true
@@ -485,9 +509,13 @@ extension AppViewModel {
         reconnectTaskToken = UUID()
         isReconnecting = false
         reconnectDeadline = nil
+        stopWatchingNetwork()
     }
 
-    func reconnectWithBackoff() async {
+    /// `reason` is the text of the failure that brought it here; the text of each later one replaces it.
+    /// The waits grow to five minutes and never end while the app is open. A network that comes back ends the
+    /// wait at once. Only a held host key or credential, missing credentials, the user or a server switch stop it.
+    func reconnectWithBackoff(after reason: String) async {
         let serverID = hostConfig.id
         guard !isManuallyDisconnected, reconnectTask == nil,
             !sshClient.isHeld(serverID)
@@ -502,69 +530,55 @@ extension AppViewModel {
         let token = UUID()
         reconnectTaskToken = token
         reconnectTask = Task {
-            // Reconnected, or the message on screen says why the retries stopped.
-            var keepMessage = false
+            var cause = reason
             defer {
                 if reconnectTaskToken == token {
                     isReconnecting = false
                     reconnectDeadline = nil
                     reconnectTask = nil
-                    if !keepMessage, !Task.isCancelled,
-                        !isManuallyDisconnected, selectedServerID == serverID
-                    {
-                        connectionState = .error(message: "Connection lost. Tap to reconnect.")
-                    }
+                    stopWatchingNetwork()
                 }
             }
 
-            while !Task.isCancelled,
-                !isManuallyDisconnected,
-                reconnectAttempt < maxReconnectAttempts,
-                selectedServerID == serverID,
-                reconnectTaskToken == token
-            {
+            while mayRetry(serverID: serverID, token: token) {
                 reconnectAttempt += 1
-                let base = min(pow(2.0, Double(reconnectAttempt)), 60.0)
-                let jitter = Double.random(in: -0.2...0.2) * base
-                let delay = base + jitter
-                // The countdown shown is derived from this deadline, so it never drifts from the real wait.
-                reconnectDeadline = Date().addingTimeInterval(delay)
-                connectionState = .error(message: "Connection lost.")
+                let waitsLong = ReconnectPolicy.waitsLong(beforeAttempt: reconnectAttempt)
+                let base = ReconnectPolicy.delay(beforeAttempt: reconnectAttempt)
+                let delay = base + Double.random(in: -0.2...0.2) * base
+                // During a long wait the screens offer Connect instead of a spinner.
+                isReconnecting = !waitsLong
+                if isReconnecting {
+                    // The countdown shown is derived from this deadline, so it never drifts from the real wait.
+                    reconnectDeadline = Date().addingTimeInterval(delay)
+                }
+                connectionState = .error(
+                    message: ReconnectPolicy.message(
+                        hasConnected: hasConnectedOnce, reason: cause, waitsLong: waitsLong))
 
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                guard !Task.isCancelled,
-                    !isManuallyDisconnected,
-                    selectedServerID == serverID,
-                    reconnectTaskToken == token
-                else { return }
+                let networkReturned = await waitForRetry(delay)
+                guard mayRetry(serverID: serverID, token: token) else { return }
+                if networkReturned { reconnectAttempt = 0 }
+                reconnectDeadline = nil
+                // Nobody watches: the long waits are for an app that stays open.
+                if waitsLong, !isSceneActive { continue }
 
                 await waitForPendingDisconnectTeardown()
-                guard !Task.isCancelled,
-                    !isManuallyDisconnected,
-                    selectedServerID == serverID,
-                    reconnectTaskToken == token
-                else { return }
+                guard mayRetry(serverID: serverID, token: token) else { return }
 
                 // Each attempt uses the server as saved now, never a copy from before the wait:
                 // a password re-entered meanwhile may live in the other Keychain slot (D30).
                 let target = hostConfig
                 if let issue = connectionIssue(for: target) {
                     connectionState = .error(message: issue)
-                    keepMessage = true
                     return
                 }
-                reconnectDeadline = nil
                 connectionState = .connecting
 
                 do {
                     await sshClient.disconnect(server: target)
                     // The teardown is an await too: a switch, disconnect or Retry meanwhile ends this
                     // retry before it opens a connection to the server it was for (D34).
-                    guard !Task.isCancelled,
-                        !isManuallyDisconnected,
-                        selectedServerID == serverID,
-                        reconnectTaskToken == token
-                    else { return }
+                    guard mayRetry(serverID: serverID, token: token) else { return }
                     _ = try await sshClient.executeDirect(
                         on: target,
                         rawCommand: "echo ok",
@@ -573,10 +587,12 @@ extension AppViewModel {
                     guard mayApplyResult(for: serverID), reconnectTaskToken == token else { return }
                     consecutiveFailures = 0
                     reconnectAttempt = 0
+                    // The server may have restarted meanwhile; counters from before the gap say nothing about now.
+                    previousCPUSummary = nil
+                    lastPingLatency = nil
                     connectionState = .connected
-                    keepMessage = true
+                    backgroundSignInWorked(for: serverID)
 
-                    seedInitialSnapshotIfNeeded(for: target)
                     seedServicesIfNeeded(for: target)
                     seedPublicIPIfNeeded(for: target)
                     if pollTask == nil {
@@ -587,16 +603,17 @@ extension AppViewModel {
                     detectDistroOnce()
                     return
                 } catch {
-                    guard !Task.isCancelled, !isManuallyDisconnected,
-                        selectedServerID == serverID, reconnectTaskToken == token
-                    else { return }
+                    guard mayRetry(serverID: serverID, token: token) else { return }
                     // A rejected key or credential ends the retries: each would meet it again (#8, #18).
-                    if stopForHostKeyFailure(error, serverID: serverID) {
-                        keepMessage = true
-                        return
-                    }
+                    if stopForHostKeyFailure(error, serverID: serverID) { return }
+                    cause = displayErrorMessage(error)
                 }
             }
         }
+    }
+
+    /// Whether the reconnect that started with `token` is still wanted.
+    private func mayRetry(serverID: UUID, token: UUID) -> Bool {
+        !Task.isCancelled && !isManuallyDisconnected && selectedServerID == serverID && reconnectTaskToken == token
     }
 }

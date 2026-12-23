@@ -20,6 +20,7 @@ extension AppViewModel {
             return
         }
         isDemoMode = true
+        cancelFleetCheck()
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
         selectServer(Self.demoServerConfig.id)
@@ -59,6 +60,7 @@ extension AppViewModel {
     func resetAppData() -> Bool {
         disconnect()
         cancelAllTasks()
+        resetFleetCheck()
         resetLiveData()
         resetConnectionState()
         connectionState = .disconnected
@@ -66,12 +68,8 @@ extension AppViewModel {
         isReconnecting = false
         reconnectAttempt = 0
         consecutiveFailures = 0
-        latencyHistory = []
         lastPollInterval = minimumPollInterval
-        lastJournalTimestamp = nil
         journalUseRoot = false
-        logEvents = []
-        sshLogs = []
         temperatures = SystemTemperatures()
         alertHistoryByServerID.removeAll()
         alertOverridesByServerID.removeAll()
@@ -81,11 +79,15 @@ extension AppViewModel {
         capabilitiesReady = false
         capabilityDetectionError = nil
         isDemoMode = false
-        servers.forEach { releaseHostKeyHolds(ofDeleted: $0) }
+        servers.forEach {
+            releaseHostKeyHolds(ofDeleted: $0)
+            forgetSudoPassword(of: $0)
+        }
         servers.removeAll()
         selectedServerID = nil
 
         KeychainHelper.deleteAll()
+        ExportFolder.temporary.removeAll()
         let historyDeleted = MetricsStore.shared.resetAll()
         let oldStoresDeleted = DataContainer.deleteStoresSetAside()
 
@@ -130,7 +132,7 @@ extension AppViewModel {
         var cores: [CPUCoreSample] = []
         for i in 0..<4 {
             let usage = Double.random(in: 10...40)
-            cores.append(CPUCoreSample(id: i, user: usage, system: 5, idle: 100 - usage - 5, iowait: 0, totalUsage: usage + 5))
+            cores.append(CPUCoreSample(id: i, totalUsage: usage + 5))
         }
         let cpuSummary = CPUSummary(
             totalUsage: totalUsage,
@@ -170,14 +172,14 @@ extension AppViewModel {
         let root = DiskMount(
             id: "/", device: "/dev/sda1", mountPoint: "/", fsType: "ext4",
             totalBytes: 256 * 1024 * 1024 * 1024,
-            usedBytes: 120 * 1024 * 1024 * 1024
+            usedBytes: 120 * 1024 * 1024 * 1024,
+            usagePercent: 47
         )
         
         let snapshot = SystemSnapshot(
             cpu: cpuSummary,
             memory: memInfo,
             mounts: [root],
-            disks: [],
             interfaces: [net]
         )
         
@@ -186,28 +188,28 @@ extension AppViewModel {
             snapshot: snapshot,
             cpuSummary: cpuSummary,
             tempReading: Double.random(in: 40...55),
-            diskstatsRaw: "",
             netDevRaw: "",
             fastStart: fastStart
         )
         guard isDemoMode, selectedServerID == serverID, !Task.isCancelled else { return }
         
         // Demo public IP
-        if publicIP == nil {
-            recordPublicIPResult("203.0.113.42", at: Date())
-        }
+        recordPublicIPResult("203.0.113.42", at: Date())
         
         // Mock Services if empty
         if services.isEmpty {
             await MainActor.run {
                 services = [
-                    ServiceInfo(id: "ssh", name: "ssh", description: "OpenBSD Secure Shell server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "docker", name: "docker", description: "Docker Application Container Engine", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "nginx", name: "nginx", description: "A high performance web server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "fail2ban", name: "fail2ban", description: "Fail2Ban Service", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "postgresql", name: "postgresql", description: "PostgreSQL RDBMS", loadState: "loaded", activeState: "active", subState: "running", state: .running),
-                    ServiceInfo(id: "cron", name: "cron", description: "Regular background program processing daemon", loadState: "loaded", activeState: "active", subState: "running", state: .running)
+                    ServiceInfo(id: "ssh.service", name: "ssh.service", description: "OpenBSD Secure Shell server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "docker.service", name: "docker.service", description: "Docker Application Container Engine", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "nginx.service", name: "nginx.service", description: "A high performance web server", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "fail2ban.service", name: "fail2ban.service", description: "Fail2Ban Service", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "postgresql.service", name: "postgresql.service", description: "PostgreSQL RDBMS", loadState: "loaded", activeState: "active", subState: "running", state: .running),
+                    ServiceInfo(id: "cron.service", name: "cron.service", description: "Regular background program processing daemon", loadState: "loaded", activeState: "active", subState: "running", state: .running)
                 ]
+                lastServicesListed = Date()
+                lastServicesUpdated = lastServicesListed
+                hasServiceListing = true
                 updateServiceShortcutCatalog(for: hostConfig.id, services: services)
             }
         }
@@ -233,7 +235,7 @@ extension AppViewModel {
                 AlertItem(
                     id: UUID(),
                     title: "SSH login attempt blocked",
-                    serviceName: "fail2ban",
+                    serviceName: "fail2ban.service",
                     severity: .info,
                     category: .service,
                     timestamp: Date().addingTimeInterval(-1800),
@@ -251,14 +253,16 @@ extension AppViewModel {
 
     private func seedDemoMetricHistoryIfNeeded() {
         let serverID = Self.demoServerConfig.id
-        guard MetricsStore.shared.records(for: serverID, lastHours: 24).count < 24 else { return }
+        // One day at one sample every 5 minutes: the charts break the line at a gap of 15 minutes.
+        let sampleCount = 24 * 60 / 5
+        guard MetricsStore.shared.records(for: serverID, lastHours: 24).count < sampleCount / 2 else { return }
 
         MetricsStore.shared.clearRecords(for: serverID)
         let now = Date()
-        for index in 0..<72 {
-            let progress = Double(index) / 71.0
+        for index in 0..<sampleCount {
+            let progress = Double(index) / Double(sampleCount - 1)
             let wave = sin(progress * .pi * 4)
-            let timestamp = now.addingTimeInterval(Double(index - 71) * 20 * 60)
+            let timestamp = now.addingTimeInterval(Double(index - (sampleCount - 1)) * 5 * 60)
             let cpu = 24 + wave * 7 + Double(index % 5)
             let memory = 49 + cos(progress * .pi * 3) * 5
             let disk = 46 + progress * 3
@@ -271,8 +275,8 @@ extension AppViewModel {
                     memoryUsage: memory,
                     diskUsage: disk,
                     cpuTemperature: temperature,
-                    networkRxBytes: Int64(1_500_000 + index * 48_000),
-                    networkTxBytes: Int64(600_000 + index * 27_000)
+                    networkRxBytes: Int64(1_500_000 + index * 12_000),
+                    networkTxBytes: Int64(600_000 + index * 6_750)
                 )
             )
         }

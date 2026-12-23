@@ -4,6 +4,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 import os
 
+private struct PowerActionResult {
+    let text: String
+    let color: Color
+}
+
 private struct PendingPowerConfirmation {
     let action: ServerPowerAction
     let pending: PendingPowerAction
@@ -14,6 +19,8 @@ struct ServerDetailView: View {
     private let setup = ServerSetupCoordinator()
     @Environment(\.dismiss) private var dismiss
     @State private var workingServer: HostConfig
+    /// The server as loaded when the screen opened or last saved; what is on screen is compared with it.
+    @State private var openedServer: HostConfig
     @State private var authChoice: ServerDraft.AuthChoice
     @State private var password: String = ""
     @State private var keyData: Data?
@@ -22,19 +29,23 @@ struct ServerDetailView: View {
     @State private var sshKeyPassphrase: String = ""
     /// The user typed in the passphrase field since it was loaded or reset.
     @State private var passphraseEdited = false
-    /// The credential as stored when the screen opened or last saved; the leave decision compares against it.
+    /// The credential as stored when the screen opened or last saved; the save decision compares against it.
     @State private var storedAuth: ServerDetailStoredAuth
     @State private var keyImportError: String?
+    /// The last key and passphrase checked off the main thread; saving uses the answer.
+    @State private var keyCheck: SSHKeyCheck?
+    @State private var isCheckingKey = false
     @State private var showingPicker = false
     @State private var showKeyLibraryPicker = false
     @State private var showPowerActionAlert = false
     /// The confirmed action the password sheet will run, with the server ID its confirmation captured.
     @State private var selectedPowerAction: PendingPowerConfirmation?
     @State private var pendingPowerConfirmation: PendingPowerConfirmation?
-    @State private var sudoPassword = ""
     @State private var savedSudoPassword: String = ""  // For persisting to Keychain
     @State private var shouldClearSavedSudoPassword = false
-    @State private var powerActionResult: String?
+    @State private var powerActionResult: PowerActionResult?
+    /// Why the sheet asks for a sudo password although one was saved or entered before.
+    @State private var powerPromptNotice: String?
     @State private var isPowerActionInProgress = false
     @State private var portText: String = ""
     @State private var groupText: String = ""
@@ -42,11 +53,16 @@ struct ServerDetailView: View {
     @State private var showDeleteConfirmation = false
     @State private var showDeleteFailure = false
     @State private var saveStatus = ServerEditSaveStatus.idle
+    @State private var showSaveProblem = false
+    @State private var showDiscardConfirmation = false
+    @State private var showCredentialDeletion = false
+    /// The user chose to discard the draft, and the screen is closing.
+    @State private var isDiscarded = false
     @State private var hasSavedPassword: Bool
     @State private var hasSavedSudoPassword: Bool
     @State private var passwordlessSudo: Bool
 
-    private enum Field: Hashable { case port }
+    private enum Field: Hashable { case host, port }
     @FocusState private var focusedField: Field?
 
     private var isDemoServer: Bool {
@@ -56,6 +72,7 @@ struct ServerDetailView: View {
     init(server: HostConfig, settings: SettingsState) {
         self.settings = settings
         _workingServer = State(initialValue: server)
+        _openedServer = State(initialValue: server)
         _portText = State(initialValue: "\(server.port)")
         _groupText = State(initialValue: server.groupName ?? "")
         _tagsText = State(initialValue: ServerMetadataPolicy.joinedTags(server.tags))
@@ -70,17 +87,79 @@ struct ServerDetailView: View {
     }
 
     var body: some View {
-        ScreenScaffold {
-            if let message = saveStatus.message(serverName: workingServer.displayName) {
-                Card {
-                    Label(message, systemImage: saveStatus.showsRetry ? "exclamationmark.triangle" : "checkmark.circle")
-                        .foregroundStyle(saveStatus.showsRetry ? DS.destructive : DS.success)
-                    if saveStatus.showsRetry {
-                        Button("Retry") { persist() }
-                            .buttonStyle(.borderedProminent)
-                    }
+        screen
+            // While there is something to save, Cancel and Save take the place of the back button.
+            .navigationBarBackButtonHidden(hasUnsavedChanges)
+            .toolbar { editToolbar }
+            .onAppear {
+                if settings.serverEditNotice != nil { settings.serverEditNotice = nil }
+            }
+            // Nothing is saved here: another tab hides the screen too, and a half-typed password or host must not
+            // replace the working one. The draft is still there on return; if the screen was closed, Settings says so.
+            .onDisappear {
+                if hasUnsavedChanges {
+                    settings.serverEditNotice = ServerEditSaveStatus.leftUnsavedNotice(
+                        serverName: openedServer.displayName)
                 }
             }
+            .alert("Changes not saved", isPresented: $showSaveProblem) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(saveStatus.message(serverName: openedServer.displayName) ?? "")
+            }
+            .alert("Delete the saved \(storedCredentialName)?", isPresented: $showCredentialDeletion) {
+                Button("Save and Delete", role: .destructive) { persist() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Nodex deletes the \(storedCredentialName) for \(openedServer.displayName) from this device. It cannot connect to the server until you add a password or key again.")
+            }
+    }
+
+    @ToolbarContentBuilder
+    private var editToolbar: some ToolbarContent {
+        if hasUnsavedChanges {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { showDiscardConfirmation = true }
+                    .accessibilityIdentifier("serverDetail.cancel")
+                    .confirmationDialog(
+                        "Discard your changes?", isPresented: $showDiscardConfirmation, titleVisibility: .visible
+                    ) {
+                        Button("Discard Changes", role: .destructive) {
+                            isDiscarded = true
+                            dismiss()
+                        }
+                        Button("Keep Editing", role: .cancel) {}
+                    }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { save() }
+                    // A key that is still being checked would be left out.
+                    .disabled(isCheckingKey)
+                    .accessibilityIdentifier("serverDetail.save")
+            }
+        }
+    }
+
+    /// The outcome of the last save, until the next edit makes a success out of date.
+    @ViewBuilder
+    private var saveStatusCard: some View {
+        if saveStatus.isProblem == hasUnsavedChanges,
+            let message = saveStatus.message(serverName: openedServer.displayName)
+        {
+            Card {
+                Label(message, systemImage: saveStatus.isProblem ? "exclamationmark.triangle" : "checkmark.circle")
+                    .foregroundStyle(saveStatus.isProblem ? DS.destructive : DS.success)
+                if saveStatus.showsRetry {
+                    Button("Retry") { save() }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
+
+    private var screen: some View {
+        ScreenScaffold {
+            saveStatusCard
             Card(
                 title: "Host",
                 footer: isDemoServer ? "The demo server can't be edited. Exit demo mode to add your own servers." : nil
@@ -90,27 +169,7 @@ struct ServerDetailView: View {
                         .multilineTextAlignment(.trailing)
                 }
                 LabeledContent("Host") {
-                    TextField("", text: $workingServer.hostname)
-#if os(iOS)
-                        .textInputAutocapitalization(.never)
-#endif
-                        .textContentType(.none)
-                        .textFieldStyle(.plain)
-                        .foregroundStyle(DS.textSecondary)
-                        .multilineTextAlignment(.trailing)
-                        .onChange(of: workingServer.hostname) { oldValue, newValue in
-                            let normalizedHost = ServerInputNormalizer.host(newValue)
-                            if normalizedHost != newValue {
-                                workingServer.hostname = normalizedHost
-                            }
-                            let previousHost = ServerInputNormalizer.host(oldValue)
-                            if workingServer.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || workingServer.displayName == oldValue
-                                || workingServer.displayName == previousHost
-                            {
-                                workingServer.displayName = normalizedHost
-                            }
-                        }
+                    hostField
                 }
                 LabeledContent("Port") {
                     TextField("", text: $portText)
@@ -143,12 +202,6 @@ struct ServerDetailView: View {
                         .foregroundStyle(DS.textSecondary)
                         .multilineTextAlignment(.trailing)
                 }
-                Picker("Distribution", selection: $workingServer.distro) {
-                    ForEach(DistroFamily.allCases) { distro in
-                        Text(distro.displayName).tag(distro)
-                    }
-                }
-                .pickerStyle(.menu)
             }
             .disabled(isDemoServer)
 
@@ -183,7 +236,7 @@ struct ServerDetailView: View {
                         switch $0 {
                         case .password: return "Password"
                         case .sshKey: return "Key"
-                        case .none: return "Later"
+                        case .none: return storedAuth.method == .none ? "Later" : "None"
                         }
                     }
                 )
@@ -198,7 +251,7 @@ struct ServerDetailView: View {
                     }
                 case .sshKey:
                     Label {
-                        Text(keyData != nil ? "Key loaded" : "No key selected")
+                        Text(keyStatusText)
                             .foregroundStyle(keyData != nil ? DS.textPrimary : DS.textSecondary)
                     } icon: {
                         Image(systemName: keyData != nil ? "checkmark.circle.fill" : "key.fill")
@@ -213,28 +266,26 @@ struct ServerDetailView: View {
                         )
                         .multilineTextAlignment(.trailing)
                     }
+                    .task(id: sshKeyPassphrase) { await checkEditedPassphrase() }
                     if let keyImportError {
                         Text(keyImportError)
                             .font(.subheadline)
                             .foregroundStyle(DS.destructive)
                     }
                 case .none:
-                    Text("Credentials can be added later in settings.")
-                        .font(.subheadline)
-                        .foregroundStyle(DS.textSecondary)
+                    Text(
+                        storedAuth.method == .none
+                            ? "Credentials can be added later in settings."
+                            : "Saving deletes the saved \(storedCredentialName) from this device."
+                    )
+                    .font(.subheadline)
+                    .foregroundStyle(DS.textSecondary)
                 }
             }
-            .disabled(isDemoServer)
+            .disabled(isDemoServer || isCheckingKey)
 
             Card(title: "Sudo Password") {
                 Toggle("Passwordless sudo", isOn: $passwordlessSudo)
-                    .onChange(of: passwordlessSudo) { _, enabled in
-                        if enabled {
-                            savedSudoPassword = ""
-                            shouldClearSavedSudoPassword = true
-                            hasSavedSudoPassword = false
-                        }
-                    }
                 if !passwordlessSudo {
                     LabeledContent("Password") {
                         NoAutofillSecureField(
@@ -265,18 +316,23 @@ struct ServerDetailView: View {
                 CardRow(title: "Status", value: statusText)
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: statusText)
-                Toggle("Favorite", isOn: favoriteBinding)
+                Toggle("Favourite", isOn: favoriteBinding)
                     .disabled(isDemoServer)
                 if workingServer.id != settings.selectedServerID {
                     CardRow(
                         title: "Mark as active",
                         action: {
+                            if settings.autoConnect, !saveBeforeConnecting() { return }
                             settings.selectServer(workingServer.id)
                             if settings.autoConnect {
                                 Task { await settings.connect() }
                             }
                         })
                 }
+            }
+
+            Card(title: "Alerts") {
+                BackgroundAlertsToggle(serverID: workingServer.id)
             }
 
             Card(title: "Power Actions") {
@@ -293,20 +349,20 @@ struct ServerDetailView: View {
                                 handlePowerActionTap(action)
                             }
                         )
-                        .disabled(isPowerActionInProgress)
+                        .disabled(isPowerActionInProgress || runningAction != nil)
                     }
-                    if let result = powerActionResult {
-                        Text(result)
-                            .font(DS.rowSubtitleFont)
-                            .foregroundStyle(
-                                result.hasPrefix("✓") ? DS.success : DS.destructive
-                            )
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
+                    if let runningAction { RunningActionRow(running: runningAction) }
                 } else {
                     Text("Connect to this server to use power actions.")
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
+                }
+                // Outside the connected branch: a reboot or shutdown that worked ends the connection.
+                if let result = powerActionResult {
+                    Text(result.text)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(result.color)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
 
@@ -329,6 +385,7 @@ struct ServerDetailView: View {
             }
         }
         .navigationTitle(workingServer.displayName)
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -354,13 +411,6 @@ struct ServerDetailView: View {
         } message: {
             Text("The change could not be saved, so \(workingServer.displayName) and its settings are unchanged. Try again.")
         }
-        .onDisappear {
-            persist()
-            // The screen is going, and with it the draft: say so where the user lands.
-            if saveStatus == .failed {
-                settings.serverEditNotice = ServerEditSaveStatus.leftUnsavedNotice(serverName: workingServer.displayName)
-            }
-        }
         .confirmationDialog(
             pendingPowerConfirmation?.pending.confirmation.title ?? "",
             isPresented: Binding(
@@ -385,21 +435,17 @@ struct ServerDetailView: View {
             if let open = selectedPowerAction, !open.pending.isCurrent(shownServerID: activeID) {
                 showPowerActionAlert = false
                 selectedPowerAction = nil
-                sudoPassword = ""
             }
         }
         .sheet(isPresented: $showPowerActionAlert) {
             PasswordPromptSheet(
                 title: selectedPowerAction?.action.displayName ?? "Confirm Action",
-                message:
-                    "Are you sure you want to \(selectedPowerAction?.action.displayName.lowercased() ?? "perform this action")? This action cannot be undone.",
+                message: powerPromptMessage,
                 confirmTitle: selectedPowerAction?.action.displayName ?? "Execute",
                 confirmRole: .destructive,
-                password: $sudoPassword,
                 onConfirm: { password in
-                    sudoPassword = password
                     if let confirmed = selectedPowerAction {
-                        performPowerAction(confirmed, sudoPassword: password)
+                        performPowerAction(confirmed, sudoPassword: password, passwordIsTyped: true)
                     }
                 },
                 onCancel: {
@@ -411,9 +457,10 @@ struct ServerDetailView: View {
         .onChange(of: authChoice) { old, newValue in
             if newValue == .password { password = "" }
             if newValue == .sshKey {
-                keyData = nil
+                // Back to the stored key, if there is one, so trying another method changes nothing by itself.
+                keyData = storedAuth.keyData
                 keyPicked = false
-                sshKeyPassphrase = ""
+                sshKeyPassphrase = storedAuth.keyPassphrase
                 passphraseEdited = false
                 keyImportError = nil
             }
@@ -425,57 +472,62 @@ struct ServerDetailView: View {
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
+                // From here on, so no second file, method or passphrase can change what the check answers.
+                isCheckingKey = true
                 Task {
+                    defer { isCheckingKey = false }
                     do {
                         let data = try await Task.detached {
                             let accessGranted = url.startAccessingSecurityScopedResource()
                             defer {
                                 if accessGranted { url.stopAccessingSecurityScopedResource() }
                             }
-                            return try Data(contentsOf: url)
+                            return try PrivateKeyFileReader.read(from: url)
                         }.value
-                        let passphrase = normalizedSSHKeyPassphrase()
-                        do {
-                            try validatePrivateKeyData(data, passphrase: passphrase)
-                            await MainActor.run {
-                                keyData = data
-                                keyPicked = true
-                                if passphrase == nil {
-                                    sshKeyPassphrase = ""
-                                }
-                                keyImportError = nil
-                            }
-                        } catch let sshError as SSHError {
-                            let message = sshError.localizedDescription
-                            if message.localizedCaseInsensitiveContains("encrypted") {
-                                await MainActor.run {
-                                    keyData = data
-                                    keyPicked = true
-                                    keyImportError = "Encrypted private key imported. Enter its passphrase to save it."
-                                }
-                            } else {
-                                throw sshError
-                            }
-                        }
+                        await importKey(data)
                     } catch {
-                        Logger.ui.error("Key import failed: \(error.localizedDescription)")
+                        reportKeyImportFailure(error)
                     }
                 }
             case .failure(let error):
-                Logger.ui.error("Key import failed: \(error.localizedDescription)")
+                reportKeyImportFailure(error)
             }
         }
         .sheet(isPresented: $showKeyLibraryPicker) {
-            KeyLibraryPickerSheet { record in
-                if let data = SSHKeyStore.shared.keyData(for: record) {
-                    keyData = data
-                    keyPicked = true
-                    sshKeyPassphrase = SSHKeyStore.shared.passphrase(for: record) ?? ""
-                    keyImportError = nil
-                }
+            KeyLibraryPickerSheet { data, passphrase in
+                keyData = data
+                keyPicked = true
+                sshKeyPassphrase = passphrase
+                keyImportError = nil
                 showKeyLibraryPicker = false
             }
         }
+    }
+
+    private var hostField: some View {
+        TextField("", text: $workingServer.hostname)
+            .focused($focusedField, equals: .host)
+#if os(iOS)
+            .textInputAutocapitalization(.never)
+#endif
+            .textContentType(.none)
+            .textFieldStyle(.plain)
+            .foregroundStyle(DS.textSecondary)
+            .multilineTextAlignment(.trailing)
+            .onChange(of: workingServer.hostname) { oldValue, newValue in
+                // The text stays as typed until the field is left, or "2001:" would lose its colon.
+                let normalizedHost = ServerInputNormalizer.host(newValue)
+                let previousHost = ServerInputNormalizer.host(oldValue)
+                if workingServer.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || workingServer.displayName == oldValue
+                    || workingServer.displayName == previousHost
+                {
+                    workingServer.displayName = normalizedHost
+                }
+            }
+            .onChange(of: focusedField) { oldField, newField in
+                if oldField == .host, newField != .host { applyTypedAddress() }
+            }
     }
 
     private var connectionBinding: Binding<Bool> {
@@ -486,6 +538,7 @@ struct ServerDetailView: View {
             },
             set: { newValue in
                 if newValue {
+                    guard saveBeforeConnecting() else { return }
                     settings.selectServer(workingServer.id)
                     Task { [serverID = workingServer.id] in await settings.connect(releasingHoldFor: serverID) }
                 } else {
@@ -522,8 +575,58 @@ struct ServerDetailView: View {
         )
     }
 
+    /// Splits "admin@example.com:2222" or an ssh:// link into the fields it names. The address is what the user
+    /// entered last, so its port and username replace the shown ones.
+    private func applyTypedAddress() {
+        let address = ServerInputNormalizer.connectionComponents(from: workingServer.hostname)
+        guard !address.host.isEmpty else { return }
+        workingServer.hostname = address.host
+        if let port = address.port { portText = "\(port)" }
+        if let username = address.username { workingServer.username = username }
+    }
+
     private func normalizedSSHKeyPassphrase() -> String? {
         sshKeyPassphrase.isEmpty ? nil : sshKeyPassphrase
+    }
+
+    private var keyStatusText: String {
+        if isCheckingKey { return "Checking key…" }
+        return keyData != nil ? "Key loaded" : "No key selected"
+    }
+
+    /// Keeps the file as the key when it opens, or when only its passphrase is missing. The passphrase that was
+    /// loaded with the stored key says nothing about another file, so only one typed here is tried.
+    private func importKey(_ data: Data) async {
+        let check = await SSHKeyCheck.run(data, passphrase: passphraseEdited ? normalizedSSHKeyPassphrase() : nil)
+        keyCheck = check
+        if let problem = check.problem, problem != .encryptedKeyUnsupported {
+            reportKeyImportFailure(problem)
+            return
+        }
+        keyData = data
+        keyPicked = true
+        if !passphraseEdited { sshKeyPassphrase = "" }
+        keyImportError = check.problem == nil ? nil : "Encrypted private key imported. Enter its passphrase to save it."
+    }
+
+    /// The row above still shows the key it had, so the message says that this one is not the file just picked.
+    private func reportKeyImportFailure(_ error: any Error) {
+        Logger.ui.error("Key import failed: \(error.localizedDescription)")
+        let kept = keyData == nil ? "" : " The key loaded before is unchanged."
+        keyImportError = "Key import failed: \(error.localizedDescription)\(kept)"
+    }
+
+    /// Checks the key with a typed passphrase once typing pauses, so a wrong one is shown here and saving
+    /// has the answer already. Saving earlier checks it then.
+    private func checkEditedPassphrase() async {
+        guard passphraseEdited || keyPicked, let data = keyData, let passphrase = normalizedSSHKeyPassphrase()
+        else { return }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled else { return }
+        let check = await SSHKeyCheck.run(data, passphrase: passphrase)
+        guard !Task.isCancelled, data == keyData else { return }
+        keyCheck = check
+        keyImportError = check.problem?.localizedDescription
     }
 
     private var statusText: String {
@@ -538,58 +641,117 @@ struct ServerDetailView: View {
         }
     }
 
-    private func persist() {
-        workingServer.groupName = ServerMetadataPolicy.normalizeGroup(groupText)
-        workingServer.tags = ServerMetadataPolicy.parseTags(tagsText)
+    private var storedCredentialName: String {
+        if case .password = storedAuth.method { return "password" }
+        return "private key"
+    }
+
+    private var hasUnsavedChanges: Bool {
+        // A key file that is still being checked would be lost without a word.
+        !isDiscarded
+            && (isCheckingKey
+                || ServerDetailLeavePolicy.hasUnsavedChanges(
+                    in: draft, savedServers: settings.servers, isDemoMode: settings.isDemoMode,
+                    demoServerID: settings.demoServerID))
+    }
+
+    private var deletesStoredCredential: Bool {
+        authChoice == .none && storedAuth.method != .none
+    }
+
+    /// Deleting the stored password or key asks first.
+    private func save() {
+        if deletesStoredCredential {
+            showCredentialDeletion = true
+        } else {
+            persist()
+        }
+    }
+
+    /// A connection uses the saved server, so what is on screen is saved first. False when that failed or needs
+    /// an answer; nothing connects then.
+    private func saveBeforeConnecting() -> Bool {
+        guard hasUnsavedChanges else { return true }
+        // Saved now, the key that is being checked would be left out.
+        guard !isCheckingKey else { return false }
+        guard !deletesStoredCredential else {
+            showCredentialDeletion = true
+            return false
+        }
+        return persist()
+    }
+
+    /// True when everything on the screen is saved.
+    @discardableResult
+    private func persist() -> Bool {
         // The view only gathers inputs: ServerDetailLeavePolicy decides what is saved (nothing
         // after a delete or for the demo server in demo mode) and ServerDetailAuthPolicy makes
         // the one auth decision, re-validating any key with the passphrase in the field now.
         guard let edit = ServerDetailLeavePolicy.settingsEdit(
-            for: ServerDetailFormState(
-                workingServer: workingServer,
-                authChoice: authChoice,
-                password: password,
-                keyData: keyData,
-                keyPicked: keyPicked,
-                sshKeyPassphrase: sshKeyPassphrase,
-                passphraseEdited: passphraseEdited,
-                savedSudoPassword: savedSudoPassword,
-                shouldClearSavedSudoPassword: shouldClearSavedSudoPassword,
-                passwordlessSudo: passwordlessSudo,
-                portText: portText,
-                storedAuth: storedAuth
-            ),
+            for: draft,
             savedServers: settings.servers,
             isDemoMode: settings.isDemoMode,
             demoServerID: settings.demoServerID,
-            keyOpens: { data, passphrase in (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil },
+            keyOpens: { data, passphrase in
+                if let keyCheck, keyCheck.isFor(data, passphrase: passphrase) { return keyCheck.problem == nil }
+                return (try? validatePrivateKeyData(data, passphrase: passphrase)) != nil
+            },
             readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
-        ), let attempt = setup.saveSettingsEdit(edit) else { return }
+        ), let attempt = setup.saveSettingsEdit(edit) else { return true }
         // The one credential commit: the row is saved before any Keychain item it stops referencing
         // goes and before the sudo item it reads is overwritten; a failed row save removes only the
         // items written for it and keeps the draft. The screen then says so and offers Retry.
-        guard
-            let result = setup.finishSettingsSave(attempt, rowSaved: settings.commitServerCredentials(attempt.server))
-        else {
+        let rowSaved = settings.commitServerCredentials(
+            attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged,
+            signInIncomplete: attempt.problems.contains(where: \.keepsEarlierSignIn))
+        guard let result = setup.finishSettingsSave(attempt, rowSaved: rowSaved) else {
             saveStatus = .failed
-            return
+            showSaveProblem = true
+            return false
         }
-        saveStatus = saveStatus == .failed ? .saved : .idle
-        if settings.serverEditNotice != nil { settings.serverEditNotice = nil }
+        saveStatus = result.problems.isEmpty ? .saved : .incomplete(result.problems)
+        showSaveProblem = saveStatus.isProblem
 
         portText = result.portText
         hasSavedPassword = result.hasSavedPassword
         hasSavedSudoPassword = result.hasSavedSudoPassword
         shouldClearSavedSudoPassword = result.shouldClearSavedSudoPassword
         workingServer = result.server
+        openedServer = result.server
         groupText = result.server.groupName ?? ""
         tagsText = ServerMetadataPolicy.joinedTags(result.server.tags)
         storedAuth = ServerDetailStoredAuth(server: result.server, saved: setup.savedCredentialState(for: result.server))
+        // What was saved leaves its field; what was not stays there to be corrected.
         if result.committedAuth {
+            password = ""
             keyPicked = false
             passphraseEdited = false
             keyImportError = nil
         }
+        if !result.problems.contains(.sudoWriteFailed) { savedSudoPassword = "" }
+        return result.problems.isEmpty
+    }
+
+    /// Everything on the screen that a save writes.
+    private var draft: ServerDetailFormState {
+        var server = workingServer
+        server.groupName = ServerMetadataPolicy.normalizeGroup(groupText)
+        server.tags = ServerMetadataPolicy.parseTags(tagsText)
+        return ServerDetailFormState(
+            workingServer: server,
+            openedServer: openedServer,
+            authChoice: authChoice,
+            password: password,
+            keyData: keyData,
+            keyPicked: keyPicked,
+            sshKeyPassphrase: sshKeyPassphrase,
+            passphraseEdited: passphraseEdited,
+            savedSudoPassword: savedSudoPassword,
+            shouldClearSavedSudoPassword: shouldClearSavedSudoPassword,
+            passwordlessSudo: passwordlessSudo,
+            portText: portText,
+            storedAuth: storedAuth
+        )
     }
 
     /// A tap asks for confirmation before the saved sudo password is read. The dialog names the saved profile
@@ -623,9 +785,11 @@ struct ServerDetailView: View {
         selectedPowerAction = confirmed
         Task {
             if let saved = await settings.getSudoPassword() {
-                performPowerAction(confirmed, sudoPassword: saved, allowPromptOnFailure: true)
+                performPowerAction(confirmed, sudoPassword: saved, passwordIsTyped: false)
             } else {
+                let notice = await settings.sudoPromptNotice()
                 await MainActor.run {
+                    powerPromptNotice = notice
                     showPowerActionAlert = true
                 }
             }
@@ -635,39 +799,48 @@ struct ServerDetailView: View {
     private func performPowerAction(
         _ confirmed: PendingPowerConfirmation,
         sudoPassword: String,
-        allowPromptOnFailure: Bool = false
+        passwordIsTyped: Bool
     ) {
         isPowerActionInProgress = true
         powerActionResult = nil
 
         Task {
             let result = await settings.serverPowerAction(
-                confirmed.action, expectedServerID: confirmed.pending.serverID, sudoPassword: sudoPassword)
-
-            await MainActor.run {
-                var shouldClearSelection = true
-                switch result {
-                case .success(let message):
-                    powerActionResult = "✓ \(message)"
-                case .failure(let error):
-                    powerActionResult = "✗ \(error)"
-                    let shouldPrompt =
-                        allowPromptOnFailure && shouldPromptForSudo(error)
-                        && confirmed.pending.isCurrent(shownServerID: settings.powerTargetID)
-                    if shouldPrompt {
-                        self.sudoPassword = ""
-                        showPowerActionAlert = true
-                        selectedPowerAction = confirmed
-                        shouldClearSelection = false
-                    }
-                }
-                isPowerActionInProgress = false
-                self.sudoPassword = ""
-                if shouldClearSelection {
-                    selectedPowerAction = nil
-                }
+                confirmed.action, expectedServerID: confirmed.pending.serverID, sudoPassword: sudoPassword,
+                passwordIsTyped: passwordIsTyped)
+            // The sheet opens again only when another password can help; every other refusal stays a plain error.
+            var asksForPassword = false
+            var notice: String?
+            switch result {
+            case .success(let message):
+                powerActionResult = PowerActionResult(text: "✓ \(message)", color: DS.success)
+            case .failure(let error):
+                powerActionResult = PowerActionResult(text: "✗ \(error)", color: DS.destructive)
+            case .unknown(let error):
+                powerActionResult = PowerActionResult(text: error, color: DS.warning)
+            case .sudoRefused(let failure, let error):
+                powerActionResult = PowerActionResult(text: "✗ \(error)", color: DS.destructive)
+                asksForPassword = !passwordIsTyped && SudoPasswordPolicy.passwordCanHelp(failure)
+                if asksForPassword { notice = await settings.sudoPromptNotice(afterRejection: true) }
+            }
+            isPowerActionInProgress = false
+            if asksForPassword && confirmed.pending.isCurrent(shownServerID: settings.powerTargetID) {
+                powerPromptNotice = notice
+                showPowerActionAlert = true
+                selectedPowerAction = confirmed
+            } else {
+                selectedPowerAction = nil
             }
         }
+    }
+
+    /// Also one that was sent before this screen opened, or from another screen.
+    private var runningAction: RunningAction? { settings.runningAction(on: workingServer.id) }
+
+    private var powerPromptMessage: String {
+        let action = selectedPowerAction?.action.displayName.lowercased() ?? "perform this action"
+        let request = "Enter your sudo password to confirm: \(action). This action cannot be undone."
+        return [powerPromptNotice, request].compactMap { $0 }.joined(separator: " ")
     }
 
     private func powerActionIconColor(_ action: ServerPowerAction) -> Color {
@@ -676,14 +849,6 @@ struct ServerDetailView: View {
         case .shutdown: return DS.destructive
         case .poweroff: return DS.destructive
         }
-    }
-
-    private func shouldPromptForSudo(_ message: String) -> Bool {
-        let lower = message.lowercased()
-        return lower.contains("sudo")
-            || lower.contains("permission")
-            || lower.contains("password")
-            || lower.contains("authentication")
     }
 
 }

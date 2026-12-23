@@ -178,7 +178,7 @@ struct FeatureExpansionPolicyTests {
         #expect(groups[0].title == "site")
         #expect(groups[0].health == .partial)
         #expect(groups[0].runningCount == 1)
-        #expect(groups[0].attentionCount == 1)
+        #expect(groups[0].attentionCount == 0)
         #expect(groups[0].totalCount == 2)
         #expect(groups[0].subtitle.contains("Compose stack"))
         #expect(groups[1].title == "edge")
@@ -192,10 +192,11 @@ struct FeatureExpansionPolicyTests {
 
     @Test
     func supportBundleCommandIsBoundedAndAvoidsEmbeddedSecrets() throws {
-        let command = try SupportBundleCommandBuilder.archiveCommand(logLines: 800, includeDocker: true)
+        let command = SupportBundleCommandBuilder.archiveCommand(includeDocker: true)
 
         #expect(command.contains("mktemp -d"))
-        #expect(command.contains("journalctl"))
+        #expect(try SupportBundleCommandBuilder.journalCommand(logLines: 800).contains("journalctl --no-pager --lines=800 "))
+        #expect(throws: (any Error).self) { try SupportBundleCommandBuilder.journalCommand(logLines: 0) }
         #expect(command.contains("tar -czf"))
         #expect(command.contains("base64"))
         #expect(!command.contains("sudo -S"))
@@ -216,6 +217,17 @@ struct FeatureExpansionPolicyTests {
         #expect(QuickCommandSnippetPolicy.validate(snippet) == nil)
         #expect(QuickCommandSnippetPolicy.validate(.init(id: UUID(), title: "", command: "uptime", mode: .insertOnly)) != nil)
         #expect(QuickCommandSnippetPolicy.validate(.init(id: UUID(), title: "bad", command: "uptime\0", mode: .insertOnly)) != nil)
+    }
+
+    /// "Defaults" once replaced the whole list and lost every saved snippet.
+    @Test
+    func missingDefaultSnippetsAreAddedAndSavedOnesStay() {
+        let own = QuickCommandSnippet(title: "Mine", command: "ls", mode: .sendWithConfirmation)
+        let disk = QuickCommandSnippet(title: "My disk", command: "df -hPT", mode: .insertOnly)
+        let all = QuickCommandSnippetPolicy.addingMissingDefaults(to: [own, disk])
+        #expect(Array(all.prefix(2)) == [own, disk])
+        #expect(all.dropFirst(2).map(\.title) == ["Uptime", "Failed services"])
+        #expect(QuickCommandSnippetPolicy.addingMissingDefaults(to: all) == all)
     }
 
     @Test
@@ -240,26 +252,18 @@ struct FeatureExpansionPolicyTests {
 
         #expect(recorder.recent.count == 2)
         #expect(recorder.recent.first?.label == "logs")
-        #expect(recorder.summary.totalCommands == 2)
-        #expect(recorder.summary.fallbackCount == 1)
+        #expect(recorder.recent.last?.label == "docker")
     }
 
     @Test
-    func actionTranscriptRecorderKeepsBoundedEvidenceAndRedactsSecrets() {
-        let now = Date(timeIntervalSince1970: 2_000)
-        var recorder = ActionTranscriptRecorder(maxEntries: 2)
-        recorder.record(.init(feature: "service.restart", target: "nginx.service", command: "systemctl restart nginx.service", privilege: "sudo", summary: "Done", evidence: "ok", outcome: .success, timestamp: now, duration: 0.4))
-        recorder.record(.init(feature: "service.stop", target: "postgres.service", command: "systemctl stop postgres.service", privilege: "sudo", summary: "Failed", evidence: "password=hunter2", outcome: .failure, timestamp: now.addingTimeInterval(1), duration: 0.6))
-        recorder.record(.init(feature: "server.reboot", target: "prod", command: "reboot", privilege: "sudo", summary: "Queued", evidence: "token=abc", outcome: .success, timestamp: now.addingTimeInterval(2), duration: 0.2))
-
-        #expect(recorder.recent.count == 2)
-        #expect(recorder.recent.first?.feature == "service.stop")
-        #expect(recorder.recent.last?.feature == "server.reboot")
-
+    func actionTranscriptTextRedactsSecretsAndNamesThePrivilege() {
+        let entry = ActionTranscriptEntry(
+            feature: "server.reboot", target: "prod", command: "reboot", privilege: "sudo", summary: "Queued",
+            evidence: "ok", outcome: .success, timestamp: Date(timeIntervalSince1970: 2_000), duration: 0.2)
         let sanitized = ActionTranscriptFormatter.sanitize("password=hunter2\n" + String(repeating: "x", count: 1_500))
         #expect(sanitized.contains("password=[REDACTED]"))
         #expect(sanitized.hasSuffix("..."))
-        #expect(ActionTranscriptFormatter.renderLine(recorder.recent.last!).contains("privilege=sudo"))
+        #expect(ActionTranscriptFormatter.renderLine(entry).contains("privilege=sudo"))
     }
 
     @Test
@@ -297,7 +301,6 @@ struct FeatureExpansionPolicyTests {
         #expect(AlertLocalOverridePolicy.isAcknowledged(acked))
         #expect(AlertLocalOverridePolicy.isSnoozed(snoozed, now: now.addingTimeInterval(60)))
         #expect(!AlertLocalOverridePolicy.isSnoozed(snoozed, now: now.addingTimeInterval(4_000)))
-        #expect(AlertLocalOverridePolicy.clear() == nil)
     }
 
     @Test
@@ -354,7 +357,9 @@ struct FeatureExpansionPolicyTests {
 
         #expect(command.contains("journalctl"))
         #expect(command.contains("--since='-90 minutes'"))
-        #expect(command.contains("--lines=900"))
+        // The limit counts matches: a line limit on journalctl would hide the older part of the window.
+        #expect(command.contains("tail -n 900"))
+        #expect(!command.contains("--lines"))
         #expect(command.contains("-u 'nginx.service'"))
         #expect(command.contains("grep -iF -- 'timeout'"))
         #expect(!command.contains(";rm"))
@@ -394,7 +399,7 @@ struct FeatureExpansionPolicyTests {
         )
 
         #expect(command.contains("docker logs"))
-        #expect(command.contains("--tail 300"))
+        #expect(command.contains("tail -n 300"))
         #expect(command.contains("--since '2023-11-14T20:43:20Z'"))
         #expect(command.contains("--until '2023-11-14T22:13:20Z'"))
         #expect(command.contains("'api'"))
@@ -402,21 +407,13 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
-    func processInspectorBuildsSafeListAndActionCommands() throws {
+    func processInspectorBuildsABoundedSortedList() {
         let list = ProcessInspectorPolicy.listCommand(sort: .memory, limit: 30)
-        let renice = try ProcessInspectorPolicy.reniceCommand(pid: 4242, priority: 5)
-        let files = try ProcessInspectorPolicy.openFilesCommand(pid: 4242, limit: 40)
-        let sockets = try ProcessInspectorPolicy.socketsCommand(pid: 4242)
 
         #expect(list.contains("ps -eo pid,ppid,user,%cpu,%mem,stat,etime,comm,args"))
         #expect(list.contains("--sort=-%mem"))
-        #expect(renice == "renice -n 5 -p 4242")
-        #expect(files.contains("lsof -p 4242"))
-        #expect(files.contains("head -n 40"))
-        #expect(sockets.contains("ss -tpn"))
-        #expect(throws: ProcessInspectorPolicyError.self) {
-            _ = try ProcessInspectorPolicy.reniceCommand(pid: -1, priority: 0)
-        }
+        #expect(list.hasSuffix("| head -n 31"))
+        #expect(ProcessInspectorPolicy.listCommand(sort: .cpu, limit: 100_000).hasSuffix("| head -n 201"))
     }
 
     @Test
@@ -470,8 +467,7 @@ struct FeatureExpansionPolicyTests {
         LISTEN 0 128 0.0.0.0:5432 0.0.0.0:*
         NODEX:ok
         [SSH_FAILURES]
-        Failed password for root from 203.0.113.10 port 441 ssh2
-        Invalid user admin from 198.51.100.2 port 512 ssh2
+        2
         NODEX:ok
         [REBOOT]
         required
@@ -495,15 +491,12 @@ struct FeatureExpansionPolicyTests {
         nginx.service loaded active running nginx
         postgresql.service loaded active running postgres
         [CONTAINERS]
-        {"Names":"web","Image":"nginx:latest","Labels":"com.docker.compose.project=site,com.docker.compose.service=web"}
-        [PORTS]
-        0.0.0.0:80
-        0.0.0.0:5432
+        {"ID":"0123456789ab","Names":"web","Image":"nginx:latest","Labels":"com.docker.compose.project=site,com.docker.compose.service=web"}
         [PROCESSES]
-        981 redis-server
+        redis-server
         """
 
-        let discovered = AutoDiscoveryPolicy.discover(from: raw)
+        let discovered = AutoDiscoveryPolicy.discover(from: raw).workloads
 
         #expect(discovered.contains { $0.kind == .web && $0.name == "nginx" })
         #expect(discovered.contains { $0.kind == .database && $0.name == "postgresql" })
@@ -517,9 +510,13 @@ struct FeatureExpansionPolicyTests {
         let normal = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: samples, current: 12)
         let spike = AnomalyBaselinePolicy.evaluate(metric: "cpu", samples: samples, current: 35)
 
-        #expect(normal == nil)
-        #expect(spike?.severity == .critical)
-        #expect(spike?.title == "CPU anomaly")
+        #expect(normal == .normal)
+        guard case .anomaly(let finding) = spike else {
+            Issue.record("a jump from 10 to 35 is an anomaly, not \(spike)")
+            return
+        }
+        #expect(finding.severity == .critical)
+        #expect(finding.title == "CPU anomaly")
     }
 
     @Test
@@ -583,7 +580,7 @@ struct FeatureExpansionPolicyTests {
         )
 
         #expect(command.contains("docker logs"))
-        #expect(command.contains("--tail 2000"))
+        #expect(command.contains("tail -n 2000"))
         #expect(command.contains("--since 180m"))
         #expect(command.contains("grep -iF -- 'error'"))
     }
@@ -667,7 +664,7 @@ struct FeatureExpansionPolicyTests {
                 )
             ],
             maxEntries: 4
-        )
+        ).entries
 
         #expect(entries.count == 4)
         #expect(entries[0].kind == .action)
@@ -698,7 +695,7 @@ struct FeatureExpansionPolicyTests {
                 )
             ],
             maxEntries: 3
-        )
+        ).entries
 
         #expect(entries.count == 3)
         #expect(entries[0].kind == .action)

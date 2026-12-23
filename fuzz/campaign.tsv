@@ -1,5 +1,4 @@
 openssh-key	2	4096	30	3072
-ssh-agent	2	4096	20	3072
 nodex-parsers	2	8192	10	3072
 nodex-core-output	1	8192	10	3072
 nodex-core-input	1	4096	10	3072

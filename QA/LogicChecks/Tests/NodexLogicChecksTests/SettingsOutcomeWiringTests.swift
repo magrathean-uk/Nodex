@@ -6,7 +6,7 @@ import Testing
 /// Issues #55 and #56: the Settings screens use the tested NodexCore policies.
 struct SettingsOutcomeWiringTests {
     private static func read(_ path: String) throws -> String {
-        try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        try SourceHarness.text(path)
     }
 
     private static let tools = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"
@@ -44,11 +44,31 @@ struct SettingsOutcomeWiringTests {
         #expect(ui.components(separatedBy: "ToolFullOutputView(title:").count - 1 == 1)
     }
 
+    /// A swipe closes the sheet too: the typed password must not outlive it in the screen behind.
+    @Test
+    func aTypedSudoPasswordLivesOnlyInItsSheet() throws {
+        let helpers = try Self.read("Nodex/UI/Common/UIHelpers.swift")
+        let sheet = helpers.components(separatedBy: "struct PasswordPromptSheet: View {").last ?? ""
+        #expect(sheet.contains("@State private var password = \"\""))
+        #expect(!sheet.contains("@Binding"))
+        #expect(sheet.contains("if !isAnswered { onCancel() }"))
+    }
+
     @Test
     func detailViewShowsFailedSaveWithRetryAndMonitoringNamesItsScope() throws {
         let detail = try Self.read("Nodex/UI/Screens/Settings/ServerDetailView.swift")
         #expect(detail.contains("saveStatus = .failed"))
-        #expect(detail.contains("Button(\"Retry\") { persist() }"))
+        #expect(detail.contains("Button(\"Retry\") { save() }"))
+        // Another tab hides the screen too, so going away must not save a half-typed form.
+        let disappear = detail.components(separatedBy: ".onDisappear {").dropFirst()
+            .map { $0.components(separatedBy: ".alert(").first ?? "" }
+        #expect(disappear.count == 1)
+        #expect(disappear.allSatisfy { $0.contains("hasUnsavedChanges") && !$0.contains("persist()") && !$0.contains("save()") })
+        // Connecting uses the saved server, so both controls save what is on screen first.
+        #expect(detail.components(separatedBy: "!saveBeforeConnecting()").count - 1 == 1)
+        #expect(detail.contains("guard saveBeforeConnecting() else { return }"))
+        // Leaving a server without a password or key asks first when one is stored.
+        #expect(detail.contains("Button(\"Save and Delete\", role: .destructive) { persist() }"))
         let monitoring = try Self.read("Nodex/UI/Screens/Settings/SettingsMonitoringSection.swift")
         #expect(monitoring.contains("SettingsScopeLabel.serverTitle(active.displayName)"))
         #expect(monitoring.contains("SettingsScopeLabel.globalTitle"))

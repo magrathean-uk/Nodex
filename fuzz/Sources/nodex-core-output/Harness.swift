@@ -1,7 +1,7 @@
 // Fuzz target: NodexCore parsers of remote output (Packages/NodexCore). Pure Swift, built as the package itself.
 // Covered: SectionedOutputParser, DockerOutputParser (ps, stats, sizes), SensorsOutputParser (JSON and text),
 // CapabilityProbeParser, SystemdServiceDetailsPolicy, StorageHealthPolicy, SecurityUpdatePolicy, AutoDiscoveryPolicy,
-// UptimeCheckPolicy, PrometheusTextParser, GlancesJSONParser, CommandStatusParser, NetworkStreamFrameParser,
+// UptimeCheckPolicy, PrometheusTextParser, GlancesJSONParser, NetdataJSONParser, CommandStatusParser, NetworkStreamFrameParser,
 // IncrementalUTF8Decoder, BoundedOutputBuffer.
 //
 // Input: byte 0 selects the parser (>= 32 runs every text parser on the whole input); the rest is UTF-8 text (invalid
@@ -76,7 +76,7 @@ private func textParsers(_ index: Int, _ text: String) {
         }
     case 1: _ = DockerOutputParser.containers(raw: text)
     case 2: _ = DockerOutputParser.stats(raw: text)
-    case 3: if DockerOutputParser.bytes(fromSize: text) < 0 { fatalError("negative docker size") }
+    case 3: if let size = DockerOutputParser.bytes(fromSize: text), size < 0 { fatalError("negative docker size") }
     case 4: if strictMode || !sensorsCompareHostile(text) { _ = SensorsOutputParser.parse(text) }
     case 5: _ = CapabilityProbeParser.parse(text)
     case 6: _ = SystemdServiceDetailsPolicy.parse(text)
@@ -85,7 +85,9 @@ private func textParsers(_ index: Int, _ text: String) {
     case 9: _ = AutoDiscoveryPolicy.discover(from: text)
     case 10: _ = UptimeCheckPolicy.parse(text)
     case 11: _ = PrometheusTextParser.parse(text)
-    case 12: _ = GlancesJSONParser.parse(text)
+    case 12:
+        _ = GlancesJSONParser.parse(text)
+        _ = NetdataJSONParser.parse(text, chart: "system.cpu")
     default: break
     }
 }

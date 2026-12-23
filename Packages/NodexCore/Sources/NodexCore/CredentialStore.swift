@@ -49,13 +49,6 @@ public enum CredentialIdentifiers {
     }
 }
 
-public enum CredentialKind: Equatable, Sendable {
-    case password(secretID: String)
-    case keyData(secretID: String, passphraseID: String)
-    case keyFile(path: String, passphraseID: String)
-    case none
-}
-
 public struct CredentialResolution: Equatable, Sendable {
     public let authSecretID: String?
     public let sudoSecretID: String?

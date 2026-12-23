@@ -28,9 +28,8 @@ struct NodexCorePolicyTests {
 
     @Test
     func remoteCommandPlanMarksPrivilegedIntentWithoutEmbeddingSecrets() {
-        let plan = RemoteCommandPlan
-            .shell("systemctl restart ssh", timeout: 30, channel: .logs)
-            .requiringSudo()
+        let plan = RemoteCommandPlan.shell(
+            "systemctl restart ssh", timeout: 30, channel: .logs, privilege: .sudo)
 
         #expect(plan.transport == .shell(channel: .logs))
         #expect(plan.privilege == .sudo)
@@ -68,35 +67,13 @@ struct NodexCorePolicyTests {
         }
     }
 
-    /// `requiringSudo()` is value-preserving for everything except
-    /// privilege. Critical: the transport choice (direct vs which shell
-    /// channel) and the timeout MUST round-trip unchanged so escalation
-    /// can be applied late without rebuilding the command plan.
-    @Test
-    func remoteCommandPlanRequiringSudoPreservesTransportAndTimeout() {
-        let cases: [RemoteCommandPlan] = [
-            .shell("apt update", timeout: 90, channel: .logs),
-            .shell("ps -auxf", timeout: 5, channel: .ops),
-            .shell("ss -ltn", timeout: 3, channel: .fast),
-            .direct("systemctl is-active sshd", timeout: 8),
-        ]
-        for original in cases {
-            let escalated = original.requiringSudo()
-            #expect(escalated.rawCommand == original.rawCommand)
-            #expect(escalated.timeout == original.timeout)
-            #expect(escalated.transport == original.transport)
-            #expect(escalated.privilege == .sudo)
-        }
-    }
-
     /// Direct transport with sudo escalation is a valid combination —
     /// the executor's plan handler dispatches to `executeDirect` after
     /// priming the sudo ticket via `sudoSession`. Cover the path so a
     /// future refactor doesn't accidentally reject the combination.
     @Test
     func remoteCommandPlanDirectPlusSudoIsRepresentable() {
-        let plan = RemoteCommandPlan.direct("apt-mark hold linux-image", timeout: 30)
-            .requiringSudo()
+        let plan = RemoteCommandPlan.direct("apt-mark hold linux-image", timeout: 30, privilege: .sudo)
 
         #expect(plan.transport == .direct)
         #expect(plan.privilege == .sudo)
@@ -110,7 +87,7 @@ struct NodexCorePolicyTests {
     func remoteCommandPlanEqualityIsStructural() {
         let a = RemoteCommandPlan.shell("uptime", timeout: 5)
         let b = RemoteCommandPlan.shell("uptime", timeout: 5)
-        let c = RemoteCommandPlan.shell("uptime", timeout: 5).requiringSudo()
+        let c = RemoteCommandPlan.shell("uptime", timeout: 5, privilege: .sudo)
         let d = RemoteCommandPlan.direct("uptime", timeout: 5)
 
         #expect(a == b, "identical plans equal")

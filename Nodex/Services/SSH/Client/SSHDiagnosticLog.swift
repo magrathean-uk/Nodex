@@ -60,7 +60,8 @@ final class SSHDiagnosticLog: @unchecked Sendable {
             }
             lock.unlock()
         }
-        sshLog.info("\(redacted, privacy: .public)")
+        // The lines name the server, and a paired Mac or a log archive can read the system log.
+        sshLog.info("\(redacted, privacy: .private)")
     }
 
     func dump(for server: HostConfig) -> String {
@@ -88,34 +89,28 @@ final class SSHDiagnosticLog: @unchecked Sendable {
 /// `SSHDiagnosticLog` because it's the same diagnostic concern; co-located so
 /// the file stays in the Nodex target without pbxproj surgery.
 ///
-/// Emission of the summary line via `SSHDiagnosticLog` is gated behind the
-/// `NODEX_SSH_CONNECT_TIMING=1` environment variable — zero footprint in
-/// release builds. The recorder still tracks timestamps regardless, which
-/// lets future in-app diagnostics surface the data without a rebuild.
+/// Exists only in a debug build that was started with `NODEX_SSH_CONNECT_TIMING=1`; every other connect
+/// measures nothing.
 final class SSHConnectTimingRecorder: @unchecked Sendable {
     private var logic = SSHConnectTimingLogic()
     private let lock = NSLock()
 
-    /// Environment variable that opts into emission of the summary log line.
+    /// Environment variable that turns the measurement on.
     static let environmentFlagName = "NODEX_SSH_CONNECT_TIMING"
 
-    /// Whether emission is enabled for this process. Disambiguated against the
-    /// Nodex-target `ProcessInfo` struct (server-side process model) — we want
-    /// Foundation's process-info singleton here.
-    static var isEmissionEnabled: Bool {
-        Foundation.ProcessInfo.processInfo.environment[environmentFlagName] == "1"
+    /// A recorder for one connect, or nil when nobody asked for the timing.
+    static func makeIfRequested() -> SSHConnectTimingRecorder? {
+        #if DEBUG
+        return Foundation.ProcessInfo.processInfo.environment[environmentFlagName] == "1" ? SSHConnectTimingRecorder() : nil
+        #else
+        return nil
+        #endif
     }
 
     /// Monotonic clock in seconds. `DispatchTime` is unaffected by wall-clock
     /// adjustments and has nanosecond precision.
     private static func now() -> Double {
         Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
-    }
-
-    func reset() {
-        lock.lock()
-        logic = SSHConnectTimingLogic()
-        lock.unlock()
     }
 
     func markStart(_ phase: SSHConnectTimingLogic.Phase) {
@@ -150,10 +145,8 @@ final class SSHConnectTimingRecorder: @unchecked Sendable {
         return copy
     }
 
-    /// Emit a single-line summary via `SSHDiagnosticLog` if the env flag is set.
-    /// Always safe to call — silent no-op when the flag is absent.
-    func emitIfEnabled(to diagnostics: SSHDiagnosticAttempt) {
-        guard Self.isEmissionEnabled else { return }
+    /// Logs the timings as a single line.
+    func emit(to diagnostics: SSHDiagnosticAttempt) {
         diagnostics.log(snapshot().summaryLine())
     }
 }

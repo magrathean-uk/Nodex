@@ -58,7 +58,8 @@ public enum ServerInputNormalizerLogic {
 
         var extractedUsername: String?
         if let atIndex = value.lastIndex(of: "@") {
-            let candidate = String(value[..<atIndex]).trimmingCharacters(in: whitespace)
+            // "user:password@host" in a link: the password is not part of the name, and no Linux name has a colon.
+            let candidate = value[..<atIndex].prefix(while: { $0 != ":" }).trimmingCharacters(in: whitespace)
             if !candidate.isEmpty {
                 extractedUsername = candidate
             }
@@ -109,7 +110,8 @@ public enum ServerInputNormalizerLogic {
         value = value
             .trimmingCharacters(in: whitespace)
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if value.hasSuffix(":") {
+        // "example.com:" with no port yet. An IPv6 address may end in "::".
+        if value.hasSuffix(":"), value.firstIndex(of: ":") == value.lastIndex(of: ":") {
             value.removeLast()
         }
 

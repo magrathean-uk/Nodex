@@ -3,24 +3,25 @@ import Testing
 
 /// Compiles the app's `SSHConnectionErrorMapper` against minimal stubs and checks
 /// that host-key errors survive mapping. `AppViewModel.stopForHostKeyFailure` stops automatic
-/// attempts only on `.hostKeyMismatch`/`.hostKeyNotTrusted`, so rewriting them to
+/// attempts only on `.hostKeyMismatch`/`.hostKeyNotTrusted`/`.hostKeyStoreFailed`, so rewriting them to
 /// `.connectionFailed` makes the app retry a changed or rejected host key.
 struct SSHConnectionErrorMapperRuntimeTests {
-    /// The SSH actor cannot be built here, so its retry loop stays a source check. The AppViewModel
-    /// callers (connect, reconnect backoff, poll loop, Services poll) are behaviour-checked in
-    /// ConnectionLifecycleRuntimeTests.
+    /// The SSH actor cannot be built here, so its one retry loop (onboarding's private connection) stays a
+    /// source check. The AppViewModel callers (connect, reconnect backoff, poll loop, Services poll) are
+    /// behaviour-checked in ConnectionLifecycleRuntimeTests.
     @Test
     func hostKeyErrorsStopCallerRetries() throws {
         let callers = [
-            ("Nodex/Services/SSH/Client/RealSSHExecutor.swift", "func executeDirectWithRetry(", "\n    func ")
+            ("Nodex/Services/SSH/Client/RealSSHExecutor+PrivateConnection.swift", "func executeOnPrivateConnection(", "\n    func ")
         ]
         for (path, start, end) in callers {
-            let source = try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+            let source = try SourceHarness.text(path)
             let startRange = try #require(source.range(of: start))
             let endRange = try #require(source.range(of: end, range: startRange.upperBound..<source.endIndex))
             let function = source[startRange.lowerBound..<endRange.lowerBound]
             #expect(function.contains(".hostKeyMismatch"))
             #expect(function.contains(".hostKeyNotTrusted"))
+            #expect(function.contains(".hostKeyStoreFailed"))
         }
     }
 
@@ -34,11 +35,16 @@ struct SSHConnectionErrorMapperRuntimeTests {
             enum SSHError: Error {
                 case connectionFailed(String)
                 case authenticationFailed(String)
+                case timeout
                 case hostKeyMismatch(host: String, oldFingerprint: String, newFingerprint: String)
                 case hostKeyNotTrusted(host: String)
+                case hostKeyStoreFailed(String)
             }
             struct HostConfig {}
-            final class AuthAttemptTracker { var failureReason: String? = nil }
+            final class AuthAttemptTracker {
+                var failureReason: String? = nil
+                func signInTimedOut() {}
+            }
             enum SSHAuthenticationCoordinator {
                 static func failureMessage(for tracker: AuthAttemptTracker?, reason: String) -> String { reason }
             }
@@ -69,6 +75,8 @@ struct SSHConnectionErrorMapperRuntimeTests {
                 case .hostKeyNotTrusted: return "hostKeyNotTrusted"
                 case .authenticationFailed: return "authenticationFailed"
                 case .connectionFailed: return "connectionFailed"
+                case .timeout: return "timeout"
+                case .hostKeyStoreFailed: return "hostKeyStoreFailed"
                 }
             }
 
@@ -88,13 +96,19 @@ struct SSHConnectionErrorMapperRuntimeTests {
                 server: server,
                 authTracker: nil
             )
+            let unsaved = SSHConnectionErrorMapper.map(
+                SSHError.hostKeyStoreFailed("not saved"),
+                server: server,
+                authTracker: nil
+            )
             print(label(mismatch))
             print(label(untrusted))
             print(label(other))
+            print(label(unsaved))
             """
         )
 
         let lines = output.split(separator: "\n").map(String.init)
-        #expect(lines == ["hostKeyMismatch", "hostKeyNotTrusted", "connectionFailed"])
+        #expect(lines == ["hostKeyMismatch", "hostKeyNotTrusted", "connectionFailed", "hostKeyStoreFailed"])
     }
 }

@@ -25,19 +25,19 @@ struct SettingsOutcomePolicyTests {
         ]
         let plan = SSHConfigImportPolicy.plan(
             candidates: candidates,
-            fallbackUsername: " ",
             saved: [(hostname: "b.example.test", port: 22, username: "ops")],
             isDemoMode: false
         )
-        #expect(plan.summary == SSHConfigImportSummary(added: 1, skipped: 2, rejected: 2))
+        #expect(plan.summary == SSHConfigImportSummary(added: 1, skipped: 2, rejected: [.unreadableSetting, .missingUser]))
         #expect(plan.additions.map(\.candidate.alias) == ["a"])
-        #expect(plan.summary.message == "Added 1 host, skipped 2 already saved, rejected 2 without a host name or user.")
+        #expect(plan.summary.message == "Added 1 host, skipped 2 already saved, rejected 2 (1 with a host name, user or port that could not be read; "
+            + "1 without a user name). Add a password or key to each new server before you connect.")
     }
 
     @Test func demoModeAddsNothingAndSaysSo() {
         let plan = SSHConfigImportPolicy.plan(
             candidates: [SSHConfigHostCandidate(alias: "a", hostname: "a.example.test", username: "ops")],
-            fallbackUsername: "ops", saved: [], isDemoMode: true)
+            saved: [], isDemoMode: true)
         #expect(plan.additions.isEmpty)
         #expect(plan.summary.added == 0)
         #expect(plan.summary.message.contains("demo mode"))
@@ -68,6 +68,13 @@ struct SettingsOutcomePolicyTests {
         #expect(ToolResultFreshness.resolve(completedAt: date, latestAttemptFailed: false).label { _ in "t" } == "Result from t")
     }
 
+    /// A server name can hold any word, so the outcome is stored, not read from the text.
+    @Test func aStatusMessageKeepsItsOutcomeWhateverItsWords() {
+        #expect(!ToolStatusMessage.success("Bundle ready for failover-1.").isFailure)
+        #expect(ToolStatusMessage.failure("Title is required.").isFailure)
+        #expect(ToolStatusMessage.failure("Title is required.").text == "Title is required.")
+    }
+
     @Test func onlyTheRunningSnippetIsBusy() {
         let a = UUID(), b = UUID()
         #expect(SnippetProgressPolicy.isBusy(rowID: a, runningID: a))
@@ -82,9 +89,22 @@ struct SettingsOutcomePolicyTests {
         #expect(ServerEditSaveStatus.idle.message(serverName: "web") == nil)
     }
 
+    @Test func aCredentialThatWasNotSavedIsNamedAndNeverReportedAsSaved() {
+        for problem in ServerCredentialProblem.allCases {
+            let status = ServerEditSaveStatus.incomplete([problem])
+            let message = status.message(serverName: "web") ?? ""
+            #expect(status.isProblem)
+            #expect(message.contains(problem.message))
+            #expect(!message.contains("are saved"))
+        }
+        #expect(ServerEditSaveStatus.failed.isProblem)
+        #expect(!ServerEditSaveStatus.saved.isProblem)
+    }
+
     @Test func appLockCopyDescribesTheReturnPrompt() {
         #expect(AppLockCopy.detail().contains("return"))
         #expect(AppLockCopy.detail().contains("30 seconds"))
+        #expect(AppLockCopy.detail().contains("Shortcuts app does not list"))
         #expect(!AppLockCopy.subtitle.contains("screenshots"))
     }
 }

@@ -37,22 +37,32 @@ struct ShellSetupRuntimeTests {
     static let typedScenarios = #"""
         let shell = FakeShell { _ in .exit(0, "") }
         let client = SSHClient(shell: shell)
-        try await client.primeSudoTicket(on: HostConfig(), password: "pw", channel: .ops)
+        try await client.primeSudoTicket(on: HostConfig(), password: "pw", passwordIsTyped: true, channel: .ops)
         let received = await shell.received
-        print(received[0].split(separator: "\n")[0])
+        print(received[0], terminator: "")
+        print(received[1].split(separator: "\n")[0])
         let probe = received.first { $0.contains("sudo -n true") } ?? ""
         let lines = probe.split(separator: "\n").count
         print("probe lines=\(lines) redirected=\(probe.contains("sudo -n true </dev/null;")) end=\(probe.contains("__NODEX_END__"))")
         """#
 
-    static func runShell(_ path: String, _ arguments: [String]) throws -> (output: String, errors: String) {
+    /// `loginShell` is what the account's $SHELL names; `input` is what is typed into the shell.
+    static func runShell(
+        _ path: String, _ arguments: [String], loginShell: String? = nil, input: String? = nil
+    ) throws -> (output: String, errors: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
-        process.environment = ["PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "HISTFILE": "/nonexistent/history"]
+        process.environment = [
+            "PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "HISTFILE": "/nonexistent/history",
+            "SHELL": loginShell ?? path,
+        ]
         let output = Pipe()
         let errors = Pipe()
-        process.standardInput = FileHandle.nullDevice
+        let typed = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-typed-\(UUID().uuidString)")
+        try Data((input ?? "").utf8).write(to: typed)
+        defer { try? FileManager.default.removeItem(at: typed) }
+        process.standardInput = try FileHandle(forReadingFrom: typed)
         process.standardOutput = output
         process.standardError = errors
         try process.run()
@@ -62,12 +72,55 @@ struct ShellSetupRuntimeTests {
         return (text, errorText)
     }
 
+    static func withoutIDs(_ output: String) -> String {
+        output.replacingOccurrences(of: "__NODEX_(BEGIN|END)__[0-9A-F-]+__", with: "$1", options: .regularExpression)
+    }
+
     static func installedShells() -> [(String, [String])] {
         let shells = [
             ("/bin/sh", ["-c"]), ("/bin/bash", ["-c"]), ("/bin/zsh", ["-f", "-c"]), ("/bin/dash", ["-c"]),
             ("/bin/ksh", ["-c"]), ("/bin/busybox", ["ash", "-c"]),
         ]
         return shells.filter { FileManager.default.isExecutableFile(atPath: $0.0) }
+    }
+
+    /// fish and csh cannot run what Nodex types, so the first line puts /bin/sh in their place, which reads the
+    /// next one. Checked with the real shells where they are installed, and with sh started for a fish account.
+    @Test(.timeLimit(.minutes(5)))
+    func otherLoginShellsHandOverToSh() throws {
+        let handOver = try #require(try ActionOutcomeRuntimeTests.run(scenarios: Self.typedScenarios).first)
+        let shells: [(String, [String], String)] = [
+            ("/bin/sh", ["-c"], "/usr/bin/fish"), ("/bin/tcsh", ["-f", "-c"], "/bin/tcsh"),
+            ("/bin/csh", ["-f", "-c"], "/bin/csh"), ("/usr/bin/tcsh", ["-f", "-c"], "/usr/bin/tcsh"),
+            ("/usr/bin/fish", ["-c"], "/usr/bin/fish"), ("/opt/homebrew/bin/fish", ["-c"], "/opt/homebrew/bin/fish"),
+        ]
+        for (path, arguments, loginShell) in shells where FileManager.default.isExecutableFile(atPath: path) {
+            let result = try Self.runShell(
+                path, arguments + [handOver], loginShell: loginShell, input: "_ns=7; echo \"sh=$_ns\"\n")
+            #expect(Self.withoutIDs(result.output) == "BEGIN\nEND:0\nsh=7\n", "\(path): \(result.errors)")
+        }
+    }
+
+    static let pathScenarios = #"""
+        let shell = FakeShell { _ in .exit(0, "") }
+        let runner = PTYCommandRunner { PTYShellSession(shell: shell) }
+        for _ in 0..<3 { _ = try await runner.run(command: "export PATH=$PATH:/opt/added\n:", timeout: 5) }
+        _ = try await runner.run(command: "printf 'path=%s\\n' \"$PATH\"", timeout: 5)
+        // The setup and the commands, without the first line: what one shell reads in its life.
+        for line in await shell.received.dropFirst() { print(line, terminator: "") }
+        await runner.close()
+        """#
+
+    /// Commands that add folders to PATH run in one shell for hours. Each starts from the same PATH, so the
+    /// additions never pile up.
+    @Test(.timeLimit(.minutes(5)))
+    func pathDoesNotGrowFromCommandToCommand() throws {
+        let typed = try ActionOutcomeRuntimeTests.run(scenarios: Self.pathScenarios).joined(separator: "\n")
+        #expect(typed.components(separatedBy: "/opt/added").count == 4)
+        for (path, arguments) in Self.installedShells() {
+            let result = try Self.runShell(path, arguments + [typed])
+            #expect(result.output.contains("path=/usr/bin:/bin\n"), "\(path): \(result.output)")
+        }
     }
 
     static let sudoEndingScenarios = #"""
@@ -98,20 +151,22 @@ struct ShellSetupRuntimeTests {
             for (line, output) in zip(lines, expected) {
                 // A stand-in for sudo that runs its arguments as they are.
                 let result = try Self.runShell(path, arguments + ["sudo() { \"$@\"; }\n" + line])
-                let printed = result.output.replacingOccurrences(
-                    of: "__NODEX_(BEGIN|END)__[0-9A-F-]+__", with: "$1", options: .regularExpression)
-                #expect(printed == output, "\(path): \(line)\n\(result.errors)")
+                #expect(Self.withoutIDs(result.output) == output, "\(path): \(line)\n\(result.errors)")
             }
         }
     }
 
-    /// The first line typed into a shell turns its history off, prints nothing of its own and runs to its end in
-    /// every shell installed here. The sudo probe takes no terminal input and is one line with its end marker.
+    /// The first line typed into a shell only looks at which shell it is, and leaves a POSIX one in place. The next
+    /// turns its history off, prints nothing of its own and runs to its end in every shell installed here. The sudo
+    /// probe takes no terminal input and is one line with its end marker.
     @Test(.timeLimit(.minutes(5)))
     func firstLineTurnsHistoryOffAndTheSudoProbeIsOneLine() throws {
         let lines = try ActionOutcomeRuntimeTests.run(scenarios: Self.typedScenarios)
         ActionOutcomeRuntimeTests.expect(lines, ["probe lines=1 redirected=true end=true"])
-        let first = try #require(lines.first)
+        try #require(lines.count == 3)
+        let handOver = lines[0]
+        #expect(handOver.hasPrefix(" unset HISTFILE"))
+        let first = lines[1]
         #expect(first.hasPrefix(" unset HISTFILE"))
         let begin = try #require(first.range(of: "__NODEX_BEGIN__"))
         let marker = String(first[begin.lowerBound...].prefix { $0 != "'" })
@@ -119,13 +174,16 @@ struct ShellSetupRuntimeTests {
         let shells = Self.installedShells()
         #expect(!shells.isEmpty)
         for (path, arguments) in shells {
+            let look = try Self.runShell(path, arguments + [handOver], input: "echo replaced\n")
+            #expect(Self.withoutIDs(look.output) == "BEGIN\nEND:0\n", "\(path)")
+            #expect(look.errors.isEmpty, "\(path): \(look.errors)")
             let result = try Self.runShell(path, arguments + [first + "\nprintf '%s\\n' \"file=${HISTFILE-none}\""])
             #expect(result.output == "\(marker)\nfile=none\n", "\(path)")
             #expect(result.errors.isEmpty, "\(path): \(result.errors)")
         }
         if FileManager.default.isExecutableFile(atPath: "/bin/bash") {
             // An interactive bash records its input; a script has to ask for that.
-            let result = try Self.runShell("/bin/bash", ["-c", "set -o history\n\(first)\nset -o | grep '^history'"])
+            let result = try Self.runShell("/bin/bash", ["-c", "set -o history\n\(handOver)\n\(first)\nset -o | grep '^history'"])
             #expect(result.output.contains("off"), "\(result.output)")
         }
     }

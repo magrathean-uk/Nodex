@@ -74,7 +74,7 @@ public enum ActivityIdentity {
 }
 
 public enum ActivityReadOutcome: Equatable, Sendable {
-    case loaded([ContainerActivityTimelineEntry])
+    case loaded(ActivityTimelineContent)
     /// The remote read did not complete. This is not an empty period.
     case interrupted
 }
@@ -91,12 +91,18 @@ public struct ActivityTimelineModel: Equatable, Sendable {
         case loading
         case loaded
         case empty
+        /// The read finished but its log could not be read, and nothing else happened. Not an empty period.
+        case unreadable
         case interrupted
     }
 
     public struct Presentation: Equatable, Sendable {
         public var status: Status
         public var entries: [ContainerActivityTimelineEntry]
+        /// Entries were left out to keep the list short.
+        public var isCut: Bool
+        /// The log of this read could not be read; `entries` then hold only what came from elsewhere.
+        public var logWasUnreadable: Bool
         /// The interval `entries` belong to. `nil` before the first result.
         public var shownWindow: ActivityWindow?
         /// The interval most recently asked for.
@@ -117,7 +123,7 @@ public struct ActivityTimelineModel: Equatable, Sendable {
     private var failed = false
     private struct Applied: Equatable, Sendable {
         var window: ActivityWindow
-        var entries: [ContainerActivityTimelineEntry]
+        var content: ActivityTimelineContent
         var readAt: Date
     }
     private var applied: Applied?
@@ -138,8 +144,8 @@ public struct ActivityTimelineModel: Equatable, Sendable {
         guard request.sequence == latest else { return false }
         pending = nil
         switch outcome {
-        case .loaded(let entries):
-            applied = Applied(window: request.window, entries: entries, readAt: now)
+        case .loaded(let content):
+            applied = Applied(window: request.window, content: content, readAt: now)
             failed = false
         case .interrupted:
             failed = true
@@ -160,13 +166,19 @@ public struct ActivityTimelineModel: Equatable, Sendable {
         } else if failed {
             status = .interrupted
         } else if let applied {
-            status = applied.entries.isEmpty ? .empty : .loaded
+            if !applied.content.entries.isEmpty {
+                status = .loaded
+            } else {
+                status = applied.content.logWasUnreadable ? .unreadable : .empty
+            }
         } else {
             status = .loading
         }
         return Presentation(
             status: status,
-            entries: applied?.entries ?? [],
+            entries: applied?.content.entries ?? [],
+            isCut: applied?.content.isCut ?? false,
+            logWasUnreadable: applied?.content.logWasUnreadable ?? false,
             shownWindow: applied?.window,
             requestedWindow: requested,
             readAt: applied?.readAt

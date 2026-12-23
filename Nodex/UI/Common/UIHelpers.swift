@@ -30,6 +30,22 @@ struct AppBackground: View {
     }
 }
 
+/// The service, container or power action whose outcome the server has not told yet. While it is shown, the
+/// screen offers no other one.
+struct RunningActionRow: View {
+    let running: RunningAction
+
+    var body: some View {
+        CardRow(
+            title: running.statusTitle,
+            subtitle: running.statusText(startTime: running.startedAt.formatted(date: .omitted, time: .shortened)),
+            leadingIcon: "hourglass",
+            leadingIconColor: DS.warning,
+            accessory: { ProgressView().controlSize(.small) }
+        )
+    }
+}
+
 /// The app's own icon, masked to the icon shape. Falls back to an SF Symbol when the bundle icon is unavailable.
 struct AppIconView: View {
     @Environment(\.displayScale) private var displayScale
@@ -105,23 +121,6 @@ struct AppIconView: View {
     }
 }
 
-private struct HapticRefreshableModifier: ViewModifier {
-    let action: () async -> Void
-    @State private var impactTrigger = 0
-    @State private var successTrigger = 0
-
-    func body(content: Content) -> some View {
-        content
-            .refreshable {
-                impactTrigger += 1
-                await action()
-                successTrigger += 1
-            }
-            .sensoryFeedback(.impact(weight: .medium), trigger: impactTrigger)
-            .sensoryFeedback(.success, trigger: successTrigger)
-    }
-}
-
 private struct OutcomeRefreshableModifier: ViewModifier {
     let action: () async -> RefreshFeedback
     @State private var trigger = 0
@@ -138,10 +137,6 @@ private struct OutcomeRefreshableModifier: ViewModifier {
 }
 
 extension View {
-    func hapticRefreshable(action: @escaping () async -> Void) -> some View {
-        self.modifier(HapticRefreshableModifier(action: action))
-    }
-
     /// A pull to refresh whose feedback follows what the work did: success only for a new reading.
     func outcomeRefreshable(action: @escaping () async -> RefreshFeedback) -> some View {
         self.modifier(OutcomeRefreshableModifier(action: action))
@@ -196,16 +191,19 @@ struct NoAutofillTextField: View {
 }
 
 /// A password request in a system form sheet: Cancel and the confirming action sit in the navigation bar.
+/// The typed password lives only in the sheet, so every way of closing it discards the text.
 struct PasswordPromptSheet: View {
     let title: String
     let message: String
     let confirmTitle: String
     var confirmRole: ButtonRole? = nil
-    @Binding var password: String
     let onConfirm: (String) -> Void
+    /// Runs once when the sheet closes without a password, also after a swipe.
     let onCancel: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var isAnswered = false
 
     var body: some View {
         NavigationStack {
@@ -222,21 +220,23 @@ struct PasswordPromptSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .cancel) {
-                        password = ""
+                        isAnswered = true
                         onCancel()
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(confirmTitle, role: confirmRole ?? .confirm) {
-                        let current = password
-                        password = ""
-                        onConfirm(current)
+                        isAnswered = true
+                        onConfirm(password)
                         dismiss()
                     }
                     .disabled(password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+        }
+        .onDisappear {
+            if !isAnswered { onCancel() }
         }
     }
 }

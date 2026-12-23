@@ -62,7 +62,10 @@ final class MarketingScreenshotTests: XCTestCase {
         let demoLabel = app.staticTexts["Demo Server"]
         XCTAssertTrue(demoTitle.waitForExistence(timeout: 15) || demoLabel.exists)
         XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
-        waitFor(app.staticTexts["Live"], timeout: 10)
+        // While readings arrive, the line under Overview's title starts with "Live"; no card repeats it.
+        let live = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Live · '")).firstMatch
+        waitFor(live, timeout: 10)
         // The recent trend needs a few live samples; capture the steady state, not the first seconds.
         let collecting = app.staticTexts["Collecting readings"]
         let trendDeadline = Date().addingTimeInterval(20)
@@ -126,7 +129,7 @@ final class MarketingScreenshotTests: XCTestCase {
     }
 
     private func keyFixture() -> UITestKeyFixture? {
-        UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
+        try? UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
     }
 
     private func fillConnectionDetails(in app: XCUIApplication) {

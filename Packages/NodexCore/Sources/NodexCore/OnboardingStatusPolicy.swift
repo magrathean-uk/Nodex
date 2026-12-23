@@ -127,4 +127,25 @@ public enum HostKeyConfirmationText {
     }
 
     public static func removalFailureTitle() -> String { "Host key not removed" }
+
+    /// Shown when the trust store fails. Nothing was sent to the server in either case.
+    public static let storeReadFailure =
+        "Nodex could not read its saved host keys, so it did not sign in. Restart Nodex, then try again."
+
+    public static func storeWriteFailure(host: String) -> String {
+        "The host key for \(host) could not be saved, so Nodex did not sign in. Free some storage on this device, then try again."
+    }
+}
+
+/// Where Settings keeps what other screens point to, so that a hint and the place it names cannot drift apart.
+public enum SettingsPlace {
+    public static let knownHostsTitle = "Known Hosts"
+    public static let sshKeysTitle = "SSH Keys"
+
+    public static let knownHosts = path(to: .knownHosts, title: knownHostsTitle)
+    public static let sshKeys = path(to: .sshKeys, title: sshKeysTitle)
+
+    private static func path(to tool: SettingsTool, title: String) -> String {
+        "Settings › \(SettingsToolGroup.group(of: tool).title) › \(title)"
+    }
 }

@@ -20,6 +20,8 @@ struct HistoryView: View {
     @State private var showingExport = false
     @State private var exportState: ExportState = .idle
     @State private var pendingClearConfirmation: PendingClearHistory?
+    /// The name of the server whose history could not be cleared.
+    @State private var clearFailedFor: String?
     /// The prepared result. It is only shown while its server and range match the picker.
     @State private var dataset: HistoryDataset?
     /// Moves once a minute so the period window rolls forward without a reading arriving.
@@ -106,6 +108,7 @@ struct HistoryView: View {
                 }
             }
         }
+        .toolbarTitleDisplayMode(.inline)
         .task(id: preparationKey) { await prepareDataset(for: preparationKey) }
         .task {
             while !Task.isCancelled {
@@ -144,12 +147,15 @@ struct HistoryView: View {
             presenting: pendingClearConfirmation
         ) { pending in
             Button(pending.confirmation.confirmLabel, role: .destructive) {
-                metricsStore.clearRecords(for: pending.serverID)
+                // The prompt only stays open for the server that is shown, so this names the right one.
+                let serverName = viewModel.hostConfig.displayName
+                if !metricsStore.clearRecords(for: pending.serverID) { clearFailedFor = serverName }
             }
             Button("Cancel", role: .cancel) {}
         } message: { pending in
             Text(pending.confirmation.message)
         }
+        .modifier(ClearHistoryFailureAlert(serverName: $clearFailedFor))
         .onChange(of: viewModel.hostConfig.id) { _, shownID in
             if let pending = pendingClearConfirmation, !pending.isCurrent(shownServerID: shownID) {
                 pendingClearConfirmation = nil
@@ -255,7 +261,7 @@ struct HistoryView: View {
                 LabeledContent("Since", value: oldest.formatted(date: .abbreviated, time: .shortened))
             }
             if selectedPeriod == .week {
-                Text("Readings older than 24 hours are kept as one sample every 5 minutes, so short peaks may be missing.")
+                Text("Readings older than 24 hours are kept as one sample every 5 minutes, plus the highest one when it stood out.")
                     .font(.footnote)
                     .foregroundStyle(DS.textSecondary)
             }
@@ -285,13 +291,13 @@ struct HistoryView: View {
             .replacingOccurrences(of: " ", with: "-")
         let hostNameComponent = sanitizedHostName.isEmpty ? "server" : sanitizedHostName
         let fileName = "nodex-history-\(hostNameComponent)-\(HistoryPeriodPolicy.shortLabel(hours: request.hours)).csv"
-        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
 
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) {
+                let fileURL = try await Task.detached(priority: .userInitiated) {
                     let csv = HistoryCSVFormatter.render(observations)
-                    try csv.write(to: fileURL, atomically: true, encoding: .utf8)
+                    return try ExportFolder.temporary.write(
+                        Data(csv.utf8), named: fileName, serverID: request.serverID)
                 }.value
                 await MainActor.run {
                     guard request == currentRequest else { return }
@@ -307,6 +313,25 @@ struct HistoryView: View {
         }
     }
 
+}
+
+// MARK: - Clear Failure
+
+private struct ClearHistoryFailureAlert: ViewModifier {
+    /// The server whose history could not be cleared; nil while there is nothing to report.
+    @Binding var serverName: String?
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "History not cleared",
+            isPresented: Binding(get: { serverName != nil }, set: { if !$0 { serverName = nil } }),
+            presenting: serverName
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { name in
+            Text("Nodex could not delete the metric history of \(name), so it is still on this device. If storage is almost full, free some space. Then clear the history again.")
+        }
+    }
 }
 
 // MARK: - History Chart (Swift Charts)

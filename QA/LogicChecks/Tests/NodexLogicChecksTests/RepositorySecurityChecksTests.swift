@@ -2,28 +2,36 @@ import Foundation
 import Testing
 
 struct RepositorySecurityChecksTests {
-    @Test
-    func uiTestsDoNotEmbedOpenSSHPrivateKeyBlocks() throws {
-        let files = [
-            "NodexUITests/NodexUITests.swift",
-            "NodexUITests/MarketingScreenshotTests.swift",
-        ]
+    /// The files that hold private key markers on purpose, with an invented body or none, and the throwaway seeds of
+    /// the parser fuzzers. The same list as in `QA/fast-checks.sh`.
+    private static let keyMarkerFiles = "^(" + [
+        #"\.gitleaks\.toml"#,
+        #"Nodex/Services/SSH/Encryption/OpenSSHKeyParser\.swift"#,
+        #"QA/LogicChecks/Tests/NodexLogicChecksTests/(RedactionPropertyTests|SourceRedactionChecksTests)\.swift"#,
+        #"QA/SSHRuntimeChecks/Tests/SSHRuntimeChecksTests/OpenSSHKeyHeaderBoundsTests\.swift"#,
+        #"fuzz/(seeds|crashes-smoke|dicts)/.*"#,
+        #"fuzz/Sources/openssh-key/Harness\.swift"#,
+    ].joined(separator: "|") + ")$"
 
-        for file in files {
+    @Test
+    func trackedFilesHoldNoPrivateKeys() throws {
+        let matches = try gitGrep("-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
+        let files = Set(matches.compactMap { $0.split(separator: ":").first.map(String.init) })
+        #expect(
+            files.contains("Nodex/Services/SSH/Encryption/OpenSSHKeyParser.swift"),
+            "git grep missed a known marker; the guard would be vacuous")
+        for file in files.sorted() {
+            #expect(
+                file.range(of: Self.keyMarkerFiles, options: .regularExpression) != nil,
+                "\(file) holds private key text")
+            guard file.hasSuffix(".swift") else { continue }
+            // A line of a real key has 64 characters or more; the invented bodies are shorter.
             let text = try String(contentsOf: SourceHarness.repoFile(file), encoding: .utf8)
             #expect(
-                !text.contains("BEGIN OPENSSH PRIVATE KEY"),
-                "\(file) still embeds private key material"
-            )
+                text.range(of: "[A-Za-z0-9+/]{64}", options: .regularExpression) == nil,
+                "\(file) holds what looks like a line of a real key")
         }
     }
-
-    /// Files that keep local paths for now: the decisions log is append-only, and the manifests are tool output.
-    private static let localPathExceptions: Set<String> = [
-        "docs/DECISIONS.md",
-        "artifacts/appstore-screens-2027.1.0/asc_out/asc_review.json",
-        "artifacts/appstore-screens-2027.1.0/asc_out/asc_upload.json",
-    ]
 
     @Test
     func trackedTextFilesHoldNoLocalPaths() throws {
@@ -37,7 +45,6 @@ struct RepositorySecurityChecksTests {
                 Issue.record("unexpected git grep output")
                 continue
             }
-            if Self.localPathExceptions.contains(parts[0]) { continue }
             #expect(!Self.isLocalPath(parts[2]), "\(parts[0]):\(parts[1]) names a home folder or an external volume")
         }
     }
@@ -117,9 +124,20 @@ struct RepositorySecurityChecksTests {
         return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
     }
 
+    /// Symbols on another server than the reports leave every crash without readable frames, and nothing says so.
+    @Test
+    func symbolsGoToTheServerThatGetsTheCrashReports() throws {
+        let telemetry = try SourceHarness.text("Nodex/App/NodexTelemetry.swift")
+        let dsn = try #require(telemetry.firstMatch(of: #/crashDSN = "([^"]+)"/#)?.output.1)
+        let reports = try #require(URL(string: String(dsn))?.host)
+        let script = try SourceHarness.text("scripts/upload-dsyms.sh")
+        let server = try #require(script.firstMatch(of: #/SENTRY_URL:-([^}]+)\}/#)?.output.1)
+        #expect(String(server) == "https://\(reports)")
+    }
+
     @Test
     func keychainSecretsUseWhenUnlockedDeviceOnlyAccessibility() throws {
-        let text = try String(contentsOf: SourceHarness.repoFile("Nodex/Models/Models.swift"), encoding: .utf8)
+        let text = try SourceHarness.text("Nodex/Models/Models.swift")
         #expect(text.contains("kSecAttrAccessibleWhenUnlockedThisDeviceOnly"))
         #expect(!text.contains("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly"))
     }

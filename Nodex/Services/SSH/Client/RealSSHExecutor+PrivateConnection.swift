@@ -11,20 +11,23 @@ extension SSHClient {
     /// reaches only this caller. It makes the checks and host-key contacts of resolveConnection, keeps
     /// no entry in `connections` or `authTrackers`, and closes the connection on every path. Only a
     /// transport error is tried again (never a rejected credential or a host-key error).
+    /// A caller that may stop waiting passes its own `authTracker`, which then still says how far the sign-in got.
     func executeOnPrivateConnection(
         on server: HostConfig,
         rawCommand: String,
         timeout: TimeInterval = 10,
-        maxRetries: Int = 1
+        maxRetries: Int = 1,
+        authTracker: AuthAttemptTracker? = nil
     ) async throws -> String {
         var attempt = 0
         while true {
             try Task.checkCancellation()
             do {
-                return try await runOnPrivateConnection(on: server, rawCommand: rawCommand, timeout: timeout)
+                return try await runOnPrivateConnection(
+                    on: server, rawCommand: rawCommand, timeout: timeout, authTracker: authTracker)
             } catch let error as SSHError {
                 switch error {
-                case .authenticationFailed, .parseError, .hostKeyMismatch, .hostKeyNotTrusted:
+                case .authenticationFailed, .parseError, .hostKeyMismatch, .hostKeyNotTrusted, .hostKeyStoreFailed:
                     throw error
                 default:
                     if attempt >= maxRetries { throw error }
@@ -41,7 +44,8 @@ extension SSHClient {
     func runOnPrivateConnection(
         on server: HostConfig,
         rawCommand: String,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        authTracker: AuthAttemptTracker?
     ) async throws -> String {
         guard await MainActor.run(body: { KnownHostsStore.shared.isAvailable }) else {
             throw SSHError.connectionFailed(KnownHostsStoreError.notConfigured.localizedDescription)
@@ -49,7 +53,7 @@ extension SSHClient {
         try HostKeyHoldCheck.verify()
         let connection = SSHActiveConnection(
             hostConfig: server,
-            authTracker: SSHAuthenticationCoordinator.makeTracker(for: server),
+            authTracker: authTracker ?? SSHAuthenticationCoordinator.makeTracker(for: server),
             group: sharedEventLoopGroup
         )
         defer { Task { await connection.close() } }

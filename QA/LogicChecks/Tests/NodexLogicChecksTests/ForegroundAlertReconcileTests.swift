@@ -33,6 +33,7 @@ struct ForegroundAlertReconcileTests {
                     post: { finding in
                         posted.append(finding.title)
                         duringDelivery()
+                        return true
                     },
                     clearDelivered: { _ in }, postRecovery: { _ in duringDelivery() })
                 return posted
@@ -129,8 +130,7 @@ struct ForegroundAlertReconcileTests {
     /// `AppViewModel` cannot be compiled by the harness, so its wiring is checked in the source.
     @Test func catchUpPassesUnevaluatedRulesAndStopsWhenTheServerDidNotAnswer() throws {
         let source = SourceScan.stripCommentsAndStrings(
-            try String(
-                contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+BackgroundAlerts.swift"), encoding: .utf8))
+            try SourceHarness.text("Nodex/App/AppViewModel+BackgroundAlerts.swift"))
         let start = try #require(source.range(of: "func reconcileBackgroundAlerts(for"))
         let reconcile = source[start.lowerBound...]
         let call = try #require(reconcile.range(of: "BackgroundAlertStore.reconcileForeground("))

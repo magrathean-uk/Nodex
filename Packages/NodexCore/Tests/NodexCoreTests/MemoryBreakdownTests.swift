@@ -10,8 +10,7 @@ struct MemoryBreakdownTests {
     func cacheLargerThanAvailableStillSumsToTotal() throws {
         let b = try #require(MemoryBreakdown(total: 8 * gib, available: 1 * gib, free: 512 * mib, buffers: 100 * mib, cached: 3 * gib))
         #expect(b.usedBytes == 7 * gib)
-        #expect(b.ringBytes.map(\.bytes).reduce(0, +) == b.totalBytes)
-        #expect(b.ringBytes.allSatisfy { $0.bytes >= 0 })
+        #expect(b.usedBytes + b.availableBytes == b.totalBytes)
     }
 
     @Test
@@ -50,6 +49,15 @@ struct MemoryBreakdownTests {
         #expect(PublicationOrder.mayPublish(observedAt: now, newestPublished: nil))
         #expect(PublicationOrder.mayPublish(observedAt: now, newestPublished: now - 5))
         #expect(!PublicationOrder.mayPublish(observedAt: now - 5, newestPublished: now))
-        #expect(!PublicationOrder.mayPublish(observedAt: now, newestPublished: now))
+        #expect(!PublicationOrder.mayPublish(observedAt: now, newestPublished: now, now: now))
+        #expect(!PublicationOrder.mayPublish(observedAt: now - 5, newestPublished: now, now: now + 1))
+    }
+
+    /// The clock went back ten minutes: the reading made now is the newest, whatever the last one was dated.
+    @Test
+    func aPublishedTimeStillToComeHoldsNothingBack() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(PublicationOrder.mayPublish(observedAt: now, newestPublished: now + 600, now: now + 1))
+        #expect(PublicationOrder.mayPublish(observedAt: now + 10, newestPublished: now, now: now + 11))
     }
 }

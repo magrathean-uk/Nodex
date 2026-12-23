@@ -61,13 +61,24 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 
+    /// Whether iOS shows what the app posts. Permission can be withdrawn in iOS Settings at any time.
+    func mayPost() async -> Bool {
+        switch await authorizationStatus() {
+        case .authorized, .provisional, .ephemeral: return true
+        case .denied, .notDetermined: return false
+        @unknown default: return true
+        }
+    }
+
     // MARK: - Posting
 
     nonisolated static func notificationIdentifier(serverID: UUID, findingID: String) -> String {
         "nodex-bg|\(serverID.uuidString)|\(findingID)"
     }
 
-    func postAlert(serverID: UUID, serverName: String, finding: HealthFinding) async {
+    /// False when the alert will not be shown, so that the caller does not count it as delivered.
+    func postAlert(serverID: UUID, serverName: String, finding: HealthFinding) async -> Bool {
+        guard await mayPost() else { return false }
         let content = UNMutableNotificationContent()
         content.title = serverName
         content.subtitle = finding.title
@@ -87,7 +98,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             content: content,
             trigger: nil
         )
-        try? await UNUserNotificationCenter.current().add(request)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+            return true
+        } catch {
+            return false
+        }
     }
 
     func postRecovery(serverID: UUID, serverName: String, alert: FiringAlert) async {
@@ -96,12 +112,13 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.subtitle = "Recovered"
         // Neutral phrasing: alert.title is a finding name ("Expected port 443
         // is closed"), not a sentence subject, so don't append "is back…".
-        content.body = "Resolved — \(alert.title)"
+        content.body = "Resolved: \(alert.title)"
         content.threadIdentifier = serverID.uuidString
         content.interruptionLevel = .passive
 
         let request = UNNotificationRequest(
-            identifier: "nodex-bg-recovered|\(serverID.uuidString)|\(alert.ruleID.uuidString)",
+            // With the title: the rule for any failed service can recover for several services at once.
+            identifier: "nodex-bg-recovered|\(serverID.uuidString)|\(alert.ruleID.uuidString)|\(alert.title)",
             content: content,
             trigger: nil
         )

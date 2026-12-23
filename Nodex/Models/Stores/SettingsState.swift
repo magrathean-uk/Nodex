@@ -7,7 +7,8 @@ import NodexCore
 final class SettingsState {
     private let viewModel: AppViewModel
 
-    /// Set when a server screen was left with unsaved changes; Settings shows it until the next successful save.
+    /// Set when a server screen went away with unsaved changes; Settings shows it until it is dismissed or a
+    /// server screen is on show again.
     var serverEditNotice: String?
     
     init(viewModel: AppViewModel) {
@@ -88,8 +89,9 @@ final class SettingsState {
         viewModel.addServer(server)
     }
 
-    func addServer(_ result: ServerSetupResult) -> ServerAddFlowDecision {
-        viewModel.addServer(result.server)
+    /// Nil when the server could not be saved: nothing was added then.
+    func addServer(_ result: ServerSetupResult) -> ServerAddFlowDecision? {
+        guard viewModel.addServer(result.server) else { return nil }
         let connectionIssue = viewModel.connectionIssue(for: result.server)
         let decision = ServerAddFlowPolicy.decision(
             for: result,
@@ -110,11 +112,14 @@ final class SettingsState {
         viewModel.updateServerFields(id, changes)
     }
 
-    /// The server detail screen's leave-time save, the one settings path that may change the server's
+    /// The server detail screen's save, the one settings path that may change the server's
     /// credential references. False when the server could not be saved.
     @discardableResult
-    func commitServerCredentials(_ server: HostConfig) -> Bool {
-        viewModel.commitServerCredentials(server)
+    func commitServerCredentials(
+        _ server: HostConfig, secretChanged: Bool, sudoChanged: Bool, signInIncomplete: Bool
+    ) -> Bool {
+        viewModel.commitServerCredentials(
+            server, secretChanged: secretChanged, sudoChanged: sudoChanged, signInIncomplete: signInIncomplete)
     }
 
     /// False when the server was not deleted; nothing else changed then.
@@ -156,8 +161,16 @@ final class SettingsState {
         viewModel.disconnect()
     }
 
-    func serverPowerAction(_ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String) async -> QuickActionResult {
-        await viewModel.serverPowerAction(action, expectedServerID: expectedServerID, sudoPassword: sudoPassword)
+    func serverPowerAction(
+        _ action: ServerPowerAction, expectedServerID: UUID, sudoPassword: String, passwordIsTyped: Bool
+    ) async -> QuickActionResult {
+        await viewModel.serverPowerAction(
+            action, expectedServerID: expectedServerID, sudoPassword: sudoPassword, passwordIsTyped: passwordIsTyped)
+    }
+
+    /// The service, container or power action that waits for its outcome on this server.
+    func runningAction(on serverID: UUID) -> RunningAction? {
+        viewModel.runningActions.action(on: serverID)
     }
 
     func tmuxSessionName(for server: HostConfig) -> String {
@@ -174,6 +187,15 @@ final class SettingsState {
 
     func sendToTmuxWorkspace(_ text: String, expectedServerID: UUID) async -> QuickActionResult {
         await viewModel.sendToTmuxWorkspace(text, expectedServerID: expectedServerID)
+    }
+
+    /// Whether a text inserted earlier may still be on the active server's command line.
+    var tmuxMayHoldInsertedText: Bool {
+        viewModel.tmuxInsertedServerIDs.contains(viewModel.hostConfig.id)
+    }
+
+    func pressEnterInTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
+        await viewModel.pressEnterInTmuxWorkspace(expectedServerID: expectedServerID)
     }
 
     func interruptTmuxWorkspace(expectedServerID: UUID) async -> QuickActionResult {
@@ -206,91 +228,68 @@ final class SettingsState {
         await viewModel.evaluateHealthRulesOutcome(rules)
     }
 
-    func evaluateHealthRules(_ rules: [HealthRule]) async -> [HealthFinding] {
-        await viewModel.evaluateHealthRules(rules)
-    }
-
     func isBackgroundAlertsEnabled(for serverID: UUID?) -> Bool {
         viewModel.isBackgroundAlertsEnabled(for: serverID)
     }
 
-    func setBackgroundAlerts(
-        enabled: Bool,
-        for serverID: UUID?
-    ) async -> AppViewModel.BackgroundAlertsToggleResult {
-        await viewModel.setBackgroundAlerts(enabled: enabled, for: serverID)
+    func backgroundChecksDependOnNetwork(for serverID: UUID?) -> Bool {
+        viewModel.backgroundChecksDependOnNetwork(for: serverID)
     }
 
-    func backgroundAlertsLastCheck(for serverID: UUID?) -> Date? {
-        viewModel.backgroundAlertsLastCheck(for: serverID)
+    func alertsWhenPrivateHostIsSilent(for serverID: UUID?) -> Bool {
+        viewModel.alertsWhenPrivateHostIsSilent(for: serverID)
     }
 
-    func createSupportBundle(includeDocker: Bool) async throws -> URL {
-        try await viewModel.createSupportBundle(includeDocker: includeDocker)
+    func setAlertsWhenPrivateHostIsSilent(_ enabled: Bool, for serverID: UUID?) {
+        viewModel.setAlertsWhenPrivateHostIsSilent(enabled, for: serverID)
+    }
+
+    func createSupportBundle(includeDocker: Bool, includeJournal: Bool) async throws -> URL {
+        try await viewModel.createSupportBundle(includeDocker: includeDocker, includeJournal: includeJournal)
     }
 
     func localDiagnosticsReport() async -> String {
         await viewModel.localDiagnosticsReport()
     }
 
-    func commandMetrics() async -> [CommandMetricSample] {
-        await viewModel.commandMetrics()
-    }
-
-    func fetchLogExplorer(_ request: LogExplorerRequest) async -> String {
+    func fetchLogExplorer(_ request: LogExplorerRequest) async -> QuickActionResult {
         await viewModel.fetchLogExplorer(request)
     }
 
-    func fetchProcessInspector(sort: NodexCore.ProcessSort, limit: Int) async -> String {
+    func fetchProcessInspector(sort: NodexCore.ProcessSort, limit: Int) async -> QuickActionResult {
         await viewModel.fetchProcessInspector(sort: sort, limit: limit)
     }
 
-    func fetchStorageHealth() async -> String {
+    func fetchStorageHealth() async -> QuickActionResult {
         await viewModel.fetchStorageHealth()
     }
 
-    func fetchSecurityUpdateReport() async -> String {
+    func fetchSecurityUpdateReport() async -> QuickActionResult {
         await viewModel.fetchSecurityUpdateReport()
     }
 
-    func fetchAutoDiscoveryReport() async -> String {
+    func fetchAutoDiscoveryReport() async -> QuickActionResult {
         await viewModel.fetchAutoDiscoveryReport()
     }
 
-    func runUptimeChecks(_ checks: [UptimeCheck]) async -> String {
+    func runUptimeChecks(_ checks: [UptimeCheck]) async -> QuickActionResult {
         await viewModel.runUptimeChecks(checks)
     }
 
-    func fetchIntegrationMetrics() async -> String {
+    func fetchIntegrationMetrics() async -> QuickActionResult {
         await viewModel.fetchIntegrationMetrics()
     }
 
-    func fetchDockerLogExplorer(
-        containerID: String,
-        lines: Int,
-        sinceMinutes: Int,
-        search: String?,
-        windowEnd: Date? = nil
-    ) async -> String {
-        await viewModel.fetchDockerLogExplorer(
-            containerID: containerID,
-            lines: lines,
-            sinceMinutes: sinceMinutes,
-            search: search,
-            windowEnd: windowEnd
-        )
-    }
-
-    func anomalyReport() -> String {
+    func anomalyReport() -> QuickActionResult {
         viewModel.anomalyReport()
-    }
-
-    func shortcutCatalogReport() -> String {
-        viewModel.shortcutCatalogReport()
     }
 
     func getSudoPassword() async -> String? {
         await viewModel.getSudoPassword()
+    }
+
+    func sudoPromptNotice(afterRejection: Bool = false) async -> String? {
+        await viewModel.sudoPromptNotice(afterRejection: afterRejection)
     }
 
     func resetAppData() {

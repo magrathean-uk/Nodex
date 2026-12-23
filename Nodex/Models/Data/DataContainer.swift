@@ -12,12 +12,57 @@ import os
 
 // MARK: - Schema versions
 
-/// The SwiftData schema that shipped in Nodex 6.1.0, before the schema was versioned.
-/// It lists the app's current @Model types, so it must describe exactly what 6.1.0
-/// wrote: existing stores then open with no migration. Any change to these models
-/// needs a new VersionedSchema (with frozen copies of the V1 models) and a stage below.
+/// The stored shape of Nodex 6.1.0 to 2026.12.0. A store matches a version by the shape of its models, so
+/// this must describe exactly what those releases wrote.
 enum NodexSchemaV1: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
+        [
+            ServerConfigRecord.self,
+            NodexSchemaV1.MetricRecordData.self,
+            KnownHostKeyRecord.self,
+            KnownHostTrustEventRecord.self,
+            SSHKeyRecord.self,
+        ]
+    }
+
+    /// Frozen copy: metric rows before the availability columns. Never change it.
+    @Model
+    final class MetricRecordData {
+        #Index<MetricRecordData>([\.serverId, \.timestamp], [\.timestamp])
+
+        var id: UUID
+        var serverId: UUID
+        var timestamp: Date
+        var cpuUsage: Double
+        var memoryUsage: Double
+        var diskUsage: Double
+        var cpuTemperature: Double?
+        var networkRxBytes: Int64
+        var networkTxBytes: Int64
+
+        init(
+            id: UUID, serverId: UUID, timestamp: Date, cpuUsage: Double, memoryUsage: Double, diskUsage: Double,
+            cpuTemperature: Double?, networkRxBytes: Int64, networkTxBytes: Int64
+        ) {
+            self.id = id
+            self.serverId = serverId
+            self.timestamp = timestamp
+            self.cpuUsage = cpuUsage
+            self.memoryUsage = memoryUsage
+            self.diskUsage = diskUsage
+            self.cpuTemperature = cpuTemperature
+            self.networkRxBytes = networkRxBytes
+            self.networkTxBytes = networkTxBytes
+        }
+    }
+}
+
+/// The stored shape since Nodex 2027.1.0, which added the availability columns of MetricRecordData. That
+/// release still called it 1.0.0, but its stores have this shape and open without a migration.
+enum NodexSchemaV2: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 1, 0) }
 
     static var models: [any PersistentModel.Type] {
         [
@@ -30,9 +75,17 @@ enum NodexSchemaV1: VersionedSchema {
     }
 }
 
+/// The version made of the app's live @Model types. To change one of them, first freeze a copy of its present
+/// shape inside this version, as NodexSchemaV1 does, then add the next version and a stage from this one, and
+/// point this alias at it.
+typealias NodexCurrentSchema = NodexSchemaV2
+
 enum NodexMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [NodexSchemaV1.self] }
-    static var stages: [MigrationStage] { [] }
+    static var schemas: [any VersionedSchema.Type] { [NodexSchemaV1.self, NodexSchemaV2.self] }
+    static var stages: [MigrationStage] {
+        // Only optional columns were added, and nil there already means a row from before them.
+        [.lightweight(fromVersion: NodexSchemaV1.self, toVersion: NodexSchemaV2.self)]
+    }
 }
 
 // MARK: - Container
@@ -46,17 +99,25 @@ enum DataContainer {
     /// falling back to an in-memory store: an empty stand-in would hide saved
     /// servers and turn a changed host key into a first-contact prompt.
     static func openPersistentStore(url: URL? = nil) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: NodexSchemaV1.self)
-        return try ModelContainer(
-            for: schema,
-            migrationPlan: NodexMigrationPlan.self,
-            configurations: [configuration(schema: schema, url: url)]
-        )
+        let schema = Schema(versionedSchema: NodexCurrentSchema.self)
+        let configuration = configuration(schema: schema, url: url)
+        do {
+            return try ModelContainer(
+                for: schema,
+                migrationPlan: NodexMigrationPlan.self,
+                configurations: [configuration]
+            )
+        } catch {
+            // The plan refuses a store whose shape is in none of its versions, and those of the releases before
+            // 4.0 are not. What was added since is optional or has a default, so SwiftData finds the step itself.
+            Logger.data.notice("Store matches no schema version: \(error, privacy: .public)")
+            return try ModelContainer(for: schema, configurations: [configuration])
+        }
     }
 
     /// The file `openPersistentStore()` opens when it is given no URL.
     static var defaultStoreURL: URL {
-        configuration(schema: Schema(versionedSchema: NodexSchemaV1.self), url: nil).url
+        configuration(schema: Schema(versionedSchema: NodexCurrentSchema.self), url: nil).url
     }
 
     private static func configuration(schema: Schema, url: URL?) -> ModelConfiguration {
@@ -133,6 +194,14 @@ enum DataContainer {
             .appendingPathComponent(setAsidePrefix + stamp, isDirectory: true)
         try FileManager.default.moveItem(at: waitingFolder(for: store), to: folder)
         return folder
+    }
+
+    /// Whether an unreadable store waits beside `store`, or that could not be checked. Its rows still name
+    /// their Keychain items.
+    static func hasStoreSetAside(beside store: URL) -> Bool {
+        let directory = store.deletingLastPathComponent().path
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return true }
+        return names.contains { $0.hasPrefix(setAsidePrefix) }
     }
 
     /// For Reset App: the old files hold servers, trusted host keys and history too. False when some are left.

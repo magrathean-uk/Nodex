@@ -46,11 +46,14 @@ extension SSHClient {
     }
 }
 
-/// The stream's child channel and whether its consumer has stopped, under one lock (D74, issue #26 item 2).
+/// A stream's or direct command's child channel and whether its consumer has stopped, under one lock (D74, issue #26 item 2).
 /// A consumer that stops while the child is still opening leaves no command running: the child attaches
 /// itself before its exec request, so a stop before that sends nothing and a stop after it closes the child (D75).
 final class StreamChildCloser: Sendable {
     private let state = NIOLockedValueBox<(child: Channel?, terminated: Bool)>((nil, false))
+
+    /// Whether the server has opened the child.
+    var isAttached: Bool { state.withLockedValue { $0.child != nil } }
 
     /// The consumer stopped: close the child if it exists, or as soon as it does.
     func terminate() {
@@ -110,6 +113,20 @@ final class SSHSessionStreamHandler: ChannelInboundHandler {
             let str = String(buffer: buffer)
             continuation.yield(str)
         }
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        guard event is ChannelFailureEvent else {
+            context.fireUserInboundEventTriggered(event)
+            return
+        }
+        // A server may refuse the command and leave the channel open: without this the stream would neither
+        // deliver nor end.
+        if !completed {
+            completed = true
+            continuation.finish(throwing: SSHError.commandFailed("The server refused the live stream"))
+        }
+        context.close(promise: nil)
     }
 
     func channelInactive(context: ChannelHandlerContext) {

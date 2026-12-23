@@ -74,10 +74,11 @@ public enum ChartSeriesPolicy {
         return kept
     }
 
-    /// Drops samples older than `window` before `now`, and caps the count, for an in-memory buffer.
+    /// Drops samples older than `window` before `now`, and caps the count, for an in-memory buffer. Samples from
+    /// after `now` were taken before the clock was set back, so they go as well.
     public static func retained(_ samples: [ChartSample], now: Date, window: TimeInterval,
                                 maxCount: Int) -> [ChartSample] {
-        var result = samples.filter { now.timeIntervalSince($0.date) <= window }
+        var result = samples.filter { $0.date <= now && now.timeIntervalSince($0.date) <= window }
         if result.count > maxCount { result.removeFirst(result.count - maxCount) }
         return result
     }
@@ -122,9 +123,11 @@ public struct HistorySeriesSummary: Equatable, Sendable {
     public let peak: Double
     public let count: Int
 
-    public init?(_ samples: [ChartSample]) {
+    /// `averaging` are the samples the average is taken from, when not every sample may count.
+    public init?(_ samples: [ChartSample], averaging: [ChartSample]? = nil) {
         let finite = ChartSeriesPolicy.ordered(samples.filter { $0.value.isFinite })
-        guard let last = finite.last, let mean = HistoryAveraging.timeWeightedMean(finite) else { return nil }
+        guard let last = finite.last,
+              let mean = HistoryAveraging.timeWeightedMean(averaging ?? finite) else { return nil }
         latest = last
         average = mean
         peak = finite.map(\.value).max() ?? last.value

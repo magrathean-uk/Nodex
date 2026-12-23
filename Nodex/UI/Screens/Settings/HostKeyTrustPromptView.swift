@@ -4,7 +4,6 @@ import NodexCore
 struct HostKeyTrustPromptView: View {
     let prompt: HostKeyTrustPrompt
     @Environment(HostKeyPromptCenter.self) private var promptCenter
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -25,7 +24,7 @@ struct HostKeyTrustPromptView: View {
                 } header: {
                     Text("\(HostKeyConfirmationText.presentedLabel) (\(prompt.keyType))")
                 } footer: {
-                    Text("Reject leaves nothing saved. Decisions are recorded in Settings › Tools › Known Hosts.")
+                    Text("Reject leaves nothing saved. Decisions are recorded in \(SettingsPlace.knownHosts).")
                 }
             }
             .listStyle(.insetGrouped)
@@ -51,9 +50,10 @@ struct HostKeyTrustPromptView: View {
         .interactiveDismissDisabled(true)
     }
 
+    /// The answer takes the prompt off the queue, which closes this sheet. Dismissing it here as well would close
+    /// whatever prompt comes next.
     private func respond(trust: Bool) {
         promptCenter.respondToPrompt(id: prompt.id, trust: trust)
-        dismiss()
     }
 }
 

@@ -130,4 +130,30 @@ struct RedactionLogicTests {
         #expect(RedactionLogic.redactedSSHLogMessage(mixed) == "API_KEY=[redacted]")
         #expect(RedactionPolicy.redact(mixed) == "API_KEY=[REDACTED]")
     }
+
+    /// A quote, a bracket or a marker inside a value must not end the masking early.
+    @Test
+    func nestedQuotesAndMarkersDoNotEndASecretEarly() {
+        let secret = "fixture" + "-value"
+        let inputs = [
+            "DEPLOY_TOKEN=x\"authSecret=\")\(secret)\"",
+            "DEPLOY_TOKEN=authSecret=\")\(secret)\"",
+            "DEPLOY_TOKEN=authSecret=x\")\(secret)\"",
+            "DEPLOY_TOKEN=authSecret=\")]\(secret)\"",
+            "DEPLOY_TOKEN=other=\"a \(secret)\"",
+            "DB_PASSWORD=\"a\"\(secret)",
+            "DB_PASSWORD=\"a b\"'\(secret)'",
+            "password=\"a\"b\"c \(secret)\"",
+            "API_KEY=[redacted]\(secret)",
+            "API_KEY=[redacted\(secret)",
+            "run --token \"a\"\(secret) next",
+        ]
+        for input in inputs {
+            for out in [RedactionLogic.redactedSSHLogMessage(input), RedactionPolicy.redact(input)] {
+                #expect(!out.contains(secret), "\(input) -> \(out)")
+                #expect(RedactionLogic.redactedSSHLogMessage(out).lowercased() == out.lowercased(), "\(out)")
+            }
+        }
+        #expect(RedactionLogic.redactedSSHLogMessage(inputs[10]) == "run --token [redacted] next")
+    }
 }

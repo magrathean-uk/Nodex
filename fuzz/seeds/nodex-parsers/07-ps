@@ -1,4 +1,0 @@
-  PID USER     %CPU %MEM COMMAND
-    1 root      0.0  0.1 systemd
-  812 www-data  2.5  1.2 nginx: worker process
- 1203 postgres  0.5  3.1 postgres: main

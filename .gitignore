@@ -26,6 +26,8 @@ xcuserdata/
 # SPM
 .build/
 .swiftpm/
+# Written by "swift test" in QA/fast-checks.sh; the app's own lock file holds the pins.
+/Packages/magrathean-telemetry/Package.resolved
 
 # Signing and build artefacts
 *.mobileprovision
@@ -41,6 +43,13 @@ xcodebuild.log
 # Python
 __pycache__/
 *.pyc
+
+# Store captures, upload sets and preview videos stay outside the repository. Only the images that README.md shows,
+# directly in artifacts/screenshots, are tracked.
+/artifacts/*
+!/artifacts/screenshots/
+/artifacts/screenshots/*/
+/marketing/app-store/previews/
 
 # Local config
 test_vms_script.py

@@ -31,7 +31,7 @@ struct DemoModeDisableTests {
     }
 
     private static func source(_ path: String) throws -> String {
-        try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8)
+        try SourceHarness.text(path)
     }
 
     /// Finding 3: AppViewModel's entry never adopts a different row under the demo ID, and Exit
@@ -56,6 +56,17 @@ struct DemoModeDisableTests {
         #expect(removeBlock.contains("servers = serverStore.servers"))
         #expect(!removeBlock.contains("serverStore.delete("))
         #expect(!disable.contains("servers.removeAll"))
+    }
+
+    /// Every demo action is simulated with success, so no demo screen may say that sudo limits it.
+    @Test
+    func demoServerIsNotShownAsLimitedBySudo() throws {
+        let viewModel = try Self.source("Nodex/App/AppViewModel.swift")
+        let access = Self.functionBody(viewModel, from: "var hasSudoAccess: Bool {", to: "var capabilityGuidance")
+        #expect(access.range(of: #"isDemoMode\s*\|\| SudoPasswordPolicy\.hasAccess\("#, options: .regularExpression) != nil)
+        let actions = try Self.source("Nodex/App/AppViewModel+Services.swift")
+        let password = Self.functionBody(actions, from: "func getSudoPassword(", to: "sshClient.")
+        #expect(password.contains("if isDemoMode { return"))
     }
 
     /// Findings 3 and 4: load keeps demo mode only on the exact fixture, then removes an untouched stray.
@@ -97,7 +108,7 @@ struct DemoModeDisableTests {
 
     /// The fixture exactly as AppViewModel declares it.
     private static func demoFixtureExpression() throws -> String {
-        let text = try String(contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel.swift"), encoding: .utf8)
+        let text = try SourceHarness.text("Nodex/App/AppViewModel.swift")
         let start = try #require(text.range(of: "static let demoServerConfig = "))
         var depth = 0
         var index = start.upperBound

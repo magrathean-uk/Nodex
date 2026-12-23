@@ -5,7 +5,7 @@ import Testing
 /// NodexCore (`ForegroundChecksTests`); these only check the app routes through them.
 struct ForegroundChecksWiringTests {
     private func source(_ path: String) throws -> String {
-        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     @Test func foregroundEvaluationUsesCoverageAndNeverDefaultFacts() throws {
@@ -32,7 +32,19 @@ struct ForegroundChecksWiringTests {
         #expect(text.contains("AlertsView()"))
         #expect(text.contains("requestAlertsPolling"))
         #expect(text.contains("releaseAlertsPolling"))
-        #expect(!text.contains("System looks healthy"))
+        let shown = try SourceScan.stripComments(
+            SourceHarness.text("Nodex/UI/Common/AlertsExpandableSection.swift"))
+        #expect(!Self.claimsHealth(shown))
+    }
+
+    /// The section once said this without having checked anything. The policy's own texts are tested in NodexCore.
+    private static func claimsHealth(_ code: String) -> Bool { code.contains("System looks healthy") }
+
+    @Test func healthClaimIsFoundInAStringButNotInAComment() throws {
+        let shown = try SourceScan.stripComments("CardRow(subtitle: \"System looks healthy.\")")
+        let comment = try SourceScan.stripComments("// System looks healthy.")
+        #expect(Self.claimsHealth(shown))
+        #expect(!Self.claimsHealth(comment))
     }
 
     @Test func fullAlertsViewSharesPollOwnership() throws {

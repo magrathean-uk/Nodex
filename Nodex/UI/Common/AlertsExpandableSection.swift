@@ -13,7 +13,9 @@ struct AlertsExpandableSection: View {
     /// One per view: with two windows, closing one must not stop the poll of the other.
     @State private var pollOwner = UUID().uuidString
 
-    private var alerts: [AlertItem] { viewModel.alerts }
+    private var alerts: [AlertItem] { viewModel.listedAlerts }
+    private var snoozedCount: Int { viewModel.snoozedAlerts.count }
+    private var hasGaps: Bool { !viewModel.alertsCheck.gaps.isEmpty }
     private var counts: AlertsDisclosurePolicy.Counts {
         AlertsDisclosurePolicy.counts(resolvedFlags: alerts.map(\.isResolved))
     }
@@ -51,7 +53,7 @@ struct AlertsExpandableSection: View {
         .onChange(of: isExpanded) { _, expanded in
             if expanded {
                 viewModel.requestAlertsPolling(owner: pollOwner)
-                Task { await viewModel.refreshAlertsNow() }
+                Task { await viewModel.refreshAlertsIfDue() }
             } else {
                 viewModel.releaseAlertsPolling(owner: pollOwner)
             }
@@ -62,7 +64,18 @@ struct AlertsExpandableSection: View {
         .onAppear {
             if isExpanded {
                 viewModel.requestAlertsPolling(owner: pollOwner)
-                Task { await viewModel.refreshAlertsNow() }
+                Task { await viewModel.refreshAlertsIfDue() }
+            }
+        }
+        // The alerts above need the app open; this is where a new user finds the ones that do not.
+        if !viewModel.isDemoMode {
+            Section {
+                BackgroundAlertsToggle(serverID: viewModel.selectedServerID)
+                NavigationLink {
+                    BackgroundChecksView()
+                } label: {
+                    Label("Background checks of all servers", systemImage: "checklist")
+                }
             }
         }
     }
@@ -72,7 +85,10 @@ struct AlertsExpandableSection: View {
         case .unchecked: return "Not checked"
         case .checking: return "Checking…"
         case .failed(_, let lastChecked): return lastChecked == nil ? "Failed" : "Out of date"
-        case .checked(_, _, let active, _, _): return active == 0 ? "None" : "\(active)"
+        case .checked(_, _, let active, _, _):
+            if active > 0 { return "\(active)" }
+            if snoozedCount > 0 { return "\(snoozedCount) snoozed" }
+            return hasGaps ? "Partly checked" : "None"
         }
     }
 
@@ -107,24 +123,12 @@ struct AlertsExpandableSection: View {
                 ProgressView().controlSize(.small)
                 Text("Checking the server journal…").foregroundStyle(DS.textSecondary)
             }
-        case .failed(let message, let lastChecked):
-            Label("Could not check alerts: \(message)", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(DS.warning)
-            if let lastChecked {
-                Text("Showing the reading from \(lastChecked.formatted(.relative(presentation: .named))).")
-                    .font(.footnote)
-                    .foregroundStyle(DS.textSecondary)
-                alertRows
-            }
-            Button("Retry") { Task { await viewModel.refreshAlertsNow() } }
+        case .failed:
+            AlertsCheckNotices()
+            alertRows
         case .checked(let at, let minutes, let active, let resolved, let isRefreshing):
-            if active + resolved == 0 {
-                Label("No alerts in \(windowText(minutes)).", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(DS.success)
-            } else {
-                Text("\(active) active, \(resolved) resolved")
-                    .foregroundStyle(DS.textSecondary)
-            }
+            countsRow(minutes: minutes, active: active, resolved: resolved)
+            AlertsCheckNotices()
             Text(
                 (isRefreshing ? "Refreshing. " : "")
                     + "Checked \(at.formatted(date: .omitted, time: .shortened)) over \(windowText(minutes))."
@@ -142,6 +146,21 @@ struct AlertsExpandableSection: View {
                     ? "See all \(alerts.count) alerts" : "Alerts and journal",
                 systemImage: "list.bullet"
             )
+        }
+    }
+
+    /// Green only when nothing is open, nothing is snoozed and the check saw everything.
+    @ViewBuilder
+    private func countsRow(minutes: Int, active: Int, resolved: Int) -> some View {
+        if active + resolved + snoozedCount > 0 {
+            Text("\(active) active, \(resolved) resolved" + (snoozedCount > 0 ? ", \(snoozedCount) snoozed" : ""))
+                .foregroundStyle(DS.textSecondary)
+        } else if hasGaps {
+            Label("No alerts found in \(windowText(minutes)).", systemImage: "questionmark.circle")
+                .foregroundStyle(DS.textSecondary)
+        } else {
+            Label("No alerts in \(windowText(minutes)).", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(DS.success)
         }
     }
 
@@ -196,6 +215,36 @@ struct AlertsExpandableSection: View {
         case .critical: return DS.destructive
         case .warning: return DS.warning
         case .info: return DS.textSecondary
+        }
+    }
+}
+
+// MARK: - AlertsCheckNotices
+
+/// Stands above the alerts wherever they are listed: the latest check failed and the rows are old, or it could not
+/// see everything.
+struct AlertsCheckNotices: View {
+    @Environment(AppViewModel.self) private var viewModel
+
+    var body: some View {
+        if case .failed(let message, let lastChecked) = viewModel.alertsCheck.summary(active: 0, resolved: 0) {
+            Label("Could not check alerts: \(message)", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(DS.warning)
+            if let lastChecked {
+                Text("Showing the reading from \(lastChecked.formatted(.relative(presentation: .named))).")
+                    .font(.footnote)
+                    .foregroundStyle(DS.textSecondary)
+            }
+            Button(viewModel.alertsCheck.isChecking ? "Checking…" : "Retry") {
+                Task { await viewModel.refreshAlertsNow() }
+            }
+            .disabled(viewModel.alertsCheck.isChecking)
+        } else {
+            ForEach(viewModel.alertsCheck.gaps.notes, id: \.self) { note in
+                Label(note, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(DS.textSecondary)
+            }
         }
     }
 }

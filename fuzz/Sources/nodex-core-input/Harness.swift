@@ -120,10 +120,6 @@ private func names(_ text: String, lines: Int) {
         if unit.rawValue.hasPrefix("-") { fatalError("unit name starts with '-'") }
         guard requireService else { continue }
         for useRoot in [false, true] {
-            if let command = try? HardenedCommandBuilder.serviceJournal(unit: unit.rawValue, lines: lines, useRoot: useRoot),
-               let baseline = try? HardenedCommandBuilder.serviceJournal(unit: "a.service", lines: lines, useRoot: useRoot) {
-                requireShape(command, like: baseline, whole: unit.rawValue, at: useRoot ? nil : 3, "serviceJournal")
-            }
             if let command = try? HardenedCommandBuilder.serviceDetails(unit: unit.rawValue, useRoot: useRoot),
                let baseline = try? HardenedCommandBuilder.serviceDetails(unit: "a.service", useRoot: useRoot) {
                 requireShape(command, like: baseline, whole: unit.rawValue, at: useRoot ? nil : 2, "serviceDetails")
@@ -145,10 +141,6 @@ private func names(_ text: String, lines: Int) {
                     requireShape(command, like: baseline, whole: ref.rawValue, "dockerAction")
                 }
             }
-            if let command = try? HardenedCommandBuilder.dockerLogs(binary: binary, container: ref.rawValue, lines: lines),
-               let baseline = try? HardenedCommandBuilder.dockerLogs(binary: binary, container: "a", lines: lines) {
-                requireShape(command, like: baseline, whole: ref.rawValue, "dockerLogs")
-            }
             if let command = try? HardenedCommandBuilder.dockerEvents(binary: binary, container: ref.rawValue, sinceMinutes: lines, windowEnd: nil),
                let baseline = try? HardenedCommandBuilder.dockerEvents(binary: binary, container: "a", sinceMinutes: lines, windowEnd: nil) {
                 requireShape(command, like: baseline, whole: ref.rawValue, "dockerEvents")
@@ -157,25 +149,25 @@ private func names(_ text: String, lines: Int) {
     }
     if let session = try? TmuxSessionName(text) {
         if session.rawValue.hasPrefix("-") { fatalError("tmux session starts with '-'") }
-        if let command = try? HardenedCommandBuilder.tmuxCapture(session: session.rawValue, lines: lines),
-           let baseline = try? HardenedCommandBuilder.tmuxCapture(session: "a", lines: lines) {
-            requireShape(command, like: baseline, whole: session.rawValue, at: 3, "tmuxCapture")
-        }
+        requireShape(
+            TmuxWorkspacePolicyLogic.captureCommand(sessionName: session.rawValue, lines: lines),
+            like: TmuxWorkspacePolicyLogic.captureCommand(sessionName: "a", lines: lines),
+            whole: session.rawValue, at: 3, "captureCommand")
     }
     _ = DockerCommandPolicy.validatedAction(text)
     _ = DockerCommandPolicy.validatedRuntimeBinary(text)
 }
 
 private func commandText(_ text: String, lines: Int) {
-    let session = "work"
-    if let command = try? HardenedCommandBuilder.tmuxSendLiteral(session: session, text: text) {
-        guard let lexed = lex(command), lexed.words.count == 7, lexed.words[6] == text else {
-            fatalError("tmuxSendLiteral does not carry the text as one word: \(command)")
-        }
+    if TmuxWorkspacePolicyLogic.problem(withText: text) == nil,
+       text.isEmpty || text.unicodeScalars.contains(where: { ["\n", "\r", "\0"].contains($0) }) {
+        fatalError("a text that is not one line was accepted: \(text.debugDescription)")
     }
-    let literal = TmuxWorkspacePolicyLogic.sendLiteralCommand(sessionName: session, text: text)
-    guard let lexedLiteral = lex(literal), lexedLiteral.words.count == 7, lexedLiteral.words[6] == text else {
-        fatalError("sendLiteralCommand does not carry the text as one word: \(literal)")
+    for submit in [false, true] {
+        requireShape(
+            TmuxWorkspacePolicyLogic.sendTextCommand(sessionName: text, submit: submit, clearingLine: submit),
+            like: TmuxWorkspacePolicyLogic.sendTextCommand(sessionName: "a", submit: submit, clearingLine: submit),
+            whole: text, "sendTextCommand")
     }
     for command in [
         TmuxWorkspacePolicyLogic.ensureCommand(sessionName: text),

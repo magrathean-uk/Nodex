@@ -8,10 +8,103 @@ import NodexCore
 import Observation
 import SwiftUI
 
+// MARK: - Reading age
+
+/// The words for a reading that is older than its poll should have left it.
+enum ReadingAge {
+    static func measured(at date: Date) -> String {
+        "Measured \(date.formatted(.relative(presentation: .named)))"
+    }
+
+    /// For a reading of the slow poll (volumes, temperature); nil while it is current.
+    static func note(observedAt: Date?, now: Date) -> String? {
+        guard let observedAt, MetricReadingPolicy.isStale(observedAt: observedAt, now: now) else { return nil }
+        return measured(at: observedAt)
+    }
+}
+
+extension AppViewModel {
+    /// A CPU, memory or swap reading with the age of the last core poll.
+    func agedCoreReading(_ reading: ReadingDisplay, now: Date) -> ReadingDisplay {
+        MetricReadingPolicy.aged(
+            reading, observedAt: lastUpdated, now: now, pollInterval: configuredPollInterval)
+    }
+
+    /// What stands in the place of a reading that has not arrived.
+    var pendingReadingText: String {
+        MonitoringContextPolicy.pendingReadingText(kind: monitoringConnectionKind)
+    }
+}
+
+// MARK: - Inspection
+
+/// The way from a reading to the inspection tool that explains it. The tool runs as it opens: the tap asked for it.
+struct InspectionLink: View {
+    let kind: MonitorToolKind
+    var processSort: NodexCore.ProcessSort = .cpu
+
+    var body: some View {
+        NavigationLink {
+            InspectionScreen(kind: kind, processSort: processSort)
+        } label: {
+            CardRow(
+                title: kind.title, subtitle: kind.subtitle, leadingIcon: kind.icon, leadingIconColor: DS.textSecondary)
+        }
+    }
+}
+
+private struct InspectionScreen: View {
+    @Environment(AppViewModel.self) private var viewModel
+    let kind: MonitorToolKind
+    let processSort: NodexCore.ProcessSort
+
+    var body: some View {
+        MonitorToolView(
+            kind: kind, settings: SettingsState(viewModel: viewModel),
+            initialAutoRun: viewModel.connectionState == .connected, initialProcessSort: processSort)
+    }
+}
+
+/// Moves a screen's idea of "now" with each poll and every 15 seconds between polls. Without it a screen whose
+/// server stopped answering would never be drawn again and would keep its last reading looking current.
+private struct ReadingClockModifier: ViewModifier {
+    @Environment(AppViewModel.self) private var viewModel
+    @Binding var now: Date
+
+    func body(content: Content) -> some View {
+        content.task(id: viewModel.lastUpdated) {
+            while !Task.isCancelled {
+                now = Date()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+}
+
+extension View {
+    func readingClock(_ now: Binding<Date>) -> some View {
+        modifier(ReadingClockModifier(now: now))
+    }
+}
+
+// MARK: - CPU
+
 struct CpuDetailView: View {
     let snapshot: OverviewMetrics
     var history: [ChartSample] = []
     @Environment(AppViewModel.self) private var viewModel
+    @State private var now = Date()
+
+    private var usage: ReadingDisplay {
+        viewModel.agedCoreReading(
+            MetricReadingPolicy.cpu(percent: snapshot.cpuUsagePercent, isWaiting: snapshot.cpuIsWaiting), now: now)
+    }
+
+    /// Only a current reading takes a condition colour.
+    private var isCurrent: Bool {
+        if case .value = usage { return true }
+        return false
+    }
 
     var body: some View {
         ScreenScaffold {
@@ -19,24 +112,29 @@ struct CpuDetailView: View {
             if snapshot.cpuTemperature != nil {
                 temperatureSection
             }
+            Card { InspectionLink(kind: .processes, processSort: .cpu) }
             coreSection
         }
-        .navigationTitle("CPU Detail")
+        .monitoringTitle("CPU Detail")
+        .toolbarTitleDisplayMode(.inline)
+        .readingClock($now)
     }
 
     private var summarySection: some View {
         Card(title: "Summary") {
             LabeledContent {
-                Text(snapshot.cpuIsWaiting ? "Waiting" : String(format: "%.1f%%", snapshot.cpuUsagePercent))
+                Text(usageText)
                     .font(DS.metricValueFont)
-                    .foregroundStyle(tint(for: snapshot.cpuUsagePercent))
+                    .foregroundStyle(usageTint)
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: snapshot.cpuUsagePercent)
             } label: {
                 Text("Total Usage")
             }
             if !history.isEmpty {
-                Sparkline(data: history, color: DS.textSecondary)
+                Sparkline(
+                    data: history, color: DS.textSecondary,
+                    maxGap: ChartGapPolicy.liveMaxGap(pollInterval: viewModel.configuredPollInterval))
                     .frame(height: 60)
             }
             loadStat(label: "Load 1m", value: snapshot.load1)
@@ -47,16 +145,18 @@ struct CpuDetailView: View {
 
     private var temperatureSection: some View {
         Card(title: "Temperature") {
-            let temp = snapshot.cpuTemperature
-            let current = temp?.currentCelsius
+            let current = snapshot.cpuTemperature?.currentCelsius
+            let age = ReadingAge.note(observedAt: snapshot.cpuTemperature?.observedAt, now: now)
+            let tint = age == nil ? current.map(tempColor) : nil
             CardRow(
                 title: "CPU Temperature",
+                subtitle: age,
                 leadingIcon: "thermometer.medium",
-                leadingIconColor: current.map(tempColor) ?? DS.accentPrimary,
+                leadingIconColor: tint ?? DS.textSecondary,
                 accessory: {
-                    Text(current.map { String(format: "%.1f°C", $0) } ?? "—")
+                    Text(current.map { String(format: "%.1f°C", $0) } ?? "Unknown")
                         .monospacedDigit()
-                        .foregroundStyle(current.map(tempColor) ?? DS.textSecondary)
+                        .foregroundStyle(tint ?? DS.textSecondary)
                         .contentTransition(.numericText())
                         .animation(DS.valueChange, value: current ?? 0)
                 }
@@ -67,27 +167,36 @@ struct CpuDetailView: View {
     private var coreSection: some View {
         Card(title: "Per Core") {
             if snapshot.cpuCores.isEmpty {
-                Text("Per-core data not reported")
+                Text(snapshot.cpuIsWaiting ? viewModel.pendingReadingText : "Per-core data not reported")
                     .foregroundStyle(DS.textSecondary)
             } else {
                 ForEach(snapshot.cpuCores) { core in
-                    CoreUsageRow(core: core)
+                    CoreUsageRow(core: core, isCurrent: isCurrent)
                 }
             }
         }
     }
 
-    private func loadStat(label: String, value: Double) -> some View {
+    private func loadStat(label: String, value: Double?) -> some View {
         LabeledContent(label) {
-            Text(String(format: "%.2f", value))
+            Text(value.map { String(format: "%.2f", $0) } ?? (snapshot.cpuIsWaiting ? viewModel.pendingReadingText : "Unavailable"))
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .animation(DS.valueChange, value: value)
         }
     }
 
-    private func tint(for percent: Double) -> Color {
-        MetricSeverityPolicy.percent(percent).color
+    private var usageText: String {
+        switch usage {
+        case .value(let percent), .stale(let percent, _): String(format: "%.1f%%", percent)
+        case .waiting: viewModel.pendingReadingText
+        case .unavailable, .absent: "Unavailable"
+        }
+    }
+
+    private var usageTint: Color {
+        guard case .value(let percent) = usage else { return DS.textSecondary }
+        return MetricSeverityPolicy.percent(percent).color
     }
 
     private func tempColor(_ temp: Double) -> Color {
@@ -97,6 +206,7 @@ struct CpuDetailView: View {
 
 private struct CoreUsageRow: View {
     let core: CpuCoreLoad
+    let isCurrent: Bool
 
     var body: some View {
         LabeledContent {
@@ -105,7 +215,7 @@ private struct CoreUsageRow: View {
                     EmptyView()
                 }
                 .gaugeStyle(.accessoryLinearCapacity)
-                .tint(color(for: fraction))
+                .tint(isCurrent ? color(for: fraction) : DS.textSecondary)
                 .accessibilityHidden(true)
                 Text(String(format: "%.0f%%", core.usagePercent))
                     .monospacedDigit()
@@ -145,8 +255,10 @@ struct MemoryDetailView: View {
     var body: some View {
         ScreenScaffold {
             memorySection
+            Card { InspectionLink(kind: .processes, processSort: .memory) }
         }
-        .navigationTitle("Memory Detail")
+        .monitoringTitle("Memory Detail")
+        .toolbarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder
@@ -217,27 +329,23 @@ struct MemoryDetailView: View {
 }
 
 struct DiskDetailView: View {
-    @Environment(AppViewModel.self) private var viewModel
     let snapshot: OverviewMetrics
+    @State private var now = Date()
 
     var body: some View {
         ScreenScaffold {
-            volumesSection
+            VolumesCard(
+                title: "Volumes", volumes: volumesSorted, observedAt: snapshot.volumesObservedAt,
+                isIncomplete: snapshot.volumesIncomplete, now: now)
+            Card { InspectionLink(kind: .storage) }
         }
-        .navigationTitle("Disk Detail")
+        .monitoringTitle("Disk Detail")
+        .toolbarTitleDisplayMode(.inline)
+        .readingClock($now)
     }
 
     private var volumesSorted: [DiskVolume] {
-        snapshot.volumes.sorted { $0.usagePercent > $1.usagePercent }
-    }
-
-    @ViewBuilder
-    private var volumesSection: some View {
-        Card(title: "Volumes") {
-            ForEach(volumesSorted) { volume in
-                VolumeRow(volume: volume)
-            }
-        }
+        snapshot.volumes.sorted { ($0.usagePercent ?? -1) > ($1.usagePercent ?? -1) }
     }
 }
 
@@ -246,9 +354,11 @@ struct DiskDetailView: View {
 struct Sparkline: View {
     let data: [ChartSample]
     let color: Color
+    /// A longer time without a sample breaks the line.
+    let maxGap: TimeInterval
 
     var body: some View {
-        let points = ChartSeriesPolicy.plot(data)
+        let points = ChartSeriesPolicy.plot(data, maxGap: maxGap)
         Chart(points) { point in
             AreaMark(x: .value("Time", point.date), y: .value("Usage", point.value),
                      series: .value("Segment", point.segment))

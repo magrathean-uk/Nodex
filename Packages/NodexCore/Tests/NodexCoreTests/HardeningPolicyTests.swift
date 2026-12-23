@@ -78,7 +78,6 @@ struct HardeningPolicyTests {
             sceneActive: false
         )
         #expect(PollingCadencePolicy.coreInterval(background) >= 30)
-        #expect(PollingCadencePolicy.featureInterval(.publicIP, input: background) == nil)
     }
 
     @Test

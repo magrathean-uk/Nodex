@@ -34,16 +34,34 @@ actor HealthWidgetCacheWriter {
 
     /// Adds or replaces the row for `row.serverID`. A row is ignored when its check is not newer
     /// than the server's last invalidation, or is older than the row already stored: a check that
-    /// was queued behind an edit, delete or opt-out, or that finished after a newer one, is stale.
+    /// was queued behind an edit, delete or opt-out, or that finished after a newer one, is stale. A stored
+    /// date ahead of the clock was written under a wrong date and turns nothing away.
     func upsert(row: HealthWidgetRow) {
-        if let invalidated = invalidatedAt[row.serverID], row.checkedAt <= invalidated { return }
+        let now = Date()
+        if let invalidated = invalidatedAt[row.serverID], row.checkedAt <= invalidated,
+            !ClockPolicy.isAhead(invalidated, of: now) { return }
         update { snapshot in
             if let index = snapshot.rows.firstIndex(where: { $0.serverID == row.serverID }) {
+                let stored = snapshot.rows[index]
+                if ClockPolicy.isAhead(stored.checkedAt, of: now) {
+                    snapshot.rows[index] = row
+                    return
+                }
                 // A check that finished after a newer one must not roll the row back.
-                guard snapshot.rows[index].checkedAt <= row.checkedAt else { return }
-                snapshot.rows[index] = row.keepingMeasuredTime(from: snapshot.rows[index])
+                guard stored.checkedAt <= row.checkedAt else { return }
+                snapshot.rows[index] = row.keepingMeasuredTime(from: stored)
             } else {
                 snapshot.rows.append(row)
+            }
+        }
+    }
+
+    /// After rules were added or changed: a check up to the given date of a server has not read all its rules, so
+    /// its row is no full answer any more.
+    func markPartial(checkedBy dates: [UUID: Date]) {
+        update { snapshot in
+            for (index, row) in snapshot.rows.enumerated() {
+                if let date = dates[row.serverID], row.checkedAt <= date { snapshot.rows[index].partial = true }
             }
         }
     }

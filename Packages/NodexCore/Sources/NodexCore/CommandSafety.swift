@@ -82,14 +82,6 @@ public struct BoundedRemoteInt: Equatable, Sendable {
     public static func serviceLogLines(_ value: Int) throws -> BoundedRemoteInt {
         try BoundedRemoteInt(value, field: "Service log lines", min: 1, max: 500)
     }
-
-    public static func dockerLogLines(_ value: Int) throws -> BoundedRemoteInt {
-        try BoundedRemoteInt(value, field: "Container log lines", min: 1, max: 2_000)
-    }
-
-    public static func tmuxCaptureLines(_ value: Int) throws -> BoundedRemoteInt {
-        try BoundedRemoteInt(value, field: "tmux capture lines", min: 1, max: 5_000)
-    }
 }
 
 /// systemd unit and container names are ASCII on the server; CharacterSet.alphanumerics also holds combining marks.
@@ -231,41 +223,37 @@ public enum HardenedCommandBuilder {
         return formatter.string(from: date)
     }
 
-    public static func recentJournal(minutesBack: Int, lines: Int, useRoot: Bool) throws -> String {
-        let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
-        let count = try BoundedRemoteInt.recentJournalLines(lines).value
-        let base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
-        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
-    }
-
+    /// The journal as the alerts check reads it: errors and worse from every source, and everything the failed
+    /// units logged. Unfiltered, routine messages would use up the line limit and push errors out unseen.
     public static func recentJournalWindow(
         minutesBack: Int,
         lines: Int,
         useRoot: Bool,
-        windowEnd: Date?
+        windowEnd: Date?,
+        failedUnits: [String] = []
     ) throws -> String {
         let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
         let count = try BoundedRemoteInt.recentJournalLines(lines).value
+        // Few enough units to fit the shell's input line; an invalid name never reaches the command.
+        let units = try failedUnits
+            .compactMap { try? SystemdUnitName($0, requireService: true) }
+            .prefix(10)
+            .map { try ShellArgument.quote("_SYSTEMD_UNIT=\($0.rawValue)", field: "systemd unit") }
+        let matches = (["PRIORITY=0 PRIORITY=1 PRIORITY=2 PRIORITY=3"] + units).joined(separator: " + ")
 
         let base: String
         if let windowEnd {
             let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
             base =
-                "\(journalctl) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=json --no-pager --lines=\(count)"
+                "\(journalctl) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=json --no-pager --lines=\(count) \(matches)"
         } else {
-            base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
+            base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count) \(matches)"
         }
 
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
-    public static func serviceJournal(unit: String, lines: Int, useRoot: Bool) throws -> String {
-        let validated = try SystemdUnitName(unit, requireService: true)
-        let count = try BoundedRemoteInt.serviceLogLines(lines).value
-        let base = "\(journalctl) -xeu \(try ShellArgument.quote(validated.rawValue)) --no-pager --lines=\(count)"
-        return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
-    }
-
+    /// ISO times, so that `ServiceJournalPage` can tell where a page that reached the line limit begins.
     public static func serviceJournalWindow(
         unit: String,
         minutesBack: Int,
@@ -281,10 +269,10 @@ public enum HardenedCommandBuilder {
         if let windowEnd {
             let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
             base =
-                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --no-pager --lines=\(count)"
+                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=short-iso --no-pager --lines=\(count)"
         } else {
             base =
-                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since='-\(lookback) minutes' --no-pager --lines=\(count)"
+                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since='-\(lookback) minutes' --output=short-iso --no-pager --lines=\(count)"
         }
 
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
@@ -302,16 +290,14 @@ public enum HardenedCommandBuilder {
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
+    // The list and the statistics keep the runtime's error text: it says whether the daemon is stopped or the
+    // account is refused. The parsers read JSON lines only, so a warning between them does no harm.
     public static func dockerList(binary: ContainerRuntimeBinary) -> String {
-        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) ps -a --format '{{json .}}' 2>/dev/null"
+        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) ps -a --format '{{json .}}'"
     }
 
     public static func dockerStats(binary: ContainerRuntimeBinary) -> String {
-        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) stats --no-stream --format '{{json .}}' 2>/dev/null"
-    }
-
-    public static func dockerImages(binary: ContainerRuntimeBinary) -> String {
-        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) images --format '{{json .}}' 2>/dev/null"
+        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) stats --no-stream --format '{{json .}}'"
     }
 
     public static func dockerAction(
@@ -321,16 +307,6 @@ public enum HardenedCommandBuilder {
     ) throws -> String {
         let ref = try DockerObjectReference(container)
         return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) \(action.rawValue) \(try ShellArgument.quote(ref.rawValue)) 2>&1"
-    }
-
-    public static func dockerLogs(
-        binary: ContainerRuntimeBinary,
-        container: String,
-        lines: Int
-    ) throws -> String {
-        let ref = try DockerObjectReference(container)
-        let count = try BoundedRemoteInt.dockerLogLines(lines).value
-        return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) logs --tail \(count) --timestamps \(try ShellArgument.quote(ref.rawValue)) 2>&1"
     }
 
     public static func dockerEvents(
@@ -348,22 +324,5 @@ public enum HardenedCommandBuilder {
             return "\(base) --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker event date")) --until \(try ShellArgument.quote(dockerDateString(windowEnd), field: "Docker event date")) 2>/dev/null"
         }
         return "\(base) --since \(lookback)m 2>/dev/null"
-    }
-
-    public static func tmuxCapture(session: String, lines: Int) throws -> String {
-        let name = try TmuxSessionName(session)
-        let count = try BoundedRemoteInt.tmuxCaptureLines(lines).value
-        return "tmux capture-pane -pt \(try ShellArgument.quote(name.rawValue)) -S -\(count) 2>/dev/null"
-    }
-
-    public static func tmuxSendLiteral(session: String, text: String) throws -> String {
-        let name = try TmuxSessionName(session)
-        guard !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
-            throw CommandSafetyError.containsNUL("tmux command text")
-        }
-        guard text.utf8.count <= 4_096 else {
-            throw CommandSafetyError.tooLong("tmux command text", max: 4_096)
-        }
-        return "tmux send-keys -t \(try ShellArgument.quote(name.rawValue)) -l -- \(try ShellArgument.quote(text))"
     }
 }

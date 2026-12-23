@@ -16,6 +16,23 @@ enum SourceHarnessError: Error, CustomStringConvertible {
 }
 
 struct SourceHarness {
+    /// For a program that waits for something the code under test does: ends the program and names the wait when it
+    /// takes too long. Add it to the program's text.
+    static let waitUntil = """
+
+        @MainActor func waitUntil(_ what: String, _ condition: @MainActor () async -> Bool) async {
+            let end = Date().addingTimeInterval(30)
+            while !(await condition()) {
+                if Date() > end {
+                    print("gave up waiting until \\(what)")
+                    exit(1)
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+
+        """
+
     static let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -25,6 +42,47 @@ struct SourceHarness {
 
     static func repoFile(_ relativePath: String) -> URL {
         repoRoot.appendingPathComponent(relativePath)
+    }
+
+    /// Files that were split by subject. A scan that names the first file reads its parts as well, so moving
+    /// a declaration between them breaks no test.
+    private static let splitFiles: [String: [String]] = [
+        "Nodex/App/AppViewModel+Helpers.swift": [
+            "Nodex/App/AppViewModel+ServerList.swift", "Nodex/App/AppViewModel+AlertOverrides.swift",
+            "Nodex/App/AppViewModel+MonitorTools.swift", "Nodex/App/AppViewModel+ShortcutCatalog.swift",
+            "Nodex/App/AppViewModel+Diagnostics.swift", "Nodex/App/AppViewModel+NetworkStream.swift",
+            "Nodex/App/AppViewModel+Tmux.swift", "Nodex/App/AppViewModel+SSHConfigImport.swift",
+            "Nodex/App/AppViewModel+LogSearch.swift", "Nodex/App/AppViewModel+HealthChecks.swift",
+        ],
+        "Nodex/App/AppViewModel+Services.swift": [
+            "Nodex/App/AppViewModel+Alerts.swift", "Nodex/App/AppViewModel+ServiceActions.swift",
+        ],
+        "Nodex/Models/Stores/Stores.swift": [
+            "Nodex/Models/Stores/AlertEngine.swift", "Nodex/Models/Stores/NetworkMonitorService.swift",
+        ],
+        "Nodex/UI/Screens/Settings/SettingsToolsSection.swift": ["Nodex/UI/Screens/Settings/Tools"],
+        "Nodex/UI/Screens/Docker/DockerView.swift": [
+            "Nodex/UI/Screens/Docker/DockerContainerDetailView.swift", "Nodex/UI/Screens/Docker/DockerLogsView.swift",
+        ],
+        "Nodex/UI/Screens/Services/ServicesView.swift": ["Nodex/UI/Screens/Services/ServiceDetailView.swift"],
+        "Nodex/UI/Common/AlertsView.swift": ["Nodex/UI/Common/ServiceJournalView.swift"],
+    ]
+
+    /// The text of a file and of its parts, or of every Swift file directly in a folder.
+    static func text(_ path: String) throws -> String {
+        try ([path] + (splitFiles[path] ?? [])).map { part in
+            let url = repoFile(part)
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue else {
+                return try String(contentsOf: url, encoding: .utf8)
+            }
+            return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "swift" }
+                .sorted { $0.path < $1.path }
+                .map { try String(contentsOf: $0, encoding: .utf8) }
+                .joined(separator: "\n")
+        }
+        .joined(separator: "\n")
     }
 
     private static func compilerInvocation(_ compiler: String) -> (url: URL, prefixArguments: [String]) {
@@ -88,20 +146,44 @@ struct SourceHarness {
         let compile = Process()
         compile.executableURL = compiler.url
         compile.arguments = compiler.prefixArguments + arguments
-        let stdout = Pipe()
-        let stderr = Pipe()
-        compile.standardOutput = stdout
-        compile.standardError = stderr
-        try compile.run()
-        compile.waitUntilExit()
-        let output =
-            (String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
-            + (String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
-        return (compile.terminationStatus, output)
+        // Many of these run at once, so the limit is far above what one of them needs.
+        let (status, output, timedOut) = try finish(compile, within: 600)
+        if timedOut { throw SourceHarnessError.compileFailed("\(name) was stopped after 600 seconds\n\(output)") }
+        return (status, output)
     }
 
+    /// Runs `process` to its end and returns what it wrote, standard output first. The output goes to files, because
+    /// a process waits for good on a full pipe that nobody reads. One that still runs after `limit` seconds is
+    /// killed: `.timeLimit` only cancels the test's task, which does not end a blocking wait.
+    static func finish(_ process: Process, within limit: TimeInterval) throws -> (status: Int32, output: String, timedOut: Bool) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nodex-source-harness-output-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = ["stdout", "stderr"].map { directory.appendingPathComponent($0) }
+        for file in files { try Data().write(to: file) }
+        let handles = try files.map { try FileHandle(forWritingTo: $0) }
+        defer { for handle in handles { try? handle.close() } }
+        process.standardOutput = handles[0]
+        process.standardError = handles[1]
+
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
+        try process.run()
+        let timedOut = ended.wait(timeout: .now() + limit) == .timedOut
+        if timedOut {
+            kill(process.processIdentifier, SIGKILL)
+            ended.wait()
+        }
+        let output = try files.map { String(decoding: try Data(contentsOf: $0), as: UTF8.self) }.joined()
+        return (process.terminationStatus, output, timedOut)
+    }
+
+    /// Compiles `program` with the app's own `sourceFiles`, runs it and returns its output. A program that waits for
+    /// something that never happens is killed after `limit` seconds, and the failure shows what it printed until then.
     static func run(
-        sourceFiles: [String], program: String, linkNodexCore: Bool = false, bridgingHeader: String? = nil
+        sourceFiles: [String], program: String, linkNodexCore: Bool = false, bridgingHeader: String? = nil,
+        limit: TimeInterval = 120
     ) throws -> String {
         let tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-\(UUID().uuidString)", isDirectory: true)
@@ -109,7 +191,9 @@ struct SourceHarness {
         defer { try? FileManager.default.removeItem(at: tempDirectory) }
 
         let mainURL = tempDirectory.appendingPathComponent("main.swift")
-        try program.write(to: mainURL, atomically: true, encoding: .utf8)
+        // Line by line, so that the last lines before a kill are in the output.
+        try ("import Foundation\nsetvbuf(stdout, nil, _IOLBF, 0)\n" + program)
+            .write(to: mainURL, atomically: true, encoding: .utf8)
 
         // Models.swift reads UITestBootstrap, which lives in a UIKit file the macOS harness cannot compile.
         var extraSources: [String] = []
@@ -140,17 +224,11 @@ struct SourceHarness {
 
         let run = Process()
         run.executableURL = binaryURL
-        let runStdout = Pipe()
-        let runStderr = Pipe()
-        run.standardOutput = runStdout
-        run.standardError = runStderr
-        try run.run()
-        run.waitUntilExit()
-
-        let runOutput =
-            (String(data: runStdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
-            + (String(data: runStderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
-        if run.terminationStatus != 0 {
+        let (status, runOutput, timedOut) = try finish(run, within: limit)
+        if timedOut {
+            throw SourceHarnessError.runFailed("stopped after \(Int(limit)) seconds without an end\n\(runOutput)")
+        }
+        if status != 0 {
             throw SourceHarnessError.runFailed(runOutput)
         }
         return runOutput

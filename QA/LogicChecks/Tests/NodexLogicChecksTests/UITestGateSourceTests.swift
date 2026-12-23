@@ -6,50 +6,13 @@ import Testing
 /// UI-test reset path, has to sit inside an active `#if DEBUG` region. A LogicChecks
 /// target cannot compile the app in Release, so this scans the source.
 struct UITestGateSourceTests {
-    /// Blanks comments (line and nested block), keeping string literals, so a
-    /// commented-out call cannot satisfy or trip a check. Newlines are kept.
-    static func stripComments(_ source: String) -> String {
-        let c = Array(source.unicodeScalars)
-        var out = String.UnicodeScalarView()
-        var i = 0
-        let n = c.count
-        while i < n {
-            if c[i] == "/", i + 1 < n, c[i + 1] == "/" {
-                while i < n, c[i] != "\n" { out.append(" "); i += 1 }
-            } else if c[i] == "/", i + 1 < n, c[i + 1] == "*" {
-                var depth = 0
-                while i < n {
-                    if c[i] == "/", i + 1 < n, c[i + 1] == "*" {
-                        depth += 1; out.append(" "); out.append(" "); i += 2
-                    } else if c[i] == "*", i + 1 < n, c[i + 1] == "/" {
-                        depth -= 1; out.append(" "); out.append(" "); i += 2
-                        if depth == 0 { break }
-                    } else {
-                        out.append(c[i] == "\n" ? "\n" : " "); i += 1
-                    }
-                }
-            } else if c[i] == "\"" {
-                // Plain string literal: copy through the closing quote so "//" inside it survives.
-                out.append(c[i]); i += 1
-                while i < n, c[i] != "\"", c[i] != "\n" {
-                    if c[i] == "\\", i + 1 < n { out.append(c[i]); i += 1 }
-                    out.append(c[i]); i += 1
-                }
-                if i < n, c[i] == "\"" { out.append(c[i]); i += 1 }
-            } else {
-                out.append(c[i]); i += 1
-            }
-        }
-        return String(out)
-    }
-
     /// Lines of `source` (comments stripped) that are not inside an active `#if DEBUG`
     /// branch, as (1-based line number, text). `#else` and `#elseif` leave the branch;
     /// any other condition (including `!DEBUG` and compound ones) never counts as DEBUG.
-    static func linesOutsideDebug(_ source: String) -> [(Int, String)] {
+    static func linesOutsideDebug(_ source: String) throws -> [(Int, String)] {
         var stack: [Bool] = []  // true while this nesting level is an active DEBUG branch
         var result: [(Int, String)] = []
-        for (index, line) in stripComments(source).components(separatedBy: "\n").enumerated() {
+        for (index, line) in try SourceScan.stripComments(source).components(separatedBy: "\n").enumerated() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("#if ") {
                 stack.append(trimmed.dropFirst(4).trimmingCharacters(in: .whitespaces) == "DEBUG")
@@ -78,7 +41,7 @@ struct UITestGateSourceTests {
     func uiTestArgumentsAreOnlyReadInDebugBuilds() throws {
         var offenders: [String] = []
         for (path, text) in try Self.appSources() {
-            for (line, code) in Self.linesOutsideDebug(text) where code.contains("NODEX_UI_TEST") {
+            for (line, code) in try Self.linesOutsideDebug(text) where code.contains("NODEX_UI_TEST") {
                 offenders.append("\(path):\(line): \(code)")
             }
         }
@@ -87,11 +50,8 @@ struct UITestGateSourceTests {
 
     @Test
     func uiTestResetKeychainWipeIsDebugOnly() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/UITestBootstrap.swift"),
-            encoding: .utf8
-        )
-        let outside = Self.linesOutsideDebug(text).map(\.1)
+        let text = try SourceHarness.text("Nodex/App/UITestBootstrap.swift")
+        let outside = try Self.linesOutsideDebug(text).map(\.1)
         #expect(text.contains("KeychainHelper.deleteAll()"), "the reset path moved: update this check")
         #expect(
             !outside.contains { $0.contains("KeychainHelper.deleteAll(") || $0.contains("removePersistentDomain") },
@@ -101,11 +61,8 @@ struct UITestGateSourceTests {
 
     @Test
     func releaseStubsKeepTheBootstrapAPIInert() throws {
-        let text = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/UITestBootstrap.swift"),
-            encoding: .utf8
-        )
-        let outside = Self.linesOutsideDebug(text).map(\.1).joined(separator: "\n")
+        let text = try SourceHarness.text("Nodex/App/UITestBootstrap.swift")
+        let outside = try Self.linesOutsideDebug(text).map(\.1).joined(separator: "\n")
         // The non-DEBUG branch still declares every call site's symbol, all inert.
         #expect(outside.contains("static var isEnabled: Bool { false }"))
         #expect(outside.contains("static var keyFixture: IdentityFixture? { nil }"))
@@ -114,7 +71,7 @@ struct UITestGateSourceTests {
     }
 
     @Test
-    func gateScannerIgnoresCommentsAndFollowsConditionals() {
+    func gateScannerIgnoresCommentsAndFollowsConditionals() throws {
         let source = """
         // "-NODEX_UI_TESTING" in a comment
         #if DEBUG
@@ -127,7 +84,20 @@ struct UITestGateSourceTests {
         #endif
         /* let d = 1 */
         """
-        let outside = Self.linesOutsideDebug(source).map(\.1)
+        let outside = try Self.linesOutsideDebug(source).map(\.1)
         #expect(outside == ["let b = \"-NODEX_UI_TESTING\"", "let c = \"x\""])
+    }
+
+    /// A shell glob in a multi-line string opens no comment, so what follows it is still read.
+    @Test
+    func gateScannerReadsOnAfterAShellGlob() throws {
+        let source = """
+        static let speeds = \"\"\"
+        for f in /sys/class/net/*/speed; do cat "$f"; done
+        \"\"\"
+        let a = "-NODEX_UI_TESTING"
+        """
+        let outside = try Self.linesOutsideDebug(source).map(\.1)
+        #expect(outside.last == "let a = \"-NODEX_UI_TESTING\"")
     }
 }

@@ -16,65 +16,59 @@ extension SSHClient {
             throw SSHError.connectionFailed("Connection lost")
         }
 
-        return try await withCheckedThrowingContinuation { continuation in
-            let promise = channel.eventLoop.makePromise(of: String.self)
-            let completionGate = PromiseCompletionGate()
-            let childBox = NIOLockedValueBox<Channel?>(nil)
+        let promise = channel.eventLoop.makePromise(of: String.self)
+        let completionGate = PromiseCompletionGate()
+        let child = StreamChildCloser()
 
-            let timeoutTask = channel.eventLoop.scheduleTask(in: .seconds(Int64(timeout))) {
-                if completionGate.tryComplete() {
-                    promise.fail(SSHError.timeout)
-                    if let child = childBox.withLockedValue({ $0 }) {
-                        child.close(promise: nil)
-                    }
+        let opened: EventLoopFuture<Channel> = channel.pipeline.handler(type: NIOSSHHandler.self).flatMap { sshHandler in
+            let childPromise = channel.eventLoop.makePromise(of: Channel.self)
+            sshHandler.createChannel(childPromise, channelType: .session) {
+                childChannel, channelType in
+                guard case .session = channelType else {
+                    return childChannel.eventLoop.makeFailedFuture(
+                        SSHError.commandFailed("Invalid channel type")
+                    )
                 }
-            }
-
-            promise.futureResult.whenComplete { result in
-                timeoutTask.cancel()
-                switch result {
-                case .success(let output):
-                    continuation.resume(returning: output)
-                case .failure(let error):
-                    continuation.resume(throwing: error)
-                }
-            }
-
-            channel.pipeline.handler(type: NIOSSHHandler.self).flatMap { sshHandler in
-                let childPromise = channel.eventLoop.makePromise(of: Channel.self)
-                sshHandler.createChannel(childPromise, channelType: .session) {
-                    childChannel, channelType in
-                    guard case .session = channelType else {
-                        return childChannel.eventLoop.makeFailedFuture(
-                            SSHError.commandFailed("Invalid channel type")
+                do {
+                    try childChannel.pipeline.syncOperations.addHandlers(
+                        SSHSessionCommandHandler(
+                            command: command,
+                            resultPromise: promise,
+                            completionGate: completionGate,
+                            child: child
+                        ),
+                        SSHSessionErrorHandler(
+                            resultPromise: promise,
+                            completionGate: completionGate
                         )
-                    }
-                    do {
-                        try childChannel.pipeline.syncOperations.addHandlers(
-                            SSHSessionCommandHandler(
-                                command: command,
-                                resultPromise: promise,
-                                completionGate: completionGate
-                            ),
-                            SSHSessionErrorHandler(
-                                resultPromise: promise,
-                                completionGate: completionGate
-                            )
-                        )
-                        return childChannel.eventLoop.makeSucceededVoidFuture()
-                    } catch {
-                        return childChannel.eventLoop.makeFailedFuture(error)
-                    }
-                }
-                return childPromise.futureResult.map { child in
-                    childBox.withLockedValue { $0 = child }
-                    return child
-                }
-            }.whenFailure { error in
-                if completionGate.tryComplete() {
-                    promise.fail(error)
+                    )
+                    return childChannel.eventLoop.makeSucceededVoidFuture()
+                } catch {
+                    return childChannel.eventLoop.makeFailedFuture(error)
                 }
             }
+            return childPromise.futureResult
+        }
+        opened.whenFailure { error in
+            if completionGate.tryComplete() {
+                promise.fail(error)
+            }
+        }
+
+        do {
+            return try await withSSHTimeout(seconds: timeout, future: promise.futureResult) {
+                // Nobody waits any more. A child that is still opening closes without sending its command.
+                child.terminate()
+                if completionGate.tryComplete() {
+                    promise.fail(CancellationError())
+                }
+            }
+        } catch {
+            if let sshError = error as? SSHError, case .timeout = sshError, !child.isAttached {
+                // The server did not even open the channel: the connection is dead, not the command slow.
+                await dropUnanswering(connection, channel: channel)
+            }
+            throw error
         }
     }
 
@@ -86,7 +80,8 @@ extension SSHClient {
         let id = UUID().uuidString
         let marker = "__NODEX_STATUS__\(id)__"
         let wrapped = "\(rawCommand)\n_ns=$?\nprintf '\n\(marker)%d\n' \"$_ns\""
-        let output = try await executeDirect(on: server, rawCommand: wrapped, timeout: timeout)
+        let output = try await executeDirect(
+            on: server, rawCommand: LoginShellPolicy.portableScript(wrapped), timeout: timeout)
         if let parsed = CommandStatusParser().parse(output: output, id: id) {
             return PTYCommandResult(output: parsed.body, exitCode: parsed.exitCode)
         }
@@ -108,26 +103,32 @@ final class PromiseCompletionGate: @unchecked Sendable {
     }
 }
 
-private final class SSHSessionCommandHandler: ChannelInboundHandler {
+final class SSHSessionCommandHandler: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
 
     private let command: String
     private let resultPromise: EventLoopPromise<String>
     private let completionGate: PromiseCompletionGate
     private var outputBuffer = BoundedOutputBuffer(maxBytes: maxOutputSize)
+    private let child: StreamChildCloser
     private var exitStatus: Int?
+    private var exitSignal: String?
 
     init(
         command: String,
         resultPromise: EventLoopPromise<String>,
-        completionGate: PromiseCompletionGate
+        completionGate: PromiseCompletionGate,
+        child: StreamChildCloser
     ) {
         self.command = command
         self.resultPromise = resultPromise
         self.completionGate = completionGate
+        self.child = child
     }
 
     func channelActive(context: ChannelHandlerContext) {
+        // Attached before the exec request: a caller that has given up runs nothing on the server.
+        guard child.attach(context.channel) else { return }
         let exec = SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
         context.triggerUserOutboundEvent(exec, promise: nil)
     }
@@ -144,6 +145,9 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
         if let event = event as? SSHChannelRequestEvent.ExitStatus {
             exitStatus = event.exitStatus
+        } else if let event = event as? SSHChannelRequestEvent.ExitSignal {
+            // Sent in place of an exit status. The name is the server's text: only what a signal name can hold.
+            exitSignal = String(event.signalName.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(16))
         }
         context.fireUserInboundEventTriggered(event)
     }
@@ -157,6 +161,8 @@ private final class SSHSessionCommandHandler: ChannelInboundHandler {
             } else {
                 resultPromise.fail(SSHError.commandFailed("Exit \(status): \(output)"))
             }
+        } else if let exitSignal {
+            resultPromise.fail(SSHError.commandFailed("Ended by signal \(exitSignal) on the server: \(output)"))
         } else {
             resultPromise.fail(
                 SSHError.connectionFailed("Session closed before receiving exit status")

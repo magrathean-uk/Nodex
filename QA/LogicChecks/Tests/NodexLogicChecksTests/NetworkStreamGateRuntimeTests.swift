@@ -41,17 +41,21 @@ struct NetworkStreamGateRuntimeTests {
                 return AsyncThrowingStream { $0.finish() }
             }
             func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String? = nil) async throws -> String { "" }
+            func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String?, passwordIsTyped: Bool) async throws -> String { "" }
             func execute(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String { "" }
             func execute(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String { "" }
+            func execute(on server: HostConfig, rawCommand: String, input: String, timeout: TimeInterval = 10) async throws -> String { "" }
             func executeDirect(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10) async throws -> String { "" }
             func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws -> String { "" }
             func executeWithSudo(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String { "" }
-            func primeSudoTicket(on server: HostConfig, password: String, channel: CommandChannel = .ops) async throws {}
+            func primeSudoTicket(on server: HostConfig, password: String, passwordIsTyped: Bool, channel: CommandChannel = .ops) async throws {}
             func prewarmChannels(for server: HostConfig) async {}
+            func roundTrip(for server: HostConfig) async -> TimeInterval? { nil }
             func disconnect(server: HostConfig) async {}
             func commandMetricsSnapshot() -> [CommandMetricSample] { [] }
-            func cacheSudoPassword(for server: HostConfig, password: String) async {}
             func getCachedSudoPassword(for server: HostConfig) async -> String? { nil }
+            func clearCachedSudoPassword(for server: HostConfig) async {}
+            func sudoRejected(_ password: String, for server: HostConfig) async -> Bool { false }
         }
 
         enum ConnectionState: Equatable, Sendable {
@@ -68,7 +72,10 @@ struct NetworkStreamGateRuntimeTests {
             var connectionState: ConnectionState = .connected
             var network: [NetworkInterfaceSample] = []
             var isNetworkStreaming = false
+            var networkStreamServerID: UUID?
             var lastNetworkFrameAt: Date?
+            var networkStreamRequestedAt: Date?
+            var isDemoMode = false
             var networkStreamTask: Task<Void, Never>?
             var networkStreamToken = UUID()
             var stops: [(serverID: UUID, error: Error)] = []
@@ -111,7 +118,7 @@ struct NetworkStreamGateRuntimeTests {
         /// Starts the live stream for server A through the app's own startNetworkStreaming. `switchTo` selects
         /// another server before the queued start runs, as a server switch does.
         @MainActor
-        func start(_ label: String, hold: SSHError? = nil, streamFails failure: Error?, switchTo other: HostConfig? = nil)
+        func start(_ label: String, hold: SSHError? = nil, streamFails failure: Error?, switchTo other: HostConfig? = nil, demo: Bool = false)
             async -> Run
         {
             let base = SSHClient()
@@ -119,6 +126,7 @@ struct NetworkStreamGateRuntimeTests {
             let gate = HostKeyGatedSSHClient(base: base)
             if let hold { gate.hold(serverA.id, after: hold) }
             let vm = AppViewModel(sshClient: gate, hostConfig: serverA)
+            vm.isDemoMode = demo
             vm.startNetworkStreaming()
             if let other { vm.hostConfig = other }
             return Run(label: label, base: base, vm: vm)
@@ -130,6 +138,7 @@ struct NetworkStreamGateRuntimeTests {
             await start("rejected-credential", streamFails: SSHError.authenticationFailed("rejected")),
             await start("untrusted-key", streamFails: SSHError.hostKeyNotTrusted(host: "a.example")),
             await start("dropped-connection", streamFails: SSHError.connectionFailed("reset")),
+            await start("demo", streamFails: nil, demo: true),
         ]
         let switched = await start("server-switch", streamFails: SSHError.authenticationFailed("rejected"), switchTo: serverB)
         // The stream waits 2 s before it opens another connection: 3.5 s shows whether it did.
@@ -140,10 +149,37 @@ struct NetworkStreamGateRuntimeTests {
             let streaming = run.vm.isNetworkStreaming ? "on" : "ended"
             print("\(run.label) opened=\(opened) stopped=\(stopped) streaming=\(streaming)")
             print("\(run.label) retried=\(opened >= 2)")
+            print("\(run.label) readings=\(run.vm.lastNetworkFrameAt != nil)")
             await run.vm.stopNetworkStreaming()
         }
         let streamed = await switched.base.streamHosts
         print("server-switch stream=\(name(streamed.first)) stop=\(name(switched.vm.stops.first?.serverID))")
+
+        // A failed poll or a visit to another app stops the stream; only the user ends it.
+        let kept = await start("kept", streamFails: nil, demo: true)
+        await kept.vm.stopNetworkStreaming()
+        let interrupted = kept.vm.isNetworkStreaming
+        kept.vm.resumeNetworkStreaming()
+        let resumed = kept.vm.isNetworkStreaming
+        await kept.vm.stopNetworkStreaming()
+        kept.vm.hostConfig = serverB
+        kept.vm.resumeNetworkStreaming()
+        let onOtherServer = kept.vm.isNetworkStreaming
+        kept.vm.hostConfig = serverA
+        kept.vm.startNetworkStreaming()
+        await kept.vm.endNetworkStreaming()
+        kept.vm.resumeNetworkStreaming()
+        print("kept interrupted=\(interrupted) resumed=\(resumed) other-server=\(onOtherServer) after-end=\(kept.vm.isNetworkStreaming)")
+        // A demo screen that forgot to simulate its reading asks for the made-up host.
+        let demoBase = SSHClient()
+        var demoRefused = false
+        do {
+            _ = try await HostKeyGatedSSHClient(base: demoBase)
+                .executeStream(on: HostConfig(hostname: DemoServer.hostname), command: "cat /proc/net/dev")
+        } catch {
+            demoRefused = true
+        }
+        print("demo-gate refused=\(demoRefused) opened=\(await demoBase.streamsOpened)")
         """#
 
     static func run(prelude: String, scenarios: String) throws -> [String] {
@@ -151,14 +187,18 @@ struct NetworkStreamGateRuntimeTests {
             "actor NetworkMonitorService {", in: "Nodex/Models/Stores/Stores.swift")
         let sample = try ConnectionLifecycleRuntimeTests.declaration(
             "struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
-        let viewModel = try ["func startNetworkStreaming() {", "func stopNetworkStreaming() async {"].map {
+        let viewModel = try [
+            "func startNetworkStreaming() {", "func stopNetworkStreaming() async {",
+            "func runDemoNetworkStream(", "func applyNetworkStreamRates(",
+            "func endNetworkStreaming() async {", "func resumeNetworkStreaming() {",
+        ].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/App/AppViewModel+Helpers.swift")
         }
         let error = try ConnectionLifecycleRuntimeTests.declaration(
             "enum SSHError: Error, LocalizedError, Sendable {", in: "Nodex/Services/SSH/Client/SSHAbstractions.swift")
         let output = try SourceHarness.run(
             sourceFiles: ["Nodex/App/ServerMonitorSession.swift", "Nodex/App/FeaturePollScheduler.swift"],
-            program: prelude + "\n" + error + "\n" + monitor + "\n" + sample + "\n\nextension AppViewModel {\n"
+            program: prelude + SourceHarness.waitUntil + error + "\n" + monitor + "\n" + sample + "\n\nextension AppViewModel {\n"
                 + viewModel.joined(separator: "\n\n") + "\n}\n" + scenarios,
             linkNodexCore: true
         )
@@ -207,9 +247,7 @@ struct NetworkStreamGateRuntimeTests {
         let vm = AppViewModel(sshClient: HostKeyGatedSSHClient(base: base), hostConfig: HostConfig())
         vm.startNetworkStreaming()
         let monitor = vm.networkMonitor
-        while await monitor.subscriber == nil {
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
+        await waitUntil("the stream asks for updates") { await monitor.subscriber != nil }
         await vm.stopNetworkStreaming()
         await monitor.releaseSubscriber()
         try await Task.sleep(nanoseconds: 300_000_000)
@@ -233,6 +271,12 @@ struct NetworkStreamGateRuntimeTests {
         for line in expected {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
+    }
+
+    /// The user's request outlives an interruption, but neither a server switch nor the user's own stop.
+    @Test(.timeLimit(.minutes(5)))
+    func interruptedStreamGoesOnForItsServer() throws {
+        try Self.expectLines(["kept interrupted=false resumed=true other-server=false after-end=false"])
     }
 
     /// A server held for a rejected credential or a changed key: starting the live stream opens no connection,
@@ -261,6 +305,18 @@ struct NetworkStreamGateRuntimeTests {
             "untrusted-key opened=1 stopped=hostKey streaming=ended",
             "dropped-connection retried=true",
         ])
+    }
+
+    /// Demo mode makes its live rates up: the demo server does not exist, so nothing is opened for it.
+    @Test(.timeLimit(.minutes(5)))
+    func demoStreamShowsReadingsWithoutAConnection() throws {
+        try Self.expectLines(["demo opened=0 stopped=none streaming=on", "demo readings=true"])
+    }
+
+    /// The safeguard behind every demo screen: the gate refuses the demo host, whatever asks for it.
+    @Test(.timeLimit(.minutes(5)))
+    func theGateNeverDialsTheDemoHost() throws {
+        try Self.expectLines(["demo-gate refused=true opened=0"])
     }
 
     /// D48 medium 3: Stop while a Start awaits its subscription. When the Start resumes it starts no monitor, so

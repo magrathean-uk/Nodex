@@ -33,9 +33,17 @@ struct MetricPresentationPolicyTests {
         #expect(MetricFormatPolicy.rate(bytesPerSecond: 0) == "0 B/s")
     }
 
-    @Test func percentPrecision() {
+    @Test func compactPercentIsAWholeNumber() {
         #expect(MetricFormatPolicy.compactPercent(46.9) == "47%")
-        #expect(MetricFormatPolicy.detailPercent(46.94) == "46.9%")
+    }
+
+    @Test func uptimeNamesItsTwoLargestUnits() {
+        #expect(MetricFormatPolicy.uptime(seconds: 0) == nil)
+        #expect(MetricFormatPolicy.uptime(seconds: 42) == "Under a minute")
+        #expect(MetricFormatPolicy.uptime(seconds: 3_600) == "1 hour")
+        #expect(MetricFormatPolicy.uptime(seconds: 3_600 * 2 + 60) == "2 hours, 1 minute")
+        #expect(MetricFormatPolicy.uptime(seconds: 86_400 * 3 + 3_600 * 5 + 59) == "3 days, 5 hours")
+        #expect(MetricFormatPolicy.uptime(seconds: .max) != nil)
     }
 
     @Test func dfMountPointKeepsSpaces() {
@@ -44,6 +52,7 @@ struct MetricPresentationPolicyTests {
         #expect(fields?.mountPoint == "/mnt/My Backup Disk")
         #expect(fields?.totalBytes == 1000)
         #expect(fields?.usedBytes == 400)
+        #expect(fields?.usedPercent == 40)
         #expect(DFLineParser.parse("/dev/sda1 ext4 1 2 3 4%") == nil)
     }
 }

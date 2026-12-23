@@ -28,23 +28,27 @@ struct BackgroundAlertingRuntimeTests {
             struct Outcome { var posted: [String] = [], cleared: [String] = [], recovered: [String] = [] }
             @MainActor func cycle(
                 _ server: UUID, _ findings: [HealthFinding], cancelAfterFirst: Bool = false,
-                afterDecision: () -> Void = {}, duringPost: (HealthFinding) -> Void = { _ in }
+                refusesPosts: Bool = false, skipped: Set<UUID> = [],
+                afterDecision: () -> Void = {}, duringPost: @MainActor (HealthFinding) -> Void = { _ in }
             ) async -> Outcome {
                 let (stamp, state) = BackgroundAlertStore.beginEvaluation()
                 let seen = state.overrides[server] ?? [:]
                 let decision = AlertDeliveryPolicy.decide(
                     findings: findings, previouslyFiring: state.firing[server] ?? [:], overrides: seen,
-                    recentlyRecovered: state.recentlyRecovered[server] ?? [:], now: Date())
+                    skippedRuleIDs: skipped, recentlyRecovered: state.recentlyRecovered[server] ?? [:],
+                    unannounced: state.unannounced[server] ?? [:], now: Date())
                 afterDecision()
                 var outcome = Outcome()
                 var cancelled = false
                 await BackgroundAlertStore.deliver(
                     serverID: server, decision: decision, seenOverrides: seen, notifyRecoveries: true,
-                    isCancelled: { cancelled }, stamp: stamp,
+                    allRulesChecked: skipped.isEmpty, isCancelled: { cancelled }, stamp: stamp,
                     post: { f in
+                        if refusesPosts { return false }
                         outcome.posted.append(f.title)
                         duringPost(f)
                         if cancelAfterFirst { cancelled = true }
+                        return true
                     },
                     clearDelivered: { outcome.cleared += $0 },
                     postRecovery: { a in
@@ -66,6 +70,9 @@ struct BackgroundAlertingRuntimeTests {
             }
             func firingTitles(_ server: UUID) -> [String] {
                 (BackgroundAlertStore.loadState().firing[server] ?? [:]).values.map { $0.title }.sorted()
+            }
+            func unannouncedTitles(_ server: UUID) -> [String] {
+                (BackgroundAlertStore.loadState().unannounced[server] ?? [:]).values.map { $0.title }.sorted()
             }
             \(body)
             """
@@ -102,6 +109,46 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("ackB true"), "\(output)")
         #expect(output.contains("prunedC true"), "\(output)")
         #expect(output.contains("checked true"), "\(output)")
+    }
+
+    /// Changing the rules drops the alerts they no longer raise, so the next check posts no "Resolved" for a
+    /// fault that nobody measured again. The other alerts of the server stay as they were.
+    @Test func ruleChangeClearsItsAlertsWithoutARecoveryNote() throws {
+        let output = try runStore("""
+            let server = UUID(), named = UUID(), disk = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let old: [HealthRule] = [
+                .serviceFailed(id: named, serviceName: "nginx.service", severity: .critical, enabled: true),
+                .threshold(id: disk, metric: .disk, warning: 80, critical: 95, enabled: true),
+            ]
+            let full = finding(disk, "DISK threshold")
+            _ = await cycle(server, [finding(named, "Service failed: nginx.service"), full])
+            BackgroundAlertStore.snoozeRule(serverID: server, ruleID: named, duration: 3600)
+            let cleared = BackgroundAlertStore.rulesChanged(serverID: server, from: old, to: [old[1]])
+            print("cleared", cleared.count, "left", firingTitles(server))
+            print("snooze", BackgroundAlertStore.loadState().overrides[server]?[named] == nil)
+            let next = await cycle(server, [full])
+            print("next", next.posted, next.recovered)
+            """)
+        #expect(output.contains("cleared 1 left [\"DISK threshold\"]"), "\(output)")
+        #expect(output.contains("snooze true"), "\(output)")
+        #expect(output.contains("next [] []"), "\(output)")
+    }
+
+    /// The rule for any failed service has one finding per unit: acknowledging the first must not silence the next.
+    @Test func acknowledgedUnitDoesNotSilenceAnotherUnitOfTheSameRule() throws {
+        let output = try runStore("""
+            let server = UUID(), rule = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let first = finding(rule, "Service failed: a.service", .warning)
+            _ = await cycle(server, [first])
+            BackgroundAlertStore.acknowledgeRule(serverID: server, ruleID: rule)
+            let second = finding(rule, "Service failed: b.service", .warning)
+            print("posted", await cycle(server, [first, second]).posted)
+            print("again", await cycle(server, [first, second]).posted)
+            """)
+        #expect(output.contains("posted [\"Service failed: b.service\"]"), "\(output)")
+        #expect(output.contains("again []"), "\(output)")
     }
 
     @Test func concurrentUpdatesAreSerialised() throws {
@@ -165,6 +212,144 @@ struct BackgroundAlertingRuntimeTests {
             """)
         #expect(output.contains("first [\"A\"] [\"A\"]"), "\(output)")
         #expect(output.contains("second [\"B\"] [\"A\", \"B\"]"), "\(output)")
+    }
+
+    /// iOS shows nothing once the user has turned notifications off. A fault found then is known but not counted
+    /// as announced, so it is posted as soon as notifications are allowed again. When it ends first, nobody is
+    /// told that it recovered.
+    @Test func aRefusedPostIsMadeAgainByTheNextCycle() throws {
+        let output = try runStore("""
+            let server = UUID(), a = UUID(), b = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let refused = await cycle(server, [finding(a, "A")], refusesPosts: true)
+            print("refused", refused.posted, firingTitles(server), unannouncedTitles(server))
+            _ = await cycle(server, [], skipped: [a])
+            foreground(server, [finding(a, "A")])
+            print("still", firingTitles(server), unannouncedTitles(server))
+            let allowed = await cycle(server, [finding(a, "A")])
+            print("allowed", allowed.posted, firingTitles(server), unannouncedTitles(server))
+            _ = await cycle(server, [finding(a, "A"), finding(b, "B")], refusesPosts: true)
+            let gone = await cycle(server, [finding(a, "A")])
+            print("gone", gone.recovered, unannouncedTitles(server))
+            """)
+        #expect(output.contains("refused [] [] [\"A\"]"), "\(output)")
+        #expect(output.contains("still [] [\"A\"]"), "\(output)")
+        #expect(output.contains("allowed [\"A\"] [\"A\"] []"), "\(output)")
+        #expect(output.contains("gone [] []"), "\(output)")
+    }
+
+    /// A rule is deleted while the first of two alerts is being posted: the old rules raise nothing any more. A
+    /// rule that is added makes the finished check an incomplete one.
+    @Test func rulesThatChangeDuringTheDeliveryRaiseNothingMore() throws {
+        let output = try runStore("""
+            let server = UUID(), disk = UUID(), named = UUID(), port = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            let diskRule = HealthRule.threshold(id: disk, metric: .disk, warning: 80, critical: 95, enabled: true)
+            let old = [diskRule, .serviceFailed(id: named, serviceName: "nginx.service", severity: .warning, enabled: true)]
+            let run = await cycle(
+                server, [finding(disk, "DISK threshold"), finding(named, "Service failed: nginx.service", .warning)],
+                duringPost: { _ in _ = BackgroundAlertStore.rulesChanged(serverID: server, from: old, to: [diskRule]) })
+            print("posted", run.posted, firingTitles(server), unannouncedTitles(server))
+            func isComplete() -> Bool { BackgroundAlertStore.loadState().rulesCheckedAt[server] != nil }
+            print("removed", isComplete())
+            let added = [diskRule, HealthRule.portClosed(id: port, port: 443, severity: .warning, enabled: true)]
+            _ = BackgroundAlertStore.rulesChanged(serverID: server, from: [diskRule], to: added)
+            print("added", isComplete(), BackgroundAlertStore.loadState().lastCheckedAt[server] != nil)
+            """)
+        #expect(output.contains("posted [\"DISK threshold\"] [\"DISK threshold\"] []"), "\(output)")
+        #expect(output.contains("removed true"), "\(output)")
+        #expect(output.contains("added false true"), "\(output)")
+    }
+
+    /// A check that could not read the rules moves only the connection's time, not the rules'.
+    @Test func onlyACheckOfEveryRuleMovesTheRulesTime() throws {
+        let output = try runStore("""
+            let server = UUID(), rule = UUID()
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            _ = await cycle(server, [], skipped: [rule])
+            let blind = BackgroundAlertStore.loadState()
+            print("blind", blind.lastCheckedAt[server] != nil, blind.rulesCheckedAt[server] == nil)
+            _ = await cycle(server, [])
+            let full = BackgroundAlertStore.loadState()
+            print("full", full.rulesCheckedAt[server] == full.lastCheckedAt[server], full.rulesCheckedAt[server] != nil)
+            """)
+        #expect(output.contains("blind true true"), "\(output)")
+        #expect(output.contains("full true true"), "\(output)")
+    }
+
+    /// A refused sign-in is kept for later launches, stands only for the credential that was refused, and ends
+    /// with the user's own connection, a new credential or the server. The Fleet Board needs it without alerts too.
+    @Test func aRefusedSignInStandsUntilTheUserConnects() throws {
+        let output = try runStore("""
+            let server = UUID()
+            func standing(_ marker: String) -> String {
+                BackgroundAlertStore.loadState().signInProblems[server]?.standingOutcome(for: marker)?.rawValue ?? "none"
+            }
+            @discardableResult
+            func record(_ outcome: BackgroundSignInOutcome, _ marker: String = "old") -> BackgroundSignInProblem? {
+                BackgroundAlertStore.recordSignIn(outcome, marker: marker, host: "a.example", serverID: server)
+            }
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            print("recorded", record(.credentialRejected)?.pausedFor ?? "none", record(.notKnown) == nil)
+            print("standing", standing("old"), standing("new"))
+            let rejected = BackgroundSignInRule.finding(
+                for: .credentialRejected, serverDisplayName: "alpha", host: "a.example")!
+            let first = await cycle(server, [rejected])
+            let second = await cycle(server, [rejected])
+            print("posted", first.posted, second.posted)
+            print("cleared", BackgroundAlertStore.signInWorked(serverID: server) == [rejected.id])
+            print("after", standing("old"), firingTitles(server))
+            print("cut off", record(.signInCutOff)?.pausedFor ?? "none", record(.signInCutOff)?.pausedFor ?? "none")
+            print("accepted", record(.accepted) == nil, standing("old"))
+            record(.hostKeyNotTrusted)
+            print("untrusted", standing("old"), BackgroundAlertStore.loadState().signInProblems[server] != nil)
+            BackgroundAlertStore.setEnabled(false, serverID: server)
+            record(.credentialRejected)
+            print("off", standing("old"), BackgroundAlertStore.loadConfig().serverIDs.isEmpty)
+            let silent = await cycle(server, [rejected])
+            print("silent", silent.posted, firingTitles(server))
+            BackgroundAlertStore.setEnabled(true, serverID: server)
+            BackgroundAlertStore.setEnabled(false, serverID: server)
+            print("toggled", standing("old"))
+            BackgroundAlertStore.signInChanged(serverID: server, addressChanged: false)
+            print("changed", standing("old"))
+            record(.credentialRejected)
+            BackgroundAlertStore.removeServers([server])
+            print("removed", BackgroundAlertStore.loadState().signInProblems.isEmpty)
+            """)
+        #expect(output.contains("recorded old true"), "\(output)")
+        #expect(output.contains("standing credentialRejected none"), "\(output)")
+        #expect(output.contains("cut off none old"), "\(output)")
+        #expect(output.contains("accepted true none"), "\(output)")
+        #expect(output.contains("posted [\"Sign-in rejected\"] []"), "\(output)")
+        #expect(output.contains("cleared true"), "\(output)")
+        #expect(output.contains("after none []"), "\(output)")
+        #expect(output.contains("untrusted none true"), "\(output)")
+        #expect(output.contains("off credentialRejected true"), "\(output)")
+        #expect(output.contains("silent [] []"), "\(output)")
+        #expect(output.contains("toggled credentialRejected"), "\(output)")
+        #expect(output.contains("changed none"), "\(output)")
+        #expect(output.contains("removed true"), "\(output)")
+    }
+
+    /// A configuration saved before the setting for private addresses existed keeps its servers.
+    @Test func anOlderConfigurationStillDecodes() throws {
+        let output = try runStore("""
+            let server = UUID()
+            BackgroundAlertStore.defaults.set(
+                Data(#"{"serverIDs":["\\#(server.uuidString)"],"notifyRecoveries":false}"#.utf8),
+                forKey: BackgroundAlertStore.configKey)
+            print("old", BackgroundAlertStore.isEnabled(serverID: server), BackgroundAlertStore.loadConfig().notifyRecoveries)
+            print("default", BackgroundAlertStore.alertsWhenPrivateHostIsSilent(serverID: server))
+            BackgroundAlertStore.setAlertsWhenPrivateHostIsSilent(true, serverID: server)
+            print("on", BackgroundAlertStore.alertsWhenPrivateHostIsSilent(serverID: server))
+            BackgroundAlertStore.removeServers([server])
+            print("gone", BackgroundAlertStore.alertsWhenPrivateHostIsSilent(serverID: server))
+            """)
+        #expect(output.contains("old true false"), "\(output)")
+        #expect(output.contains("default false"), "\(output)")
+        #expect(output.contains("on true"), "\(output)")
+        #expect(output.contains("gone false"), "\(output)")
     }
 
     /// 1, recovery half: a cancel between two recoveries leaves the second one
@@ -335,8 +520,7 @@ struct BackgroundAlertingRuntimeTests {
     /// saves a whole state or configuration loaded earlier. The behaviour is
     /// tested above; this source check (comment-stripped) only guards the wiring.
     @Test func healthCheckUsesTheStoreDeliveryAndPrunesOnlyStaleServers() throws {
-        let raw = try String(
-            contentsOf: SourceHarness.repoFile("Nodex/App/AppViewModel+BackgroundAlerts.swift"), encoding: .utf8)
+        let raw = try SourceHarness.text("Nodex/App/AppViewModel+BackgroundAlerts.swift")
         let source = SourceScan.stripCommentsAndStrings(raw)
         #expect(source.contains("BackgroundAlertStore.deliver("))
         #expect(source.contains("BackgroundAlertStore.removeServers("))
@@ -347,7 +531,7 @@ struct BackgroundAlertingRuntimeTests {
         #expect(!source.contains("saveConfig("), "callers must not write a configuration copy")
 
         let store = SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile("Nodex/App/BackgroundAlertStore.swift"), encoding: .utf8))
+            try SourceHarness.text("Nodex/App/BackgroundAlertStore.swift"))
         let foreground = try body(of: "reconcileForeground(", in: store)
         #expect(foreground.contains("beginEvaluation()") && foreground.contains("checkedAt: nil, stamp: stamp"))
         #expect(store.contains("private static func saveState("))
@@ -390,42 +574,49 @@ struct BackgroundAlertingRuntimeTests {
 
     private func stripped(_ path: String) throws -> String {
         SourceScan.stripCommentsAndStrings(
-            try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+            try SourceHarness.text(path))
     }
 
     /// `AppViewModel` cannot be compiled by the harness, so the wiring is checked in comment-stripped
-    /// source order: the row is built from the completed evaluation and published after the
-    /// cancellation guard and before delivery can suspend; a cancelled or budget-skipped server never
-    /// reaches it; the publish re-checks the opt-in and the endpoint first.
+    /// source order: the row is built from the completed evaluation and published before delivery can
+    /// suspend; a cancelled or budget-skipped server never reaches it. Both the row and the alerts follow a
+    /// check of the opt-in and the endpoint.
     @Test func completedCheckPublishesItsRowBeforeDeliveryAndOnlyWhileCurrent() throws {
         let source = try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift")
-        let run = try body(of: "runBackgroundHealthCheck()", in: source)
-        let evaluate = try position(of: "BackgroundCheckEvaluator.evaluate(", in: run)
-        let publish = try position(of: "publishWidgetRow(", in: run)
-        let deliver = try position(of: "BackgroundAlertStore.deliver(", in: run)
-        #expect(run.components(separatedBy: "publishWidgetRow(").count == 2, "one publish call per server")
+        let complete = try body(of: "completeCheck(", in: source)
+        let evaluate = try position(of: "BackgroundCheckEvaluator.evaluate(", in: complete)
+        let publish = try position(of: "HealthWidgetCacheWriter.shared.upsert(", in: complete)
+        let deliver = try position(of: "BackgroundAlertStore.deliver(", in: complete)
+        #expect(source.components(separatedBy: "HealthWidgetCacheWriter.shared.upsert(").count == 2, "one publish call")
         #expect(evaluate < publish && publish < deliver, "publish sits between evaluation and delivery")
-        let guardBetween = run[run.index(run.startIndex, offsetBy: evaluate)..<run.index(run.startIndex, offsetBy: publish)]
-        #expect(guardBetween.contains("guard !Task.isCancelled"), "a cancelled check publishes nothing")
+        // Lost in a merge once: without the rules in force a rule that is gone reads as resolved.
+        let decideArgs = try arguments(of: "AlertDeliveryPolicy.decide(", in: complete)
+        #expect(decideArgs.contains("configuredRuleIDs: AlertDeliveryPolicy.ruleIDsInForce(target.rules)"), "\(decideArgs)")
+        #expect(decideArgs.contains("unannounced: seenState.unannounced[serverID]"), "\(decideArgs)")
+        // Rules that changed meanwhile judge nothing, but a refused sign-in is kept all the same.
+        let currentRules = "hasCurrentRules(target) else { return }"
+        #expect(try position(of: "applySignIn(reading, to: host)", in: complete) < position(of: currentRules, in: complete))
+        #expect(try position(of: currentRules, in: complete) < evaluate)
+        let current = "guard !Task.isCancelled, isStillChecked("
+        #expect(try position(of: current, in: complete) < evaluate, "a cancelled or outdated check publishes nothing")
+        let afterPublish = String(complete[complete.index(complete.startIndex, offsetBy: publish)...])
+        #expect(try position(of: current, in: afterPublish) < position(of: "BackgroundAlertStore.deliver(", in: afterPublish),
+                "nor does it alert when the server changed while the row was written")
+        #expect(try position(of: currentRules, in: afterPublish) < position(of: "BackgroundAlertStore.deliver(", in: afterPublish))
         // The widget row's coverage comes from THIS evaluation, in the publish call itself: the
         // notification decision above also names skippedRuleIDs, so a whole-run search proves nothing.
-        let publishArgs = try arguments(of: "publishWidgetRow(", in: run)
-        #expect(publishArgs.contains("findings: evaluation.findings"), "\(publishArgs)")
-        #expect(publishArgs.contains("skippedRuleIDs: evaluation.skippedRuleIDs"), "\(publishArgs)")
-        #expect(publishArgs.contains("checkedAt: now"), "\(publishArgs)")
+        let makeArgs = try arguments(of: "row: HealthWidgetRow.make(", in: complete)
+        #expect(makeArgs.contains("findings: evaluation.findings"), "\(makeArgs)")
+        #expect(makeArgs.contains("skippedRuleIDs: evaluation.skippedRuleIDs"), "\(makeArgs)")
+        #expect(makeArgs.contains("checkedAt: target.startedAt") && makeArgs.contains("outcome: outcome"), "\(makeArgs)")
+        #expect(makeArgs.contains("hasEnabledRules: !target.rules.isEmpty"), "\(makeArgs)")
 
-        let publisher = try body(of: "publishWidgetRow(", in: source)
-        let enabled = try position(of: "BackgroundAlertStore.isEnabled(serverID:", in: publisher)
-        let endpoint = try position(of: ".hostname == host.hostname", in: publisher)
-        let upsert = try position(of: "HealthWidgetCacheWriter.shared.upsert(", in: publisher)
-        let make = try position(of: "HealthWidgetRow.make(", in: publisher)
-        #expect(enabled < upsert && endpoint < upsert, "re-validate before anything is published")
-        #expect(upsert < make, "the upserted row is the one built from this evaluation")
-        #expect(publisher.contains(".port == host.port") && publisher.contains(".username == host.username"))
-        let makeArgs = try arguments(of: "HealthWidgetRow.make(", in: publisher)
-        #expect(makeArgs.contains("checkedAt: checkedAt") && makeArgs.contains("outcome: outcome"), "\(makeArgs)")
-        #expect(makeArgs.contains("findings: findings"), "\(makeArgs)")
-        #expect(makeArgs.contains("skippedRuleIDs: skippedRuleIDs"), "\(makeArgs)")
+        let check = try body(of: "isStillChecked(", in: source)
+        #expect(check.contains("BackgroundAlertStore.isEnabled(serverID:") && check.contains("&& isUnchanged(host)"))
+        let unchanged = try body(of: "isUnchanged(", in: source)
+        for field in ["hostname", "port", "username", "authMethod"] {
+            #expect(unchanged.contains("current.\(field) == host.\(field)"), "\(field)")
+        }
     }
 
     @Test func invalidationRemovesRowsOnDisableDeleteEndpointEditAndStaleRunStart() throws {
@@ -440,6 +631,8 @@ struct BackgroundAlertingRuntimeTests {
         let run = try body(of: "runBackgroundHealthCheck()", in: alerts)
         let retain = try position(of: "HealthWidgetCacheWriter.shared.retainOnly(serverIDs:", in: run)
         #expect(retain < (try position(of: "for serverID in", in: run)), "retain before the per-server loop")
+        #expect(try position(of: "!serversLoadFailed else", in: run) < retain,
+                "after a failed load the empty server list prunes nobody")
         #expect(run.contains("config.serverIDs"))
         let stale = try position(of: "staleServerIDs.insert(", in: run)
         let afterStale = String(run[run.index(run.startIndex, offsetBy: stale)...])
@@ -450,7 +643,14 @@ struct BackgroundAlertingRuntimeTests {
 
         let helpers = try stripped("Nodex/App/AppViewModel+Helpers.swift")
         let delete = try body(of: "deleteServer(", in: helpers)
-        #expect(delete.contains("HealthWidgetCacheWriter.shared.removeRows(serverIDs: [id])"))
+        #expect(try position(of: "servers = serverStore.servers", in: delete)
+                < position(of: "forgetBackgroundAlerts(for: id)", in: delete))
+        // The count follows the opt-in: otherwise the widget waits for a check of a server that is gone.
+        let forget = try body(of: "forgetBackgroundAlerts(", in: alerts)
+        let optOut = try position(of: "BackgroundAlertStore.removeServers([serverID])", in: forget)
+        let row = try position(of: "HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID]", in: forget)
+        let count = try position(of: "syncWidgetExpectedCount()", in: forget)
+        #expect(optOut < row && row < count)
         let saved = try body(of: "didSaveServer(", in: helpers)
         let remove = try position(of: "HealthWidgetCacheWriter.shared.removeRows(", in: saved)
         let change = try position(of: ".hostname != ", in: saved)
@@ -460,13 +660,55 @@ struct BackgroundAlertingRuntimeTests {
                 "removal covers every server, not only the selected one")
     }
 
-    /// A server whose name does not resolve costs a whole dial. Unless it moves back in the order, a few of them
-    /// use up every run before a server that can be checked.
-    @Test func aServerThatCouldNotBeCheckedGoesToTheBackOfTheOrder() throws {
-        let run = try body(of: "runBackgroundHealthCheck()", in: try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift"))
-        let skip = try #require(run.range(of: "guard probe.judgesServer else {"))
-        let branch = String(run[skip.upperBound...])
-        #expect(try position(of: "Self.recordLeadAttempt(serverID", in: branch) < position(of: "continue", in: branch))
+    /// The queue keeps the order fair between runs (tested in NodexCore). That only works when its turns are saved
+    /// after every step, also for a server whose name does not resolve, and read again by the next run.
+    @Test func theTurnsOfARunAreSavedAfterEveryStep() throws {
+        let run = try body(of: "checkServers(", in: try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift"))
+        #expect(try arguments(of: "BackgroundRunQueue(", in: run).contains("turns: Self.loadTurns()"))
+        let save = "Self.saveTurns(queue.turns)"
+        #expect(run.components(separatedBy: save).count == 4)
+        for (step, next) in [
+            ("queue.nextDial(", "group.addTask"), ("queue.nextMeasurement(", "group.addTask"),
+            ("case .dialled(", "guard probe.judgesServer("),
+        ] {
+            let start = try #require(run.range(of: step))
+            let rest = String(run[start.upperBound...])
+            #expect(try position(of: save, in: rest) < position(of: next, in: rest), "\(step)")
+        }
+    }
+
+    /// `AppViewModel` cannot be compiled by the harness. A credential that went out is remembered however the check
+    /// ends, and the app's own hold is never written down as an answer of the server.
+    @Test func aSignInIsRecordedOnlyWhenTheServerWasAsked() throws {
+        let source = try stripped("Nodex/App/AppViewModel+BackgroundAlerts.swift")
+        #expect(try body(of: "measure(", in: source).contains("reading = await signInAndRead("))
+        #expect(try body(of: "signInAndRead(", in: source).contains("tracker?.outcome(ranOutOfTime: !Task.isCancelled)"))
+        let complete = try body(of: "completeCheck(", in: source)
+        #expect(try position(of: "keepSignIn(of: reading, on: target.host)", in: complete)
+                < position(of: "applySignIn(", in: complete), "a check that is no longer wanted keeps it as well")
+        let run = try body(of: "checkServers(", in: source)
+        #expect(run.contains("for await step in group { keepSignIn(of: step) }"), "a run that iOS ends keeps them too")
+
+        let reading = try body(of: "backgroundReading(", in: source)
+        let start = try position(of: "as HostKeyHoldRefusal {", in: reading)
+        let refusal = String(reading.dropFirst(start))
+        #expect(!refusal[..<(try #require(refusal.range(of: "as SSHError {"))).lowerBound].contains("signInFailure"))
+        let apply = try body(of: "applySignIn(", in: source)
+        #expect(try position(of: "reading.signInFailure != nil else { return reading.signIn }", in: apply)
+                < position(of: "BackgroundAlertStore.recordSignIn(", in: apply))
+    }
+
+    /// Every way in which the user's own connection gets connected ends the pause of the background checks.
+    @Test func everyConnectionOfTheUsersEndsThePause() throws {
+        for (path, name) in [
+            ("Nodex/App/AppViewModel+Connection.swift", "reconnectWithBackoff(after"),
+            ("Nodex/App/AppViewModel+Polling.swift", "pollLoop("),
+            ("Nodex/App/AppViewModel+Connection.swift", "recoverAfterServicesRead()"),
+        ] {
+            let text = try body(of: name, in: try stripped(path))
+            let rest = String(text.dropFirst(try position(of: "connectionState = .connected", in: text)))
+            #expect(try position(of: "backgroundSignInWorked(for:", in: rest) < 200, "\(name)")
+        }
     }
 
     /// Without servers the app shows onboarding, which has no Reset App: the alert itself has to offer the retry.
@@ -480,6 +722,7 @@ struct BackgroundAlertingRuntimeTests {
     @Test func resetAppClearsTheWidgetRowsAfterTheServerRecords() throws {
         let demo = try stripped("Nodex/App/AppViewModel+Demo.swift")
         let reset = try body(of: "resetAppData()", in: demo)
+        #expect(reset.contains("ExportFolder.temporary.removeAll()"), "shared reports and exports go as well")
         let records = try position(of: "serverStore.reset()", in: reset)
         let clear = try position(of: "HealthWidgetCacheWriter.shared.retainOnly(", in: reset)
         #expect(records < clear, "rows are cleared after the server records")
@@ -518,6 +761,10 @@ struct BackgroundAlertingRuntimeTests {
             enum ConnectionState { case disconnected }
             enum HapticEvent { case warning }
             enum KeychainHelper { static func deleteAll() {} }
+            struct ExportFolder: Sendable {
+                static let temporary = ExportFolder()
+                func removeAll() {}
+            }
             @MainActor final class MetricsStore {
                 static let shared = MetricsStore()
                 func resetAll() -> Bool { true }
@@ -564,12 +811,8 @@ struct BackgroundAlertingRuntimeTests {
                 var isReconnecting = false
                 var reconnectAttempt = 0
                 var consecutiveFailures = 0
-                var latencyHistory: [TimeInterval] = []
                 var lastPollInterval: TimeInterval = 2
-                var lastJournalTimestamp: Date?
                 var journalUseRoot = false
-                var logEvents: [String] = []
-                var sshLogs: [String] = []
                 var temperatures = SystemTemperatures()
                 var distroDetectionAttempted = false
                 var hasConnectedOnce = false
@@ -580,9 +823,11 @@ struct BackgroundAlertingRuntimeTests {
                 var autoConnect = true
                 func disconnect() {}
                 func cancelAllTasks() {}
+                func resetFleetCheck() {}
                 func resetLiveData() {}
                 func resetConnectionState() {}
                 func releaseHostKeyHolds(ofDeleted server: HostConfig) {}
+                func forgetSudoPassword(of server: HostConfig) {}
                 func updateSystemSurfaceCatalog() {}
                 func triggerHaptic(_ event: HapticEvent) {}
             }
@@ -613,6 +858,55 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("toggled true true"), "\(output)")
     }
 
+    // MARK: - SSH probe
+
+    /// Real listeners on the loopback address. One accepts and stays silent, as a hung server's kernel does;
+    /// one sends other text; one sends a line of text and then the SSH greeting. Two close at once, as sshd does
+    /// above MaxStartups, with and without its notice.
+    @Test func onlyAnSSHGreetingCountsAsReachable() throws {
+        let output = try runProbe("""
+            /// A listener that sends `reply` to each connection and keeps it open or closes it. Returns its port.
+            func startListener(_ reply: String, closes: Bool = false) -> Int {
+                let server = socket(AF_INET, SOCK_STREAM, 0)
+                var address = sockaddr_in()
+                address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                address.sin_family = sa_family_t(AF_INET)
+                address.sin_addr.s_addr = inet_addr("127.0.0.1")
+                var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+                withUnsafeMutablePointer(to: &address) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        precondition(bind(server, $0, size) == 0)
+                        precondition(listen(server, 4) == 0)
+                        precondition(getsockname(server, $0, &size) == 0)
+                    }
+                }
+                Thread.detachNewThread {
+                    while true {
+                        let client = accept(server, nil, nil)
+                        guard client >= 0 else { return }
+                        let bytes = Array(reply.utf8)
+                        if !bytes.isEmpty { _ = send(client, bytes, bytes.count, 0) }
+                        if closes { close(client) }
+                    }
+                }
+                return Int(UInt16(bigEndian: address.sin_port))
+            }
+            func dial(_ port: Int) async -> BackgroundDialOutcome {
+                await ExternalProbe.sshProbe(host: "127.0.0.1", port: port, timeout: 1)
+            }
+            print("silent", await dial(startListener("")))
+            print("text", await dial(startListener("220 mail ready\\r\\n")))
+            print("greeting", await dial(startListener("Welcome\\r\\nSSH-2.0-test\\r\\n")))
+            print("busy", await dial(startListener("Exceeded MaxStartups\\r\\n", closes: true)))
+            print("closed", await dial(startListener("", closes: true)))
+            """)
+        #expect(output.contains("silent sshNotAnswering"), "\(output)")
+        #expect(output.contains("text sshNotAnswering"), "\(output)")
+        #expect(output.contains("greeting connected"), "\(output)")
+        #expect(output.contains("busy closedAtOnce"), "\(output)")
+        #expect(output.contains("closed closedAtOnce"), "\(output)")
+    }
+
     // MARK: - 19 redirects
 
     /// Every URL is keyed by its absolute string: a 302 to the listed location, a
@@ -620,6 +914,7 @@ struct BackgroundAlertingRuntimeTests {
     private func runProbe(_ body: String) throws -> String {
         let program = """
             import Foundation
+            import NodexCore
             final class Stub: URLProtocol {
                 static let lock = NSLock()
                 nonisolated(unsafe) static var requested: [String] = []

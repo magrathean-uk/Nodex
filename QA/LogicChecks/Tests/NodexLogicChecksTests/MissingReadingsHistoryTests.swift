@@ -16,6 +16,7 @@ struct MissingReadingsHistoryTests {
             program: """
             import Darwin
             import Foundation
+            import NodexCore
             import SwiftData
 
             Task { @MainActor in
@@ -50,9 +51,9 @@ struct MissingReadingsHistoryTests {
                     print("legacy", legacy.cpuUsage as Any, legacy.diskUsage as Any)
                     print("core", core.cpuUsage as Any, core.diskUsage as Any, core.networkRxBytes as Any)
                     print("observed", rows[1].diskObservedAt == base)
-                    let disk = store.latestValues(for: [serverID]) { $0.diskUsage }
-                    print("latestDisk", disk.first?.value as Any)
-                    let csv = store.exportCSV(for: serverID, since: .distantPast)
+                    store.loadLatestReadings(for: [serverID])
+                    print("latestDisk", store.latestReadings[serverID]?.disk?.value as Any)
+                    let csv = HistoryCSVFormatter.render(store.historyObservations(for: serverID, since: .distantPast))
                     print(csv.split(separator: "\\n").last!.split(separator: ",", omittingEmptySubsequences: false).dropFirst().joined(separator: "|"))
                     exit(0)
                 } catch {

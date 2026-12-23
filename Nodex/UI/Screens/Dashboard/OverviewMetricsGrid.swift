@@ -11,13 +11,12 @@ import SwiftUI
 extension OverviewView {
     var metricsGrid: some View {
         let overview = viewModel.overview
-        let now = Date()
+        let now = readingNow
         let memoryReading = MetricReadingPolicy.memory(used: overview.memUsedBytes, total: overview.memTotalBytes)
         let memoryMeasured = memoryReading != .waiting
         let cpuReading = MetricReadingPolicy.cpu(percent: overview.cpuUsagePercent, isWaiting: overview.cpuIsWaiting)
         let diskReading = MetricReadingPolicy.rootDisk(
-            used: overview.rootUsedBytes, total: overview.rootTotalBytes,
-            observedAt: overview.rootObservedAt, now: now)
+            percent: overview.rootVolume?.usagePercent, observedAt: overview.volumesObservedAt, now: now)
         let swapReading = MetricReadingPolicy.swap(
             used: overview.swapUsedBytes, total: overview.swapTotalBytes, memoryMeasured: memoryMeasured)
 
@@ -26,21 +25,49 @@ extension OverviewView {
                 CpuDetailView(snapshot: viewModel.overview, history: viewModel.cpuHistory)
                     .onAppear { NodexTelemetry.recordMetricView("cpu") }
             } label: {
-                metricRow("CPU", systemImage: "cpu", reading: cpuReading)
+                metricRow("CPU", systemImage: "cpu", reading: viewModel.agedCoreReading(cpuReading, now: now))
             }
+            .accessibilityIdentifier("overview.reading.cpu")
+            .id(Self.topRowID)
             NavigationLink {
                 MemoryDetailView(snapshot: viewModel.overview)
                     .onAppear { NodexTelemetry.recordMetricView("memory") }
             } label: {
-                metricRow("Memory", systemImage: "memorychip", reading: memoryReading)
+                metricRow(
+                    "Memory", systemImage: "memorychip", reading: viewModel.agedCoreReading(memoryReading, now: now))
             }
+            .accessibilityIdentifier("overview.reading.memory")
             NavigationLink {
                 DiskDetailView(snapshot: viewModel.overview)
                     .onAppear { NodexTelemetry.recordMetricView("disk") }
             } label: {
                 metricRow("Disk", systemImage: "internaldrive", reading: diskReading)
             }
-            metricRow("Swap", systemImage: "arrow.left.arrow.right", reading: swapReading)
+            .accessibilityIdentifier("overview.reading.disk")
+            metricRow(
+                "Swap", systemImage: "arrow.left.arrow.right", reading: viewModel.agedCoreReading(swapReading, now: now))
+            uptimeRow(now: now, isMeasured: memoryMeasured)
+        }
+    }
+
+    /// `isMeasured` tells a server that reports no uptime from one that has not been read.
+    private func uptimeRow(now: Date, isMeasured: Bool) -> some View {
+        let uptime = MetricFormatPolicy.uptime(seconds: viewModel.overview.uptimeSeconds)
+        return LabeledContent {
+            VStack(alignment: .trailing) {
+                Text(uptime ?? (isMeasured ? "Unavailable" : viewModel.pendingReadingText))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                if uptime != nil, let measured = viewModel.lastUpdated,
+                    viewModel.overviewFreshnessState(now: now) == .stale
+                {
+                    Text(ReadingAge.measured(at: measured))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } label: {
+            Label("Uptime", systemImage: "timer")
         }
     }
 
@@ -70,7 +97,7 @@ extension OverviewView {
                         .contentTransition(.numericText())
                         .animation(DS.valueChange, value: percent)
                     if case .stale(_, let observedAt) = reading {
-                        Text("Measured \(observedAt.formatted(.relative(presentation: .named)))")
+                        Text(ReadingAge.measured(at: observedAt))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -84,7 +111,7 @@ extension OverviewView {
     private func readingText(_ reading: ReadingDisplay) -> String {
         switch reading {
         case .value(let value), .stale(let value, _): String(format: "%.0f%%", value)
-        case .waiting: "Waiting"
+        case .waiting: viewModel.pendingReadingText
         case .unavailable: "Unavailable"
         case .absent: "None"
         }
@@ -99,12 +126,19 @@ extension OverviewView {
         let samples = viewModel.cpuHistory
         return Card(title: "Recent Trend") {
             if samples.count >= 2 {
-                Chart(samples, id: \.date) { sample in
+                // The line breaks where nothing was measured; a sample alone between two breaks is a point.
+                Chart(trendPoints(samples)) { point in
                     LineMark(
-                        x: .value("Time", sample.date),
-                        y: .value("CPU", sample.value)
+                        x: .value("Time", point.date),
+                        y: .value("CPU", point.value),
+                        series: .value("Segment", point.segment)
                     )
                     .foregroundStyle(DS.accentPrimary)
+                    if point.isIsolated {
+                        PointMark(x: .value("Time", point.date), y: .value("CPU", point.value))
+                            .symbolSize(30)
+                            .foregroundStyle(DS.accentPrimary)
+                    }
                 }
                 .chartYScale(domain: 0...100)
                 .chartYAxis {
@@ -115,7 +149,9 @@ extension OverviewView {
                 }
                 .frame(height: 96)
             } else {
-                Text("Collecting readings")
+                Text(
+                    MonitoringContextPolicy.awaitsReadings(viewModel.monitoringConnectionKind)
+                        ? "Collecting readings" : "Connect to see readings")
                     .foregroundStyle(DS.textSecondary)
             }
             NavigationLink {
@@ -125,6 +161,11 @@ extension OverviewView {
             }
         }
     }
+
+    private func trendPoints(_ samples: [ChartSample]) -> [ChartPlotPoint] {
+        ChartSeriesPolicy.plot(
+            samples, maxGap: ChartGapPolicy.liveMaxGap(pollInterval: viewModel.configuredPollInterval))
+    }
 }
 
 // MARK: - Metrics Instructions
@@ -133,17 +174,9 @@ extension OverviewView {
     @ViewBuilder
     var metricsInstructionsSection: some View {
         let guidance = viewModel.capabilityGuidance
-        if viewModel.connectionState != .connected {
-            Card {
-                CardRow(
-                    title: "Enhanced tools",
-                    subtitle: enhancedToolsSubtitle,
-                    leadingIcon: "bolt.horizontal",
-                    leadingIconColor: DS.textSecondary
-                )
-            }
-        } else if !guidance.showsGuidance {
-            // Confirmed complete coverage: nothing to suggest.
+        if viewModel.connectionState != .connected || !guidance.showsGuidance {
+            // The tools are checked over a connection, and its state has a card of its own. Confirmed complete
+            // coverage has nothing to suggest either.
             EmptyView()
         } else {
             switch guidance.status {
@@ -203,20 +236,25 @@ extension OverviewView {
                 }
                 if !guidance.missingPackages.isEmpty {
                     VStack(alignment: .leading, spacing: AppSpacing.s) {
-                        Text("Run on your server to install missing:")
+                        Text(installCommand(for: guidance.missingPackages) == nil
+                            ? "Install with this server's package manager:"
+                            : "Run on your server to install missing:")
                             .font(.subheadline)
                             .foregroundStyle(DS.textSecondary)
-                        Text(installCommand(for: guidance.missingPackages))
+                        Text(installCommand(for: guidance.missingPackages)
+                            ?? guidance.missingPackages.joined(separator: " "))
                             .font(DS.codeFont)
                             .textSelection(.enabled)
                     }
-                    ShareLink(item: installCommand(for: guidance.missingPackages)) {
-                        Label("Share command", systemImage: "square.and.arrow.up")
+                    if let command = installCommand(for: guidance.missingPackages) {
+                        ShareLink(item: command) {
+                            Label("Share command", systemImage: "square.and.arrow.up")
+                        }
+                        .simultaneousGesture(
+                            TapGesture().onEnded {
+                                viewModel.triggerHaptic(.selection)
+                            })
                     }
-                    .simultaneousGesture(
-                        TapGesture().onEnded {
-                            viewModel.triggerHaptic(.selection)
-                        })
                 }
                 Button {
                     retryCapabilityCheck()
@@ -255,20 +293,13 @@ extension OverviewView {
         return parts.joined(separator: "; ")
     }
 
-    private var enhancedToolsSubtitle: String {
-        switch viewModel.connectionState {
-        case .connecting:
-            return "Checking once connected"
-        case .error(let message):
-            return message
-        default:
-            return "Connect to detect installed utilities"
-        }
-    }
-
-    fileprivate func installCommand(for packages: [String]) -> String {
+    /// Nil when the probe found none of the package managers Nodex knows, as on Alpine: a command for another
+    /// one would not run there.
+    fileprivate func installCommand(for packages: [String]) -> String? {
         let pkgs = packages.joined(separator: " ")
-        let manager = viewModel.capabilities?.packageManager ?? viewModel.hostConfig.distro.packageManager
+        let probed = viewModel.capabilities
+        guard let manager = probed == nil ? viewModel.hostConfig.distro.packageManager : probed?.packageManager
+        else { return nil }
         switch manager {
         case .apt: return "sudo apt update && sudo apt install -y \(pkgs)"
         case .dnf: return "sudo dnf install -y \(pkgs)"

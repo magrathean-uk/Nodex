@@ -121,6 +121,36 @@ struct HealthWidgetCacheRuntimeTests {
             """)
     }
 
+    /// A row written while the clock was days ahead must not turn away the checks made after it was corrected.
+    @Test func aRowDatedAheadOfTheClockGivesWay() throws {
+        _ = try runWriter("""
+            let a = UUID()
+            let now = Date().timeIntervalSinceReferenceDate
+            await writer.upsert(row: row(a, .clear, at: now + 2 * 86_400))
+            await writer.upsert(row: row(a, .unreachable, at: now))
+            check(cache.load()?.rows == [row(a, .unreachable, at: now)], "a check made now replaces the row from the future")
+            await writer.removeRows(serverIDs: [a], at: Date().addingTimeInterval(2 * 86_400))
+            await writer.upsert(row: row(a, .warning, at: now + 1))
+            check(cache.load()?.rows == [row(a, .warning, at: now + 1)], "nor does an invalidation from the future block it")
+            """)
+    }
+
+    /// A rule was added after the check of `a`, so its row is no full answer; a later check of `b` read it.
+    @Test func aRowOlderThanTheRulesIsPartial() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID()
+            await writer.upsert(row: row(a, .clear, at: 1_000))
+            await writer.upsert(row: row(b, .clear, at: 3_000))
+            let changed = Date(timeIntervalSinceReferenceDate: 2_000)
+            let before = reloads.count
+            await writer.markPartial(checkedBy: [a: changed, b: changed, UUID(): changed])
+            check(cache.load()?.rows == [row(a, .clear, at: 1_000, partial: true), row(b, .clear, at: 3_000)], "only the older row")
+            check(reloads.count == before + 1, "the widget shows it at once")
+            await writer.markPartial(checkedBy: [a: changed])
+            check(reloads.count == before + 1, "and is left alone when nothing changes")
+            """)
+    }
+
     @Test func corruptOrNewerFileReadsAsNilAndTheNextWriteReplacesIt() throws {
         _ = try runWriter("""
             let a = UUID()
@@ -266,7 +296,7 @@ struct HealthWidgetCacheRuntimeTests {
             linkNodexCore: true)
         #expect(output.contains("health-widget.json"))
 
-        let source = try String(contentsOf: SourceHarness.repoFile(Self.readerFile), encoding: .utf8)
+        let source = try SourceHarness.text(Self.readerFile)
         let code = source.split(separator: "\n", omittingEmptySubsequences: false)
             .map { line -> String in
                 guard let range = line.range(of: "//") else { return String(line) }

@@ -4,7 +4,7 @@ import Testing
 /// Wiring guards for #42, #57 and #59. The decisions are tested by calling NodexCore (`RootNavigationPolicyTests`).
 struct NavigationAndMotionWiringTests {
     private func source(_ path: String) throws -> String {
-        SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
+        SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
     }
 
     @Test func tabContainerHasOneStructureAtEveryWidth() throws {
@@ -25,13 +25,52 @@ struct NavigationAndMotionWiringTests {
     @Test func tabsUseSharedDestinationWording() throws {
         let tab = try source("Nodex/UI/Navigation/RootTab.swift")
         #expect(tab.contains("RootDestination"))
-        #expect(!tab.contains("gearshape"))
+        let written = try SourceScan.stripComments(SourceHarness.text("Nodex/UI/Navigation/RootTab.swift"))
+        #expect(!Self.namesASymbol(written))
+    }
+
+    /// The names and symbols of the tabs come from `RootDestination`, not from strings of the app's own.
+    private static func namesASymbol(_ code: String) -> Bool { code.contains("gearshape") }
+
+    @Test func aSymbolNamedInTheTabsIsFound() throws {
+        let old = try SourceScan.stripComments("case .settings: return \"gearshape.fill\"")
+        #expect(Self.namesASymbol(old))
     }
 
     @Test func overviewOrderComesFromThePolicyAndShowsReadingsFirst() throws {
         let view = try source("Nodex/UI/Screens/Dashboard/OverviewView.swift")
         #expect(view.contains("OverviewLayoutPolicy.order("))
-        #expect(!view.contains("fleetSnapshotSection\n            metricsGrid"))
+        // The list is built from that order alone, and the tools and fleet sections are drawn by it.
+        #expect(view.contains("ForEach(sections, id:"))
+        #expect(view.contains("case .fleet: FleetBoardSection("))
+    }
+
+    /// The board is the one list that names a server in trouble, so its rows lead to that server.
+    @Test func fleetBoardRowsOpenTheirServer() throws {
+        let board = try source("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift")
+        #expect(board.components(separatedBy: "action: { openServer(exception.serverID) }").count == 3)
+        #expect(board.contains("action: { openServer(server.id) }"))
+        let view = try source("Nodex/UI/Screens/Dashboard/OverviewView.swift")
+        #expect(view.contains("switchServerAndReconnect(id)"))
+    }
+
+    /// The short readings of the other servers go through the gate, ask the user nothing and never use sudo.
+    @Test func fleetCheckUsesTheGateWithoutPromptsOrSudo() throws {
+        let check = try source("Nodex/App/AppViewModel+FleetCheck.swift")
+        #expect(check.contains("AppViewModel.signInAndRead(") && !check.lowercased().contains("sudo"))
+        #expect(check.contains("sshClient.heldRefusal(for: server.id)") && check.contains("applySignIn(reading, to: host)"))
+        let shared = "Nodex/App/AppViewModel+BackgroundAlerts.swift"
+        let signIn = try ConnectionLifecycleRuntimeTests.declaration("nonisolated static func signInAndRead(", in: shared)
+        #expect(signIn.contains("client.backgroundReading("))
+        let reading = try SourceScan.stripComments(
+            ConnectionLifecycleRuntimeTests.declaration("func backgroundReading(", in: shared))
+        #expect(reading.contains("HostKeyTrustMode.$mayPrompt.withValue(false)"))
+        #expect(reading.contains("try await gated(host)"))
+        #expect(reading.contains("plan.privilege == .user") && !reading.lowercased().contains("sudo"))
+        let apply = try ConnectionLifecycleRuntimeTests.declaration("func applySignIn(", in: shared)
+        #expect(apply.contains("sshClient.hold(host.id, after: failure)"))
+        let view = try source("Nodex/UI/Screens/Dashboard/OverviewView.swift")
+        #expect(view.contains("scenePhase == .active && !appLock.isCovered"))
     }
 
     @Test func idleRowsAndRevealsCarryNoPerpetualOrStaleMotion() throws {
@@ -45,8 +84,8 @@ struct NavigationAndMotionWiringTests {
     }
 
     @Test func globalAccentMatchesTheTokenAccent() throws {
-        let accent = try String(contentsOf: SourceHarness.repoFile("Nodex/App/Assets.xcassets/AccentColor.colorset/Contents.json"), encoding: .utf8)
-        let token = try String(contentsOf: SourceHarness.repoFile("Nodex/App/Assets.xcassets/AccentPrimary.colorset/Contents.json"), encoding: .utf8)
+        let accent = try SourceHarness.text("Nodex/App/Assets.xcassets/AccentColor.colorset/Contents.json")
+        let token = try SourceHarness.text("Nodex/App/Assets.xcassets/AccentPrimary.colorset/Contents.json")
         #expect(accent == token)
     }
 }

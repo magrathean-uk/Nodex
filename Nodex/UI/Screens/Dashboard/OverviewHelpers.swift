@@ -20,17 +20,8 @@ extension OverviewView {
         await viewModel.refreshMetricsNow()
     }
 
-    /// nil when the capacity is unknown; an unknown total is never shown as 0%.
-    func percentage(used: Int64, total: Int64) -> Double? {
-        MetricReadingPolicy.percent(used: used, total: total)
-    }
-
     func tint(for percent: Double) -> Color {
         MetricSeverityPolicy.percent(percent).color
-    }
-
-    func cpuTint(_ value: Double) -> Color {
-        MetricSeverityPolicy.percent(value).color
     }
 
     func refreshCapabilitiesIfNeeded() async {
@@ -41,11 +32,6 @@ extension OverviewView {
         capabilitiesRefreshInProgress = true
         await viewModel.refreshCapabilities()
         capabilitiesRefreshInProgress = false
-    }
-
-    func average(_ values: [Double]) -> Double {
-        guard !values.isEmpty else { return 0 }
-        return values.reduce(0, +) / Double(values.count)
     }
 }
 
