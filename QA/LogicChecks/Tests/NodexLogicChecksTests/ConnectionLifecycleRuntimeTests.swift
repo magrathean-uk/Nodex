@@ -1774,6 +1774,8 @@ struct ConnectionLifecycleRuntimeTests {
         model.startServicesPolling()  // ServicesView.onAppear
         await model.sshClient.base.script([SSHError.authenticationFailed("Wrong username or password.")])
         model.monitoringService.pollOutcomes = Array(repeating: refused, count: 5)  // the connection drops
+        // For the Services poll as well: a read that works would bring the connection back before the retry.
+        model.monitoringService.servicesOutcomes = Array(repeating: refused, count: 100)
         await waitFor(20) { await attempts(model) >= 2 }  // five failed polls, then the first retry
         await pause()
         let before = await contacts(model)
@@ -1789,6 +1791,7 @@ struct ConnectionLifecycleRuntimeTests {
         AppCredentialStore.live.ids.insert("auth-credhold-new")
         _ = model.commitServerCredentials(changed)  // Settings: the password re-entered
         print("credhold-after-credential-change=held=\(model.sshClient.isHeld(model.hostConfig.id))")
+        model.monitoringService.servicesOutcomes = []
         await model.retryConnection(serverID: model.hostConfig.id)
         await pause()
         print("credhold-after-retry=\(state(model))")
