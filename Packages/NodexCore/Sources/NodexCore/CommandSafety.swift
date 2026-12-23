@@ -238,22 +238,31 @@ public enum HardenedCommandBuilder {
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
+    /// The journal as the alerts check reads it: errors and worse from every source, and everything the failed
+    /// units logged. Unfiltered, routine messages would use up the line limit and push errors out unseen.
     public static func recentJournalWindow(
         minutesBack: Int,
         lines: Int,
         useRoot: Bool,
-        windowEnd: Date?
+        windowEnd: Date?,
+        failedUnits: [String] = []
     ) throws -> String {
         let lookback = try BoundedRemoteInt.journalLookbackMinutes(minutesBack).value
         let count = try BoundedRemoteInt.recentJournalLines(lines).value
+        // Few enough units to fit the shell's input line; an invalid name never reaches the command.
+        let units = try failedUnits
+            .compactMap { try? SystemdUnitName($0, requireService: true) }
+            .prefix(10)
+            .map { try ShellArgument.quote("_SYSTEMD_UNIT=\($0.rawValue)", field: "systemd unit") }
+        let matches = (["PRIORITY=0 PRIORITY=1 PRIORITY=2 PRIORITY=3"] + units).joined(separator: " + ")
 
         let base: String
         if let windowEnd {
             let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
             base =
-                "\(journalctl) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=json --no-pager --lines=\(count)"
+                "\(journalctl) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=json --no-pager --lines=\(count) \(matches)"
         } else {
-            base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count)"
+            base = "\(journalctl) --since='-\(lookback) minutes' --output=json --no-pager --lines=\(count) \(matches)"
         }
 
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
@@ -266,6 +275,7 @@ public enum HardenedCommandBuilder {
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base
     }
 
+    /// ISO times, so that `ServiceJournalPage` can tell where a page that reached the line limit begins.
     public static func serviceJournalWindow(
         unit: String,
         minutesBack: Int,
@@ -281,10 +291,10 @@ public enum HardenedCommandBuilder {
         if let windowEnd {
             let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
             base =
-                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --no-pager --lines=\(count)"
+                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since=\(try ShellArgument.quote(journalDateString(start), field: "journal date")) --until=\(try ShellArgument.quote(journalDateString(windowEnd), field: "journal date")) --output=short-iso --no-pager --lines=\(count)"
         } else {
             base =
-                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since='-\(lookback) minutes' --no-pager --lines=\(count)"
+                "\(journalctl) -u \(try ShellArgument.quote(validated.rawValue)) --since='-\(lookback) minutes' --output=short-iso --no-pager --lines=\(count)"
         }
 
         return useRoot ? "sudo -n sh -c \(try ShellArgument.quote(base))" : base

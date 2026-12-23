@@ -91,12 +91,25 @@ public struct AlertsCheckStatus: Equatable, Sendable {
     public var windowMinutes: Int?
     public var failure: String?
     public var isChecking: Bool
+    /// What the last successful check could not see.
+    public var gaps: AlertsCheckGaps
 
-    public init(lastSuccess: Date? = nil, windowMinutes: Int? = nil, failure: String? = nil, isChecking: Bool = false) {
+    public init(
+        lastSuccess: Date? = nil, windowMinutes: Int? = nil, failure: String? = nil, isChecking: Bool = false,
+        gaps: AlertsCheckGaps = AlertsCheckGaps()
+    ) {
         self.lastSuccess = lastSuccess
         self.windowMinutes = windowMinutes
         self.failure = failure
         self.isChecking = isChecking
+        self.gaps = gaps
+    }
+
+    /// Whether the journal should be read again: never read, failed, or older than `interval`.
+    public func isDue(after interval: TimeInterval, now: Date = .now) -> Bool {
+        guard failure == nil, let lastSuccess else { return true }
+        let age = now.timeIntervalSince(lastSuccess)
+        return age < 0 || age >= interval
     }
 
     public enum Summary: Equatable, Sendable {
@@ -108,7 +121,8 @@ public struct AlertsCheckStatus: Equatable, Sendable {
     }
 
     public func summary(active: Int, resolved: Int) -> Summary {
-        if let failure, !isChecking { return .failed(message: failure, lastChecked: lastSuccess) }
+        // While a retry runs, an earlier reading stays marked as out of date until the retry succeeds.
+        if let failure, !isChecking || lastSuccess != nil { return .failed(message: failure, lastChecked: lastSuccess) }
         guard let lastSuccess, let windowMinutes else { return isChecking ? .checking : .unchecked }
         return .checked(at: lastSuccess, windowMinutes: windowMinutes, active: active, resolved: resolved,
                         isRefreshing: isChecking)

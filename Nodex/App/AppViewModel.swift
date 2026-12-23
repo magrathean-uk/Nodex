@@ -71,12 +71,17 @@ final class AppViewModel {
     var reconnectAttempt: Int = 0
     var temperatures: SystemTemperatures = SystemTemperatures()
 
-    /// Set by RootTabView when the Alerts tab becomes active/inactive.
-    /// Controls journal fetch depth: 400 lines when visible, 50 in background.
-    var alertsExpanded: Bool = false
     /// What the last journal check for the selected server really did (#33).
     var alertsCheck = AlertsCheckStatus()
     var alertsChecksInFlight = 0
+    /// The journal read in progress, which a second request for the same server joins.
+    struct AlertsRead {
+        let id: UUID
+        let serverID: UUID
+        let useRoot: Bool
+        let task: Task<FeaturePollCoordinator.PollResult, Never>
+    }
+    @ObservationIgnored var alertsRead: AlertsRead?
     var alertsPollOwners = PollOwnerSet()
 
     var dockerContainers: [DockerContainer] = []

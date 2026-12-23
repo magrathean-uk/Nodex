@@ -168,7 +168,22 @@ struct HostileServerOutputRuntimeTests {
             print("journal \(label) threw \(error.localizedDescription)")
         }
     }
+    func journalGaps(_ label: String, _ raw: String) {
+        do {
+            let reading = try Parsers.parseJournal(from: raw)
+            print("gaps \(label)=\(reading.events.count)/\(reading.unreadableEntries)/\(reading.hiddenFromAccount)")
+        } catch {
+            print("gaps \(label) threw")
+        }
+    }
     func journals() {
+        let hint = "Hint: You are currently not seeing messages from other users and the system.\n"
+            + "      Users in groups 'adm', 'systemd-journal' can see all messages.\n      Pass -q to turn off this notice.\n"
+        journalGaps("one-unreadable", "{ broken\n" + #"{"MESSAGE":"ok"}"#)
+        journalGaps("complete", #"{"MESSAGE":"ok"}"#)
+        journalGaps("hint", hint + #"{"MESSAGE":"ok"}"#)
+        journalGaps("hint-only", hint)
+        journalGaps("no-files", "No journal files were found.\n-- No entries --\n")
         let coloured = #"{"MESSAGE":[27,91,51,49,109,102,97,105,108,101,100,27,91,48,109],"PRIORITY":"3","_SYSTEMD_UNIT":"web.service"}"#
         journal("plain", #"{"MESSAGE":"started","PRIORITY":"6","_SYSTEMD_UNIT":"web.service"}"#)
         journal("coloured", coloured)
@@ -242,6 +257,9 @@ struct HostileServerOutputRuntimeTests {
             "journal all-unreadable threw The server's journal could not be read.",
             "journal not-a-journal threw The server's journal could not be read.",
             "journal empty=", "journal no-entries=",
+            // What a read left out is reported, so an empty list does not pass for a healthy server.
+            "gaps one-unreadable=1/1/false", "gaps complete=1/0/false", "gaps hint=1/0/true", "gaps hint-only=0/0/true",
+            "gaps no-files threw",
         ])
     }
 
