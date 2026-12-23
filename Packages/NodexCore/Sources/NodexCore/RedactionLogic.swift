@@ -3,8 +3,9 @@ import Foundation
 public enum RedactionLogic {
     public static func redactedSSHLogMessage(_ message: String) -> String {
         var value = message
+        // A comma belongs to the value unless a space or the next field follows it.
         value = redactingRegex(
-            pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s;]+)"#,
+            pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:[^\s,;]|,(?!\s|$|[A-Za-z_][\w-]*\s*[:=]))+)"#,
             in: value,
             template: "$1=[redacted]"
         )

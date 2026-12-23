@@ -893,6 +893,8 @@ struct ConnectionLifecycleRuntimeTests {
         var servicesSeedTaskToken = UUID()
         var publicIPTask: Task<Void, Never>?
         var publicIPTaskToken = UUID()
+        struct AlertsRead { let task: Task<Void, Never> }
+        var alertsRead: AlertsRead?
         var networkStreamTask: Task<Void, Never>?
         var pendingDisconnectTeardownTask: Task<Void, Never>?
         var pendingDisconnectTeardownToken = UUID()

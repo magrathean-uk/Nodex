@@ -7,6 +7,8 @@ struct HistorySourcesRuntimeTests {
     private static func run(_ members: [(String, String)], _ body: String) throws -> [String] {
         let code = try members.map { try ConnectionLifecycleRuntimeTests.declaration($0.1, in: $0.0) }
             .joined(separator: "\n\n")
+            // The program calls them from outside the type.
+            .replacingOccurrences(of: "private func", with: "func")
         return try SourceHarness.run(
             sourceFiles: [
                 "Nodex/Models/Models.swift",
@@ -64,7 +66,7 @@ struct HistorySourcesRuntimeTests {
                     cpu: CPUSummary(totalUsage: 5, perCore: [], load1: 0, load5: 0, load15: 0, uptimeSeconds: 1),
                     memory: MemoryInfo(totalBytes: 100, usedBytes: 40, freeBytes: 60, availableBytes: 60, cachedBytes: 0,
                                        buffersBytes: 0, swapTotalBytes: 0, swapUsedBytes: 0),
-                    mounts: [], disks: [], interfaces: [])
+                    mounts: [], interfaces: [])
                 for interval in [10.0, 2.0] {
                     let id = UUID()
                     model.selectedServerID = id
