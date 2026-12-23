@@ -1345,6 +1345,9 @@ private struct MonitorToolView: View {
     @State private var output = ""
     @State private var outputAt: Date?
     @State private var isWorking = false
+    @State private var runGeneration = 0
+    /// What the newest log run asked for: the log shown, or the one being fetched in its place.
+    @State private var logScope: LogReadScope?
     @State private var service = ""
     @State private var search = ""
     @State private var logWindowMinutes = 120.0
@@ -1368,13 +1371,22 @@ private struct MonitorToolView: View {
                 savedSearchesSection
             }
             if !output.isEmpty, let outputAt {
-                ToolOutputCard(title: "Result", output: output, completedAt: outputAt)
+                ToolOutputCard(
+                    title: logScope.map { "Result, \($0.summary)" } ?? "Result", output: output, completedAt: outputAt)
             }
         }
         .task {
             guard initialAutoRun, !didAutoRun else { return }
             didAutoRun = true
             await run()
+        }
+        // A stepped window reads the log again once the stepping stops; the first run stays on demand.
+        .task(id: logWindowMinutes) {
+            guard isLogWindowUnread else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, isLogWindowUnread else { return }
+            // Its own task, so a further step never cancels a run that has started.
+            Task { await readLog() }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -1406,6 +1418,8 @@ private struct MonitorToolView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .dsInputField()
+                    .submitLabel(.search)
+                    .onSubmit { Task { await readLog() } }
                 AppSegmentedControl(
                     selection: $logSeverity,
                     options: LogSeverityFilter.allCases
@@ -1440,7 +1454,7 @@ private struct MonitorToolView: View {
 
                     Spacer()
 
-                    Text(logWindowSummary)
+                    Text((logScope ?? selectedLogScope).window)
                         .font(DS.captionWeakFont)
                         .foregroundStyle(DS.textTertiary)
                 }
@@ -1473,6 +1487,8 @@ private struct MonitorToolView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .dsInputField()
+                    .submitLabel(.search)
+                    .onSubmit { Task { await readLog() } }
                 Stepper("Window \(Int(logWindowMinutes)) minutes", value: $logWindowMinutes, in: 30...720, step: 30)
                     .contentTransition(.numericText())
                     .animation(DS.valueChange, value: logWindowMinutes)
@@ -1554,50 +1570,62 @@ private struct MonitorToolView: View {
         .disabled(isWorking)
     }
 
+    /// Reads the log for a submitted search or a settled window; a container log needs its container first.
+    private func readLog() async {
+        guard canSaveCurrentSearch else { return }
+        await run()
+    }
+
     private func run() async {
+        // A submitted search or a settled window may start while a run is in flight: only the newest run shows.
+        runGeneration += 1
+        let generation = runGeneration
         isWorking = true
-        defer {
-            isWorking = false
-            outputAt = Date()
-        }
         // An earlier result is cleared while the next one runs, so it cannot pass for a fresh success.
         output = ""
+        let scope = selectedLogScope
+        logScope = showsSavedSearches ? scope : nil
+        let result: String
         switch kind {
         case .logs:
-            output = await settings.fetchLogExplorer(
+            result = await settings.fetchLogExplorer(
                 LogExplorerRequest(
-                    minutesBack: Int(logWindowMinutes),
+                    minutesBack: scope.minutes,
                     lines: 1_000,
                     severity: logSeverity.requestSeverity,
                     service: service.isEmpty ? nil : service,
-                    search: search.isEmpty ? nil : search,
+                    search: scope.search,
                     windowEnd: logWindowEnd
                 )
             )
         case .processes:
-            output = await settings.fetchProcessInspector(sort: processSort, limit: Int(limit))
+            result = await settings.fetchProcessInspector(sort: processSort, limit: Int(limit))
         case .storage:
-            output = await settings.fetchStorageHealth()
+            result = await settings.fetchStorageHealth()
         case .security:
-            output = await settings.fetchSecurityUpdateReport()
+            result = await settings.fetchSecurityUpdateReport()
         case .discovery:
-            output = await settings.fetchAutoDiscoveryReport()
+            result = await settings.fetchAutoDiscoveryReport()
         case .anomalies:
-            output = settings.anomalyReport()
+            result = settings.anomalyReport()
         case .uptime:
-            output = await settings.runUptimeChecks(defaultUptimeChecks())
+            result = await settings.runUptimeChecks(defaultUptimeChecks())
         case .dockerLogs:
-            output = await settings.fetchDockerLogExplorer(
+            result = await settings.fetchDockerLogExplorer(
                 containerID: containerID,
                 lines: 1_000,
-                sinceMinutes: Int(logWindowMinutes),
-                search: search.isEmpty ? nil : search
+                sinceMinutes: scope.minutes,
+                search: scope.search
             )
         case .integrations:
-            output = await settings.fetchIntegrationMetrics()
+            result = await settings.fetchIntegrationMetrics()
         case .shortcuts:
-            output = settings.shortcutCatalogReport()
+            result = settings.shortcutCatalogReport()
         }
+        guard generation == runGeneration else { return }
+        output = result
+        outputAt = Date()
+        isWorking = false
     }
 
     private func defaultUptimeChecks() -> [UptimeCheck] {
@@ -1613,14 +1641,15 @@ private struct MonitorToolView: View {
         logWindowEnd ?? Date()
     }
 
-    private var logWindowSummary: String {
-        let end = effectiveLogWindowEnd
-        let start = end.addingTimeInterval(-Double(Int(logWindowMinutes) * 60))
-        return "\(logTime(start)) to \(logTime(end))"
+    /// The window and search the controls ask for now; the shown log keeps the `logScope` it was read with.
+    private var selectedLogScope: LogReadScope {
+        LogReadScope(
+            minutes: Int(logWindowMinutes), end: effectiveLogWindowEnd, search: search.isEmpty ? nil : search)
     }
 
-    private func logTime(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
+    private var isLogWindowUnread: Bool {
+        guard let logScope else { return false }
+        return logScope.minutes != Int(logWindowMinutes)
     }
 
     private func shiftLogWindowOlder() {

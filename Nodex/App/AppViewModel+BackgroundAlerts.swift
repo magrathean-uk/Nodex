@@ -282,6 +282,9 @@ extension AppViewModel {
     /// the app UI is the alert surface now. Clears delivered notifications for
     /// recovered findings and lets acknowledgements expire.
     func reconcileBackgroundAlertsWhenConnected() {
+        // Every activation, launch included, records the opted-in count. Zero counts too: no background check is
+        // ever scheduled then, so nothing else would create the file the widget reads.
+        Task { await syncWidgetExpectedCount() }
         let serverID = hostConfig.id
         guard !isDemoMode, BackgroundAlertStore.isEnabled(serverID: serverID) else { return }
         Task { [weak self] in

@@ -522,10 +522,11 @@ private struct ServiceDetailView: View {
     var body: some View {
         ScreenScaffold {
             statusSection
-            detailFactsSection
-            activityTimelineSection
+            // Actions come before the facts and the timeline, whose length grows with a failing service.
             quickActionsSection
             commandOutputSection
+            detailFactsSection
+            activityTimelineSection
         }
         .navigationTitle(service.name)
         .task(id: service.id) {

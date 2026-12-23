@@ -1013,10 +1013,33 @@ private struct DestructiveDockerAction: Identifiable {
 
 // MARK: - Logs View
 
+/// The window and search one log was read with. A log is labelled with these, never with controls changed since.
+struct LogReadScope: Equatable {
+    let minutes: Int
+    let end: Date
+    let search: String?
+
+    var window: String {
+        let start = end.addingTimeInterval(-Double(minutes * 60))
+        return "\(Self.time(start)) to \(Self.time(end))"
+    }
+
+    var summary: String {
+        guard let search else { return window }
+        return "\(window), matching “\(search)”"
+    }
+
+    private static func time(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+}
+
 struct DockerLogsView: View {
     @Environment(AppViewModel.self) private var viewModel
     let container: DockerContainer
     @State private var logs: String = ""
+    /// What the newest load asked for: the log shown, or the one being fetched in its place.
+    @State private var readScope: LogReadScope?
     @State private var search = ""
     @State private var windowMinutes = 180
     @State private var windowEnd: Date?
@@ -1033,7 +1056,7 @@ struct DockerLogsView: View {
                     Card {
                         CardRow(
                             title: "Fetching logs…",
-                            subtitle: logWindowSummary,
+                            subtitle: readScope?.summary,
                             leadingIcon: "arrow.triangle.2.circlepath",
                             leadingIconColor: DS.textSecondary,
                             accessory: { ProgressView() }
@@ -1058,7 +1081,20 @@ struct DockerLogsView: View {
             .task {
                 await loadLogs()
             }
+            // A stepped window loads once the stepping stops, unless another load has already covered it.
+            .task(id: windowMinutes) {
+                guard isWindowUnread else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled, isWindowUnread else { return }
+                // Its own task, so a further step never cancels a load that has started.
+                Task { await loadLogs() }
+            }
         }
+    }
+
+    private var isWindowUnread: Bool {
+        guard let readScope else { return false }
+        return readScope.minutes != windowMinutes
     }
 
     private func loadLogs() async {
@@ -1066,11 +1102,13 @@ struct DockerLogsView: View {
         loadGeneration += 1
         let generation = loadGeneration
         isLoading = true
+        let scope = LogReadScope(minutes: windowMinutes, end: effectiveWindowEnd, search: trimmedSearch)
+        readScope = scope
         let loaded = await viewModel.fetchDockerLogExplorer(
             containerID: container.id,
             lines: 1_000,
-            sinceMinutes: windowMinutes,
-            search: trimmedSearch,
+            sinceMinutes: scope.minutes,
+            search: scope.search,
             windowEnd: windowEnd
         )
         guard generation == loadGeneration else { return }
@@ -1083,11 +1121,13 @@ struct DockerLogsView: View {
     }
 
     private var controlsCard: some View {
-        Card(footer: logWindowSummary) {
+        Card {
             TextField("Search", text: $search)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .dsInputField()
+                .submitLabel(.search)
+                .onSubmit { Task { await loadLogs() } }
 
             Stepper("Window \(windowMinutes) minutes", value: $windowMinutes, in: 30...720, step: 30)
                 .contentTransition(.numericText())
@@ -1161,7 +1201,7 @@ struct DockerLogsView: View {
     }
 
     private var logsCard: some View {
-        Card {
+        Card(title: readScope?.summary) {
             if logs.isEmpty {
                 CardRow(
                     title: "No logs",
@@ -1185,16 +1225,6 @@ struct DockerLogsView: View {
 
     private var effectiveWindowEnd: Date {
         windowEnd ?? Date()
-    }
-
-    private var logWindowSummary: String {
-        let end = effectiveWindowEnd
-        let start = end.addingTimeInterval(-Double(windowMinutes * 60))
-        return "\(logTime(start)) to \(logTime(end))"
-    }
-
-    private func logTime(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
     }
 
     private func shiftOlder() {
