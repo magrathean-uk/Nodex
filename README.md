@@ -40,7 +40,7 @@ swift test --package-path QA/LogicChecks
 swift test --package-path QA/SSHRuntimeChecks
 ```
 
-`QA/fast-checks.sh` runs the repository guards and all three suites. The app build command is in
+`QA/fast-checks.sh` runs the repository guards, these three suites and those of the other packages. The app build command is in
 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md#simulator-build).
 
 ## Features
@@ -48,7 +48,7 @@ swift test --package-path QA/SSHRuntimeChecks
 - Password or imported private-key authentication.
 - SSH host-key check before authentication; unknown keys need an explicit trust decision and a changed key blocks the connection.
 - Overview metrics, network data, services, service logs, alerts and metric history.
-- Docker and Podman detection, with container status, images, logs, events and guarded actions.
+- Docker and Podman detection, with container status, logs, events and guarded actions.
 - Service actions: stopping, restarting or disabling a service asks for confirmation first; starting or enabling one runs at once.
 - CSV export of the metric history.
 - Sudo-backed operations through a separate PTY password step; passwords never appear in command text.

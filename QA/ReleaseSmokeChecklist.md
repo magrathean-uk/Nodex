@@ -8,7 +8,7 @@ earlier releases unchanged.
 
 ## Release proof interface
 
-Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and all three SwiftPM suites):
+Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and all seven SwiftPM suites):
 
 - See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for the build commands, and use four compiler jobs.
 - Run `swift test --package-path Packages/NodexCore`.
@@ -98,9 +98,10 @@ failure as a blocker.
   - `KeychainAccessibilityChecksTests`; single-surface Keychain
     access in Models.swift, strict accessibility tier, iCloud-sync
     disabled, no weaker tier anywhere.
-  - `NIOSSHAlgorithmAllowlistTests`; vendored NIOSSH bundles only
-    modern AEAD ciphers + elliptic-curve KEX. Tripwire on a vendored
-    checkout bump that adds a weak scheme.
+  - `NIOSSHAlgorithmAllowlistTests`; vendored NIOSSH bundles exactly
+    the listed AES-GCM and AES-CTR (encrypt-then-MAC) schemes,
+    elliptic-curve and hybrid key exchanges and host key algorithms.
+    Tripwire on a vendored checkout bump that adds a weak scheme.
   - `SSHStatusMarkerCheckTests`; producer (`SSHDirectCommandRunner`)
     and consumer (`CommandStatusParser`) marker shape stay in sync.
 - Code-shape invariants:
