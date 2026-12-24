@@ -18,7 +18,7 @@ What's New of 2027.1.0 went live with "Your data, features and pricing are uncha
 
 ## Good to know
 
-- There is no hosted CI, and nothing deploys on a push. The checks run on a Mac with `QA/fast-checks.sh`; the `Nodex Dev` UI suite runs once per release candidate.
+- There is no hosted CI except the code scanning, and nothing deploys on a push. The checks run on a Mac with `QA/fast-checks.sh`; the `Nodex Dev` UI suite runs once per release candidate.
 - Live checks use disposable Linux machines with systemd, sshd, a sudo password and a `nodex-smoke.service`. Fedora in a container refuses the sign-in, because PAM fails there; use a virtual machine.
 - A check that passes in the app does not prove that a command arrived. Count the sends on the server, and compare the `InvocationID` of the service before and after a restart.
 - Read the state of a version in App Store Connect before you plan a release. A note here can be out of date.

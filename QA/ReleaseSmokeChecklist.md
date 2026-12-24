@@ -8,7 +8,7 @@ earlier releases unchanged.
 
 ## Release proof interface
 
-Local fast proof (there is no hosted CI; `QA/fast-checks.sh` runs the guards and all seven SwiftPM suites):
+Local fast proof (GitHub runs only the code scanning; `QA/fast-checks.sh` runs the guards and all seven SwiftPM suites):
 
 - See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for the build commands, and use four compiler jobs.
 - Run `swift test --package-path Packages/NodexCore`.
