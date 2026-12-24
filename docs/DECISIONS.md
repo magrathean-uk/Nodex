@@ -107,7 +107,7 @@ A "hold" stops all automatic work for a server until the user acts.
 - **D5** (2026-11-25). Tags are annotated, `vX.Y.Z`, on the commit that shipped. The older tags `release-2026-*`, `v0.9`, `v1.1.0` and `v1.5` stay. There are no GitHub Releases (**D2**). 6.1.2 is the exception (2026-12-24): it has no tag and gets none. The commit that was uploaded is not known, because the release guide, as late as 2027.1.0, uploaded before it committed and had no step for a tag. A tag on a guessed commit would pass off other source as the shipped one.
 - **D19** (2026-11-25). Releases go straight to App Store Connect, without TestFlight.
 - **D22** (2026-11-25), changed by **D25**. Run one build or test at a time, with four compiler jobs.
-- **D24** (2026-11-27). There is no hosted CI. The checks run locally with `QA/fast-checks.sh`.
+- **D24** (2026-11-27). There is no hosted CI except GitHub's code scanning (`.github/workflows/codeql.yml`), which replaced GitHub's own setup on 24 December 2026, because that one could not open packages for Swift 6.4. The checks run locally with `QA/fast-checks.sh`.
 - **D25** (2026-11-28). A change runs the tests that cover it; the full set runs once per release. A substantive change gets one fresh review. Changes to host keys, sign-in, credentials or stored data get an independent reviewer.
 - **D38** (2026-11-29). `QA/SSHRuntimeChecks` compiles the real key parser and sign-in code against the vendored SSH package, which `LogicChecks` cannot link.
 - **D102** (2026-11-30). New app files must be added to the Xcode project. A release candidate passed every suite and did not build because two files were missing from it.

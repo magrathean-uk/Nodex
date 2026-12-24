@@ -1,5 +1,5 @@
 #!/bin/sh
-# Local fast checks for Nodex. Hosted CI is off (docs/DECISIONS.md, D24).
+# Local fast checks for Nodex. GitHub runs only the code scanning (docs/DECISIONS.md, D24).
 # Usage: QA/fast-checks.sh [--guards-only]
 set -eu
 cd "$(dirname "$0")/.."
