@@ -91,6 +91,11 @@ struct NodexApp: App {
             default: break
             }
         }
+        // Here as well, so that onboarding and the store screen count as opening the app. A launch in the background
+        // never becomes active.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { NodexTelemetry.sceneBecameActive() }
+        }
         .backgroundTask(.appRefresh(AppViewModel.backgroundHealthCheckTaskID)) { @MainActor in
             await viewModel.runBackgroundHealthCheck()
         }

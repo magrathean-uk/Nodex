@@ -18,7 +18,8 @@ enum NodexTelemetry {
             usage: .init(app: "nodex", appName: "Nodex", websiteID: websiteID)))
     }
 
-    /// Call when the app comes to the foreground: counts the day's `active` and sends a due batch.
+    /// Call each time the app comes to the foreground, the first time after launch included: counts the day's `active`
+    /// and sends a due batch. `start` does neither.
     @MainActor
     static func sceneBecameActive() {
         Telemetry.shared?.sceneBecameActive()
@@ -75,8 +76,8 @@ enum NodexTelemetry {
     }
 }
 
-/// Usage events from the tab shell: the screen shown, connection errors, and on each return to the foreground the
-/// day's `active` and the setup.
+/// Usage events from the tab shell: the screen shown, connection errors, and the setup on each return to the foreground.
+/// `NodexApp` reports the return itself, because the tab shell is not on screen during onboarding.
 struct NodexTelemetryModifier: ViewModifier {
     let tab: RootTab
     let viewModel: AppViewModel
@@ -101,7 +102,6 @@ struct NodexTelemetryModifier: ViewModifier {
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
-                NodexTelemetry.sceneBecameActive()
                 if !viewModel.isDemoMode { NodexTelemetry.recordSetup(servers: viewModel.servers, theme: theme) }
             }
     }
