@@ -104,7 +104,7 @@ A "hold" stops all automatic work for a server until the user acts.
 
 ## Checks and releases
 
-- **D5** (2026-11-25). Tags are annotated, `vX.Y.Z`, on the commit that shipped. The older tags `release-2026-*`, `v0.9`, `v1.1.0` and `v1.5` stay. There are no GitHub Releases (**D2**).
+- **D5** (2026-11-25). Tags are annotated, `vX.Y.Z`, on the commit that shipped. The older tags `release-2026-*`, `v0.9`, `v1.1.0` and `v1.5` stay. There are no GitHub Releases (**D2**). 6.1.2 is the exception (2026-12-24): it has no tag and gets none. The commit that was uploaded is not known, because the release guide, as late as 2027.1.0, uploaded before it committed and had no step for a tag. A tag on a guessed commit would pass off other source as the shipped one.
 - **D19** (2026-11-25). Releases go straight to App Store Connect, without TestFlight.
 - **D22** (2026-11-25), changed by **D25**. Run one build or test at a time, with four compiler jobs.
 - **D24** (2026-11-27). There is no hosted CI. The checks run locally with `QA/fast-checks.sh`.
