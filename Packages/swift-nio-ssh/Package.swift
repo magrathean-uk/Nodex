@@ -1,4 +1,4 @@
-// swift-tools-version:5.10
+// swift-tools-version: 6.4
 //===----------------------------------------------------------------------===//
 //
 // This source file is part of the SwiftNIO open source project
@@ -12,7 +12,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: raised the minimum versions of swift-nio, swift-crypto, swift-atomics and swift-docc-plugin and added the CryptoExtras dependency.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: raised the minimum versions of swift-nio, swift-crypto, swift-atomics and swift-docc-plugin and added the CryptoExtras dependency; raised the tools version to 6.4 and kept the Swift 5 language mode.
 
 import PackageDescription
 
@@ -104,7 +104,8 @@ let package = Package(
             ],
             swiftSettings: strictConcurrencySettings
         ),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )
 
 // ---    STANDARD CROSS-REPO SETTINGS DO NOT EDIT   --- //
