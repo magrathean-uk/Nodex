@@ -45,18 +45,6 @@ final class PTYShellSession: @unchecked Sendable {
         outputBox.finish()
         channel.close(mode: .all, promise: nil)
     }
-
-    func resize(columns: Int, rows: Int) {
-        let request = SSHChannelRequestEvent.WindowChangeRequest(
-            terminalCharacterWidth: columns,
-            terminalRowHeight: rows,
-            terminalPixelWidth: 0,
-            terminalPixelHeight: 0
-        )
-        channel.eventLoop.execute {
-            self.channel.triggerUserOutboundEvent(request, promise: nil)
-        }
-    }
 }
 
 final class PTYInboundHandler: ChannelInboundHandler, @unchecked Sendable {

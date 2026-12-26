@@ -136,7 +136,6 @@ extension AppViewModel {
         let res = await Task.detached(priority: .medium) {
             return await monitoringService.parseFastPoll(
                 raw: fastRaw,
-                host: config,
                 previousCPUSummary: previousCPUSummary,
                 previousNetDevRaw: previousNetDevRaw,
                 interval: lastPollInterval

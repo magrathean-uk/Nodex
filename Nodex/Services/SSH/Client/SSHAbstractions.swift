@@ -46,13 +46,6 @@ protocol RemoteCommandExecutor: Sendable {
 
     func execute(
         on server: HostConfig,
-        command: SSHCommand,
-        timeout: TimeInterval,
-        channel: SSHClient.CommandChannel
-    ) async throws -> String
-
-    func execute(
-        on server: HostConfig,
         rawCommand: String,
         timeout: TimeInterval,
         channel: SSHClient.CommandChannel
@@ -62,13 +55,6 @@ protocol RemoteCommandExecutor: Sendable {
         on server: HostConfig,
         command: SSHCommand,
         timeout: TimeInterval
-    ) async throws -> String
-
-    func executeWithSudo(
-        on server: HostConfig,
-        rawCommand: String,
-        timeout: TimeInterval,
-        channel: SSHClient.CommandChannel
     ) async throws -> String
 }
 

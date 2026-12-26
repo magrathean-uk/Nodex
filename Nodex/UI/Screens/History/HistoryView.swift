@@ -87,7 +87,7 @@ struct HistoryView: View {
             title: "History",
             subtitle: viewModel.hostConfig.displayName
         ) {
-            periodPicker(recordCount: shown?.count ?? 0)
+            periodPicker
 
             if let shown, shown.hasReadings {
                 // A series with no readings in this period reserves no chart.
@@ -211,7 +211,7 @@ struct HistoryView: View {
         }
     }
 
-    private func periodPicker(recordCount: Int) -> some View {
+    private var periodPicker: some View {
         DSSegmentedControl(selection: $selectedPeriod, options: HistoryPeriod.allCases) { $0.label }
             .plainListRow()
     }

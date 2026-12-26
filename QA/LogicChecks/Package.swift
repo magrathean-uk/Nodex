@@ -6,9 +6,6 @@ let package = Package(
     platforms: [
         .macOS(.v13)
     ],
-    products: [
-        .library(name: "NodexLogicChecks", targets: ["NodexLogicChecks"])
-    ],
     dependencies: [
         .package(path: "../../Packages/NodexCore")
     ],
