@@ -115,3 +115,4 @@ A "hold" stops all automatic work for a server until the user acts.
 - **D125** (2026-12-16). The listing text, screenshots and submission need the maintainer's approval before anything goes to Apple.
 - **D128** (2026-12-20). 2027.1.0 shipped as build 7. It replaced the approved builds 5 and 6, so the tag `v2027.1.0` was moved to the commit of build 7.
 - **D146** (2026-12-23). Only the images that the README shows are tracked. The store sets, the preview video and the old icon exports are kept by the tag `v2027.1.0`, so that tag must never be deleted or moved.
+- **D150** (2026-12-26). Dependencies and toolchains follow the newest stable release, major versions included, never a beta or release candidate. The vendored `swift-nio-ssh` manifest uses tools version 6.4 but keeps the Swift 5 language mode, because moving its sources to Swift 6 is a change of code, not of a version. Its rebase from the fork at 0.3.5 onto Apple's releases is a separate job.

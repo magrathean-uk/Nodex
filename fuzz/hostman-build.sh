@@ -5,7 +5,7 @@
 #
 #   FZ                 output root        (default /work/fuzz-nodex)
 #   FUZZ_SWIFT_ROOT    toolchain install  (default /work/fuzz-swift-toolchain, shared with the termex campaign)
-#   SWIFT_VERSION      release to install when no suitable swiftc is on PATH (default 6.4.3)
+#   SWIFT_VERSION      release to install when no suitable swiftc is on PATH (default 6.4.4)
 #   HOSTMAN_JOBS       parallelism hint, halved here (default 8)
 #   FUZZ_TARGETS       space separated subset to build (default: all)
 #   FUZZ_SWIFTPM_CACHE SwiftPM cache dir (default $FZ/cache), set it to share dependency checkouts
@@ -20,7 +20,7 @@ TARGETS="${FUZZ_TARGETS:-openssh-key nodex-parsers nodex-core-output nodex-core-
 # --- toolchain: use a Swift 6.4 or newer 6.x already on PATH (container), else the shared swift.org install ---
 have_swift6() { command -v swiftc >/dev/null 2>&1 && swiftc --version 2>&1 | grep -Eq 'Swift version 6\.([4-9]|[1-9][0-9])'; }
 if ! have_swift6; then
-  export SWIFT_VERSION="${SWIFT_VERSION:-6.4.3}"
+  export SWIFT_VERSION="${SWIFT_VERSION:-6.4.4}"
   printf '%s\n' "$SWIFT_VERSION" | grep -Eq '^6\.([4-9]|[1-9][0-9])(\.|$)' ||
     { echo "SWIFT_VERSION=$SWIFT_VERSION is too old: the package needs Swift 6.4 or a newer 6.x" >&2; exit 1; }
   FUZZ_SWIFT_ROOT="${FUZZ_SWIFT_ROOT:-/work/fuzz-swift-toolchain}" bash "$HERE/install-toolchain.sh"

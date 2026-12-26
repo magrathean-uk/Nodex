@@ -54,7 +54,7 @@ header.
 
 | File | Change |
 | --- | --- |
-| `Package.swift` | Minimum SwiftNIO version raised to 2.103.0 |
+| `Package.swift` | Minimum SwiftNIO version raised to 2.103.0; tools version raised to 6.4, Swift 5 language mode kept |
 | `Sources/NIOSSH/SSHMessages.swift` | `auth-agent@openssh.com` channel type added |
 | `Sources/NIOSSH/Child Channels/SSHChannelType.swift` | `auth-agent@openssh.com` channel type added for SSH agent forwarding |
 | `Sources/NIOSSHServer/main.swift` | Example server rejects `auth-agent@openssh.com` channels |
@@ -315,7 +315,7 @@ This product contains derivations of various scripts from Swift OpenAPI Generato
 
 ## sentry-cocoa (crash reports)
 
-Used through Magrathean's own magrathean-telemetry package, which pins sentry-cocoa 9.x (9.37.1 when
+Used through Magrathean's own magrathean-telemetry package, which pins sentry-cocoa 9.x (9.38.0 when
 this was written) and links its prebuilt `Sentry` framework. Source: https://github.com/getsentry/sentry-cocoa.
 Licence: MIT, Copyright (c) 2015 Sentry. The framework includes SentryCrash, a modified KSCrash (MIT, Karl
 Stenerud), code derived from YANDEX LLC (MIT) and facebook/fishhook (BSD 3-Clause), and portions under the Apple
