@@ -42,6 +42,7 @@ swift test -j 4 --package-path Packages/NodexCore
 swift test -j 4 --package-path QA/LogicChecks
 swift test -j 4 --package-path QA/SSHRuntimeChecks
 swift test -j 4 --package-path Packages/SSHHybridKEX
+swift test -j 4 --package-path Packages/SSHPlatformCrypto
 swift test -j 4 --package-path Packages/swift-nio-ssh
 swift test -j 4 --package-path Packages/magrathean-stats
 swift test -j 4 --package-path Packages/magrathean-telemetry

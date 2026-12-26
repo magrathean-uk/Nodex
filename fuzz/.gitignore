@@ -3,6 +3,7 @@
 hostman-results/
 # symlinks to product sources and the extracted models are recreated by make-links.sh
 Sources/NIOSSH
+Sources/SSHPlatformCrypto
 Sources/CBcrypt
 Sources/NodexCore
 Sources/NodexSSH/

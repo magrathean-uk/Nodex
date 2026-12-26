@@ -13,6 +13,7 @@ Nodex is a free iPhone and iPad app that monitors Linux servers over SSH. It is 
 | `NodexWidgets` | Health widget, fed through the App Group cache |
 | `Packages/NodexCore` | Policies and parsers without UI or network. New decision logic goes here, because it can be tested in seconds |
 | `Packages/SSHHybridKEX` | Our hybrid post-quantum key exchange |
+| `Packages/SSHPlatformCrypto` | AES-CTR and RSA signatures over Apple's own frameworks, and over CryptoExtras on Linux |
 | `Packages/swift-nio-ssh` | Vendored SSH library with local changes, listed in `docs/legal/third-party-notices.md` |
 | `Packages/magrathean-stats`, `Packages/magrathean-telemetry` | Copies of shared packages. Report a defect; do not fix it here, because the next copy overwrites the change |
 | `QA/LogicChecks` | Tests that compile and run app sources, and tests that scan them |
@@ -31,6 +32,7 @@ swift test --package-path QA/LogicChecks                 # app logic; needs thre
 swift test --package-path QA/SSHRuntimeChecks            # SSH, keys, sign-in, host keys
 swift test --package-path Packages/swift-nio-ssh         # the vendored SSH library
 swift test --package-path Packages/SSHHybridKEX          # the hybrid key exchange; needs a Mac
+swift test --package-path Packages/SSHPlatformCrypto     # AES-CTR and RSA against the library used before
 QA/fast-checks.sh                                        # the guards, these suites and those of the two telemetry packages
 xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/Sources"
 ln -sfn ../../Packages/swift-nio-ssh/Sources/NIOSSH NIOSSH
+ln -sfn ../../Packages/SSHPlatformCrypto/Sources/SSHPlatformCrypto SSHPlatformCrypto
 ln -sfn ../../Nodex/Services/SSH/Encryption/CBcrypt CBcrypt
 ln -sfn ../../Packages/NodexCore/Sources/NodexCore NodexCore
 mkdir -p NodexSSH NodexParsersLib

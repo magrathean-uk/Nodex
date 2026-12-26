@@ -1,9 +1,8 @@
-import Crypto
-import CryptoExtras
 import Foundation
 import NIOCore
 import NIOFoundationCompat
 @preconcurrency import NIOSSH
+import SSHPlatformCrypto
 
 public struct RSAKeyMaterial: Sendable, Hashable {
     public let modulus: Data
@@ -29,6 +28,8 @@ public struct RSAKeyMaterial: Sendable, Hashable {
         self.coefficient = coefficient
     }
 
+    var publicNumbers: RSAPublicNumbers { RSAPublicNumbers(modulus: modulus, exponent: publicExponent) }
+
     /// The same numbers without leading zero bytes, so that a length says how large a number is.
     var withoutLeadingZeros: RSAKeyMaterial {
         func trimmed(_ data: Data) -> Data { Data(data.drop(while: { $0 == 0 })) }
@@ -44,8 +45,9 @@ public struct RSAKeyMaterial: Sendable, Hashable {
 }
 
 public enum RSAKeySupport {
-    /// 2048 bits, the smallest key that swift-crypto signs with.
+    /// 2048 bits: shorter keys are no longer safe.
     static let minimumModulusBytes = 2048 / 8
+    static let maximumModulusBytes = RSAPKCS1.supportedModulusBits.upperBound / 8
 
     /// The order is the preference for a server's host key. SHA-1 comes last: only a server that knows nothing else
     /// proves its key with it.
@@ -88,44 +90,30 @@ enum RSAKeySupportError: Error {
     case invalidKey
     case missingPrivateComponents
     case keyTooSmall
-    case keyCreationFailed
 }
 
 private protocol RSAAlgorithm {
-    associatedtype Hash: Digest
     static var publicKeyPrefix: String { get }
     static var signaturePrefix: String { get }
-    static func digest(data: Data) -> Hash
+    static var hash: RSAPKCS1.Hash { get }
 }
 
 private enum RSASHA1Algorithm: RSAAlgorithm {
-    typealias Hash = Insecure.SHA1.Digest
     static let publicKeyPrefix = "ssh-rsa"
     static let signaturePrefix = "ssh-rsa"
-
-    static func digest(data: Data) -> Insecure.SHA1.Digest {
-        Insecure.SHA1.hash(data: data)
-    }
+    static let hash = RSAPKCS1.Hash.sha1
 }
 
 private enum RSASHA256Algorithm: RSAAlgorithm {
-    typealias Hash = SHA256.Digest
     static let publicKeyPrefix = "rsa-sha2-256"
     static let signaturePrefix = "rsa-sha2-256"
-
-    static func digest(data: Data) -> SHA256.Digest {
-        SHA256.hash(data: data)
-    }
+    static let hash = RSAPKCS1.Hash.sha256
 }
 
 private enum RSASHA512Algorithm: RSAAlgorithm {
-    typealias Hash = SHA512.Digest
     static let publicKeyPrefix = "rsa-sha2-512"
     static let signaturePrefix = "rsa-sha2-512"
-
-    static func digest(data: Data) -> SHA512.Digest {
-        SHA512.hash(data: data)
-    }
+    static let hash = RSAPKCS1.Hash.sha512
 }
 
 private struct RSASignature<Algorithm: RSAAlgorithm>: NIOSSHSignatureProtocol, Sendable, Hashable {
@@ -228,7 +216,8 @@ private func rsaSign<Algorithm: RSAAlgorithm>(
 ) throws -> Data {
     guard let privateExponent = material.privateExponent,
         let prime1 = material.prime1,
-        let prime2 = material.prime2
+        let prime2 = material.prime2,
+        let coefficient = material.coefficient
     else {
         throw RSAKeySupportError.missingPrivateComponents
     }
@@ -237,16 +226,10 @@ private func rsaSign<Algorithm: RSAAlgorithm>(
         throw RSAKeySupportError.keyTooSmall
     }
 
-    let privateKey = try _RSA.Signing.PrivateKey(
-        n: material.modulus,
-        e: material.publicExponent,
-        d: privateExponent,
-        p: prime1,
-        q: prime2
-    )
-    let digest = Algorithm.digest(data: data)
-    let signature = try privateKey.signature(for: digest, padding: .insecurePKCS1v1_5)
-    return signature.rawRepresentation
+    let key = RSAPrivateNumbers(
+        publicNumbers: material.publicNumbers, privateExponent: privateExponent,
+        prime1: prime1, prime2: prime2, coefficient: coefficient)
+    return try RSAPKCS1.signature(for: data, hash: Algorithm.hash, key: key)
 }
 
 private func rsaVerify<Algorithm: RSAAlgorithm>(
@@ -256,14 +239,7 @@ private func rsaVerify<Algorithm: RSAAlgorithm>(
     algorithm: Algorithm.Type
 ) -> Bool {
     guard material.modulus.count >= RSAKeySupport.minimumModulusBytes else { return false }
-    do {
-        let publicKey = try _RSA.Signing.PublicKey(n: material.modulus, e: material.publicExponent)
-        let digest = Algorithm.digest(data: data)
-        let rsaSignature = _RSA.Signing.RSASignature(rawRepresentation: signature)
-        return publicKey.isValidSignature(rsaSignature, for: digest, padding: .insecurePKCS1v1_5)
-    } catch {
-        return false
-    }
+    return RSAPKCS1.isValid(signature, for: data, hash: Algorithm.hash, key: material.publicNumbers)
 }
 
 private func encodeMPInt(_ data: Data) -> Data {

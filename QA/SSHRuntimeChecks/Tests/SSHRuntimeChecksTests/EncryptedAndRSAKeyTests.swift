@@ -10,14 +10,16 @@ struct EncryptedAndRSAKeyTests {
     private static let passphrase = "correct horse"
 
     /// A key file from ssh-keygen with its fingerprint, encrypted unless `cipher` is nil.
-    private static func makeKey(_ arguments: [String], cipher: String?) throws -> (file: Data, fingerprint: String) {
+    private static func makeKey(
+        _ arguments: [String], cipher: String?, rounds: [String] = ["-a", "16"], comment: String = ""
+    ) throws -> (file: Data, fingerprint: String) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-encrypted-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let path = directory.appendingPathComponent("id").path
-        let encryption = cipher.map { ["-a", "16", "-Z", $0, "-N", passphrase] } ?? ["-N", ""]
-        try GeneratedKey.run("ssh-keygen", ["-q"] + arguments + encryption + ["-C", "", "-f", path])
+        let encryption = cipher.map { rounds + ["-Z", $0, "-N", passphrase] } ?? ["-N", ""]
+        try GeneratedKey.run("ssh-keygen", ["-q"] + arguments + encryption + ["-C", comment, "-f", path])
         let line = try GeneratedKey.run("ssh-keygen", ["-l", "-E", "sha256", "-f", path + ".pub"])
         return (try Data(contentsOf: URL(fileURLWithPath: path)), String(line.split(separator: " ")[1]))
     }
@@ -32,6 +34,14 @@ struct EncryptedAndRSAKeyTests {
         #expect(await SSHKeyCheck.run(key.file, passphrase: "incorrect horse").problem == .wrongPassphrase)
         #expect(await SSHKeyCheck.run(key.file, passphrase: nil).problem == .encryptedKeyUnsupported)
         #expect(await SSHKeyCheck.run(key.file, passphrase: "").problem == .encryptedKeyUnsupported)
+    }
+
+    /// As most people make their key: the tool's own number of rounds, and a comment.
+    @Test(arguments: [["-t", "ed25519"], ["-t", "ecdsa"], ["-t", "rsa", "-b", "4096"]])
+    func encryptedKeyWithDefaultRoundsAndACommentOpens(arguments: [String]) async throws {
+        let key = try Self.makeKey(arguments, cipher: "aes256-ctr", rounds: [], comment: "me@laptop.example")
+        let opened = await SSHKeyCheck.run(key.file, passphrase: Self.passphrase)
+        #expect(try opened.result.get().fingerprint == normalizeSSHFingerprint(key.fingerprint))
     }
 
     /// No passphrase helps with a cipher that cannot be read, so the refusal comes before the question.
@@ -82,6 +92,17 @@ struct EncryptedAndRSAKeyTests {
         let problem = await SSHKeyCheck.run(key.file, passphrase: nil).problem
         #expect(problem == .rsaKeyTooSmall)
         #expect(problem?.localizedDescription.contains("2048") == true)
+    }
+
+    /// Apple's frameworks stop at 8192 bits. The message says so, instead of calling the key damaged.
+    @Test
+    func largeRSAKeyIsRefusedAtImport() async throws {
+        let largest = try Self.makeKey(["-t", "rsa", "-b", "8192"], cipher: nil)
+        #expect(await SSHKeyCheck.run(largest.file, passphrase: nil).problem == nil)
+        let key = try Self.makeKey(["-t", "rsa", "-b", "8200"], cipher: nil)
+        let problem = await SSHKeyCheck.run(key.file, passphrase: nil).problem
+        #expect(problem == .rsaKeyTooLarge)
+        #expect(problem?.localizedDescription.contains("8192") == true)
     }
 
     /// A key made in the app is one that ssh-keygen reads, with the public line that the library copies.

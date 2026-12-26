@@ -7,10 +7,11 @@ import PackageDescription
 let package = Package(
     name: "NodexSSHRuntimeChecks",
     platforms: [
-        .macOS(.v13)
+        .macOS(.v15)
     ],
     dependencies: [
         .package(path: "../../Packages/NodexCore"),
+        .package(path: "../../Packages/SSHPlatformCrypto"),
         .package(path: "../../Packages/swift-nio-ssh"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.103.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.0.0"),
@@ -29,7 +30,7 @@ let package = Package(
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "CryptoExtras", package: "swift-crypto"),
+                .product(name: "SSHPlatformCrypto", package: "SSHPlatformCrypto"),
             ]
         ),
         .testTarget(
