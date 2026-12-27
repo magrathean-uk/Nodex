@@ -1203,18 +1203,25 @@ struct ActionOutcomeRuntimeTests {
     }
 
     static let endlessStatusScenarios = #"""
-        let shell = FakeShell { $0.contains("uptime") ? .endless("0" + String(repeating: "x", count: 100)) : .exit(0, "") }
-        let runner = PTYCommandRunner { PTYShellSession(shell: shell) }
+        let shell = FakeShell { $0.contains("uptime") ? .endless("0" + String(repeating: "x", count: 100)) : .exit(0, "alpha") }
+        nonisolated(unsafe) var opened = 0
+        let runner = PTYCommandRunner {
+            opened += 1
+            return PTYShellSession(shell: shell)
+        }
         let started = Date()
         let result = try await runner.runWithStatus(command: "uptime", timeout: 20)
         print("status=\(result.exitCode) output=\(result.output.contains("xxx")) fast=\(Date().timeIntervalSince(started) < 10)")
+        let next = try await runner.runWithStatus(command: "hostname", timeout: 20)
+        print("next=\(next.exitCode) output=\(next.output) shells=\(opened)")
         await runner.close()
         """#
 
     /// The status behind the end marker is a short number. A server that sends a line without an end there gets no
-    /// more memory for it, and its answer counts as unreadable instead of waiting for the timeout.
+    /// more memory for it, and its answer counts as unreadable instead of waiting for the timeout. The next command gets
+    /// a new shell, because the rest of the line would land in its output.
     @Test(.timeLimit(.minutes(5)))
     func statusLineWithoutAnEndIsUnreadable() throws {
-        Self.expect(try Self.run(scenarios: Self.endlessStatusScenarios), ["status=-1 output=false fast=true"])
+        Self.expect(try Self.run(scenarios: Self.endlessStatusScenarios), ["status=-1 output=false fast=true", "next=0 output=alpha shells=2"])
     }
 }

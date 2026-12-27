@@ -408,8 +408,15 @@ actor PTYCommandRunner {
                         unstripped = output
                         output = output.replacingOccurrences(of: input, with: "")
                     }
-                    finishActive(result: .success(
-                        PTYCommandResult(output: output, exitCode: status, unstrippedOutput: unstripped)))
+                    let result = PTYCommandResult(output: output, exitCode: status, unstrippedOutput: unstripped)
+                    guard newlineRange == nil else { return finishActive(result: .success(result)) }
+                    // The rest of that line is still to come and would land in the output of the next command, so
+                    // the shell closes and the waiting commands get a new one, as after a timeout.
+                    finishActive(result: .success(result), startNext: false)
+                    if active.continuation == nil { failQueue(error: Self.shellNotReady) }
+                    await resetSession()
+                    // In a task of its own: `resetSession` has just cancelled this one, which reads the old shell.
+                    Task { await startNextIfIdle() }
                 } else {
                     buffer = String(buffer[range.lowerBound...])
                 }

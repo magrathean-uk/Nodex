@@ -36,7 +36,7 @@ The services command sets SYSTEMD_COLORS=0 because some systemd versions emit AN
 
 Service, container and power actions share the `.ops` shell, and a timeout starts only when a command is written. `AppViewModel.runningActions` therefore notes the action of each server from before its send until its outcome is known or the connection ends, and refuses a further one at once instead of queueing it. Status checks and reads are not affected.
 
-Output waits for its reader: past 1 MiB unread (`UnreadOutput`) a shell or a live stream stops reading its channel, so the server waits instead of the app keeping everything, and a status line behind the end marker that goes on without a newline counts as unreadable.
+Output waits for its reader: past 1 MiB unread (`UnreadOutput`) a shell or a live stream stops reading its channel, so the server waits instead of the app keeping everything, and a status line behind the end marker that goes on without a newline counts as unreadable and closes that shell.
 
 ## File boundaries
 
