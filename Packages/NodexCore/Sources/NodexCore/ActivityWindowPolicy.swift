@@ -62,13 +62,19 @@ public struct ActivitySelection: Equatable, Hashable, Sendable {
 
 public enum ActivityIdentity {
     /// Keeps identical-looking entries individually identifiable: repeats of an id get a stable ordinal suffix in
-    /// source order. The first occurrence keeps its original id.
+    /// source order. The first occurrence keeps its original id. An ordinal that would spell an id of the source,
+    /// such as a log line that itself ends in "#2", is passed over, so the results are always distinct.
     public static func disambiguate(_ ids: [String]) -> [String] {
-        var seen: [String: Int] = [:]
+        let literal = Set(ids)
+        var lastOrdinal: [String: Int] = [:]
         return ids.map { id in
-            let count = seen[id, default: 0]
-            seen[id] = count + 1
-            return count == 0 ? id : "\(id)#\(count + 1)"
+            guard var ordinal = lastOrdinal[id] else {
+                lastOrdinal[id] = 1
+                return id
+            }
+            repeat { ordinal += 1 } while literal.contains("\(id)#\(ordinal)")
+            lastOrdinal[id] = ordinal
+            return "\(id)#\(ordinal)"
         }
     }
 }
