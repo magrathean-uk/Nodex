@@ -36,6 +36,8 @@ struct ActionOutcomeRuntimeTests {
             case fault
             /// Output arrives, but the command never ends (sudo printing "Sorry, try again." and reading on).
             case partial(String)
+            /// The end marker arrives, and behind it a line that never ends.
+            case endless(String)
             /// The command succeeds, but its answer arrives a moment later (a window for the user to switch server).
             case exitLater(Int, String)
         }
@@ -63,6 +65,8 @@ struct ActionOutcomeRuntimeTests {
                     break
                 case .partial(let output):
                     session.emit("__NODEX_BEGIN__\(id)__\n\(output)\n")
+                case .endless(let output):
+                    session.emit("__NODEX_BEGIN__\(id)__\nout\n__NODEX_END__\(id)__:\(output)")
                 case .exitLater(let code, let output):
                     Task {
                         try? await Task.sleep(nanoseconds: 200_000_000)
@@ -111,6 +115,7 @@ struct ActionOutcomeRuntimeTests {
             }
             func emit(_ text: String) { continuation.yield(Array(text.utf8)) }
             func drop() { continuation.finish() }
+            func didRead(_ chunk: [UInt8]) {}
             /// Nodex itself ends the connection, after a packet that does not belong there.
             func fault() { wasEndedByNodex = true; continuation.finish() }
             private(set) var wasEndedByNodex = false
@@ -1195,5 +1200,21 @@ struct ActionOutcomeRuntimeTests {
             "after-an-action problem=none access=sudo:good",
             "passwordless-server problem=none access=sudo:no-password",
         ])
+    }
+
+    static let endlessStatusScenarios = #"""
+        let shell = FakeShell { $0.contains("uptime") ? .endless("0" + String(repeating: "x", count: 100)) : .exit(0, "") }
+        let runner = PTYCommandRunner { PTYShellSession(shell: shell) }
+        let started = Date()
+        let result = try await runner.runWithStatus(command: "uptime", timeout: 20)
+        print("status=\(result.exitCode) output=\(result.output.contains("xxx")) fast=\(Date().timeIntervalSince(started) < 10)")
+        await runner.close()
+        """#
+
+    /// The status behind the end marker is a short number. A server that sends a line without an end there gets no
+    /// more memory for it, and its answer counts as unreadable instead of waiting for the timeout.
+    @Test(.timeLimit(.minutes(5)))
+    func statusLineWithoutAnEndIsUnreadable() throws {
+        Self.expect(try Self.run(scenarios: Self.endlessStatusScenarios), ["status=-1 output=false fast=true"])
     }
 }
