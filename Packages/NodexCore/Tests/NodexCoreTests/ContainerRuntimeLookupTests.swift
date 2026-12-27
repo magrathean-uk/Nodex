@@ -39,7 +39,7 @@ struct ContainerRuntimeLookupTests {
     /// The folders a command adds to the login PATH before it names the runtime.
     private func addedFolders(_ command: String) throws -> [String] {
         let start = try #require(command.range(of: "export PATH=$PATH:"))
-        #expect(command.hasPrefix("export PATH=$PATH:"))
+        #expect(command.hasPrefix(DockerCommandPolicy.runtimePath + "; "))
         return command[start.upperBound...].prefix { $0 != ";" && $0 != "\n" }.split(separator: ":").map(String.init)
     }
 
@@ -132,6 +132,22 @@ struct ContainerRuntimeLookupTests {
 
     @Test func theSupportBundleLooksInTheFoldersOfTheProbe() {
         let command = SupportBundleCommandBuilder.archiveCommand(includeDocker: true)
-        #expect(command.contains("export PATH=\"$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin\""))
+        #expect(command.contains("export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin\n"))
+    }
+
+    /// A shell that ends on the change of a readonly PATH must still run a runtime that is on it.
+    @Test func aReadonlyPathStopsNeitherACommandNorTheSupportBundle() throws {
+        let stubs = ["docker": "echo \"ran $1\"", "systemctl": "exit 0", "mkdir": "exec /bin/mkdir \"$@\"", "gzip": "exec /usr/bin/gzip \"$@\""]
+        func run(_ command: String) throws -> String {
+            try MonitorToolsPolicyTests().run("readonly PATH\n\(command)", stubs: stubs)
+        }
+        #expect(try run(HardenedCommandBuilder.dockerList(binary: .docker)) == "ran ps\n")
+        let log = try DockerLogExplorerPolicy.command(runtime: .docker, container: "web", lines: 5, sinceMinutes: 5)
+        #expect(try run(log) == "ran logs\n")
+        let search = try DockerLogExplorerPolicy.command(
+            runtime: .docker, container: "web", lines: 5, sinceMinutes: 5, search: "ran")
+        #expect(try run(search) == "ran logs\n")
+        let bundle = try run(SupportBundleCommandBuilder.archiveCommand(includeDocker: true))
+        #expect(Data(base64Encoded: bundle, options: .ignoreUnknownCharacters)?.isEmpty == false)
     }
 }

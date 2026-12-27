@@ -121,7 +121,10 @@ struct InspectionToolsTests {
         #expect(report.notChecked.map(\.title) == ["Services not checked", "Containers not checked"])
         #expect(report.notChecked.last?.message.contains("sudo") == true)
 
-        let noRuntime = try run(AutoDiscoveryPolicy.containersCommand, stubs: [:])
+        // The test machine may have a Docker at the fixed path, which no stub can hide.
+        let command = AutoDiscoveryPolicy.containersCommand
+            .replacingOccurrences(of: "/usr/local/bin/docker", with: "/nonexistent/docker")
+        let noRuntime = try run(command, stubs: [:])
         let quiet = AutoDiscoveryPolicy.discover(from: host + "\n" + noRuntime)
         #expect(quiet.notChecked.map(\.title) == ["Services not checked"])
 

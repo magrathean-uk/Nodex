@@ -6,7 +6,7 @@ public enum SupportBundleCommandBuilder {
     public static func archiveCommand(includeDocker: Bool) -> String {
         let dockerBlock = includeDocker
             ? """
-              export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin"
+              \(DockerCommandPolicy.probePath)
               rt=
               if command -v docker >/dev/null 2>&1; then rt=docker
               elif command -v podman >/dev/null 2>&1; then rt=podman
