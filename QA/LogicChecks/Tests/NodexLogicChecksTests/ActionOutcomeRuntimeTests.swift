@@ -1213,7 +1213,7 @@ struct ActionOutcomeRuntimeTests {
         let result = try await runner.runWithStatus(command: "uptime", timeout: 20)
         print("status=\(result.exitCode) output=\(result.output.contains("xxx")) fast=\(Date().timeIntervalSince(started) < 10)")
         let next = try await runner.runWithStatus(command: "hostname", timeout: 20)
-        print("next=\(next.exitCode) output=\(next.output) shells=\(opened)")
+        print("shells=\(opened) next=\(next.exitCode) output=\(next.output)")
         await runner.close()
         """#
 
@@ -1222,6 +1222,6 @@ struct ActionOutcomeRuntimeTests {
     /// a new shell, because the rest of the line would land in its output.
     @Test(.timeLimit(.minutes(5)))
     func statusLineWithoutAnEndIsUnreadable() throws {
-        Self.expect(try Self.run(scenarios: Self.endlessStatusScenarios), ["status=-1 output=false fast=true", "next=0 output=alpha shells=2"])
+        Self.expect(try Self.run(scenarios: Self.endlessStatusScenarios), ["status=-1 output=false fast=true", "shells=2 next=0 output=alpha"])
     }
 }
