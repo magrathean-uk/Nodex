@@ -330,7 +330,7 @@ extension AppViewModel {
             interfaces: updatedInterfaces
         )
 
-        var newOverview = overviewFromSnapshot(fullSnapshot, cpuTemp: temperatures.cpu?.currentCelsius)
+        var newOverview = overviewFromSnapshot(fullSnapshot, cpuTemp: temperatures.cpu)
         // fastPollCore omits [DF], so mounts come only from the static poll every ~60s.
         // Preserve the last known volumes so the storage section never flickers empty.
         if fullSnapshot.mounts.isEmpty {
@@ -631,7 +631,7 @@ extension AppViewModel {
                     criticalCelsius: 100.0
                 )
             }
-            let overview = overviewFromSnapshot(snapshot, cpuTemp: temps.cpu?.currentCelsius)
+            let overview = overviewFromSnapshot(snapshot, cpuTemp: temps.cpu)
             let publicIP: String?
             if config.publicIPEnabled {
                 publicIP = try? await monitoringService.fetchPublicIPDirect(host: config)
