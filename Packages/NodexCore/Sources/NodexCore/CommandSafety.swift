@@ -216,11 +216,12 @@ public enum HardenedCommandBuilder {
         journalDateFormatter.string(from: date)
     }
 
-    private static func dockerDateString(_ date: Date) -> String {
+    static func dockerWindowDates(endingAt end: Date, minutes: Int) -> (start: String, end: String) {
+        let start = end.addingTimeInterval(-Double(minutes * 60))
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        return (formatter.string(from: start), formatter.string(from: end))
     }
 
     /// The journal as the alerts check reads it: errors and worse from every source, and everything the failed
@@ -320,8 +321,8 @@ public enum HardenedCommandBuilder {
         let base =
             "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) events --filter type=container --filter container=\(try ShellArgument.quote(ref.rawValue)) --format '{{json .}}'"
         if let windowEnd {
-            let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
-            return "\(base) --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker event date")) --until \(try ShellArgument.quote(dockerDateString(windowEnd), field: "Docker event date")) 2>/dev/null"
+            let dates = dockerWindowDates(endingAt: windowEnd, minutes: lookback)
+            return "\(base) --since \(try ShellArgument.quote(dates.start, field: "Docker event date")) --until \(try ShellArgument.quote(dates.end, field: "Docker event date")) 2>/dev/null"
         }
         return "\(base) --since \(lookback)m 2>/dev/null"
     }
