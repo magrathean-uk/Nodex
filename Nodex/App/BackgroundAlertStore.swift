@@ -412,6 +412,11 @@ enum BackgroundAlertStore {
 
     // MARK: - Overrides (driven by notification actions)
 
+    // On the main actor like every other write of the app: saving announces the change to SwiftUI before it returns,
+    // and SwiftUI may wait for the main thread. With the state lock held on another thread, the main thread could be
+    // waiting for that lock, and the app would hang.
+
+    @MainActor
     static func snoozeRule(serverID: UUID, ruleID: UUID, duration: TimeInterval, now: Date = .now) {
         update { state in
             var serverOverrides = state.overrides[serverID] ?? [:]
@@ -424,6 +429,7 @@ enum BackgroundAlertStore {
         }
     }
 
+    @MainActor
     static func acknowledgeRule(serverID: UUID, ruleID: UUID, now: Date = .now) {
         update { state in
             var serverOverrides = state.overrides[serverID] ?? [:]

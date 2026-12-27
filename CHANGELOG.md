@@ -67,6 +67,7 @@ with the release metadata, not here.
   the pickers learn about renamed servers, and list no names while App Lock is on.
 - **Also:** turning App Lock off asks for Face ID, Touch ID or the passcode. Nodex reads less often in Low Power Mode and
   on a hot device. Settings shows the third-party notices without a network. The app icon is no longer cropped.
+  A rare freeze after opening the app is gone.
 - **Support bundles and reports:** the journal is left out unless you add it, recognised secrets are masked, SSH user
   names no longer appear in diagnostics, and shared files are removed at the next launch.
 
