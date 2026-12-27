@@ -5,12 +5,10 @@ Nodex is licensed under the MIT License. See LICENSE.
 
 This product includes third-party material:
 
-SwiftNIO, Swift Crypto (including BoringSSL), Swift ASN.1, Swift Atomics, Swift
+SwiftNIO, Swift Crypto, Swift ASN.1, Swift Atomics, Swift
 Collections and Swift System — Apache License, Version 2.0 (Swift Atomics, Swift
 Collections and Swift System with the Swift Runtime Library Exception) — Apple Inc. and
-the Swift, SwiftNIO, SwiftCrypto and SwiftASN1 project authors; for BoringSSL, The OpenSSL
-Project Authors, The BoringSSL Authors, the fiat-crypto authors and the other contributors
-named in the individual file headers. The NOTICE contents of SwiftNIO, Swift Crypto and Swift ASN.1 are
+the Swift, SwiftNIO, SwiftCrypto and SwiftASN1 project authors. The NOTICE contents of SwiftNIO, Swift Crypto and Swift ASN.1 are
 reproduced in docs/legal/third-party-notices.md, with the versions and the full
 inventory.
 

@@ -26,6 +26,8 @@ with the release metadata, not here.
   A lost answer reads "Outcome unknown" instead of "Failed", also after a slow restart. The sudo prompt says why it
   asks, root logins are never asked, and a password that the server refused is not sent again by itself. A running
   action stays visible after its page is closed, and a second one on the same server is refused until it has ended.
+  Sudo actions no longer time out every second time on current Debian and Ubuntu servers, and what a server offers is
+  found there also when sudo asks for no password.
 - **Containers:** root's Podman containers and containers behind a sudo password can be listed and managed. Remove no
   longer deletes a container that has started again, statistics that could not be read are no longer shown as 0, and
   only dead, restarting and unhealthy containers count as a problem.

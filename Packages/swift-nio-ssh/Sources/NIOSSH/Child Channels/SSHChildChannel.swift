@@ -11,11 +11,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: carries the configured maximum packet size, sends no window adjustment after close and refuses a peer maximum packet size of zero; refuses a channel type that can't be used.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: carries the configured maximum packet size, sends no window adjustment after close and refuses a peer maximum packet size of zero; refuses a channel type that can't be used; keeps its two flags in Synchronization's Atomic instead of swift-atomics.
 
-import Atomics
 import NIOConcurrencyHelpers
 import NIOCore
+import Synchronization
 
 /// A NIO `Channel` that encapsulates a single SSH `Channel`.
 ///
@@ -91,9 +91,9 @@ final class SSHChildChannel {
 
     public let eventLoop: EventLoop
 
-    private let _isWritable: ManagedAtomic<Bool>
+    private let _isWritable: Synchronization.Atomic<Bool>
 
-    private let _isActive: ManagedAtomic<Bool>
+    private let _isActive: Synchronization.Atomic<Bool>
 
     typealias Initializer = (Channel, SSHChannelType) -> EventLoopFuture<Void>
 
@@ -336,7 +336,8 @@ extension SSHChildChannel: Channel, ChannelCore {
     private func _actuallyClose0(error: Error, mode: CloseMode, promise: EventLoopPromise<Void>?) {
         // If the stream is already closed, we can fail this early and abort processing. If it's not, we need to emit a
         // SSH_MSG_CHANNEL_CLOSE.
-        guard !self.state.isClosed else {
+        // After an error the close has been sent, and the peer may never answer it.
+        guard !self.state.isClosed, !self.didClose else {
             promise?.fail(ChannelError.alreadyClosed)
             return
         }

@@ -126,8 +126,9 @@ enum SSHCommand {
           /lib/systemd/system -maxdepth 1 -type l -name '*.service' -printf '%f %l\\n' 2>/dev/null || true;
         """
     case .capabilities:
+      // It runs as one word of `eval`, because it asks sudo: where PATH is readonly, a plain assignment would end all of it.
       return """
-        export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
+        (PATH=$PATH) 2>/dev/null && export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin
         set +e
         uname -r || true
         command -v lsblk >/dev/null 2>&1 && echo HAS_LSBLK || true

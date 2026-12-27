@@ -796,11 +796,6 @@ struct ConnectionLifecycleRuntimeTests {
             try await reach(server, rawCommand)
             return "ok"
         }
-        func execute(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String {
-            try await reach(server, "\(command)")
-            distroProbes += 1
-            return "ID=debian"
-        }
         func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String? = nil) async throws -> String {
             if plan.rawCommand == "cat /etc/os-release" {  // distro detection, a read-only plan (D46)
                 try await reach(server, "detectDistro")
@@ -812,10 +807,6 @@ struct ConnectionLifecycleRuntimeTests {
         }
         func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String?, passwordIsTyped: Bool) async throws -> String {
             try await execute(on: server, plan: plan, sudoPassword: sudoPassword)
-        }
-        func executeWithSudo(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String {
-            try await reach(server, rawCommand)
-            return "ok"
         }
         func primeSudoTicket(on server: HostConfig, password: String, passwordIsTyped: Bool, channel: CommandChannel = .ops) async throws {
             try await reach(server, "sudo")

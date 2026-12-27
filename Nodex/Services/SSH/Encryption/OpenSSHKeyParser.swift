@@ -1,9 +1,9 @@
-import CommonCrypto
 import Crypto
 import Foundation
 import NIOCore
 import NIOFoundationCompat
 @preconcurrency import NIOSSH
+import SSHPlatformCrypto
 
 /// Why a private key cannot be used. Import screens decide by the case, never by its text.
 public enum OpenSSHKeyParserError: LocalizedError {
@@ -16,6 +16,7 @@ public enum OpenSSHKeyParserError: LocalizedError {
     /// The decrypted check numbers differ: nearly always a mistyped passphrase.
     case wrongPassphrase
     case rsaKeyTooSmall
+    case rsaKeyTooLarge
 
     public var errorDescription: String? {
         switch self {
@@ -33,6 +34,8 @@ public enum OpenSSHKeyParserError: LocalizedError {
             return "The passphrase is wrong, or the key file is damaged."
         case .rsaKeyTooSmall:
             return "RSA keys need at least 2048 bits. Create a new key."
+        case .rsaKeyTooLarge:
+            return "Nodex cannot sign with RSA keys of more than 8192 bits. Create a smaller RSA key or an Ed25519 key."
         }
     }
 }
@@ -218,72 +221,10 @@ public struct OpenSSHPrivateKeyParser {
     }
 
     private static func aesCTRDecrypt(_ data: Data, key: Data, iv: Data) throws -> Data {
-        guard iv.count == kCCBlockSizeAES128 else {
+        guard let plaintext = try? AESCTR.apply(to: data, key: key, counterBlock: iv) else {
             throw OpenSSHKeyParserError.invalidKeyData
         }
-
-        var cryptor: CCCryptorRef?
-        let status = key.withUnsafeBytes { keyBytes in
-            iv.withUnsafeBytes { ivBytes in
-                CCCryptorCreateWithMode(
-                    CCOperation(kCCDecrypt),
-                    CCMode(kCCModeCTR),
-                    CCAlgorithm(kCCAlgorithmAES128),
-                    CCPadding(ccNoPadding),
-                    ivBytes.baseAddress,
-                    keyBytes.baseAddress,
-                    key.count,
-                    nil,
-                    0,
-                    0,
-                    CCModeOptions(kCCModeOptionCTR_BE),
-                    &cryptor
-                )
-            }
-        }
-
-        guard status == kCCSuccess, let cryptor else {
-            throw OpenSSHKeyParserError.invalidKeyData
-        }
-        defer { CCCryptorRelease(cryptor) }
-
-        var output = Data(count: data.count + kCCBlockSizeAES128)
-        let outputCapacity = output.count
-        var outputLength = 0
-        let updateStatus = output.withUnsafeMutableBytes { outBytes in
-            data.withUnsafeBytes { inBytes in
-                CCCryptorUpdate(
-                    cryptor,
-                    inBytes.baseAddress,
-                    data.count,
-                    outBytes.baseAddress,
-                    outputCapacity,
-                    &outputLength
-                )
-            }
-        }
-
-        guard updateStatus == kCCSuccess else {
-            throw OpenSSHKeyParserError.invalidKeyData
-        }
-
-        var finalLength = 0
-        let remainingCapacity = outputCapacity - outputLength
-        let finalStatus = output.withUnsafeMutableBytes { outBytes in
-            CCCryptorFinal(
-                cryptor,
-                outBytes.baseAddress?.advanced(by: outputLength),
-                remainingCapacity,
-                &finalLength
-            )
-        }
-
-        guard finalStatus == kCCSuccess else {
-            throw OpenSSHKeyParserError.invalidKeyData
-        }
-
-        output.count = outputLength + finalLength
-        return output
+        return Data(plaintext)
     }
 
     private static func readKeyType(from publicKeyData: Data) -> String? {
@@ -508,6 +449,9 @@ public struct OpenSSHPrivateKeyParser {
         let trimmed = material.withoutLeadingZeros
         guard trimmed.modulus.count >= RSAKeySupport.minimumModulusBytes else {
             throw OpenSSHKeyParserError.rsaKeyTooSmall
+        }
+        guard trimmed.modulus.count <= RSAKeySupport.maximumModulusBytes else {
+            throw OpenSSHKeyParserError.rsaKeyTooLarge
         }
         guard RSAKeySupport.canSign(trimmed) else {
             throw OpenSSHKeyParserError.invalidKeyData

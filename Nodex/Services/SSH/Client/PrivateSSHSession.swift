@@ -42,15 +42,6 @@ struct PrivateSSHSession: RemoteCommandExecutor {
 
     func execute(
         on server: HostConfig,
-        command: SSHCommand,
-        timeout: TimeInterval,
-        channel: SSHClient.CommandChannel
-    ) async throws -> String {
-        try await run(command.raw, timeout: timeout)
-    }
-
-    func execute(
-        on server: HostConfig,
         rawCommand: String,
         timeout: TimeInterval,
         channel: SSHClient.CommandChannel
@@ -64,15 +55,6 @@ struct PrivateSSHSession: RemoteCommandExecutor {
         timeout: TimeInterval
     ) async throws -> String {
         try await run(command.raw, timeout: timeout)
-    }
-
-    func executeWithSudo(
-        on server: HostConfig,
-        rawCommand: String,
-        timeout: TimeInterval,
-        channel: SSHClient.CommandChannel
-    ) async throws -> String {
-        throw Self.sudoUnavailable
     }
 
     private static let sudoUnavailable = SSHError.commandFailed("A connection test runs no sudo command.")

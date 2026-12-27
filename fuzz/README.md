@@ -22,8 +22,8 @@ The sources under test are symlinked, not copied, so the harnesses always compil
 
 - `make-links.sh` creates the symlinks (gitignored) and extracts the model types that `Parsers.swift` needs from
   `Nodex/Models/Models.swift` into `Sources/NodexParsersLib/Models.swift` (the rest of that file needs Apple Security).
-- `Package.swift` is a fuzz-only SwiftPM package. Shim modules: `CommonCrypto` (AES-CTR over swift-crypto) and `os`
-  (no-op `Logger`). `CBcrypt` is built with `-fsanitize=fuzzer-no-link,address`. `NodexSSH` is imported with
+- `Package.swift` is a fuzz-only SwiftPM package. One shim module: `os` (no-op `Logger`). AES-CTR and RSA
+  come from CryptoExtras on Linux, by a condition in `Packages/SSHPlatformCrypto`. `CBcrypt` is built with `-fsanitize=fuzzer-no-link,address`. `NodexSSH` is imported with
   `-import-module CBcrypt` (this stands in for the app bridging header) and `NodexCore` with
   `-import-module CoreFoundation`.
 - `hostman-build.sh` installs or reuses the Swift toolchain (`/work/fuzz-swift-toolchain`), builds in release mode and

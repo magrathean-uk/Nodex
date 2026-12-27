@@ -12,7 +12,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-// Modified by MAGRATHEAN UK LTD for Nodex, 2026: raised the minimum versions of swift-nio, swift-crypto, swift-atomics and swift-docc-plugin and added the CryptoExtras dependency; raised the tools version to 6.4 and kept the Swift 5 language mode.
+// Modified by MAGRATHEAN UK LTD for Nodex, 2026: raised the minimum versions of swift-nio and swift-crypto and the platforms; added SSHHybridKEX and SSHPlatformCrypto; removed swift-atomics, swift-docc-plugin and the three example programs; raised the tools version to 6.4 and kept the Swift 5 language mode.
 
 import PackageDescription
 
@@ -37,62 +37,30 @@ let strictConcurrencySettings: [SwiftSetting] = {
 let package = Package(
     name: "swift-nio-ssh",
     platforms: [
-        .macOS(.v10_15),
-        .iOS(.v13),
-        .watchOS(.v6),
-        .tvOS(.v13),
+        .macOS(.v15),
+        .iOS(.v18),
     ],
     products: [
         .library(name: "NIOSSH", targets: ["NIOSSH"])
     ],
     dependencies: [
         .package(path: "../SSHHybridKEX"),
+        .package(path: "../SSHPlatformCrypto"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.103.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.0.0"),
-        .package(url: "https://github.com/apple/swift-atomics.git", from: "1.3.1"),
-        .package(url: "https://github.com/apple/swift-docc-plugin", from: "1.5.0"),
     ],
     targets: [
         .target(
             name: "NIOSSH",
             dependencies: [
                 .product(name: "SSHHybridKEX", package: "SSHHybridKEX"),
+                .product(name: "SSHPlatformCrypto", package: "SSHPlatformCrypto"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "CryptoExtras", package: "swift-crypto"),
-                .product(name: "Atomics", package: "swift-atomics"),
             ],
             swiftSettings: strictConcurrencySettings
-        ),
-        .executableTarget(
-            name: "NIOSSHClient",
-            dependencies: [
-                "NIOSSH",
-                .product(name: "NIOCore", package: "swift-nio"),
-                .product(name: "NIOPosix", package: "swift-nio"),
-                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
-            ]
-        ),
-        .executableTarget(
-            name: "NIOSSHServer",
-            dependencies: [
-                "NIOSSH",
-                .product(name: "NIOCore", package: "swift-nio"),
-                .product(name: "NIOPosix", package: "swift-nio"),
-                .product(name: "NIOFoundationCompat", package: "swift-nio"),
-                .product(name: "Crypto", package: "swift-crypto"),
-            ]
-        ),
-        .executableTarget(
-            name: "NIOSSHPerformanceTester",
-            dependencies: [
-                "NIOSSH",
-                .product(name: "NIOCore", package: "swift-nio"),
-                .product(name: "NIOEmbedded", package: "swift-nio"),
-                .product(name: "Crypto", package: "swift-crypto"),
-            ]
         ),
         .testTarget(
             name: "NIOSSHTests",

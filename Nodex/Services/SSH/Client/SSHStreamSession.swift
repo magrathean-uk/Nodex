@@ -13,7 +13,8 @@ extension SSHClient {
             throw SSHError.connectionFailed("No active connection")
         }
 
-        return AsyncThrowingStream { continuation in
+        let unread = UnreadOutput()
+        let pieces = AsyncThrowingStream<String, Error> { continuation in
             let streamChild = StreamChildCloser()
 
             continuation.onTermination = { @Sendable _ in
@@ -31,7 +32,7 @@ extension SSHClient {
                     }
                     do {
                         try childChannel.pipeline.syncOperations.addHandler(
-                            SSHSessionStreamHandler(command: command, continuation: continuation, streamChild: streamChild)
+                            SSHSessionStreamHandler(command: command, continuation: continuation, streamChild: streamChild, unread: unread)
                         )
                         return childChannel.eventLoop.makeSucceededVoidFuture()
                     } catch {
@@ -42,6 +43,31 @@ extension SSHClient {
             }.whenFailure { error in
                 continuation.finish(throwing: error)
             }
+        }
+        return unread.counting(pieces)
+    }
+}
+
+extension UnreadOutput {
+    /// The same pieces, each of them counted as read when the reader asks for the next one.
+    func counting(_ pieces: AsyncThrowingStream<String, Error>) -> AsyncThrowingStream<String, Error> {
+        let source = PieceReader(pieces)
+        return AsyncThrowingStream { try await source.next(self) }
+    }
+
+    /// One reader at a time: the stream around it asks for the next piece only after the last one.
+    private final class PieceReader: @unchecked Sendable {
+        private var iterator: AsyncThrowingStream<String, Error>.Iterator
+        private var lastBytes = 0
+
+        init(_ pieces: AsyncThrowingStream<String, Error>) { iterator = pieces.makeAsyncIterator() }
+
+        func next(_ unread: UnreadOutput) async throws -> String? {
+            unread.taken(lastBytes)
+            lastBytes = 0
+            let piece = try await iterator.next()
+            lastBytes = piece?.utf8.count ?? 0
+            return piece
         }
     }
 }
@@ -87,16 +113,19 @@ final class SSHSessionStreamHandler: ChannelInboundHandler {
     private let command: String
     private let continuation: AsyncThrowingStream<String, Error>.Continuation
     private let streamChild: StreamChildCloser
+    private let unread: UnreadOutput
     private var completed = false
 
     init(
         command: String,
         continuation: AsyncThrowingStream<String, Error>.Continuation,
-        streamChild: StreamChildCloser
+        streamChild: StreamChildCloser,
+        unread: UnreadOutput = UnreadOutput()
     ) {
         self.command = command
         self.continuation = continuation
         self.streamChild = streamChild
+        self.unread = unread
     }
 
     func channelActive(context: ChannelHandlerContext) {
@@ -111,6 +140,7 @@ final class SSHSessionStreamHandler: ChannelInboundHandler {
         let data = self.unwrapInboundIn(data)
         if case .byteBuffer(let buffer) = data.data {
             let str = String(buffer: buffer)
+            unread.added(str.utf8.count, from: context.channel)
             continuation.yield(str)
         }
     }

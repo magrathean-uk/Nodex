@@ -16,23 +16,15 @@ taken from each release's `LICENSE.txt` and source file headers.
 | Component | Version | Licence (SPDX) | Copyright holder | Source |
 | --- | --- | --- | --- | --- |
 | SwiftNIO | 2.106.1 | Apache-2.0 | Apple Inc. and the SwiftNIO project authors | <https://github.com/apple/swift-nio> |
-| Swift Crypto (`Crypto`, `CryptoExtras`) | 5.4.0 | Apache-2.0 | Apple Inc. and the SwiftCrypto project authors | <https://github.com/apple/swift-crypto> |
-| BoringSSL, bundled in Swift Crypto as `CCryptoBoringSSL` | revision `d6467d0883ec51ec0a1f91736b0fb45c7ae7268f` | Apache-2.0 | The OpenSSL Project Authors; The BoringSSL Authors; others named in individual file headers (including Oracle, Intel, Amazon and Arm); the fiat-crypto authors for `third_party/fiat` | <https://boringssl.googlesource.com/boringssl> |
+| Swift Crypto (`Crypto`) | 5.4.0 | Apache-2.0 | Apple Inc. and the SwiftCrypto project authors | <https://github.com/apple/swift-crypto> |
 | Swift ASN.1 | 1.8.1 | Apache-2.0 | Apple Inc. and the SwiftASN1 project authors | <https://github.com/apple/swift-asn1> |
 | Swift Atomics | 1.3.1 | Apache-2.0 WITH Swift-exception | Apple Inc. and the Swift project authors | <https://github.com/apple/swift-atomics> |
 | Swift Collections | 1.7.8 | Apache-2.0 WITH Swift-exception | Apple Inc. and the Swift project authors | <https://github.com/apple/swift-collections> |
 | Swift System | 1.9.1 | Apache-2.0 WITH Swift-exception | Apple Inc. and the Swift System project authors | <https://github.com/apple/swift-system> |
 
-The BoringSSL revision is the one recorded in Swift Crypto 5.4.0
-(`Sources/CCryptoBoringSSL/hash.txt`). Its source files carry Apache-2.0 headers naming The
-OpenSSL Project Authors, The BoringSSL Authors and other contributors (among them Oracle and/or
-its affiliates, Intel Corporation, Amazon.com, Inc. or its affiliates and Arm Ltd.). Some
-generated assembly files carry no header. The `third_party/fiat` files carry no header; BoringSSL's
-`third_party/fiat/LICENSE` at that revision licenses them under Apache-2.0,
-"Copyright 2015-2020 the fiat-crypto authors".
-
-`Packages/swift-nio-ssh/Package.swift` also declares the Swift DocC Plugin. No target uses
-it and the app's `Package.resolved` does not pin it, so it is not built into the app.
+Swift Crypto carries a copy of BoringSSL. The app does not contain it: on Apple platforms the `Crypto` product uses
+Apple's CryptoKit. Only the Linux fuzz build and the tests of `Packages/SSHPlatformCrypto` compile it, through
+`CryptoExtras`.
 
 ## Vendored SwiftNIO SSH
 
@@ -46,18 +38,19 @@ Apple Inc. and the SwiftNIO project authors.
   `b0591e4c4c41b43bed410a06b860efc81417d015` (21 April 2022). Nodex took the copy from
   `magrathean-uk/Termex` commit `1ba40348a8ed6a642713c250329c2133ffab52c9`.
 - Neither the fork at `0.3.5` nor Apple's repository contains a `NOTICE` file.
-- The copy omits the fork's documentation, scripts, CI files and most tests.
+- The copy omits the fork's documentation, scripts, CI files, example programs and most tests.
 
-MAGRATHEAN UK LTD ("Magrathean") changed the files below. Each one carries a
+MAGRATHEAN UK LTD ("Magrathean") changed the files below, among others. Each changed file carries a
 "Modified by" line, with the date and a short description, directly after its licence
 header.
 
 | File | Change |
 | --- | --- |
-| `Package.swift` | Minimum SwiftNIO version raised to 2.103.0; tools version raised to 6.4, Swift 5 language mode kept |
+| `Package.swift` | Minimum versions of SwiftNIO, Swift Crypto and the platforms raised; tools version raised to 6.4, Swift 5 language mode kept; `SSHHybridKEX` and `SSHPlatformCrypto` added; Swift Atomics, the DocC plugin and the example programs removed |
 | `Sources/NIOSSH/SSHMessages.swift` | `auth-agent@openssh.com` channel type added |
+| `Sources/NIOSSH/Child Channels/SSHChildChannel.swift` | Packet size, window and channel type checks; `Synchronization` instead of Swift Atomics |
+| `Sources/NIOSSH/TransportProtection/AESCTR.swift` | Added: AES-CTR with HMAC-SHA2, over `SSHPlatformCrypto` |
 | `Sources/NIOSSH/Child Channels/SSHChannelType.swift` | `auth-agent@openssh.com` channel type added for SSH agent forwarding |
-| `Sources/NIOSSHServer/main.swift` | Example server rejects `auth-agent@openssh.com` channels |
 | `Sources/NIOSSH/Keys And Signatures/NIOSSHSignature.swift` | ECDSA signatures whose `r` or `s` value exceeds the curve point size are rejected (GHSA-998x-vgvp-xwpc) |
 | `Tests/NIOSSHTests/NIOSSHSignatureTests.swift` | Added from Apple's swift-nio-ssh 0.14.1, with one comment reworded |
 
@@ -97,15 +90,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-`Packages/NodexCore/` and `QA/LogicChecks/` are first-party internal packages. Apple system
+`Packages/NodexCore/`, `Packages/SSHPlatformCrypto/` and `QA/LogicChecks/` are first-party internal packages. Apple system
 frameworks used by the app are governed by the applicable Apple SDK agreement.
 
 ## Upstream NOTICE files
 
 Apache-2.0 section 4(d) requires the contents of a component's `NOTICE` file to accompany
 a distribution. Three shipped components have one. Their contents at the pinned releases
-are reproduced below without change. Swift Atomics, Swift Collections, Swift System,
-BoringSSL and SwiftNIO SSH have no `NOTICE` file.
+are reproduced below without change. Swift Atomics, Swift Collections, Swift System
+and SwiftNIO SSH have no `NOTICE` file.
 
 ### SwiftNIO 2.106.1 (`NOTICE.txt`)
 

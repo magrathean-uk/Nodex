@@ -10,13 +10,14 @@ Use Xcode 27 for the iOS 27 verification matrix. The app target uses Swift 6 and
 
 ## Fast checks
 
-There is no hosted CI except GitHub's code scanning (`.github/workflows/codeql.yml`). Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards and the commands below. `Packages/NodexCore` also builds and passes on Linux; the other suites need a Mac.
+There is no hosted CI except GitHub's code scanning (`.github/workflows/codeql.yml`). Run the checks locally from the repository root with `QA/fast-checks.sh`, which runs the guards and the commands below. `Packages/NodexCore` and `Packages/SSHPlatformCrypto` also build and pass on Linux; the other suites need a Mac.
 
 ```sh
 swift test --package-path Packages/NodexCore            # policies and parsers
 swift test --package-path QA/LogicChecks                # app logic and source invariants
 swift test --package-path QA/SSHRuntimeChecks           # key parser, sign-in, host keys, SSH errors
 swift test --package-path Packages/SSHHybridKEX         # key derivation against fixed vectors
+swift test --package-path Packages/SSHPlatformCrypto    # AES-CTR and RSA against CryptoExtras
 swift test --package-path Packages/swift-nio-ssh        # the vendored SSH library
 swift test --package-path Packages/magrathean-stats     # usage events and what they leave out
 swift test --package-path Packages/magrathean-telemetry # crash reports and what they leave out

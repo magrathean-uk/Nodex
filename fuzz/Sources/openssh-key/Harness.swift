@@ -1,5 +1,5 @@
 // Fuzz target: Nodex OpenSSHPrivateKeyParser (Nodex/Services/SSH/Encryption) including BcryptKDF, the C bcrypt_pbkdf,
-// the AES-CTR path (CommonCrypto on device, a swift-crypto shim here), the traditional PEM paths (PKCS#1 RSA, SEC1 EC,
+// the AES-CTR path (CommonCrypto on device, CryptoExtras here), the traditional PEM paths (PKCS#1 RSA, SEC1 EC,
 // PKCS#8) and RSAKeySupport.
 // Input: the text of a private key file ("-----BEGIN OPENSSH PRIVATE KEY-----" ... base64 ..., or a PEM block).
 //
@@ -15,7 +15,7 @@
 import Foundation
 import NIOCore
 import NIOSSH
-import CommonCrypto
+import SSHPlatformCrypto
 @testable import NodexSSH
 
 private let beginMarker = "-----BEGIN OPENSSH PRIVATE KEY-----"
@@ -61,12 +61,12 @@ private func clampBcryptRounds(_ text: String) -> String {
 }
 
 // Known-answer mode: NODEX_FUZZ_KAT=<dir> parses every file in <dir> (passphrase "fuzz", no rounds clamp), prints the
-// outcome per file and exits. Used to prove that the seeds decrypt through the CommonCrypto shim and BcryptKDF.
+// outcome per file and exits. Used to prove that the seeds decrypt through AESCTR and BcryptKDF.
 @_cdecl("LLVMFuzzerInitialize")
 public func fuzzInitialize(_ argc: UnsafeMutablePointer<CInt>?, _ argv: UnsafeMutablePointer<UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?>?) -> CInt {
     guard let dir = ProcessInfo.processInfo.environment["NODEX_FUZZ_KAT"] else { return 0 }
     if dir == "selftest" {
-        // Fixed-input outputs of BcryptKDF and the AES-CTR shim, compared by the caller against python bcrypt/cryptography.
+        // Fixed-input outputs of BcryptKDF and AES-CTR, compared by the caller against python bcrypt/cryptography.
         let salt = Data((0..<16).map { UInt8($0 + 1) })
         for rounds in [1, 2, 3] as [UInt32] {
             for length in [32, 48] {
@@ -75,13 +75,7 @@ public func fuzzInitialize(_ argc: UnsafeMutablePointer<CInt>?, _ argv: UnsafeMu
             }
         }
         let key = Data((0..<32).map { UInt8($0) }), iv = Data((0..<16).map { UInt8(0xf0 + $0) })
-        var cryptor: CCCryptorRef?
-        _ = key.withUnsafeBytes { k in iv.withUnsafeBytes { i in
-            CCCryptorCreateWithMode(CCOperation(kCCDecrypt), CCMode(kCCModeCTR), CCAlgorithm(kCCAlgorithmAES128), CCPadding(ccNoPadding),
-                                    i.baseAddress, k.baseAddress, key.count, nil, 0, 0, CCModeOptions(kCCModeOptionCTR_BE), &cryptor) } }
-        var out = [UInt8](repeating: 0, count: 80), moved = 0
-        let input = [UInt8](repeating: 0, count: 80)
-        _ = CCCryptorUpdate(cryptor!, input, 80, &out, 80, &moved)
+        let out = (try? AESCTR.apply(to: [UInt8](repeating: 0, count: 80), key: key, counterBlock: iv)) ?? []
         print("aes256ctr keystream \(out.map { String(format: "%02x", $0) }.joined())")
         exit(0)
     }
