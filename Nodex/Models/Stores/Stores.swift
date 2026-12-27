@@ -42,7 +42,6 @@ actor MonitoringService {
         let raw = try await fetchFastPollRawDirect(host: host)
         return parseFastPoll(
             raw: raw,
-            host: host,
             previousCPUSummary: previousCPUSummary,
             previousNetDevRaw: previousNetDevRaw,
             interval: Double(max(1, host.pollIntervalSeconds))
@@ -51,7 +50,6 @@ actor MonitoringService {
 
     func parseFastPoll(
         raw: String,
-        host: HostConfig,
         previousCPUSummary: CPUSummary?,
         previousNetDevRaw: String?,
         interval: TimeInterval,

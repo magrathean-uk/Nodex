@@ -6,8 +6,8 @@
 // package root; make-links.sh recreates them), so the OpenSSH key parser, Parsers.swift and the
 // vendored NIOSSH are built here with the same files as in the app but with:
 //   - -enable-testing, so the harnesses can `@testable import` modules whose types are internal,
-//   - fuzz-only shim modules named `CommonCrypto` (AES-CTR over swift-crypto's CryptoExtras) and `os` (a no-op
-//     Logger), so Apple-only imports resolve on Linux.
+//   - a fuzz-only shim module named `os` (a no-op Logger), so that Apple-only import resolves on Linux. AES-CTR and RSA
+//     come from CryptoExtras here, through the condition in Packages/SSHPlatformCrypto.
 // Build with hostman-build.sh (adds -sanitize=fuzzer,address to every Swift module and C target).
 import PackageDescription
 
@@ -33,23 +33,21 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.103.0"),
-        // The range of the app, which imports CryptoExtras for RSA and AES-CTR.
+        // The range of the app.
         .package(url: "https://github.com/apple/swift-crypto", from: "5.0.0"),
-        .package(url: "https://github.com/apple/swift-atomics.git", from: "1.3.1"),
     ],
     targets: [
-        // Fuzz-only shims: let Apple-only imports resolve on Linux.
-        .target(
-            name: "CommonCrypto",
-            dependencies: [
-                .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "CryptoExtras", package: "swift-crypto"),
-            ],
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
+        // Fuzz-only shim: lets an Apple-only import resolve on Linux.
         .target(name: "os", swiftSettings: [.swiftLanguageMode(.v5)]),
 
         // Unchanged product sources (symlinks into Packages/ and Nodex/).
+        .target(
+            name: "SSHPlatformCrypto",
+            dependencies: [
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "CryptoExtras", package: "swift-crypto"),
+            ]
+        ),
         // NodexCore is compiled from its own sources (symlink) rather than as a package dependency because
         // SensorsOutputParser.swift calls CFGetTypeID/CFBooleanGetTypeID with only `import Foundation`, which does not
         // expose CoreFoundation on Linux; `-import-module CoreFoundation` supplies the import without editing the file.
@@ -64,12 +62,11 @@ let package = Package(
         .target(
             name: "NIOSSH",
             dependencies: [
+                "SSHPlatformCrypto",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "CryptoExtras", package: "swift-crypto"),
-                .product(name: "Atomics", package: "swift-atomics"),
             ],
             exclude: ["Docs.docc"],
             swiftSettings: [.swiftLanguageMode(.v5)] + testableSettings
@@ -86,11 +83,10 @@ let package = Package(
         .target(
             name: "NodexSSH",
             dependencies: [
-                "NIOSSH", "CBcrypt", "CommonCrypto",
+                "NIOSSH", "CBcrypt", "SSHPlatformCrypto",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),
-                .product(name: "CryptoExtras", package: "swift-crypto"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5), .unsafeFlags(["-Xfrontend", "-import-module", "-Xfrontend", "CBcrypt"])]
                 + testableSettings
@@ -105,7 +101,7 @@ let package = Package(
         ),
 
         // Harnesses.
-        harness("openssh-key", ["NodexSSH", "NIOSSH", "CommonCrypto"] + nio),
+        harness("openssh-key", ["NodexSSH", "NIOSSH", "SSHPlatformCrypto"] + nio),
         harness("nodex-parsers", ["NodexParsersLib", "NodexCore"]),
         harness("nodex-core-output", ["NodexCore"]),
         harness("nodex-core-input", ["NodexCore"]),

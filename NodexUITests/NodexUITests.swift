@@ -8,13 +8,6 @@ final class NodexUITests: XCTestCase {
     }
 
     @MainActor
-    private func waitForEnabled(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
-        let predicate = NSPredicate(format: "exists == true AND enabled == true")
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    @MainActor
     func testDemoModeShowsMainTabs() throws {
         let app = configuredApp(directImport: false)
         launchIntoDemoMode(app)

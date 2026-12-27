@@ -42,12 +42,10 @@ struct NetworkStreamGateRuntimeTests {
             }
             func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String? = nil) async throws -> String { "" }
             func execute(on server: HostConfig, plan: RemoteCommandPlan, sudoPassword: String?, passwordIsTyped: Bool) async throws -> String { "" }
-            func execute(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String { "" }
             func execute(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String { "" }
             func execute(on server: HostConfig, rawCommand: String, input: String, timeout: TimeInterval = 10) async throws -> String { "" }
             func executeDirect(on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10) async throws -> String { "" }
             func executeDirect(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10) async throws -> String { "" }
-            func executeWithSudo(on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10, channel: CommandChannel = .ops) async throws -> String { "" }
             func primeSudoTicket(on server: HostConfig, password: String, passwordIsTyped: Bool, channel: CommandChannel = .ops) async throws {}
             func prewarmChannels(for server: HostConfig) async {}
             func roundTrip(for server: HostConfig) async -> TimeInterval? { nil }

@@ -336,14 +336,6 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
-    func appLockPolicyLocksAfterBackgroundGrace() {
-        let now = Date(timeIntervalSince1970: 2_000)
-        #expect(!AppLockPolicy.shouldLock(enabled: false, backgroundedAt: now.addingTimeInterval(-600), now: now))
-        #expect(!AppLockPolicy.shouldLock(enabled: true, backgroundedAt: now.addingTimeInterval(-5), now: now, graceSeconds: 30))
-        #expect(AppLockPolicy.shouldLock(enabled: true, backgroundedAt: now.addingTimeInterval(-60), now: now, graceSeconds: 30))
-    }
-
-    @Test
     func logExplorerBuildsBoundedSearchAndTailCommands() throws {
         let request = LogExplorerRequest(
             minutesBack: 90,

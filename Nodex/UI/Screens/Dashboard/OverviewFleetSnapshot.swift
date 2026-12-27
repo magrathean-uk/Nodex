@@ -5,8 +5,6 @@
 import NodexCore
 import SwiftUI
 
-typealias FleetSnapshotFilter = FleetFilter
-
 extension FleetFilter {
     var label: String {
         switch self {

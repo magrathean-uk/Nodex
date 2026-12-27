@@ -9,6 +9,11 @@ import NIOPosix
 import NodexCore
 @preconcurrency import NIOSSH
 
+/// The server's RSA host key is shorter or longer than the app can check.
+struct UnsupportedHostKeySize: Error {
+    let bytes: Int
+}
+
 // MARK: - SSHDiagnostic
 
 struct SSHDiagnostic: Sendable {
@@ -33,6 +38,15 @@ struct SSHDiagnostic: Sendable {
         }
         if let e = error as? NIOSSHError {
             return fromNIOSSH(e)
+        }
+        if let e = error as? UnsupportedHostKeySize {
+            return .init(
+                title: "Host Key Size Not Supported",
+                summary: "The server's RSA host key is too \(e.bytes < 256 ? "short" : "long").",
+                detail: "The server's RSA host key has about \(e.bytes * 8) bits. Nodex can check RSA host keys of 2048 to 8192 bits.",
+                suggestion: "Give the server an Ed25519 host key, or an RSA one of 3072 or 4096 bits. If \(SettingsPlace.knownHosts) lists the old RSA key for this server, remove that entry afterwards and compare the new fingerprint when Nodex shows it.",
+                rawMessage: "unsupportedHostKeySize bytes=\(e.bytes)"
+            )
         }
         if let e = error as? ChannelError {
             return fromChannel(e)

@@ -64,16 +64,6 @@ actor SSHClient {
 
     // MARK: - Public API
 
-    func execute(
-        on server: HostConfig,
-        command: SSHCommand,
-        timeout: TimeInterval = 10,
-        channel: CommandChannel = .ops
-    ) async throws -> String {
-        return try await execute(
-            on: server, rawCommand: command.raw, timeout: timeout, channel: channel)
-    }
-
     /// A command sent this way is treated as mutating: the shell losing it is never followed by a re-send.
     func execute(
         on server: HostConfig,
@@ -291,19 +281,6 @@ actor SSHClient {
         }
         // The status line was unreadable: one direct attempt, outside the catch above, so its failure is final.
         return try await runWithStatusFallback(on: server, rawCommand: rawCommand, timeout: timeout)
-    }
-
-    func executeWithSudo(
-        on server: HostConfig,
-        rawCommand: String,
-        timeout: TimeInterval = 10,
-        channel: CommandChannel = .ops
-    ) async throws -> String {
-        try await sudoSession(for: server).run(
-            rawCommand: rawCommand,
-            timeout: timeout,
-            transport: .shell(channel: RemoteCommandChannel(channel))
-        )
     }
 
     func primeSudoTicket(

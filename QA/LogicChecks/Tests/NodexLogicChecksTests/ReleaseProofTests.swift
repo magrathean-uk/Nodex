@@ -20,6 +20,7 @@ struct ReleaseProofTests {
         let lines = script.components(separatedBy: "\n")
         for package in [
             "Packages/NodexCore", "QA/LogicChecks", "QA/SSHRuntimeChecks", "Packages/SSHHybridKEX",
+            "Packages/SSHPlatformCrypto",
             "Packages/swift-nio-ssh", "Packages/magrathean-stats", "Packages/magrathean-telemetry",
         ] {
             #expect(lines.contains("swift test -j 4 --package-path \(package)"), "\(package) is not in the gate")

@@ -456,14 +456,14 @@ actor PTYCommandRunner {
         // Tried in a subshell first: where PATH is readonly, as in a restricted shell, the assignment itself would
         // end the line, and the begin marker after it would never come.
         let quiet = "set +x +v 2>/dev/null; set +o xtrace +o verbose 2>/dev/null; unsetopt xtrace verbose 2>/dev/null; (PATH=$PATH) 2>/dev/null && PATH=${_nodex_path:-$PATH}"
-        if expectsInput || (SSHRuntimePolicyLogic.runsSudo(command) && !command.contains("\n")) {
-            // Sudo may consume queued PTY input. Keep its command and status
-            // marker on one shell line; for ticket priming, the next line is
-            // then the password rather than another part of our wrapper.
-            // A command ending in `;` or `&` cannot be followed by our `;`, and a comment would swallow the
-            // marker: eval takes such a command as one quoted word.
+        if expectsInput || SSHRuntimePolicyLogic.runsSudo(command) {
+            // Sudo with use_pty, its default since 1.9.14, reads the whole terminal input, even with its own input
+            // from /dev/null. So the shell must have read the command and the status marker before sudo starts;
+            // for ticket priming, the next line is then the password rather than another part of our wrapper.
+            // A command ending in `;` or `&` cannot be followed by our `;`, a comment would swallow the marker, and
+            // a script of several lines would be read line by line: eval takes such a command as one quoted word.
             let last = command.last(where: { !$0.isWhitespace })
-            let needsEval = last == ";" || last == "&" || command.contains("#")
+            let needsEval = last == ";" || last == "&" || command.contains("#") || command.contains("\n")
             let step = needsEval ? "eval \(TmuxWorkspacePolicyLogic.shellQuoted(command))" : command
             return "\(quiet); printf '%s\\n' '\(begin)'; \(step); _ns=$?; printf '%s:%d\\n' '\(end)' \"$_ns\""
         }
