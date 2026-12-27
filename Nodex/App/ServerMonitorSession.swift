@@ -165,15 +165,6 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     }
 
     func execute(
-        on server: HostConfig, command: SSHCommand, timeout: TimeInterval = 10,
-        channel: SSHClient.CommandChannel = .ops
-    ) async throws -> String {
-        try await gated(server) {
-            try await base.execute(on: server, command: command, timeout: timeout, channel: channel)
-        }
-    }
-
-    func execute(
         on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10,
         channel: SSHClient.CommandChannel = .ops
     ) async throws -> String {
@@ -201,15 +192,6 @@ final class HostKeyGatedSSHClient: RemoteCommandExecutor, @unchecked Sendable {
     {
         try await gated(server) {
             try await base.executeDirect(on: server, rawCommand: rawCommand, timeout: timeout)
-        }
-    }
-
-    func executeWithSudo(
-        on server: HostConfig, rawCommand: String, timeout: TimeInterval = 10,
-        channel: SSHClient.CommandChannel = .ops
-    ) async throws -> String {
-        try await gated(server) {
-            try await base.executeWithSudo(on: server, rawCommand: rawCommand, timeout: timeout, channel: channel)
         }
     }
 

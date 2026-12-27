@@ -152,10 +152,6 @@ extension AppViewModel {
             checkedBy: state.lastCheckedAt.filter { state.rulesCheckedAt[$0.key] == nil })
     }
 
-    var backgroundAlertsLastRunAt: Date? {
-        BackgroundAlertStore.loadState().lastRunAt
-    }
-
     /// When THIS server was last actually probed, distinct from the global cycle time, and whether that covered
     /// its rules. Nil while no cycle has reached it.
     func backgroundCheckNote(for serverID: UUID?, rules: [HealthRule]) -> String? {
