@@ -26,6 +26,11 @@
       "cmd": "swift test -j 4 --package-path QA/SSHRuntimeChecks",
       "reason": "Compiles app files that import CommonCrypto, CryptoKit and os"
     },
+    "ssh-platform-crypto-tests": {
+      "host": "mac",
+      "cmd": "swift test -j 4 --package-path Packages/SSHPlatformCrypto",
+      "reason": "RSA goes through Security and AES-CTR through CommonCrypto on Apple platforms"
+    },
     "ssh-hybrid-kex-tests": {
       "host": "mac",
       "cmd": "swift test -j 4 --package-path Packages/SSHHybridKEX",

@@ -97,6 +97,26 @@ struct SignInFailureTests {
         socket.serverCloses()
     }
 
+    /// A key that cannot be read never reached the server, so nothing may call the user name or the password wrong.
+    @Test
+    func unreadableKeyIsNotReportedAsAWrongPassword() throws {
+        let id = "auth-\(UUID().uuidString)"
+        try AppCredentialStore.live.saveData(Data("not a key".utf8), id: id)
+        defer { AppCredentialStore.live.clearAuthSecret(id: id) }
+        let host = HostConfig(authMethod: .keyData(keychainID: id))
+        let tracker = SSHAuthenticationCoordinator.makeTracker(for: host)
+        let error = try #require(throws: SSHError.self) {
+            _ = try SSHAuthenticationCoordinator.createDelegate(for: host, tracker: tracker)
+        }
+        guard case .connectionFailed(let message) = SSHConnectionErrorMapper.map(error, server: host, authTracker: tracker)
+        else {
+            Issue.record("an unreadable key was mapped to a sign-in outcome")
+            return
+        }
+        #expect(message.contains("Could not parse SSH key"), "\(message)")
+        #expect(!message.contains("Wrong username"), "\(message)")
+    }
+
     /// The message of a sign-in that fails: the real client and server handlers exchange packets in memory. No
     /// clock advances, so only the server's answer can end the attempt.
     static func failureMessage(

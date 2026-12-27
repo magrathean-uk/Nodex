@@ -15,7 +15,7 @@ import Crypto
 import Foundation
 import NIOCore
 import NIOFoundationCompat
-import CryptoExtras
+import SSHPlatformCrypto
 
 /// A 128-bit big-endian counter for AES-CTR. SSH advances the counter by one
 /// per encrypted 16-byte block across the whole connection (not reset per
@@ -134,8 +134,7 @@ extension AESCTRTransportProtection: NIOSSHTransportProtection {
                 throw NIOSSHError.invalidDecryptedPlaintextLength
             }
 
-            let nonce = try AES._CTR.Nonce(nonceBytes: inboundCounter.nonceBytes)
-            plaintext = try AES._CTR.decrypt(ciphertext, using: inboundKey, nonce: nonce)
+            plaintext = Data(try AESCTR.apply(to: ciphertext, key: inboundKey, counterBlock: inboundCounter.nonceBytes))
             inboundCounter.increment(byBlocks: ciphertext.count / Self.cipherBlockSize)
 
             guard plaintext.count == ciphertext.count else {
@@ -175,8 +174,7 @@ extension AESCTRTransportProtection: NIOSSHTransportProtection {
         outboundBuffer.setInteger(UInt8(necessaryPaddingBytes), at: packetPaddingIndex)
 
         let plaintext = Array(outboundBuffer.viewBytes(at: packetPaddingIndex, length: encryptedBufferSize)!)
-        let nonce = try AES._CTR.Nonce(nonceBytes: outboundCounter.nonceBytes)
-        let ciphertext = Array(try AES._CTR.encrypt(plaintext, using: outboundKey, nonce: nonce))
+        let ciphertext = try AESCTR.apply(to: plaintext, key: outboundKey, counterBlock: outboundCounter.nonceBytes)
         outboundCounter.increment(byBlocks: encryptedBufferSize / Self.cipherBlockSize)
         outboundBuffer.setContiguousBytes(ciphertext, at: packetPaddingIndex)
 
