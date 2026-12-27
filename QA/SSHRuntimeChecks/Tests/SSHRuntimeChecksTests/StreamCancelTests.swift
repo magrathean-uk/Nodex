@@ -55,7 +55,8 @@ struct StreamCancelTests {
         let termination = try #require(source.range(of: "continuation.onTermination = { @Sendable _ in"))
         let afterTermination = source[termination.upperBound...]
         #expect(afterTermination.prefix(80).contains("streamChild.terminate()"))
-        #expect(source.contains("SSHSessionStreamHandler(command: command, continuation: continuation, streamChild: streamChild)"))
+        #expect(source.contains("SSHSessionStreamHandler(command: command, continuation: continuation, streamChild: streamChild, unread: unread)"))
+        #expect(source.contains("return unread.counting(pieces)"))
     }
 
     /// A server that answers the command with a refusal and leaves the channel open: the stream ends with an

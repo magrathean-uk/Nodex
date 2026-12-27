@@ -215,6 +215,7 @@ actor PTYCommandRunner {
         outputTask = Task {
             for await chunk in session.output {
                 await handleOutput(chunk, from: session)
+                session.didRead(chunk)
             }
             await handleSessionClosed(session)
         }
@@ -394,10 +395,11 @@ actor PTYCommandRunner {
                 let outputPart = String(buffer[..<range.lowerBound])
                 activeOutputBuffer.append(Array(outputPart.utf8))
                 let afterToken = buffer[range.upperBound...]
-                if let newlineRange = afterToken.range(of: "\n") {
-                    let statusRaw = String(afterToken[..<newlineRange.lowerBound])
-                    let status = parseExitStatus(statusRaw)
-                    buffer = String(afterToken[newlineRange.upperBound...])
+                let newlineRange = afterToken.range(of: "\n")
+                // The status is a short number. A line that goes on without an end is no answer, and is not kept.
+                if newlineRange != nil || afterToken.utf8.count > 64 {
+                    let status = newlineRange.map { parseExitStatus(String(afterToken[..<$0.lowerBound])) } ?? -1
+                    buffer = newlineRange.map { String(afterToken[$0.upperBound...]) } ?? ""
                     var output = stripShellControls(activeOutputBuffer.result().text)
                     var unstripped: String?
                     // The terminal may have echoed the typed-ahead input (a password) into the output: only the
@@ -406,8 +408,15 @@ actor PTYCommandRunner {
                         unstripped = output
                         output = output.replacingOccurrences(of: input, with: "")
                     }
-                    finishActive(result: .success(
-                        PTYCommandResult(output: output, exitCode: status, unstrippedOutput: unstripped)))
+                    let result = PTYCommandResult(output: output, exitCode: status, unstrippedOutput: unstripped)
+                    guard newlineRange == nil else { return finishActive(result: .success(result)) }
+                    // The rest of that line is still to come and would land in the output of the next command, so
+                    // the shell closes and the waiting commands get a new one, as after a timeout.
+                    finishActive(result: .success(result), startNext: false)
+                    if active.continuation == nil { failQueue(error: Self.shellNotReady) }
+                    await resetSession()
+                    // In a task of its own: `resetSession` has just cancelled this one, which reads the old shell.
+                    Task { await startNextIfIdle() }
                 } else {
                     buffer = String(buffer[range.lowerBound...])
                 }

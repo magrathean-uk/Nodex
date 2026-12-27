@@ -36,6 +36,8 @@ The services command sets SYSTEMD_COLORS=0 because some systemd versions emit AN
 
 Service, container and power actions share the `.ops` shell, and a timeout starts only when a command is written. `AppViewModel.runningActions` therefore notes the action of each server from before its send until its outcome is known or the connection ends, and refuses a further one at once instead of queueing it. Status checks and reads are not affected.
 
+Output waits for its reader: past 1 MiB unread (`UnreadOutput`) a shell or a live stream stops reading its channel, so the server waits instead of the app keeping everything, and a status line behind the end marker that goes on without a newline counts as unreadable and closes that shell.
+
 ## File boundaries
 
 `RealSSHExecutor.swift` owns the public SSH client surface and the lifecycle of pooled connections. `RealSSHExecutor+PrivateConnection.swift` and `PrivateSSHSession.swift` own the unpooled connections, and `RealSSHExecutor+ShellSession.swift` owns the shell runners and opens shell sessions. `SudoSession` and `SudoSessionCache` in `SSHRuntimePolicy.swift` own the sudo-ticket flow. Focused runtime helpers own diagnostics, auth coordination, host-key verification, direct command channels, streaming channels, retry/reset policy, key material parsing, and timeout handling.

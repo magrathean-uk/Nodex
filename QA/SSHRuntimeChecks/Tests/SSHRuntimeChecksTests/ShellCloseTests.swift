@@ -3,8 +3,9 @@ import NIOConcurrencyHelpers
 import NIOCore
 import NIOPosix
 import Testing
+@testable import SSHRuntimeChecks
 
-/// PTYShellSession.swift is linked into this folder. Its close must not wait for the server's answer: a
+/// The close of a shell session must not wait for the server's answer: a
 /// disconnect closes its shells before the connection, so a dead server would hold up every later connect.
 struct ShellCloseTests {
     /// A peer that never answers the close: the promise stays open until the test releases it.
