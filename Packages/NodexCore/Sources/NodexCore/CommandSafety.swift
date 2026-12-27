@@ -293,11 +293,11 @@ public enum HardenedCommandBuilder {
     // The list and the statistics keep the runtime's error text: it says whether the daemon is stopped or the
     // account is refused. The parsers read JSON lines only, so a warning between them does no harm.
     public static func dockerList(binary: ContainerRuntimeBinary) -> String {
-        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) ps -a --format '{{json .}}'"
+        "\(DockerCommandPolicy.runtimePath); \(binary.shellToken) ps -a --format '{{json .}}'"
     }
 
     public static func dockerStats(binary: ContainerRuntimeBinary) -> String {
-        "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) stats --no-stream --format '{{json .}}'"
+        "\(DockerCommandPolicy.runtimePath); \(binary.shellToken) stats --no-stream --format '{{json .}}'"
     }
 
     public static func dockerAction(
@@ -306,7 +306,7 @@ public enum HardenedCommandBuilder {
         container: String
     ) throws -> String {
         let ref = try DockerObjectReference(container)
-        return "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) \(action.rawValue) \(try ShellArgument.quote(ref.rawValue)) 2>&1"
+        return "\(DockerCommandPolicy.runtimePath); \(binary.shellToken) \(action.rawValue) \(try ShellArgument.quote(ref.rawValue)) 2>&1"
     }
 
     public static func dockerEvents(
@@ -318,7 +318,7 @@ public enum HardenedCommandBuilder {
         let ref = try DockerObjectReference(container)
         let lookback = BoundedRemoteInt.clamped(sinceMinutes, min: 1, max: 1_440).value
         let base =
-            "export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin; \(binary.shellToken) events --filter type=container --filter container=\(try ShellArgument.quote(ref.rawValue)) --format '{{json .}}'"
+            "\(DockerCommandPolicy.runtimePath); \(binary.shellToken) events --filter type=container --filter container=\(try ShellArgument.quote(ref.rawValue)) --format '{{json .}}'"
         if let windowEnd {
             let start = windowEnd.addingTimeInterval(-Double(lookback * 60))
             return "\(base) --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker event date")) --until \(try ShellArgument.quote(dockerDateString(windowEnd), field: "Docker event date")) 2>/dev/null"

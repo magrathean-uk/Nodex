@@ -54,7 +54,8 @@ public enum AutoDiscoveryPolicy {
         export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin
         printf '\\n[CONTAINERS]\\n'; _nx_st=absent; _nx_rt=
         if command -v docker >/dev/null 2>&1; then _nx_rt=docker
-        elif command -v podman >/dev/null 2>&1; then _nx_rt=podman; fi
+        elif command -v podman >/dev/null 2>&1; then _nx_rt=podman
+        elif [ -x /usr/local/bin/docker ]; then _nx_rt=/usr/local/bin/docker; fi
         if [ -n "$_nx_rt" ]; then
           _nx_out=$(timeout 10 "$_nx_rt" ps --format '{{json .}}' 2>/dev/null </dev/null) && _nx_st=ok || _nx_st=failed
           if [ "$_nx_st" = ok ]; then [ -n "$_nx_out" ] && printf '%s\\n' "$_nx_out"
