@@ -156,6 +156,56 @@ struct ShellSetupRuntimeTests {
         }
     }
 
+    static let sudoScriptScenarios = #"""
+        let shell = FakeShell { _ in .exit(0, "") }
+        let runner = PTYCommandRunner { PTYShellSession(shell: shell) }
+        let script = """
+            echo one
+            # The account's own check
+            if sudo -n true </dev/null >/dev/null 2>&1; then
+              echo 'two'
+            fi
+            (exit 3)
+            """
+        _ = try await runner.run(command: script, timeout: 5)
+        for line in await shell.received where line.contains("sudo") { print(line, terminator: "") }
+        await runner.close()
+        """#
+
+    /// Sudo with use_pty takes whatever waits in the terminal input. A script of several lines that asks sudo, such
+    /// as the capability probe, still runs to its end and reports its status, because the shell has read all of it
+    /// before sudo starts.
+    @Test(.timeLimit(.minutes(5)))
+    func sudoInsideAScriptCannotTakeTheRestOfIt() throws {
+        let typed = try ActionOutcomeRuntimeTests.run(scenarios: Self.sudoScriptScenarios).joined(separator: "\n")
+        // A stand-in for sudo that empties the terminal input and allows everything.
+        let standIn = "exec 3<&0\nsudo() { cat <&3 >/dev/null; }\n"
+        for (path, arguments) in Self.installedShells() {
+            let result = try Self.runShell(path, arguments.dropLast(), input: standIn + typed + "\n")
+            #expect(Self.withoutIDs(result.output) == "BEGIN\none\ntwo\nEND:3\n", "\(path): \(result.errors)")
+        }
+    }
+
+    /// The app's own capability probe, as one word of `eval`, reaches its last line in every shell, also where the
+    /// account may not change PATH.
+    @Test(.timeLimit(.minutes(5)))
+    func capabilityProbeRunsToItsEndWithAReadonlyPath() throws {
+        let script = try CommandFallbackRuntimeTests.run("print(SSHCommand.capabilities.raw)", withCallers: true)
+            .joined(separator: "\n")
+        try #require(script.contains("sudo -n true"))
+        let quoted = "'" + script.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+        // Stand-ins, so that the probe starts nothing on this Mac.
+        let standIns = "sudo() { return 1; }\ntmux() { return 1; }\ndocker() { return 1; }\npodman() { return 1; }\n"
+        for path in ["", "readonly PATH\n"] {
+            for (shell, arguments) in Self.installedShells() {
+                let result = try Self.runShell(
+                    shell, arguments + [standIns + path + "eval \(quoted); printf 'END:%d\\n' \"$?\"\n"])
+                #expect(result.output.contains("HAS_SUDO\n"), "\(shell) \(path): \(result.errors)")
+                #expect(result.output.hasSuffix("END:0\n"), "\(shell) \(path): \(result.output)\(result.errors)")
+            }
+        }
+    }
+
     /// The first line typed into a shell only looks at which shell it is, and leaves a POSIX one in place. The next
     /// turns its history off, prints nothing of its own and runs to its end in every shell installed here. The sudo
     /// probe takes no terminal input and is one line with its end marker.
