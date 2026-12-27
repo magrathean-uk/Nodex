@@ -97,7 +97,7 @@ frameworks used by the app are governed by the applicable Apple SDK agreement.
 
 Apache-2.0 section 4(d) requires the contents of a component's `NOTICE` file to accompany
 a distribution. Three shipped components have one. Their contents at the pinned releases
-are reproduced below without change. Swift Atomics, Swift Collections, Swift System,
+are reproduced below without change. Swift Atomics, Swift Collections, Swift System
 and SwiftNIO SSH have no `NOTICE` file.
 
 ### SwiftNIO 2.106.1 (`NOTICE.txt`)
