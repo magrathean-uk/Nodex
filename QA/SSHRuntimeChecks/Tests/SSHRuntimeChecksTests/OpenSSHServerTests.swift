@@ -10,7 +10,7 @@ import Testing
 @Suite(.serialized)
 struct OpenSSHServerTests {
     /// The server takes one algorithm only, for its own key and for the user's, so a sign-in proves both directions.
-    @Test(arguments: [2048, 3072, 4096, 8192], ["rsa-sha2-256", "rsa-sha2-512"])
+    @Test(arguments: [2047, 2048, 3072, 4096, 8192], ["rsa-sha2-256", "rsa-sha2-512"])
     func rsaKeysOfBothSidesWork(bits: Int, algorithm: String) async throws {
         let recipe = GeneratedKey.Recipe.sshKeygen(["-t", "rsa", "-b", "\(bits)"])
         let user = try GeneratedKey.make(recipe)
@@ -40,6 +40,26 @@ struct OpenSSHServerTests {
         #expect(try await server.run("printf %s \(text)", as: user) == text)
     }
 
+    /// A host key that Nodex cannot check is not called a wrong one, and nobody is told to give up a good pin.
+    @Test(arguments: [(1024, "short"), (8200, "long")])
+    func hostKeyOfAnotherSizeNamesTheLimit(bits: Int, word: String) async throws {
+        let user = try GeneratedKey.make(.sshKeygen(["-t", "ed25519"]))
+        let server = try LocalSSHServer(
+            hostKey: try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "\(bits)"])), user: user, options: [])
+        defer { server.stop() }
+        let failure = await #expect(throws: UnsupportedHostKeySize.self) { try await server.run("echo signed-in", as: user) }
+        #expect(failure?.bytes == bits / 8)
+        let shown = SSHConnectionErrorMapper.map(
+            try #require(failure), server: HostConfig(authMethod: .keyData(keychainID: "none")), authTracker: nil)
+        guard case .connectionFailed(let message) = shown else {
+            Issue.record("\(shown)")
+            return
+        }
+        #expect(message.contains("\(bits) bits") && message.contains("2048 to 8192 bits"), "\(message)")
+        #expect(!message.contains("signature"), "\(message)")
+        #expect(SSHDiagnostic.from(try #require(failure)).summary.contains(word))
+    }
+
     /// The server has the last word on a key that is not the user's.
     @Test
     func anotherKeyIsRefused() async throws {
@@ -50,6 +70,17 @@ struct OpenSSHServerTests {
         let other = try GeneratedKey.make(recipe)
         await #expect(throws: (any Error).self) { try await server.run("echo signed-in", as: other) }
         #expect(try await server.run("echo signed-in", as: user) == "signed-in\n")
+    }
+}
+
+/// Keeps the first error of a connection and closes it, as the app's own handler does. Used on its event loop only.
+private final class HandshakeFailure: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = Any
+    private(set) var error: Error?
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        if self.error == nil { self.error = error }
+        context.close(promise: nil)
     }
 }
 
@@ -99,6 +130,7 @@ private final class LocalSSHServer: @unchecked Sendable {
         var account = HostConfig(authMethod: .keyData(keychainID: id))
         account.username = NSUserName()
         let host = account
+        let handshake = HandshakeFailure()
         let bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).channelInitializer { channel in
             channel.eventLoop.makeCompletedFuture {
                 let configuration = SSHClientConfiguration(
@@ -107,6 +139,7 @@ private final class LocalSSHServer: @unchecked Sendable {
                 try channel.pipeline.syncOperations.addHandler(
                     NIOSSHHandler(
                         role: .client(configuration), allocator: channel.allocator, inboundChildChannelInitializer: nil))
+                try channel.pipeline.syncOperations.addHandler(handshake)
             }
         }
         var connection: Channel?
@@ -121,7 +154,7 @@ private final class LocalSSHServer: @unchecked Sendable {
         let result = channel.eventLoop.makePromise(of: String.self)
         let gate = PromiseCompletionGate()
         // A refused sign-in closes the connection before there is a session to report it.
-        channel.closeFuture.whenComplete { _ in if gate.tryComplete() { result.fail(ChannelError.eof) } }
+        channel.closeFuture.whenComplete { _ in if gate.tryComplete() { result.fail(handshake.error ?? ChannelError.eof) } }
         let limit = channel.eventLoop.scheduleTask(in: .seconds(60)) {
             if gate.tryComplete() { result.fail(SSHError.timeout) }
         }

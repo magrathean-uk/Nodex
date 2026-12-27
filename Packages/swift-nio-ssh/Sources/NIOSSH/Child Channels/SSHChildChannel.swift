@@ -336,7 +336,8 @@ extension SSHChildChannel: Channel, ChannelCore {
     private func _actuallyClose0(error: Error, mode: CloseMode, promise: EventLoopPromise<Void>?) {
         // If the stream is already closed, we can fail this early and abort processing. If it's not, we need to emit a
         // SSH_MSG_CHANNEL_CLOSE.
-        guard !self.state.isClosed else {
+        // After an error the close has been sent, and the peer may never answer it.
+        guard !self.state.isClosed, !self.didClose else {
             promise?.fail(ChannelError.alreadyClosed)
             return
         }

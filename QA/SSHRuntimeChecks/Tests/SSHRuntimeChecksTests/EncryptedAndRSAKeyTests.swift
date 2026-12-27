@@ -94,6 +94,13 @@ struct EncryptedAndRSAKeyTests {
         #expect(problem?.localizedDescription.contains("2048") == true)
     }
 
+    /// Some programs made "2048-bit" keys that lack a bit.
+    @Test
+    func rsaKeyThatLacksABitIsTaken() async throws {
+        let key = try Self.makeKey(["-t", "rsa", "-b", "2047"], cipher: nil)
+        #expect(await SSHKeyCheck.run(key.file, passphrase: nil).problem == nil)
+    }
+
     /// Apple's frameworks stop at 8192 bits. The message says so, instead of calling the key damaged.
     @Test
     func largeRSAKeyIsRefusedAtImport() async throws {

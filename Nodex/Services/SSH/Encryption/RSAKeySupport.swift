@@ -45,8 +45,8 @@ public struct RSAKeyMaterial: Sendable, Hashable {
 }
 
 public enum RSAKeySupport {
-    /// 2048 bits: shorter keys are no longer safe.
-    static let minimumModulusBytes = 2048 / 8
+    /// 256 bytes, so also a "2048-bit" key that lacks a few bits. Shorter keys are no longer safe.
+    static let minimumModulusBytes = (RSAPKCS1.supportedModulusBits.lowerBound + 7) / 8
     static let maximumModulusBytes = RSAPKCS1.supportedModulusBits.upperBound / 8
 
     /// The order is the preference for a server's host key. SHA-1 comes last: only a server that knows nothing else
@@ -185,6 +185,11 @@ private struct RSAPublicKey<Algorithm: RSAAlgorithm>: NIOSSHPublicKeyProtocol, S
             let modulus = buffer.readSSHString()
         else {
             throw RSAKeySupportError.invalidKey
+        }
+        // Said here: the check of the signature could only answer no, which reads as a wrong key.
+        let size = modulus.drop(while: { $0 == 0 }).count
+        guard (RSAKeySupport.minimumModulusBytes...RSAKeySupport.maximumModulusBytes).contains(size) else {
+            throw UnsupportedHostKeySize(bytes: size)
         }
         return RSAPublicKey(
             material: RSAKeyMaterial(modulus: modulus, publicExponent: publicExponent))

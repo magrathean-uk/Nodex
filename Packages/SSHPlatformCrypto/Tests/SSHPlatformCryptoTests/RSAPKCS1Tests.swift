@@ -82,6 +82,21 @@ struct RSAPKCS1Tests {
         }
     }
 
+    #if canImport(Security)
+    /// CryptoExtras takes no key of these sizes, so the public half of the key is the judge here, and sshd in the
+    /// tests of the app.
+    @Test(arguments: [2041, 2047])
+    func signsWithAKeyThatLacksAFewBits(bits: Int) throws {
+        let key = try TestKey(bits: bits), message = Data("sign-in".utf8)
+        for hash in RSAPKCS1.Hash.allCases {
+            let signature = try RSAPKCS1.signature(for: message, hash: hash, key: key.privateNumbers())
+            #expect(signature.count == 256)
+            #expect(RSAPKCS1.isValid(signature, for: message, hash: hash, key: key.publicNumbers))
+            #expect(!RSAPKCS1.isValid(signature, for: Data("other".utf8), hash: hash, key: key.publicNumbers))
+        }
+    }
+    #endif
+
     /// Against numbers from elsewhere, with the smaller prime first.
     @Test
     func givesTheKnownSignatures() throws {
@@ -152,13 +167,27 @@ struct RSAPKCS1Tests {
         }
     }
 
+    /// The coefficient belongs to the primes in the other order, as OpenPGP counts them.
     @Test
-    func refusesAKeyOf1024Bits() throws {
-        let key = try TestKey(bits: 1024), message = Data("sign-in".utf8)
+    func primesInTheOtherOrderSignTheSame() throws {
+        let key = try TestKey(bits: 2048), message = Data("sign-in".utf8)
+        let swapped = RSAPrivateNumbers(
+            publicNumbers: key.publicNumbers, privateExponent: key.numbers[3],
+            prime1: key.numbers[5], prime2: key.numbers[4], coefficient: key.numbers[8])
+        for hash in RSAPKCS1.Hash.allCases {
+            #expect(
+                try RSAPKCS1.signature(for: message, hash: hash, key: swapped)
+                    == RSAPKCS1.signature(for: message, hash: hash, key: key.privateNumbers()))
+        }
+    }
+
+    @Test(arguments: [1024, 2040])
+    func refusesAShortKey(bits: Int) throws {
+        let key = try TestKey(bits: bits), message = Data("sign-in".utf8)
         #expect(throws: RSAPKCS1.Failure.unsupportedKeySize) {
             try RSAPKCS1.signature(for: message, hash: .sha256, key: key.privateNumbers())
         }
-        #expect(!RSAPKCS1.isValid(Data(repeating: 1, count: 128), for: message, hash: .sha256, key: key.publicNumbers))
+        #expect(!RSAPKCS1.isValid(Data(repeating: 1, count: bits / 8), for: message, hash: .sha256, key: key.publicNumbers))
     }
 
     #if canImport(Security)

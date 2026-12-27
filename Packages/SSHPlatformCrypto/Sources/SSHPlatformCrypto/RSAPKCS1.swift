@@ -51,8 +51,14 @@ public enum RSAPKCS1 {
         case signingFailed
     }
 
-    /// Shorter keys are no longer safe, and Security makes no key from a longer modulus.
+    /// Shorter keys are no longer safe, and Security makes no key from a longer modulus. The range starts at 2041 bits,
+    /// the shortest modulus of 256 bytes, because some programs, old PuTTYgen versions among them, made "2048-bit" keys
+    /// that lack a bit or more. CryptoExtras, which serves Linux here, takes none of those.
+    #if canImport(Security)
+    public static let supportedModulusBits = 2041...8192
+    #else
     public static let supportedModulusBits = 2048...8192
+    #endif
 
     /// The signature, as long as the modulus. It is checked against the public numbers first: one made from numbers that
     /// do not belong together never leaves, because it could give the private key away.
@@ -63,9 +69,17 @@ public enum RSAPKCS1 {
             secrets[1] != [1], secrets[2] != [1],
             BigNumber.product(secrets[1], secrets[2]) == modulus
         else { throw Failure.invalidKey }
-        let signature = try sign(message, hash, modulus: modulus, exponent: exponent, secrets: secrets)
-        guard isValid(signature, for: message, hash: hash, key: key.publicNumbers) else { throw Failure.signingFailed }
-        return signature
+        func signature(_ secrets: [[UInt8]]) throws -> Data {
+            let signature = try sign(message, hash, modulus: modulus, exponent: exponent, secrets: secrets)
+            guard isValid(signature, for: message, hash: hash, key: key.publicNumbers) else { throw Failure.signingFailed }
+            return signature
+        }
+        do { return try signature(secrets) } catch {
+            // OpenPGP keeps the inverse of the first prime modulo the second one, and a converted key may still have it.
+            // It belongs to the same primes in the other order.
+            guard let other = try? signature([secrets[0], secrets[2], secrets[1], secrets[3]]) else { throw error }
+            return other
+        }
     }
 
     public static func isValid(_ signature: Data, for message: Data, hash: Hash, key: RSAPublicNumbers) -> Bool {
