@@ -162,6 +162,11 @@ public enum HistoryPeriodPolicy {
             : "Recording is off, so nothing is being stored."
         return "No readings for \(serverName) in \(period). \(tail)"
     }
+
+    /// Instead of `emptyExplanation` when the store did not answer: nobody knows whether there are readings.
+    public static func unreadableExplanation(serverName: String) -> String {
+        "The stored readings of \(serverName) could not be read. Nothing was deleted. Nodex tries again every minute."
+    }
 }
 
 public enum ChartTimeAxisPolicy {

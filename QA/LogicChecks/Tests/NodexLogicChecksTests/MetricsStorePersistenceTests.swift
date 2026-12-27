@@ -112,6 +112,44 @@ struct MetricsStorePersistenceTests {
         #expect(output == ["failures=0 queued=1", "history=[9.0, 10.0, 11.0]", "stored=[9.0, 10.0, 11.0]"])
     }
 
+    /// #142: History and its export must tell a store that does not answer from a period without readings.
+    @Test(.timeLimit(.minutes(5)))
+    func aFailedReadIsNotAnEmptyPeriod() throws {
+        let output = try Self.run("""
+                let serverID = UUID(), quiet = UUID()
+                let now = Date()
+                let seed = ModelContext(container)
+                seed.insert(MetricRecordData(
+                    serverId: serverID, timestamp: now.addingTimeInterval(-120), cpuUsage: 9, memoryUsage: 19, diskUsage: 29))
+                try seed.save()
+
+                var isFailing = true
+                store.fetchRows = { context, descriptor in
+                    if isFailing { throw Boom() }
+                    return try context.fetch(descriptor)
+                }
+                @MainActor func read(_ id: UUID) -> String {
+                    store.historyObservations(for: id, since: .distantPast).map { "\\($0.compactMap(\\.cpu))" } ?? "unread"
+                }
+                print("cold=\\(read(serverID)) again=\\(read(serverID)) quiet=\\(read(quiet))")
+                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30, timestamp: now)
+                print("with-a-queued-sample=\\(read(serverID)) queued=\\(store.pendingRecordCount)")
+                isFailing = false
+                print("recovered=\\(read(serverID)) quiet=\\(read(quiet))")
+                store.flush()
+                let rows = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>())
+                print("stored=\\(rows.map(\\.cpuUsage).sorted()) queued=\\(store.pendingRecordCount)")
+        """)
+        #expect(output == [
+            "cold=unread again=unread quiet=unread", "with-a-queued-sample=unread queued=1",
+            "recovered=[9.0, 10.0] quiet=[]", "stored=[9.0, 10.0] queued=0",
+        ])
+        // The screen cannot be built here: both readers of the history have to handle the failed read.
+        let view = try SourceHarness.text("Nodex/UI/Screens/History/HistoryView.swift")
+        #expect(view.contains("if unreadable == currentRequest {"))
+        #expect(view.contains("for: request.serverID, since: since) else {\n            exportState = .failed("))
+    }
+
     @Test(.timeLimit(.minutes(5)))
     func aFailedClearSaysSoAndDropsNothing() throws {
         let output = try Self.run("""
