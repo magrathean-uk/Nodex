@@ -93,8 +93,10 @@ struct BackgroundAlertingRuntimeTests {
             let decision = AlertDeliveryPolicy.decide(
                 findings: [], previouslyFiring: [:], overrides: seen, now: Date())
             // The tap lands while the check is still working.
-            BackgroundAlertStore.snoozeRule(serverID: server, ruleID: ruleA, duration: 3600)
-            BackgroundAlertStore.acknowledgeRule(serverID: server, ruleID: ruleB)
+            MainActor.assumeIsolated {
+                BackgroundAlertStore.snoozeRule(serverID: server, ruleID: ruleA, duration: 3600)
+                BackgroundAlertStore.acknowledgeRule(serverID: server, ruleID: ruleB)
+            }
             BackgroundAlertStore.applyEvaluation(
                 serverID: server, decision: decision, seenOverrides: seen, checkedAt: Date())
 
@@ -156,11 +158,41 @@ struct BackgroundAlertingRuntimeTests {
             let server = UUID()
             let rules = (0..<60).map { _ in UUID() }
             DispatchQueue.concurrentPerform(iterations: rules.count) { i in
-                BackgroundAlertStore.snoozeRule(serverID: server, ruleID: rules[i], duration: 3600)
+                BackgroundAlertStore.update {
+                    $0.overrides[server, default: [:]][rules[i]] = AlertLocalOverrideState(snoozedUntil: .distantFuture)
+                }
             }
             print("count", BackgroundAlertStore.loadState().overrides[server]?.count ?? 0)
             """)
         #expect(output.contains("count 60"), "\(output)")
+    }
+
+    /// Saving announces the change before it returns, and SwiftUI may wait for the main thread to answer. A Snooze or
+    /// Acknowledge on a notification arrives on another thread, so its write must not hold the state lock there while
+    /// the main thread asks for it. The observer stands in for SwiftUI; without the repair it gives up waiting.
+    @Test func aTapOnANotificationDoesNotBlockTheMainThread() throws {
+        let output = try runStore("""
+            let server = UUID(), rule = UUID()
+            nonisolated(unsafe) var answers: [Bool] = []
+            let observer = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification, object: BackgroundAlertStore.defaults, queue: nil
+            ) { _ in
+                if Thread.isMainThread { return answers.append(true) }
+                let done = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async {
+                    _ = BackgroundAlertStore.beginEvaluation()
+                    done.signal()
+                }
+                answers.append(done.wait(timeout: .now() + 5) == .success)
+            }
+            await Task.detached {
+                await BackgroundAlertStore.snoozeRule(serverID: server, ruleID: rule, duration: 3600)
+                await BackgroundAlertStore.acknowledgeRule(serverID: server, ruleID: rule)
+            }.value
+            NotificationCenter.default.removeObserver(observer)
+            print("answers", answers)
+            """)
+        #expect(output.contains("answers [true, true]"), "\(output)")
     }
 
     /// 17, state half: applying the evaluation persists the firing set on its own,

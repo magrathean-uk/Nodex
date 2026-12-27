@@ -166,9 +166,9 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
 
         switch response.actionIdentifier {
         case Self.snoozeActionID:
-            BackgroundAlertStore.snoozeRule(serverID: serverID, ruleID: ruleID, duration: Self.snoozeDuration)
+            await BackgroundAlertStore.snoozeRule(serverID: serverID, ruleID: ruleID, duration: Self.snoozeDuration)
         case Self.acknowledgeActionID:
-            BackgroundAlertStore.acknowledgeRule(serverID: serverID, ruleID: ruleID)
+            await BackgroundAlertStore.acknowledgeRule(serverID: serverID, ruleID: ruleID)
         default:
             // A default tap opens the notification's server and names the finding, or explains it is gone (issue #35).
             guard let findingID = userInfo[Self.findingIDKey] as? String else { break }
