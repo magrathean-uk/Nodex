@@ -71,12 +71,8 @@ extension AppViewModel {
 
         backgroundDisconnectTask?.cancel()
         BackgroundSessionKeeper.shared.begin { [weak self] in
-            guard let self else { return }
-            Task { @MainActor in
-                if !self.isSceneActive {
-                    self.disconnect(markManual: false, preservePrefetch: true)
-                }
-            }
+            guard let self, !self.isSceneActive else { return }
+            self.disconnect(markManual: false, preservePrefetch: true)
         }
 
         backgroundDisconnectTask = Task { [weak self] in

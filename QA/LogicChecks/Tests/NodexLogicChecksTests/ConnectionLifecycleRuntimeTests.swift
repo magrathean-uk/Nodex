@@ -93,7 +93,10 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Polling.swift", "extension FeaturePollCoordinator.PollResult {"),
     ]
 
-    static let output: Result<[String], any Error> = Result {
+    static let output: Result<[String], any Error> = Result { try run(prelude: prelude, scenarios: scenarios) }
+
+    /// Runs `scenarios` against the app's lifecycle code. Another suite can pass a prelude with a stand-in replaced.
+    static func run(prelude: String, scenarios: String) throws -> [String] {
         let members = try Self.members.map { try declaration($0.1, in: $0.0) }.joined(separator: "\n\n")
         let types = try Self.types.map { try declaration($0.1, in: $0.0) }.joined(separator: "\n\n")
         let trust = HostKeyPromptQueueTests.trustSupport + "\n" + (try HostKeyPromptQueueTests.trustTypes())
