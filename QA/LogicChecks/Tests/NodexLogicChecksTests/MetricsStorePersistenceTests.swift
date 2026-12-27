@@ -132,6 +132,58 @@ struct MetricsStorePersistenceTests {
         ])
     }
 
+    /// Without a database the history lives in the defaults. A clear takes out one server and keeps the rest; what
+    /// cannot be decoded stays as it is, and an empty list goes with its key.
+    @Test(.timeLimit(.minutes(5)))
+    func aClearOfTheFallbackKeepsTheOtherServers() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: [
+                "Nodex/Models/Stores/MetricsStore.swift",
+                "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Core/Utils/Logging.swift",
+            ],
+            program: """
+            import Foundation
+            import NodexCore
+
+            Task { @MainActor in
+                let key = "com.nodex.metrics.history", defaults = UserDefaults.standard
+                let a = UUID(), b = UUID()
+                func row(_ id: UUID, _ cpu: Double) -> MetricRecord {
+                    MetricRecord(serverId: id, cpuUsage: cpu, memoryUsage: nil, diskUsage: nil)
+                }
+                func shown() -> String {
+                    guard let data = defaults.data(forKey: key) else { return "no key" }
+                    guard let rows = try? JSONDecoder().decode([MetricRecord].self, from: data) else {
+                        return String(decoding: data, as: UTF8.self)
+                    }
+                    return rows.map { "\\($0.serverId == a ? "a" : "b")\\($0.cpuUsage ?? -1)" }.joined(separator: ",")
+                }
+                @MainActor func clear(_ label: String, _ data: Data?) {
+                    if let data { defaults.set(data, forKey: key) } else { defaults.removeObject(forKey: key) }
+                    print("\\(label)=\\(MetricsStore.shared.clearRecords(for: a)) \\(shown())")
+                }
+                let encode = JSONEncoder().encode as ([MetricRecord]) throws -> Data
+                clear("missing", nil)
+                clear("undecodable", Data("no json".utf8))
+                clear("empty", try? encode([]))
+                clear("only-this", try? encode([row(a, 1), row(a, 2)]))
+                clear("only-other", try? encode([row(b, 3)]))
+                clear("both", try? encode([row(a, 1), row(b, 3), row(a, 2), row(b, 4)]))
+                defaults.set(Data("no json".utf8), forKey: key)
+                MetricsStore.shared.resetAll()
+                print("reset=\\(shown())")
+                exit(0)
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true)
+        #expect(output.split(whereSeparator: \.isNewline).map(String.init) == [
+            "missing=true no key", "undecodable=true no json", "empty=true no key", "only-this=true no key",
+            "only-other=true b3.0", "both=true b3.0,b4.0", "reset=no key",
+        ])
+    }
+
     /// Runs `body` with `store`, the real MetricsStore, on an empty in-memory `container`.
     private static func run(_ body: String) throws -> [String] {
         try SourceHarness.run(
