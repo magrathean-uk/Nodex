@@ -126,7 +126,7 @@ actor HealthWidgetCacheWriter {
     /// written, and nothing reloaded, when the change leaves the content as it was, except
     /// that a file which is present but unusable is always replaced (D107): otherwise a
     /// change that equals the empty default would leave a corrupt file for the widget.
-    private func update(removeFileOnFailure: Bool = false, _ change: (inout HealthWidgetSnapshot) -> Void) {
+    private func update(_ change: (inout HealthWidgetSnapshot) -> Void) {
         guard let url = cache.fileURL else { return }
         let current = cache.load()
         let empty = HealthWidgetSnapshot(access: .unknown, rows: [])
@@ -142,7 +142,6 @@ actor HealthWidgetCacheWriter {
             let nsError = error as NSError
             Logger.store.error(
                 "Widget health cache write failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
-            if removeFileOnFailure, (try? FileManager.default.removeItem(at: url)) != nil { requestReload() }
             return
         }
         requestReload()
