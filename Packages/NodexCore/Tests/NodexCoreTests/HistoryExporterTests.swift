@@ -80,12 +80,15 @@ struct HistoryExporterTests {
         let first = await startHeld(exporter, 1)
         let otherPeriod = await startHeld(exporter, 2, named: "week.csv")
         otherPeriod.cancel()  // the period changed back
-        let latest = await startHeld(exporter, 3)
-        for cpu in [2.0, 1, 3] { await gate.release(cpu) }
+        let replaced = await startHeld(exporter, 3)
+        for cpu in [2.0, 1] { await gate.release(cpu) }
         await #expect(throws: CancellationError.self) { try await first.value }
         await #expect(throws: CancellationError.self) { try await otherPeriod.value }
-        let url = try await latest.value
-        #expect(try Data(contentsOf: url) == Data(HistoryCSVFormatter.render(readings(3)).utf8))
+        // The end of the first one must not hide the running one from the next.
+        let url = try await exporter.export(readings(4), named: "day.csv", serverID: server)
+        await gate.release(3)
+        await #expect(throws: CancellationError.self) { try await replaced.value }
+        #expect(try Data(contentsOf: url) == Data(HistoryCSVFormatter.render(readings(4)).utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path) == ["day.csv"])
     }
 
