@@ -148,8 +148,9 @@ struct BackgroundSessionKeeperRuntimeTests {
         let before = await closes(model)
         AppViewModel.backgroundGraceSeconds = 0.3
         let index = await leave(model)
-        AppViewModel.backgroundGraceSeconds = 45
         await waitFor(5) { model.connectionState == .disconnected }
+        // Not earlier: the timer reads the interval in a task of its own.
+        AppViewModel.backgroundGraceSeconds = 45
         let ended = await ends(index)
         provider.expire(index)
         await pause()
