@@ -49,8 +49,10 @@ extension AppViewModel {
             }
         }
         let askedAt = Date()
+        let containers: [DockerContainer]
         do {
-            let (containers, rootListing) = try await readContainerList(on: host)
+            let rootListing: ContainerRootListing
+            (containers, rootListing) = try await readContainerList(on: host)
             // A refresh that started later has the newer list, so this one is dropped.
             guard mayApplyResult(for: host.id), dockerRefreshToken == refreshToken else { return .skipped }
             dockerContainers = containers
@@ -76,7 +78,7 @@ extension AppViewModel {
         // Only fetch stats when tab is active (avoids extra load), and not once the scene went inactive
         // while the list loaded (#16).
         if dockerTabActive, !featurePollCoordinator.isPaused {
-            await refreshContainerStats(on: host)
+            await refreshContainerStats(of: containers, on: host, refresh: refreshToken)
         }
         return .success()
     }
@@ -119,20 +121,21 @@ extension AppViewModel {
         }
     }
 
-    /// Statistics fail on their own: the list was read a moment ago and stays a success.
-    private func refreshContainerStats(on host: HostConfig) async {
+    /// Statistics fail on their own: the list was read a moment ago and stays a success. They belong to the refresh
+    /// that read `containers`: once a later one started, this one neither reads on nor shows its values or error.
+    private func refreshContainerStats(of containers: [DockerContainer], on host: HostConfig, refresh: UUID) async {
+        func isCurrent() -> Bool { mayApplyResult(for: host.id) && dockerRefreshToken == refresh }
         do {
             var stats: [DockerContainerStats] = []
             for asRoot in [false, true] {
                 // A runtime with nothing running has no statistics to print.
-                guard let sample = dockerContainers.first(where: { $0.isRunning && $0.runsAsRoot == asRoot }) else {
-                    continue
-                }
-                let access = await containerAccess(for: sample.id, on: host)
+                guard containers.contains(where: { $0.isRunning && $0.runsAsRoot == asRoot }) else { continue }
+                let access = await containerAccess(asRoot: asRoot, on: host)
+                guard isCurrent() else { return }
                 let rows = try await monitoringService.fetchDockerStats(host: host, access: access)
+                guard isCurrent() else { return }
                 stats.append(contentsOf: rows)
             }
-            guard mayApplyResult(for: host.id) else { return }
             var statsMap: [String: DockerContainerStats] = [:]
             for stat in stats {
                 statsMap[stat.id] = stat
@@ -143,7 +146,7 @@ extension AppViewModel {
             dockerStatsUpdatedAt = .now
             dockerStatsError = nil
         } catch {
-            guard mayApplyResult(for: host.id) else { return }
+            guard isCurrent() else { return }
             dockerStatsError = containerErrorText(error)
         }
     }
@@ -166,8 +169,11 @@ extension AppViewModel {
 
     /// How to send a command for this container, or for the list when `containerID` is nil.
     func containerAccess(for containerID: String?, on host: HostConfig) async -> ContainerAccess {
-        let runsAsRoot = dockerContainers.contains { $0.id == containerID && $0.runsAsRoot }
-        guard runsAsRoot || host.capabilities?.dockerNeedsSudo == true else { return .loginUser }
+        await containerAccess(asRoot: dockerContainers.contains { $0.id == containerID && $0.runsAsRoot }, on: host)
+    }
+
+    private func containerAccess(asRoot: Bool, on host: HostConfig) async -> ContainerAccess {
+        guard asRoot || host.capabilities?.dockerNeedsSudo == true else { return .loginUser }
         // Without a password sudo may still work from a ticket of this session; if not, it says what is missing.
         return await sudoAccess(on: host) ?? .sudo(password: nil)
     }
