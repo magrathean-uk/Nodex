@@ -261,7 +261,9 @@ extension AppViewModel {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
-        guard shouldRefresh, selectedServerID != nil, connectionState == .connected else { return }
+        guard shouldRefresh, !Task.isCancelled, selectedServerID != nil, connectionState == .connected else { return }
+        // Another server was selected while the one the route names connected: the refresh was not meant for it.
+        guard serverID == nil || serverID == selectedServerID else { return }
         await refreshNow(scope: scope)
     }
 

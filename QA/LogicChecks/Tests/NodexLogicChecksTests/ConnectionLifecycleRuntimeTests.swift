@@ -589,6 +589,39 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// #161: a refresh that reads several things stops where the server is switched or the refresh is cancelled. Its
+    /// later reads would ask the server selected then, which nobody wanted refreshed.
+    @Test(.timeLimit(.minutes(5)))
+    func aRefreshOfSeveralReadsEndsWithItsServer() throws {
+        let reads = [
+            "overview": ["fast-poll", "alerts"], "all": ["fast-poll", "services", "alerts"],
+            "alerts": ["alerts", "services"], "docker": ["capabilities", "docker"],
+        ]
+        try Self.expectLines(reads.flatMap { scope, commands in
+            let all = commands.map { "a.example:" + $0 }
+            var lines = ["obsolete-\(scope)-none=\(all.joined(separator: ",")) succeeded"]
+            // Each read but the last is held in turn.
+            for held in 1..<commands.count {
+                let made = all[..<held].joined(separator: ",")
+                lines.append("obsolete-\(scope)-switched-in-\(commands[held - 1])=\(made) skipped")
+                lines.append("obsolete-\(scope)-cancelled-in-\(commands[held - 1])=\(made)")
+            }
+            return lines
+        })
+        // Nor does a refresh whose poll had not started yet when the server was switched.
+        try Self.expectLines(["obsolete-before-the-poll=none"])
+    }
+
+    /// #161: a route that names a server refreshes no other, also when the switch comes while its server connects. One
+    /// without a server is for whichever is selected.
+    @Test(.timeLimit(.minutes(5)))
+    func aNamedRouteRefreshesOnlyItsServer() throws {
+        try Self.expectLines([
+            "route-named-none=a.example:services", "route-named-switched=none", "route-named-cancelled=none",
+            "route-open-switched=b.example:services",
+        ])
+    }
+
     /// The pool knows a connection by host, port and user, so an edit closes the one opened before it.
     @Test(.timeLimit(.minutes(5)))
     func editedServerClosesItsOldConnection() throws {
@@ -1035,8 +1068,13 @@ struct ConnectionLifecycleRuntimeTests {
             featureRuns[.docker, default: 0] += 1
             return .success()
         }
-        @discardableResult func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult { .success() }
-        @discardableResult func refreshDockerNow() async -> FeaturePollCoordinator.PollResult { .success() }
+        /// Both ask the server that is selected when they start, as the app's own do.
+        @discardableResult func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult { await adHocRead("alerts") }
+        @discardableResult func refreshDockerNow() async -> FeaturePollCoordinator.PollResult { await adHocRead("docker") }
+        private func adHocRead(_ command: String) async -> FeaturePollCoordinator.PollResult {
+            let read = try? await sshClient.execute(on: hostConfig, rawCommand: command, timeout: 10, channel: .fast)
+            return read == nil ? .skipped : .success()
+        }
         func pollOnce() async throws { try await monitoringService.fastPoll(host: hostConfig) }
         func pollDemoOnce() async {}
         func startHeartbeat() {}
@@ -1292,6 +1330,75 @@ struct ConnectionLifecycleRuntimeTests {
         model.connectionState = .disconnected
         let offline = await model.refreshNow(scope: .services)
         print("feedback-listed=\(listed) failed=\(failed) offline=\(offline)")
+    }
+
+    /// Holds one read of a refresh of a.example, ends the refresh there and lets the read answer.
+    @MainActor func obsoleteRefreshes() async {
+        typealias Scope = AppViewModel.RefreshScope
+        let scopes: [(Scope, [String])] = [
+            (.overview, ["fast-poll"]), (.all, ["fast-poll", "services"]), (.alerts, ["alerts"]), (.docker, ["capabilities"]),
+        ]
+        func run(_ scope: Scope, hold command: String?, _ end: (AppViewModel, Task<RefreshFeedback, Never>) -> Void) async
+            -> (reads: String, feedback: RefreshFeedback)
+        {
+            let model = makeModel("obsolete")
+            model.connectionState = .connected
+            model.monitorSession.requestFeature(.alerts)  // the Overview disclosure is open
+            let transport = model.sshClient.base
+            if let command { await transport.holdNext(command, beforeContact: false) }
+            let refresh = Task { await model.refreshNow(scope: scope) }
+            if command != nil {
+                await waitFor(5) { await transport.isHoldingCommand }
+                end(model, refresh)
+                await transport.releaseCommand()
+            }
+            let feedback = await refresh.value
+            return (await transport.contacts.joined(separator: ","), feedback)
+        }
+        for (scope, commands) in scopes {
+            let whole = await run(scope, hold: nil) { _, _ in }
+            print("obsolete-\(scope)-none=\(whole.reads) \(whole.feedback)")
+            for command in commands {
+                let switched = await run(scope, hold: command) { model, _ in switchToConnected(model, "obsolete-b") }
+                print("obsolete-\(scope)-switched-in-\(command)=\(switched.reads) \(switched.feedback)")
+                let cancelled = await run(scope, hold: command) { $1.cancel() }
+                print("obsolete-\(scope)-cancelled-in-\(command)=\(cancelled.reads)")
+            }
+        }
+        // The switch is next in line behind the refresh, so it comes before the task that polls.
+        let model = makeModel("obsolete")
+        model.connectionState = .connected
+        let refresh = Task { await model.refreshNow(scope: .network) }
+        let change = Task { switchToConnected(model, "obsolete-b") }
+        _ = await (refresh.value, change.value)
+        let other = await model.sshClient.base.contacts.filter { $0.hasPrefix("b.example") }
+        print("obsolete-before-the-poll=\(other.isEmpty ? "none" : other.joined(separator: ","))")
+    }
+    @MainActor func switchToConnected(_ model: AppViewModel, _ tag: String) {
+        model.selectServer(addServer(model, tag).id)
+        model.connectionState = .connected
+    }
+
+    @MainActor func routesWhileTheirServerConnects() async {
+        func run(_ label: String, named: Bool, _ end: (AppViewModel, Task<Void, Never>) -> Void) async {
+            let model = makeModel("route-connect"), transport = model.sshClient.base
+            await transport.holdNext("echo ok", beforeContact: false)
+            let id = named ? model.hostConfig.id : nil
+            let route = Task {
+                await model.performIntentRoute(serverID: id, shouldConnect: true, shouldRefresh: true, scope: .services)
+            }
+            await waitFor(5) { await transport.isHoldingCommand }
+            end(model, route)
+            await transport.releaseCommand()
+            await route.value
+            let reads = await transport.contacts.filter { $0.hasSuffix(":services") }
+            print("\(label)=\(reads.isEmpty ? "none" : reads.joined(separator: ","))")
+            model.disconnect()
+        }
+        await run("route-named-none", named: true) { _, _ in }
+        await run("route-named-switched", named: true) { model, _ in switchToConnected(model, "route-b") }
+        await run("route-named-cancelled", named: true) { $1.cancel() }
+        await run("route-open-switched", named: false) { model, _ in switchToConnected(model, "route-b") }
     }
 
     @MainActor func unchangedDistro() async {
@@ -2094,6 +2201,8 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await initialSyncRetryWhileConnected() }
             group.addTask { await demoReturns() }
             group.addTask { await routeToUnavailableServer() }
+            group.addTask { await obsoleteRefreshes() }
+            group.addTask { await routesWhileTheirServerConnects() }
             group.addTask { await editClosesTheOldConnection() }
             group.addTask { await incompleteSaveDoesNotConnect() }
         }
