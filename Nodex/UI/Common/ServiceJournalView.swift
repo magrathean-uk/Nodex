@@ -14,22 +14,27 @@ struct ServiceJournalRow: View {
             subtitle: service.description.isEmpty ? nil : service.description,
             action: onSelect,
             accessory: {
-                DSChip(text: statusLabel, style: statusStyle)
+                DSChip(text: service.journalStatusLabel, style: service.journalChipStyle)
             }
         )
     }
+}
 
-    private var statusLabel: String {
-        switch service.state {
+// MARK: - Status chip
+
+/// The chip of a service in the journal list and on its journal page. An alert has its own rules.
+extension ServiceInfo {
+    fileprivate var journalStatusLabel: String {
+        switch state {
         case .running: return "Running"
         case .failed: return "Failed"
         case .stopped: return "Stopped"
-        case .other(let state): return state.capitalized
+        case .other(let text): return text.capitalized
         }
     }
 
-    private var statusStyle: DSChipStyle {
-        switch service.state {
+    fileprivate var journalChipStyle: DSChipStyle {
+        switch state {
         case .running: return .statusSuccess
         case .failed: return .statusDanger
         case .stopped: return .statusNeutral
@@ -101,7 +106,7 @@ struct ServiceJournalView: View {
     private var header: some View {
         Card(footer: service.description.isEmpty ? nil : service.description) {
             LabeledContent {
-                DSChip(text: statusLabel, style: statusStyle)
+                DSChip(text: service.journalStatusLabel, style: service.journalChipStyle)
             } label: {
                 Text(windowSummary)
                     .monospacedDigit()
@@ -165,24 +170,6 @@ struct ServiceJournalView: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-    }
-
-    private var statusLabel: String {
-        switch service.state {
-        case .running: return "Running"
-        case .failed: return "Failed"
-        case .stopped: return "Stopped"
-        case .other(let state): return state.capitalized
-        }
-    }
-
-    private var statusStyle: DSChipStyle {
-        switch service.state {
-        case .running: return .statusSuccess
-        case .failed: return .statusDanger
-        case .stopped: return .statusNeutral
-        case .other: return .statusNeutral
-        }
     }
 
     @MainActor
