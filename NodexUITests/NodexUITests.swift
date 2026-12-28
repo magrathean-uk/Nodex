@@ -55,6 +55,61 @@ final class NodexUITests: XCTestCase {
         add(details)
     }
 
+    /// Every text of a volume row stays inside its row and clear of the others at the largest text size, in the disk
+    /// detail and in Overview. Run it on the narrowest screen: the width of the app is in the activity log.
+    @MainActor
+    func testVolumeRowsFitAtTheLargestTextSize() throws {
+        // One failed screen must not hide the measurement of the other.
+        continueAfterFailure = true
+        let app = configuredApp(directImport: false)
+        app.launchArguments += [
+            "-NODEX_UI_TEST_WIDE_CAPACITIES",
+            "-UIPreferredContentSizeCategoryName",
+            "UICTContentSizeCategoryAccessibilityXXXL",
+        ]
+        launchIntoDemoMode(app)
+
+        let disk = scrollToElement(in: app, identifier: "overview.reading.disk", fallbackLabel: "Disk", timeout: 28)
+        tap(disk)
+        XCTAssertTrue(waitForScreenTitle("Disk Detail", in: app, timeout: 10))
+        assertVolumeRowFits(in: app, screen: "disk-detail")
+        navigateBack(in: app)
+        XCTAssertTrue(disk.waitForExistence(timeout: 5))
+        assertVolumeRowFits(in: app, screen: "overview")
+    }
+
+    @MainActor
+    private func assertVolumeRowFits(in app: XCUIApplication, screen: String) {
+        let capacityLabel = "1023 GiB / 1023 GiB"
+        let capacity = scrollToElement(in: app, identifier: capacityLabel, fallbackLabel: capacityLabel, timeout: 28)
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "accessibility-storage-\(screen)"
+        picture.lifetime = .keepAlways
+        add(picture)
+
+        let row = app.cells.containing(NSPredicate(format: "label == %@", capacityLabel)).firstMatch
+        guard capacity.exists, row.exists else { return XCTFail("\(screen): no volume row with \(capacityLabel)") }
+        let bounds = row.frame
+        let texts = row.staticTexts.allElementsBoundByIndex.map { (label: $0.label, frame: $0.frame) }
+        let measured = texts.map { "\($0.label): \($0.frame)" }.joined(separator: "\n")
+        XCTContext.runActivity(named: "\(screen): app \(app.frame.width) pt wide, row \(bounds)\n\(measured)") { _ in }
+
+        for expected in ["/", "100%", "ext4", capacityLabel] {
+            XCTAssertTrue(texts.contains { $0.label == expected }, "\(screen): the row does not show \(expected)")
+        }
+        for (index, text) in texts.enumerated() {
+            // Frames are rounded to pixels, so a point of tolerance on each side.
+            XCTAssertTrue(
+                bounds.insetBy(dx: -1, dy: -1).contains(text.frame),
+                "\(screen): \(text.label) at \(text.frame) leaves its row \(bounds)")
+            for other in texts[(index + 1)...] {
+                XCTAssertFalse(
+                    text.frame.insetBy(dx: 1, dy: 1).intersects(other.frame.insetBy(dx: 1, dy: 1)),
+                    "\(screen): \(text.label) overlaps \(other.label)")
+            }
+        }
+    }
+
     @MainActor
     func testOnboardingBackPreservesConnectionDetails() throws {
         let app = configuredApp(directImport: false)
