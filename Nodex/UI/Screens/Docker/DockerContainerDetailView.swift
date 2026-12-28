@@ -285,7 +285,7 @@ struct DockerContainerDetailView: View {
                     CardRow(
                         title: event.action.capitalized,
                         subtitle: eventSubtitle(event),
-                        leadingIcon: eventIcon(event.action),
+                        leadingIcon: ContainerEventIcon.symbolName(for: event.action),
                         leadingIconColor: eventColor(event.action)
                     )
                 }
@@ -619,16 +619,6 @@ struct DockerContainerDetailView: View {
             return "\(time) • \(event.actorName)"
         }
         return "\(time) • \(event.actorName) • \(event.detail)"
-    }
-
-    private func eventIcon(_ action: String) -> String {
-        let lower = action.lowercased()
-        if lower.contains("die") || lower.contains("kill") || lower.contains("oom") { return "xmark.octagon" }
-        if lower.contains("start") || lower.contains("unpause") { return "play.circle" }
-        if lower.contains("stop") || lower.contains("pause") { return "pause.circle" }
-        if lower.contains("health") { return "heart.text.square" }
-        if lower.contains("restart") { return "arrow.clockwise.circle" }
-        return "clock.arrow.circlepath"
     }
 
     private func eventColor(_ action: String) -> Color {
