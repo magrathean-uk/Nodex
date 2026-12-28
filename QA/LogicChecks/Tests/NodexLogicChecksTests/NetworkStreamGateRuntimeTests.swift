@@ -113,6 +113,29 @@ struct NetworkStreamGateRuntimeTests {
         let serverB = HostConfig(hostname: "b.example")
         func name(_ id: UUID?) -> String { id == serverA.id ? "A" : id == serverB.id ? "B" : "none" }
 
+        /// What the interface list held before a demo stream starts: the one whose rates the demo makes up, without
+        /// rates yet, and one that it does not mention.
+        let demoInterface = NetworkInterfaceSample(
+            id: "eth0", name: "eth0", ipv4: "192.0.2.10", ipv6: "2001:db8::10", rxBytesPerSec: nil, txBytesPerSec: nil,
+            rxTotalBytes: 1_234, txTotalBytes: 567, isUp: true, isDefaultRoute: true, speed: "1000", linkState: .up)
+        let otherInterface = NetworkInterfaceSample(
+            id: "wg0", name: "wg0", ipv4: "198.51.100.10", ipv6: nil, rxBytesPerSec: 3, txBytesPerSec: 4,
+            rxTotalBytes: 89, txTotalBytes: 10, isUp: false, isDefaultRoute: false, speed: nil, linkState: .down)
+
+        /// Whether the demo gave its interface a rate in both directions and changed nothing else in the list.
+        @MainActor
+        func describeDemoInterfaces(_ vm: AppViewModel) -> String {
+            guard let shown = vm.network.first(where: { $0.id == demoInterface.id }) else { return "missing" }
+            let seed = demoInterface
+            let onlyRatesChanged = NetworkInterfaceSample(
+                id: seed.id, name: seed.name, ipv4: seed.ipv4, ipv6: seed.ipv6,
+                rxBytesPerSec: shown.rxBytesPerSec, txBytesPerSec: shown.txBytesPerSec,
+                rxTotalBytes: seed.rxTotalBytes, txTotalBytes: seed.txTotalBytes, isUp: seed.isUp,
+                isDefaultRoute: seed.isDefaultRoute, speed: seed.speed, linkState: seed.linkState)
+            return "received=\((shown.rxBytesPerSec ?? 0) > 0) sent=\((shown.txBytesPerSec ?? 0) > 0) "
+                + "rest-unchanged=\(vm.network == [onlyRatesChanged, otherInterface])"
+        }
+
         /// Starts the live stream for server A through the app's own startNetworkStreaming. `switchTo` selects
         /// another server before the queued start runs, as a server switch does.
         @MainActor
@@ -125,6 +148,7 @@ struct NetworkStreamGateRuntimeTests {
             if let hold { gate.hold(serverA.id, after: hold) }
             let vm = AppViewModel(sshClient: gate, hostConfig: serverA)
             vm.isDemoMode = demo
+            if demo { vm.network = [demoInterface, otherInterface] }
             vm.startNetworkStreaming()
             if let other { vm.hostConfig = other }
             return Run(label: label, base: base, vm: vm)
@@ -148,6 +172,7 @@ struct NetworkStreamGateRuntimeTests {
             print("\(run.label) opened=\(opened) stopped=\(stopped) streaming=\(streaming)")
             print("\(run.label) retried=\(opened >= 2)")
             print("\(run.label) readings=\(run.vm.lastNetworkFrameAt != nil)")
+            if run.vm.isDemoMode { print("\(run.label) rates \(describeDemoInterfaces(run.vm))") }
             await run.vm.stopNetworkStreaming()
         }
         let streamed = await switched.base.streamHosts
@@ -180,7 +205,10 @@ struct NetworkStreamGateRuntimeTests {
         print("demo-gate refused=\(demoRefused) opened=\(await demoBase.streamsOpened)")
         """#
 
-    static func run(prelude: String, scenarios: String) throws -> [String] {
+    /// `edit` changes the view model's stream code first, for a check that a test notices the change.
+    static func run(
+        prelude: String, scenarios: String, edit: (String) throws -> String = { $0 }
+    ) throws -> [String] {
         let monitor = try ConnectionLifecycleRuntimeTests.declaration(
             "actor NetworkMonitorService {", in: "Nodex/Models/Stores/Stores.swift")
         let sample = try ConnectionLifecycleRuntimeTests.declaration(
@@ -192,12 +220,13 @@ struct NetworkStreamGateRuntimeTests {
         ].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/App/AppViewModel+Helpers.swift")
         }
+        let streamCode = try edit(viewModel.joined(separator: "\n\n"))
         let error = try ConnectionLifecycleRuntimeTests.declaration(
             "enum SSHError: Error, LocalizedError, Sendable {", in: "Nodex/Services/SSH/Client/SSHAbstractions.swift")
         let output = try SourceHarness.run(
             sourceFiles: ["Nodex/App/ServerMonitorSession.swift", "Nodex/App/FeaturePollScheduler.swift"],
             program: prelude + SourceHarness.waitUntil + error + "\n" + monitor + "\n" + sample + "\n\nextension AppViewModel {\n"
-                + viewModel.joined(separator: "\n\n") + "\n}\n" + scenarios,
+                + streamCode + "\n}\n" + scenarios,
             linkNodexCore: true
         )
         return output.split(whereSeparator: \.isNewline).map(String.init)
@@ -205,8 +234,9 @@ struct NetworkStreamGateRuntimeTests {
 
     static let output: Result<[String], any Error> = Result { try run(prelude: prelude, scenarios: scenarios) }
 
-    /// The real NetworkMonitorService with a pause inside updates() until the scenario releases it, counting any
-    /// monitor started after a stop. It replaces the view model's monitor for the stop-during-subscribe run.
+    /// The real NetworkMonitorService with a pause inside updates() until the scenario releases it and half a second
+    /// more, counting any monitor started after a stop. A check that does not wait for the start itself comes too early.
+    /// It replaces the view model's monitor for the stop-during-subscribe run.
     static let barrier = #"""
 
         actor MonitorWithStartBarrier {
@@ -218,6 +248,8 @@ struct NetworkStreamGateRuntimeTests {
             func updates() async -> AsyncStream<[String: (rx: Int64, tx: Int64)]> {
                 let stream = await actual.updates()
                 await withCheckedContinuation { subscriber = $0 }
+                // In a task of its own: the caller is cancelled by now, which would end a sleep here at once.
+                await Task { try? await Task.sleep(nanoseconds: 500_000_000) }.value
                 return stream
             }
 
@@ -246,21 +278,29 @@ struct NetworkStreamGateRuntimeTests {
         vm.startNetworkStreaming()
         let monitor = vm.networkMonitor
         await waitUntil("the stream asks for updates") { await monitor.subscriber != nil }
+        // Stop forgets the task, so it is kept here to wait for its end.
+        guard let startTask = vm.networkStreamTask else { fatalError("the start left no task") }
         await vm.stopNetworkStreaming()
         await monitor.releaseSubscriber()
-        try await Task.sleep(nanoseconds: 300_000_000)
+        var startEnded = false
+        Task { @MainActor in
+            await startTask.value
+            startEnded = true
+        }
+        await waitUntil("the stopped start ends") { startEnded }
         let starts = await monitor.startsAfterStop
         let streams = await base.streamsOpened
         print("stop-during-subscribe streaming=\(vm.isNetworkStreaming) starts-after-stop=\(starts) streams=\(streams)")
         await vm.stopNetworkStreaming()
         """#
 
-    static let stopDuringSubscribe: Result<[String], any Error> = Result {
+    static func stopDuringSubscribe(edit: (String) throws -> String = { $0 }) throws -> [String] {
         let original = "let networkMonitor = NetworkMonitorService()"
         guard prelude.contains(original) else { throw SourceHarnessError.compileFailed("prelude monitor moved") }
         return try run(
             prelude: prelude.replacingOccurrences(of: original, with: "let networkMonitor = MonitorWithStartBarrier()"),
-            scenarios: barrier
+            scenarios: barrier,
+            edit: edit
         )
     }
 
@@ -305,10 +345,14 @@ struct NetworkStreamGateRuntimeTests {
         ])
     }
 
-    /// Demo mode makes its live rates up: the demo server does not exist, so nothing is opened for it.
+    /// Demo mode makes its live rates up: the demo server does not exist, so nothing is opened for it. The rates reach
+    /// the interface that they name, and the rest of the list stays as it was.
     @Test(.timeLimit(.minutes(5)))
     func demoStreamShowsReadingsWithoutAConnection() throws {
-        try Self.expectLines(["demo opened=0 stopped=none streaming=on", "demo readings=true"])
+        try Self.expectLines([
+            "demo opened=0 stopped=none streaming=on", "demo readings=true",
+            "demo rates received=true sent=true rest-unchanged=true",
+        ])
     }
 
     /// The safeguard behind every demo screen: the gate refuses the demo host, whatever asks for it.
@@ -321,8 +365,20 @@ struct NetworkStreamGateRuntimeTests {
     /// no stream opens on the server while the app shows streaming off.
     @Test(.timeLimit(.minutes(5)))
     func stopDuringSubscribeStartsNoMonitor() throws {
-        let lines = try Self.stopDuringSubscribe.get()
+        let lines = try Self.stopDuringSubscribe()
         let expected = "stop-during-subscribe streaming=false starts-after-stop=0 streams=0"
         #expect(lines.contains(expected), "missing \(expected) in \(lines)")
+    }
+
+    /// The check above notices a monitor that starts late: the same run without the app's guard after the subscription.
+    @Test(.timeLimit(.minutes(5)))
+    func lateStartAfterStopIsNoticed() throws {
+        let stopGuard = "guard !Task.isCancelled, networkStreamToken == token else { return }"
+        let lines = try Self.stopDuringSubscribe { code in
+            guard code.contains(stopGuard) else { throw SourceHarnessError.compileFailed("the guard after the subscription moved") }
+            return code.replacingOccurrences(of: stopGuard, with: "")
+        }
+        let expected = "stop-during-subscribe streaming=false starts-after-stop=1 "
+        #expect(lines.contains { $0.hasPrefix(expected) }, "missing \(expected)in \(lines)")
     }
 }
