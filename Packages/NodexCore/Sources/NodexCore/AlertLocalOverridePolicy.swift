@@ -3,6 +3,9 @@ import Foundation
 public struct AlertLocalOverrideState: Codable, Equatable, Sendable {
     public var acknowledgedAt: Date?
     public var snoozedUntil: Date?
+    /// Background alerts: the findings that the acknowledgement was given for. Nil when that is not known, as in state
+    /// stored by 2027.1.0 and earlier.
+    public var acknowledgedFindingIDs: [String]?
 
     public init(acknowledgedAt: Date? = nil, snoozedUntil: Date? = nil) {
         self.acknowledgedAt = acknowledgedAt
@@ -17,10 +20,12 @@ public enum AlertLocalOverridePolicy {
 
     public static func acknowledge(
         current: AlertLocalOverrideState?,
+        findingIDs: [String] = [],
         now: Date = .now
     ) -> AlertLocalOverrideState {
         var state = current ?? AlertLocalOverrideState()
         state.acknowledgedAt = now
+        state.acknowledgedFindingIDs = findingIDs.isEmpty ? nil : findingIDs.sorted()
         return state
     }
 

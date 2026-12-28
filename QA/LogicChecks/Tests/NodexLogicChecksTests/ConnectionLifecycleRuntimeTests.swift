@@ -1053,6 +1053,7 @@ struct ConnectionLifecycleRuntimeTests {
         func clearPublicIP() { publicIP = nil }
         func recordPublicIPResult(_ ip: String?, at date: Date) { publicIP = ip ?? publicIP }
         func reconcileBackgroundAlertsWhenConnected() {}
+        func forgetAlertsOfEarlierEndpoint(_ serverID: UUID) {}
         var signInsReported: [UUID] = []
         func backgroundSignInWorked(for serverID: UUID) { signInsReported.append(serverID) }
         func forgetBackgroundAlerts(for serverID: UUID) {}

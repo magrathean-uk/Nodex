@@ -116,6 +116,7 @@ extension AppViewModel {
             if addressChanged || saved.username != previous.username {
                 // What sudo said belongs to the account it was asked for.
                 forgetsSudoPassword = true
+                forgetAlertsOfEarlierEndpoint(saved.id)
                 // Nor may a check of this server take the earlier credential to the new account by itself.
                 if signInIncomplete {
                     sshClient.hold(saved.id, after: .authenticationFailed("The new password or key is not saved yet."))
