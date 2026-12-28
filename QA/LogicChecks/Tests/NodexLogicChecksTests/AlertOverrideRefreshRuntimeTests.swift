@@ -122,6 +122,7 @@ struct AlertOverrideRefreshRuntimeTests {
             ("struct AlertsAggregationResult: Sendable {", "Nodex/App/AppViewModel.swift"),
             ("func mayApplyResult(", "Nodex/App/AppViewModel+Connection.swift"),
             ("func refreshAlertsNow()", "Nodex/App/AppViewModel+Alerts.swift"),
+            ("private func isCurrentAlertsRead(", "Nodex/App/AppViewModel+Alerts.swift"),
             ("private func readAlerts(", "Nodex/App/AppViewModel+Alerts.swift"),
         ].map { try ConnectionLifecycleRuntimeTests.declaration($0.0, in: $0.1) }
         let program = Self.prelude + types.joined(separator: "\n\n") + "\n\n" + engine
