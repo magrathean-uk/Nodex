@@ -15,8 +15,14 @@ struct ExportFolderTests {
         let report = try exports.write(Data("one".utf8), named: "report.txt", serverID: first)
         let other = try exports.write(Data("two".utf8), named: "report.txt", serverID: second)
         let bundle = try exports.writeFolder(["old.txt": Data()], named: "b.nodexbundle", serverID: first)
-        #expect(try exports.writeFolder(["new.txt": Data()], named: "b.nodexbundle", serverID: first).path == bundle.path)
-        #expect(try files.contentsOfDirectory(atPath: bundle.path) == ["new.txt"])
+        // A second one of the same name neither replaces the first nor gets its files.
+        let newer = try exports.writeFolder(["new.txt": Data()], named: "b.nodexbundle", serverID: first)
+        #expect(newer.lastPathComponent == bundle.lastPathComponent)
+        #expect(try files.contentsOfDirectory(atPath: bundle.path) == ["old.txt"])
+        #expect(try files.contentsOfDirectory(atPath: newer.path) == ["new.txt"])
+        exports.removeFolder(newer)
+        #expect(!files.fileExists(atPath: newer.path) && files.fileExists(atPath: report.path))
+        #expect(try files.contentsOfDirectory(atPath: report.deletingLastPathComponent().path).count == 2)
 
         exports.remove(serverID: first)
         #expect(!files.fileExists(atPath: report.path))

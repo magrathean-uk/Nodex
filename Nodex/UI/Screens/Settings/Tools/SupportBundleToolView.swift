@@ -4,7 +4,9 @@ import SwiftUI
 
 struct SupportBundleToolView: View {
     let settings: SettingsState
-    let initialAutoRun: Bool
+    /// The server to run on as soon as the screen opens, if it is still the selected one then.
+    let autoRunServerID: UUID?
+    @State private var didAutoRun = false
     @State private var includeDocker: Bool
     /// Off until the user asks for it: the journal says who signed in and what they ran.
     @State private var includeJournal = false
@@ -16,10 +18,10 @@ struct SupportBundleToolView: View {
     init(
         settings: SettingsState,
         initialIncludeDocker: Bool = true,
-        initialAutoRun: Bool = false
+        autoRunServerID: UUID? = nil
     ) {
         self.settings = settings
-        self.initialAutoRun = initialAutoRun
+        self.autoRunServerID = autoRunServerID
         _includeDocker = State(initialValue: initialIncludeDocker)
     }
 
@@ -80,7 +82,10 @@ struct SupportBundleToolView: View {
             }
         }
         .task {
-            guard initialAutoRun, bundleURL == nil, !isWorking else { return }
+            // Used up before it starts: coming back to this screen after a failure must not run it again.
+            guard let autoRunServerID, !didAutoRun else { return }
+            didAutoRun = true
+            guard autoRunServerID == settings.selectedServerID else { return }
             await createBundle()
         }
     }
@@ -109,6 +114,7 @@ struct SupportBundleToolView: View {
         // A new attempt retires any earlier share, and only this attempt may publish a result.
         let token = requests.begin(serverID: settings.selectedServerID)
         let serverName = settings.servers.first { $0.id == token.serverID }?.displayName ?? "the selected server"
+        if let bundleURL { ExportFolder.temporary.removeFolder(bundleURL) }
         bundleURL = nil
         status = nil
         isWorking = true
@@ -116,7 +122,10 @@ struct SupportBundleToolView: View {
         do {
             let url = try await settings.createSupportBundle(
                 includeDocker: includeDocker, includeJournal: includeJournal)
-            guard requests.isCurrent(token) else { return }
+            guard requests.isCurrent(token) else {
+                ExportFolder.temporary.removeFolder(url)
+                return
+            }
             bundleURL = url
             status = .success("Bundle ready for \(serverName).")
         } catch {

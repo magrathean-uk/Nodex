@@ -61,7 +61,8 @@ private struct InspectionScreen: View {
     var body: some View {
         MonitorToolView(
             kind: kind, settings: SettingsState(viewModel: viewModel),
-            initialAutoRun: viewModel.connectionState == .connected, initialProcessSort: processSort)
+            autoRunServerID: viewModel.connectionState == .connected ? viewModel.selectedServerID : nil,
+            initialProcessSort: processSort)
     }
 }
 

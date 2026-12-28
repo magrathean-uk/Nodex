@@ -201,22 +201,26 @@ struct SettingsToolRouteDestination: View {
         SettingsToolRouteKind(rawValue: route.identifier)
     }
 
+    /// The server the tool runs on by itself. The selection can still change before the tool starts, so the tool
+    /// compares it once more.
+    private var autoRunServerID: UUID? { route.autoRun ? route.serverID : nil }
+
     var body: some View {
         Group {
             switch routeKind {
             case .logs:
-                MonitorToolView(kind: .logs, settings: settings, initialAutoRun: route.autoRun)
+                MonitorToolView(kind: .logs, settings: settings, autoRunServerID: autoRunServerID)
             case .healthRules:
-                HealthRulesToolView(settings: settings, initialAutoRun: route.autoRun)
+                HealthRulesToolView(settings: settings, autoRunServerID: autoRunServerID)
             case .backgroundChecks:
                 BackgroundChecksView()
             case .uptime:
-                MonitorToolView(kind: .uptime, settings: settings, initialAutoRun: route.autoRun)
+                MonitorToolView(kind: .uptime, settings: settings, autoRunServerID: autoRunServerID)
             case .supportBundle:
                 SupportBundleToolView(
                     settings: settings,
                     initialIncludeDocker: route.includeDocker,
-                    initialAutoRun: route.autoRun
+                    autoRunServerID: autoRunServerID
                 )
             case nil:
                 EmptyView()

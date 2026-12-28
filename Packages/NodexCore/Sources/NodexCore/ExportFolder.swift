@@ -20,17 +20,22 @@ public struct ExportFolder: Sendable {
         return url
     }
 
-    /// Writes several files into one folder, replacing an earlier export of that name, and returns the folder.
+    /// Writes several files into one folder and returns it. Each call gets a place of its own, so an earlier request
+    /// that ends later never changes what a newer one shares. `removeFolder` deletes one that is no longer wanted.
     public func writeFolder(_ files: [String: Data], named name: String, serverID: UUID) throws -> URL {
-        let folder = try createFolder(for: serverID).appendingPathComponent(name, isDirectory: true)
-        if FileManager.default.fileExists(atPath: folder.path) {
-            try FileManager.default.removeItem(at: folder)
-        }
+        let folder = try createFolder(for: serverID)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
         try createFolder(at: folder)
         for (file, contents) in files {
             try write(contents, to: folder.appendingPathComponent(file))
         }
         return folder
+    }
+
+    /// Removes what one `writeFolder` call created.
+    public func removeFolder(_ folder: URL) {
+        try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
     }
 
     public func remove(serverID: UUID) {
