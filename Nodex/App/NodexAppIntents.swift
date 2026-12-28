@@ -65,10 +65,17 @@ struct NodexIntentRoute: Codable, Equatable {
     var alertFindingID: String? = nil
 }
 
+/// The one route that waits to be opened. Shortcuts, notifications and the widget write it, on any thread.
 enum NodexIntentRouteStore {
+    /// Held from reading the slot to emptying it, so that taking one route never removes a newer one. Recursive,
+    /// because UserDefaults reports a change before the write returns, and the tab shell then takes the route.
+    private static let lock = NSRecursiveLock()
+
     static func queue(_ route: NodexIntentRoute) {
         guard let data = try? JSONEncoder().encode(route) else { return }
-        NodexSystemSurfaceStorage.defaults.set(data, forKey: AppViewModel.userDefaultsIntentRouteKey)
+        lock.withLock {
+            NodexSystemSurfaceStorage.defaults.set(data, forKey: AppViewModel.userDefaultsIntentRouteKey)
+        }
     }
 
     static var hasPending: Bool {
@@ -76,14 +83,41 @@ enum NodexIntentRouteStore {
     }
 
     static func consume() -> NodexIntentRoute? {
-        guard
-            let data = NodexSystemSurfaceStorage.defaults.data(forKey: AppViewModel.userDefaultsIntentRouteKey),
-            let route = try? JSONDecoder().decode(NodexIntentRoute.self, from: data)
-        else {
-            return nil
+        lock.withLock {
+            let route = pending()
+            if route != nil { empty() }
+            return route
         }
+    }
+
+    /// Drops a route that can act on a server. An opened alert only shows its server and finding, so it stays.
+    static func dropAction() {
+        lock.withLock {
+            if let route = pending(), route.alertFindingID == nil { empty() }
+        }
+    }
+
+    private static func pending() -> NodexIntentRoute? {
+        NodexSystemSurfaceStorage.defaults.data(forKey: AppViewModel.userDefaultsIntentRouteKey)
+            .flatMap { try? JSONDecoder().decode(NodexIntentRoute.self, from: $0) }
+    }
+
+    private static func empty() {
         NodexSystemSurfaceStorage.defaults.removeObject(forKey: AppViewModel.userDefaultsIntentRouteKey)
-        return route
+    }
+}
+
+/// The order in which Shortcuts lists services and containers: by server, then by name, both without case. The
+/// identifier settles what is left, so the same entries always come in the same order.
+enum NodexShortcutCatalogOrder {
+    typealias Key = (server: String, name: String, id: String)
+
+    static func precedes(_ lhs: Key, _ rhs: Key) -> Bool {
+        for (left, right) in [(lhs.server, rhs.server), (lhs.name, rhs.name)] {
+            let order = left.localizedCaseInsensitiveCompare(right)
+            if order != .orderedSame { return order == .orderedAscending }
+        }
+        return lhs.id < rhs.id
     }
 }
 
@@ -448,11 +482,8 @@ struct NodexServiceQuery: EntityStringQuery {
         _ lhs: NodexShortcutServiceCatalogEntry,
         _ rhs: NodexShortcutServiceCatalogEntry
     ) -> Bool {
-        if lhs.serverDisplayName != rhs.serverDisplayName {
-            return lhs.serverDisplayName.localizedCaseInsensitiveCompare(rhs.serverDisplayName) == .orderedAscending
-        }
-
-        return lhs.unitName.localizedCaseInsensitiveCompare(rhs.unitName) == .orderedAscending
+        NodexShortcutCatalogOrder.precedes(
+            (lhs.serverDisplayName, lhs.unitName, lhs.id), (rhs.serverDisplayName, rhs.unitName, rhs.id))
     }
 }
 
@@ -544,11 +575,8 @@ struct NodexContainerQuery: EntityStringQuery {
         _ lhs: NodexShortcutContainerCatalogEntry,
         _ rhs: NodexShortcutContainerCatalogEntry
     ) -> Bool {
-        if lhs.serverDisplayName != rhs.serverDisplayName {
-            return lhs.serverDisplayName.localizedCaseInsensitiveCompare(rhs.serverDisplayName) == .orderedAscending
-        }
-
-        return lhs.containerName.localizedCaseInsensitiveCompare(rhs.containerName) == .orderedAscending
+        NodexShortcutCatalogOrder.precedes(
+            (lhs.serverDisplayName, lhs.containerName, lhs.id), (rhs.serverDisplayName, rhs.containerName, rhs.id))
     }
 }
 
