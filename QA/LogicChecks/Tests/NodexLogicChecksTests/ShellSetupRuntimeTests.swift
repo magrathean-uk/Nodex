@@ -48,7 +48,8 @@ struct ShellSetupRuntimeTests {
 
     /// `loginShell` is what the account's $SHELL names; `input` is what is typed into the shell.
     static func runShell(
-        _ path: String, _ arguments: [String], loginShell: String? = nil, input: String? = nil
+        _ path: String, _ arguments: [String], loginShell: String? = nil, input: String? = nil,
+        limit: TimeInterval = 60
     ) throws -> (output: String, errors: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
@@ -57,19 +58,26 @@ struct ShellSetupRuntimeTests {
             "PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "HISTFILE": "/nonexistent/history",
             "SHELL": loginShell ?? path,
         ]
-        let output = Pipe()
-        let errors = Pipe()
         let typed = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-typed-\(UUID().uuidString)")
         try Data((input ?? "").utf8).write(to: typed)
         defer { try? FileManager.default.removeItem(at: typed) }
         process.standardInput = try FileHandle(forReadingFrom: typed)
-        process.standardOutput = output
-        process.standardError = errors
-        try process.run()
-        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        let errorText = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        return (text, errorText)
+        let result = try SourceHarness.outputs(of: process, within: limit)
+        return (result.output, result.errors)
+    }
+
+    /// A shell that writes more errors than a pipe holds before its output ends, and one that never ends.
+    @Test(.timeLimit(.minutes(5)))
+    func aVerboseShellEndsAndAStalledOneIsStopped() throws {
+        let verbose = try Self.runShell(
+            "/bin/sh", ["-c", "echo first; head -c 300000 /dev/zero | tr '\\0' e >&2; echo last"])
+        #expect(verbose.output == "first\nlast\n")
+        #expect(verbose.errors == String(repeating: "e", count: 300_000))
+
+        let error = #expect(throws: SourceHarnessError.self) {
+            try Self.runShell("/bin/sh", ["-c", "echo out; echo error >&2; sleep 300; echo late"], limit: 2)
+        }
+        #expect(error?.description.hasSuffix("stopped after 2 seconds without an end\nout\nerror\n") == true)
     }
 
     static func withoutIDs(_ output: String) -> String {
