@@ -152,6 +152,7 @@ struct ServerDetailView: View {
                 if saveStatus.showsRetry {
                     Button("Retry") { save() }
                         .buttonStyle(.borderedProminent)
+                        .disabled(isCheckingKey)
                 }
             }
         }
@@ -684,6 +685,8 @@ struct ServerDetailView: View {
     /// True when everything on the screen is saved.
     @discardableResult
     private func persist() -> Bool {
+        // The draft still holds the key from before the import that is being checked.
+        guard !isCheckingKey else { return false }
         // The view only gathers inputs: ServerDetailLeavePolicy decides what is saved (nothing
         // after a delete or for the demo server in demo mode) and ServerDetailAuthPolicy makes
         // the one auth decision, re-validating any key with the passphrase in the field now.
