@@ -22,12 +22,21 @@ extension AppViewModel {
             return .failure("Connect to the server before enabling tmux.")
         }
         if enabled {
+            let attempt = connectionAttemptToken
             do {
                 let caps = try await monitoringService.fetchCapabilities(host: server)
-                capabilities = caps
+                // The shared facts describe the connection on screen, so an answer of an earlier one stays out of
+                // them. The save below goes to the row of the server that was asked, whichever is selected.
+                let isCurrent = connectionAttemptToken == attempt && mayApplyResult(for: server.id)
+                if isCurrent { capabilities = caps }
                 guard caps.tmuxWorks else {
                     updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(false)])
                     return .failure("tmux is not available. Install tmux, then try again.")
+                }
+                // After a disconnect, a switch or an edit of the sign-in, a command would open a connection to the
+                // server the user has left.
+                guard isCurrent, connectionState == .connected else {
+                    return .failure("The connection changed. The tmux workspace was not enabled.")
                 }
                 let session = tmuxSessionName(for: server)
                 _ = try await sshClient.execute(
