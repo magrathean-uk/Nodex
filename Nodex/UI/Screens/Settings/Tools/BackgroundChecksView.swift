@@ -39,14 +39,8 @@ struct BackgroundChecksView: View {
     private func reload() {
         let state = BackgroundAlertStore.loadState()
         let rows = HealthWidgetCache().load()?.rows ?? []
-        let now = Date()
-        reports = BackgroundCheckReport.ordered(
-            watchedServers.map { server in
-                BackgroundCheckReport.make(
-                    serverID: server.id, serverName: server.displayName,
-                    isEnabled: BackgroundAlertStore.isEnabled(serverID: server.id), state: state,
-                    row: rows.first { $0.serverID == server.id }, now: now)
-            })
+        reports = BackgroundAlertStore.reports(
+            of: watchedServers.map { ($0.id, $0.displayName) }, state: state, rows: rows, now: Date())
     }
 
     private func serverCard(_ report: BackgroundCheckReport) -> some View {
