@@ -292,10 +292,6 @@ final class AppViewModel {
         hapticTrigger += 1
     }
 
-    func loadData() {
-        // Called on view appear if needed
-    }
-
     /// The selected server as saved now. Read-only: a change is saved by naming its fields
     /// (updateServerFields) or through the detail screen's commit.
     var hostConfig: HostConfig {

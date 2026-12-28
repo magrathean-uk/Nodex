@@ -115,7 +115,6 @@ struct RootTabView: View {
             viewModel.shouldNavigateToSettings = false
         }
         if scenePhase == .active { viewModel.screensAreInFront() }
-        viewModel.loadData()
         // A second window can open on a server that is connected already.
         if viewModel.autoConnect, !viewModel.servers.isEmpty, viewModel.canConnectSelectedServer,
             viewModel.connectionState != .connected
