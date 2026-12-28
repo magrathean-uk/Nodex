@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// Issues #48 and #54: the app's own interface parser, the rate/metadata merges and the stream monitor's
+/// Issues #48, #54 and #223: the app's own interface parser, the rate/metadata merges and the stream monitor's
 /// frame rule are cut from the app source by name and run on synthetic output.
 struct NetworkReadinessRuntimeTests {
     static let output: Result<[String], any Error> = Result {
@@ -63,6 +63,42 @@ struct NetworkReadinessRuntimeTests {
     let kept = PollingService.rateAwareNetwork(from: noState, previous: withState)
     print("fastPoll eth0=\(label(kept, "eth0")) eth1=\(label(kept, "eth1"))")
 
+    // Issue #223: one row read twice, a second apart, by the poll and by the stream's meter.
+    let headers = netDev.split(separator: "\n").prefix(2).joined(separator: "\n")
+    func compare(_ label: String, _ first: String, _ second: String) {
+        func poll(_ now: String, _ before: String?) -> NetworkInterfaceSample? {
+            let list = Parsers.parseInterfaces(
+                netDevRaw: "\(headers)\n\(now)\n", ipAddrRaw: "", previousNetDevRaw: before.map { "\(headers)\n\($0)\n" },
+                intervalSeconds: 1, defaultRouteIface: nil)
+            return list.first
+        }
+        func text(_ sample: NetworkInterfaceSample?) -> String {
+            guard let sample else { return "no row" }
+            func rate(_ value: Double?) -> String { value.map { "\(Int64($0))" } ?? "none" }
+            return "\(sample.name) \(sample.rxTotalBytes)/\(sample.txTotalBytes) "
+                + "rate \(rate(sample.rxBytesPerSec))/\(rate(sample.txBytesPerSec))"
+        }
+        var meter = NetworkStreamRateMeter()
+        let baseline = meter.rates(from: "100.00 1.00\n\(headers)\n\(first)\n", receivedAt: Date())
+        let next = meter.rates(from: "101.00 1.00\n\(headers)\n\(second)\n", receivedAt: Date())
+        let rates = next.map { $0.map { "\($0.key) \($0.value.rx)/\($0.value.tx)" }.first ?? "baseline" } ?? "no row"
+        print("\(label) poll: \(text(poll(first, nil))), then \(text(poll(second, first)))")
+        print("\(label) stream: \(baseline == nil ? "no row" : "baseline"), then \(rates)")
+    }
+    func row(_ name: String, _ rx: String, _ tx: String) -> String { "\(name): \(rx) 10 0 0 0 0 0 0 \(tx) 20 0 0 0 0 0 0" }
+    for name in ["eth0", "face0", "Internet0"] {
+        compare(name, row(name, "1000", "2000"), row(name, "1500", "2700"))
+    }
+    compare("zero", row("eth0", "0", "0"), row("eth0", "0", "0"))
+    compare("other columns", "eth0: 1000 n/a - 0 0 0 0 x 2000 n/a 0 0 0 0 0 x", "eth0: 1500 n/a - 0 0 0 0 x 2700 n/a 0 0 0 0 0 x")
+    let good = row("eth0", "1500", "2700")
+    compare("rx unreadable", row("eth0", "n/a", "2000"), good)
+    compare("tx unreadable", row("eth0", "1000", "n/a"), good)
+    compare("rx missing", row("eth0", "", "2000"), good)
+    compare("tx missing", row("eth0", "1000", ""), good)
+    compare("rx lost", good, row("eth0", "n/a", "2700"))
+    compare("headers only", "", "")
+
     // A core poll during streaming keeps the stream's newer rates and takes the poll's metadata.
     func sample(_ rx: Double, speed: String?) -> NetworkInterfaceSample {
         NetworkInterfaceSample(
@@ -86,6 +122,35 @@ struct NetworkReadinessRuntimeTests {
     @Test func fastPollKeepsReportedLinkState() throws {
         let lines = try Self.output.get()
         #expect(lines.contains("fastPoll eth0=Up eth1=Down"))
+    }
+
+    /// The name of an interface never hides it, and both readers agree on every row.
+    @Test func pollAndStreamReadTheSameRows() throws {
+        let lines = try Self.output.get()
+        for name in ["eth0", "face0", "Internet0"] {
+            #expect(lines.contains("\(name) poll: \(name) 1000/2000 rate none/none, then \(name) 1500/2700 rate 500/700"))
+            #expect(lines.contains("\(name) stream: baseline, then \(name) 500/700"))
+        }
+        #expect(lines.contains("zero poll: eth0 0/0 rate none/none, then eth0 0/0 rate 0/0"))
+        #expect(lines.contains("zero stream: baseline, then eth0 0/0"))
+        #expect(lines.contains("other columns poll: eth0 1000/2000 rate none/none, then eth0 1500/2700 rate 500/700"))
+        #expect(lines.contains("other columns stream: baseline, then eth0 500/700"))
+        #expect(lines.contains("headers only poll: no row, then no row"))
+        #expect(lines.contains("headers only stream: no row, then no row"))
+    }
+
+    /// A byte total that is missing or unreadable is no reading: not zero, and not the packet count beside it.
+    @Test(arguments: ["rx unreadable", "tx unreadable", "rx missing", "tx missing"])
+    func rowWithoutAByteTotalIsNoReading(label: String) throws {
+        let lines = try Self.output.get()
+        #expect(lines.contains("\(label) poll: no row, then eth0 1500/2700 rate none/none"))
+        #expect(lines.contains("\(label) stream: no row, then baseline"))
+    }
+
+    @Test func byteTotalLostAfterAReadingIsNoReading() throws {
+        let lines = try Self.output.get()
+        #expect(lines.contains("rx lost poll: eth0 1500/2700 rate none/none, then no row"))
+        #expect(lines.contains("rx lost stream: baseline, then no row"))
     }
 
     @Test func corePollDuringStreamingKeepsNewerRatesAndTakesMetadata() throws {
