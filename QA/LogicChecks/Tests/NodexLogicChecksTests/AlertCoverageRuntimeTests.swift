@@ -159,7 +159,7 @@ struct AlertCoverageRuntimeTests {
     @Test func theEmptyAlertsListShowsTheDecidedState() throws {
         let code = try Self.code("Nodex/UI/Common/AlertsView.swift")
         for required in [
-            "check: viewModel.alertsCheck", "snoozed: viewModel.snoozedAlerts.count", "Text(state.title)",
+            "check: viewModel.alertsCheck", "snoozed: viewModel.alerts.count - listed.count", "Text(state.title)",
             "Text(state.subtitle)", "AlertsCheckNotices()",
         ] {
             #expect(code.contains(required), "missing \(required)")
@@ -195,10 +195,10 @@ struct AlertCoverageRuntimeTests {
 
     @Test func theFullAlertsListIsReachableWithFewAlerts() throws {
         let path = "Nodex/UI/Common/AlertsExpandableSection.swift"
-        let list = try ConnectionLifecycleRuntimeTests.declaration("private var alertsList: some View {", in: path)
+        let list = try ConnectionLifecycleRuntimeTests.declaration("private func alertsList(", in: path)
         let states = try ConnectionLifecycleRuntimeTests.declaration("switch summary {\n        case .unchecked:\n            Label(", in: path)
         #expect(list.contains("AlertsView()"))
         #expect(!states.contains("AlertsView()"), "the link must not depend on the check state")
-        #expect(!(try ConnectionLifecycleRuntimeTests.declaration("private var alertRows: some View {", in: path)).contains("AlertsView()"))
+        #expect(!(try ConnectionLifecycleRuntimeTests.declaration("private func alertRows(", in: path)).contains("AlertsView()"))
     }
 }
