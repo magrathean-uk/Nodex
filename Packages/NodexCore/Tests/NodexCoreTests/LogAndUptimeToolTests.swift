@@ -4,6 +4,7 @@ import Testing
 @testable import NodexCore
 
 /// The Log Explorer, container log search and Uptime Checks commands, run under /bin/sh with stand-in tools.
+@Suite(.shellRunDiagnostics)
 struct LogAndUptimeToolTests {
     // MARK: - Log search
 
@@ -149,30 +150,16 @@ struct LogAndUptimeToolTests {
 
     /// Runs a command with only the stand-ins and a few standard tools on PATH.
     private func run(_ command: String, stubs: [String: String]) throws -> (output: String, status: Int32) {
+        let fixture = try ShellFixture("logs", standIns: stubs)
+        defer { fixture.remove() }
         let files = FileManager.default
-        let dir = files.temporaryDirectory.appendingPathComponent("nodex-logs-\(UUID().uuidString)", isDirectory: true)
-        try files.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: dir) }
-        for (name, body) in stubs {
-            let url = dir.appendingPathComponent(name)
-            try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
-            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-        }
         for tool in ["grep", "tail"] {
             let source = try #require(
                 ["/usr/bin/\(tool)", "/bin/\(tool)"].first(where: files.isExecutableFile(atPath:)))
-            try files.createSymbolicLink(atPath: dir.appendingPathComponent(tool).path, withDestinationPath: source)
+            try files.createSymbolicLink(
+                atPath: fixture.programs.appendingPathComponent(tool).path, withDestinationPath: source)
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", command]
-        process.environment = ["PATH": dir.path]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (String(decoding: data, as: UTF8.self), process.terminationStatus)
+        let run = try fixture.run(command)
+        return (run.output, run.status)
     }
 }

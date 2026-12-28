@@ -3,6 +3,7 @@ import Testing
 
 @testable import NodexCore
 
+@Suite(.shellRunDiagnostics)
 struct NetworkStreamRateMeterTests {
     let start = Date(timeIntervalSince1970: 1_000_000)
 
@@ -61,34 +62,18 @@ struct NetworkStreamRateMeterTests {
     /// The processor limit stops a loop that runs without a pause.
     @Test(arguments: zip(["[ \"$1\" = 1 ] && exec /bin/sleep 1", "exit 1"], [2, 1]))
     func loopNeverRunsWithoutAPause(sleep: String, frames: Int) throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nodex-stream-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        var fixture = try ShellFixture("stream")
+        defer { fixture.remove() }
         // The stub counts the frames by its `sleep 1` calls and fails at the last one, which ends the loop.
-        let stub = dir.appendingPathComponent("sleep")
-        let count = dir.appendingPathComponent("count").path
-        let body = """
-            #!/bin/sh
+        let count = fixture.folder.appendingPathComponent("count").path
+        try fixture.add("sleep", """
             [ "$1" = 1 ] && echo x >> '\(count)'
             [ "$1" = 1 ] && [ "$(/usr/bin/wc -l < '\(count)')" -ge \(frames) ] && exit 1
             \(sleep)
-            """
-        try body.write(to: stub, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "ulimit -t 5; " + NetworkStreamRateMeter.command]
-        process.environment = ["PATH": dir.path]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        #expect(process.terminationStatus == 1)
-        let markers = String(decoding: data, as: UTF8.self).components(separatedBy: NetworkStreamRateMeter.marker)
+            """)
+        let run = try fixture.run("ulimit -t 5; " + NetworkStreamRateMeter.command)
+        #expect(run.status == 1)
+        let markers = run.output.components(separatedBy: NetworkStreamRateMeter.marker)
         #expect(markers.count - 1 == frames)
     }
 }
