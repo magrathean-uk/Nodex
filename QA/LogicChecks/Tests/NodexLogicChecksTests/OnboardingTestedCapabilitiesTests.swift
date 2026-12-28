@@ -14,19 +14,29 @@ struct OnboardingTestedCapabilitiesTests {
         func draft(host: String = "a.example", port: Int = 22, user: String = "root", password: String = "pw-a") -> ServerDraft {
             var d = ServerDraft.prefilled()
             d.host = host; d.port = port; d.username = user; d.password = password; d.tmuxEnabled = true
+            d.distro = .fedora  // as the test on testedFor detected it
             return d
         }
         let tested = ServerCapabilities(passwordlessSudo: true, tmuxWorks: false)
         let testedFor = ServerSetupTestIdentity(draft: draft())
         func saved(_ label: String, _ d: ServerDraft) throws {
-            let server = try env.coordinator.submit(draft: d, testedCapabilities: tested, testedFor: testedFor, testPassed: true).server
-            print("i11:\\(label):caps=\\(server.capabilities != nil),sudo=\\(server.passwordlessSudo),tmux=\\(server.tmuxEnabled)")
+            let result = try env.coordinator.submit(draft: d, testedCapabilities: tested, testedFor: testedFor, testPassed: true)
+            let server = result.server
+            print("i11:\\(label):caps=\\(server.capabilities != nil),sudo=\\(server.passwordlessSudo),tmux=\\(server.tmuxEnabled),connect=\\(result.shouldConnect),distro=\\(server.distro.rawValue)")
         }
         try saved("sameHost", draft())
         try saved("otherHost", draft(host: "b.example"))
         try saved("otherPort", draft(port: 2222))
         try saved("otherUser", draft(user: "admin"))
         try saved("otherPassword", draft(password: "pw-b"))
+        // After a passed test the host is edited and "Later" is chosen.
+        var later = draft(host: "b.example")
+        later.authChoice = .none
+        try saved("later", later)
+
+        // The distribution was read, but not the capabilities.
+        let half = try env.coordinator.submit(draft: draft(), testedCapabilities: nil, testedFor: testedFor, testPassed: false)
+        print("i11:onlyDistro:caps=\\(half.server.capabilities != nil),connect=\\(half.shouldConnect),distro=\\(half.server.distro.rawValue)")
 
         // Item 2: a test that started on A completes after the password was edited to a wrong one.
         let startedA = ServerSetupTestIdentity(draft: draft())
@@ -38,6 +48,39 @@ struct OnboardingTestedCapabilitiesTests {
         let decomposed = draft(user: "cafe\\u{301}")
         print("i11:unicodeUserSameIdentity:\\(ServerSetupTestIdentity(draft: composed) == ServerSetupTestIdentity(draft: decomposed))")
         print("i11:unicodeUserCurrent:\\(env.coordinator.testStillCurrent(ServerSetupTestIdentity(draft: composed), for: decomposed))")
+        // The field compares both spellings as equal text, so no edit clears the passed test: the save must.
+        for (label, d) in [("composed", composed), ("decomposed", decomposed)] {
+            let result = try env.coordinator.submit(
+                draft: d, testedCapabilities: tested, testedFor: ServerSetupTestIdentity(draft: composed), testPassed: true)
+            print("i11:unicode:\\(label):caps=\\(result.server.capabilities != nil),connect=\\(result.shouldConnect)")
+        }
+
+        // The readings of a test on "root" go to the server saved from it, whichever comes first.
+        do {
+            func other(_ user: String) throws -> HostConfig {
+                try env.coordinator.submit(draft: draft(user: user), testedCapabilities: nil, testPassed: false).server
+            }
+            let mine = try env.coordinator.submit(draft: draft(), testedCapabilities: tested, testedFor: testedFor, testPassed: true).server
+            var prefetch = ServerSetupPrefetch<String>(testedFor: testedFor)
+            prefetch.readings = "readings"
+            print("i11:prefetch:unsaved=\\(prefetch.readings(for: mine) ?? "nil")")
+            prefetch.serverSaved(mine, from: draft())
+            print("i11:prefetch:mine=\\(prefetch.readings(for: mine) ?? "nil"),none=\\(prefetch.readings(for: nil) ?? "nil")")
+            print("i11:prefetch:sameEndpoint=\\(prefetch.readings(for: try other("root")) ?? "nil"),otherCase=\\(prefetch.readings(for: try other("Root")) ?? "nil")")
+            func edited(_ change: (inout HostConfig) -> Void) -> String {
+                var server = mine
+                change(&server)
+                return prefetch.readings(for: server) ?? "nil"
+            }
+            print("i11:prefetch:renamed=\\(edited { $0.displayName = "x" }),host=\\(edited { $0.hostname = "b.example" }),port=\\(edited { $0.port = 23 }),case=\\(edited { $0.username = "Root" }),key=\\(edited { $0.authMethod = .none })")
+            var late = ServerSetupPrefetch<String>(testedFor: testedFor)
+            late.serverSaved(mine, from: draft())
+            let before = late.readings(for: mine) ?? "nil"
+            late.readings = "late"
+            print("i11:prefetch:before=\\(before),late=\\(late.readings(for: mine) ?? "nil"),lateOther=\\(late.readings(for: try other("root")) ?? "nil")")
+            late.serverSaved(mine, from: draft(user: "Root"))
+            print("i11:prefetch:savedFromOtherDraft=\\(late.readings(for: mine) ?? "nil")")
+        }
         // Item 4: a byte moved from the end of the key to the start of the passphrase is a different credential.
         func keyDraft(_ key: String, _ pass: String) -> ServerDraft {
             var d = draft()
@@ -49,16 +92,26 @@ struct OnboardingTestedCapabilitiesTests {
 """)
 
     static let expected = [
-        "i11:sameHost:caps=true,sudo=true,tmux=false",
-        "i11:otherHost:caps=false,sudo=false,tmux=true",
-        "i11:otherPort:caps=false,sudo=false,tmux=true",
-        "i11:otherUser:caps=false,sudo=false,tmux=true",
-        "i11:otherPassword:caps=false,sudo=false,tmux=true",
+        "i11:sameHost:caps=true,sudo=true,tmux=false,connect=true,distro=fedora",
+        "i11:otherHost:caps=false,sudo=false,tmux=true,connect=false,distro=debian",
+        "i11:otherPort:caps=false,sudo=false,tmux=true,connect=false,distro=debian",
+        "i11:otherUser:caps=false,sudo=false,tmux=true,connect=false,distro=debian",
+        "i11:otherPassword:caps=false,sudo=false,tmux=true,connect=false,distro=debian",
+        "i11:later:caps=false,sudo=false,tmux=true,connect=false,distro=debian",
+        "i11:onlyDistro:caps=false,connect=false,distro=fedora",
         "i11:currentSame:true",
         "i11:currentAfterWrongPassword:false",
         "i11:currentAfterHostEdit:false",
         "i11:unicodeUserSameIdentity:false",
         "i11:unicodeUserCurrent:false",
+        "i11:unicode:composed:caps=true,connect=true",
+        "i11:unicode:decomposed:caps=false,connect=false",
+        "i11:prefetch:unsaved=nil",
+        "i11:prefetch:mine=readings,none=nil",
+        "i11:prefetch:sameEndpoint=nil,otherCase=nil",
+        "i11:prefetch:renamed=readings,host=nil,port=nil,case=nil,key=nil",
+        "i11:prefetch:before=nil,late=late,lateOther=nil",
+        "i11:prefetch:savedFromOtherDraft=nil",
         "i11:movedByteSameIdentity:false",
     ]
 
@@ -107,10 +160,17 @@ struct OnboardingTestedCapabilitiesTests {
         let start = try #require(view.range(of: "private func clearTest() {"))
         let end = try #require(view.range(of: "private func isCurrent("))
         let clear = view[start.upperBound..<end.lowerBound]
-        for reset in ["authTask?.cancel()", "authTestID = nil", "test = OnboardingTestResult()", "onboardingPrefetchTask?.cancel()"] {
+        for reset in [
+            "authTask?.cancel()", "authTestID = nil", "test = OnboardingTestResult()", "onboardingPrefetchTask?.cancel()",
+            "onboardingPrefetch = nil", "draft.distro = ServerDraft.prefilled().distro",
+        ] {
             #expect(clear.contains(reset), "missing \(reset)")
         }
         #expect(view.contains("if !didCompleteOnboarding { clearTest() }"))
+        // The readings reach the app only through the check of the server they belong to.
+        #expect(view.components(separatedBy: "viewModel.applyOnboardingPrefetch(").count - 1 == 1)
+        #expect(view.contains("guard let readings = prefetch?.readings(for: selected) else { return }"))
+        #expect(view.contains("prefetch?.serverSaved(result.server, from: draft)"))
         #expect(view.components(separatedBy: "onEdit: clearTest").count - 1 == 2, "both steps clear on an edit")
         let session = SourceScan.stripCommentsAndStrings(
             try SourceHarness.text("Nodex/Services/SSH/Client/PrivateSSHSession.swift"))
