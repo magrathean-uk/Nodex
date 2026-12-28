@@ -81,6 +81,8 @@ struct PersistentStoreAvailabilityTests {
         #expect(Self.connectCallers(in: source).map(\.isGuarded) == [true, false, false, false])
     }
 
+    /// Every load first puts back a store that waits beside `storeURL`, so the test names its own file: without it,
+    /// the default store of whoever runs the test would be searched, and changed.
     @Test(.timeLimit(.minutes(5)))
     func storeLoadFailureIsReportedAndRetryRecovers() throws {
         let output = try SourceHarness.run(
@@ -95,10 +97,30 @@ struct PersistentStoreAvailabilityTests {
             import Foundation
             import SwiftData
 
+            let files = FileManager.default
+            let old = Data("old".utf8)
+
+            /// A folder with a store that an interrupted replacement left waiting. Returns the waiting folder.
+            func interruptedReplacement(in directory: URL) -> URL {
+                let waiting = directory.appendingPathComponent("Nodex-unreadable-waiting", isDirectory: true)
+                try! files.createDirectory(at: waiting, withIntermediateDirectories: true)
+                try! old.write(to: waiting.appendingPathComponent("Nodex.store"))
+                return waiting
+            }
+
             Task { @MainActor in
-                let directory = FileManager.default.temporaryDirectory
+                let root = files.temporaryDirectory
                     .appendingPathComponent("nodex-store-\\(UUID().uuidString)", isDirectory: true)
-                try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let directory = root.appendingPathComponent("fixture", isDirectory: true)
+                let waiting = interruptedReplacement(in: directory)
+                // Another store beside the fixture, in the same state. Nothing may touch it.
+                let outside = root.appendingPathComponent("outside", isDirectory: true)
+                let outsideWaiting = interruptedReplacement(in: outside)
+                func outsideIsUntouched() -> Bool {
+                    (try? files.contentsOfDirectory(atPath: outside.path)) == [outsideWaiting.lastPathComponent]
+                        && (try? files.contentsOfDirectory(atPath: outsideWaiting.path)) == ["Nodex.store"]
+                        && (try? Data(contentsOf: outsideWaiting.appendingPathComponent("Nodex.store"))) == old
+                }
                 let broken = directory.appendingPathComponent("Broken.store")
                 try! Data(repeating: 0x5A, count: 8192).write(to: broken)
                 let healthy = directory.appendingPathComponent("Nodex.store")
@@ -109,8 +131,12 @@ struct PersistentStoreAvailabilityTests {
                 var useHealthy = false
                 let controller = PersistentStoreController(open: {
                     try DataContainer.openPersistentStore(url: useHealthy ? healthy : broken)
-                })
+                }, storeURL: healthy)
                 let first = controller.load()
+                let recovered = (try? Data(contentsOf: healthy)) == old && !files.fileExists(atPath: waiting.path)
+                print("RECOVERY:\\(recovered),\\(outsideIsUntouched())")
+                // Those bytes are no store, so the retry starts without them.
+                try? files.removeItem(at: healthy)
                 var firstState = "other"
                 if case .unavailable(let message) = controller.state, !message.isEmpty { firstState = "unavailable" }
 
@@ -124,6 +150,8 @@ struct PersistentStoreAvailabilityTests {
                 if let second { trust.configure(context: second.mainContext) }
 
                 print("RESULT:\\(openThrew),\\(first == nil),\\(firstState),\\(trustBefore),\\(second != nil),\\(secondState),\\(trust.isAvailable)")
+                print("OUTSIDE:\\(outsideIsUntouched())")
+                try? files.removeItem(at: root)
                 exit(0)
             }
             dispatchMain()
@@ -131,8 +159,10 @@ struct PersistentStoreAvailabilityTests {
             linkNodexCore: true
         )
 
-        let result = output.split(whereSeparator: \.isNewline).first { $0.hasPrefix("RESULT:") }
-        #expect(result == "RESULT:true,true,unavailable,false,true,ready,true", "\(output)")
+        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
+        #expect(lines.contains("RECOVERY:true,true"), "\(output)")
+        #expect(lines.contains("RESULT:true,true,unavailable,false,true,ready,true"), "\(output)")
+        #expect(lines.contains("OUTSIDE:true"), "\(output)")
     }
 
     /// A damaged file: only a failed Retry offers new data, the old files are kept unchanged in a folder, and
@@ -235,9 +265,9 @@ struct PersistentStoreAvailabilityTests {
                 "Nodex/Models/Stores/MetricsStore.swift",
             ],
             open: Self.unversionedContainer,
-            metric: "MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 1, memoryUsage: 2, diskUsage: 3)"
+            metrics: Self.metricsBeforeAvailability
         )
-        #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,1.0/2.0/3.0/nil,1,saved=2"#)
+        Self.expectShippedRows(result, metrics: Self.metricsBeforeAvailabilityRead)
     }
 
     /// The releases before 4.0 lack columns of the server row, so their stores match no version of the plan.
@@ -247,9 +277,9 @@ struct PersistentStoreAvailabilityTests {
             from: "release-2026-05-06",
             sources: ["Nodex/Models/Data/PersistentModels.swift", "Nodex/Models/Stores/MetricsStore.swift"],
             open: Self.unversionedContainer,
-            metric: "MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 1, memoryUsage: 2, diskUsage: 3)"
+            metrics: Self.metricsBeforeAvailability
         )
-        #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,1.0/2.0/3.0/nil,1,saved=2"#)
+        Self.expectShippedRows(result, metrics: Self.metricsBeforeAvailabilityRead)
     }
 
     /// How the releases before 2026.12.0 opened their store.
@@ -275,19 +305,64 @@ struct PersistentStoreAvailabilityTests {
                 "Nodex/Models/Stores/MetricsStore.swift", "Nodex/Models/Data/DataContainer.swift",
             ],
             open: "let container = try DataContainer.openPersistentStore(url: url)",
-            metric: """
-            MetricRecordData(serverId: server.id, timestamp: Date(), cpuUsage: 0, memoryUsage: 2, diskUsage: 3,
-                             cpuTemperature: 41, cpuMeasured: false, memoryMeasured: true, diskMeasured: true)
+            // The first two rows hold the same zeroes and differ only in what was measured. The third has no flags:
+            // that release had it from an older one.
+            metrics: """
+            MetricRecordData(
+                serverId: db.id, timestamp: at(1), cpuUsage: 0, memoryUsage: 0, diskUsage: 3, cpuTemperature: 0,
+                cpuMeasured: false, memoryMeasured: true, diskMeasured: true, networkMeasured: false),
+            MetricRecordData(
+                serverId: cache.id, timestamp: at(2), cpuUsage: 0, memoryUsage: 0, diskUsage: 0,
+                cpuMeasured: true, memoryMeasured: false, diskMeasured: false, networkMeasured: true),
+            MetricRecordData(serverId: db.id, timestamp: at(3), cpuUsage: 0, memoryUsage: 2, diskUsage: 0)
             """
         )
-        #expect(result == #"RESULT:["db.example"],["SHA256:shipped"],1,nil/2.0/3.0/41.0,1,saved=2"#)
+        Self.expectShippedRows(result, metrics: [
+            "metric db.example nil/0.0/3.0/0.0/nil/nil",
+            "metric cache.example 0.0/nil/nil/nil/0/0",
+            "metric db.example 0.0/2.0/0.0/nil/0/0",
+        ])
+    }
+
+    /// Rows of the releases without the availability columns. A zero there was stored as measured and stays a
+    /// reading; only the temperature could be missing.
+    private static let metricsBeforeAvailability = """
+        MetricRecordData(
+            serverId: db.id, timestamp: at(1), cpuUsage: 0, memoryUsage: 2, diskUsage: 3,
+            networkRxBytes: 0, networkTxBytes: 7),
+        MetricRecordData(
+            serverId: cache.id, timestamp: at(2), cpuUsage: 1, memoryUsage: 0, diskUsage: 0, cpuTemperature: 0,
+            networkRxBytes: 5, networkTxBytes: 0)
+        """
+    private static let metricsBeforeAvailabilityRead = [
+        "metric db.example 0.0/2.0/3.0/nil/0/7",
+        "metric cache.example 1.0/0.0/0.0/0.0/5/0",
+    ]
+
+    /// What `upgrade` stored besides the metrics, as its second program prints it.
+    private static func expectShippedRows(
+        _ result: (opened: [String], reopened: [String]), metrics: [String],
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        let servers = ["server cache.example", "server db.example"]
+        let trusted = ["trust db.example SHA256:shipped"]
+        let others = [
+            "audit mismatchDetected db.example SHA256:other",
+            "audit trusted db.example SHA256:shipped",
+            "key laptop kc-laptop SHA256:key ed25519",
+        ]
+        #expect(result.opened == servers + trusted + others + metrics, sourceLocation: sourceLocation)
+        // The second program trusted one more host before it opened the store again.
+        let added = ["trust web.example SHA256:new"]
+        #expect(result.reopened == servers + trusted + added + others + metrics, sourceLocation: sourceLocation)
     }
 
     /// Creates a store with the sources of a release in one process, then opens it through the present
-    /// container in another one. Returns what that one read.
+    /// container in another one. Returns what that one read, and what it read after it opened the store again.
+    /// `metrics` is a list of rows for the servers `db` and `cache`.
     private static func upgrade(
-        from tag: String, sources paths: [String], open: String, metric: String
-    ) throws -> String {
+        from tag: String, sources paths: [String], open: String, metrics: String
+    ) throws -> (opened: [String], reopened: [String]) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-schema-compat-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -329,25 +404,34 @@ struct PersistentStoreAvailabilityTests {
                 }
             }
 
+            func server(_ name: String) -> HostConfig {
+                HostConfig(
+                    id: UUID(),
+                    displayName: name,
+                    hostname: name + ".example",
+                    port: 22,
+                    username: "root",
+                    pollIntervalSeconds: 5,
+                    alertLookbackMinutes: 60
+                )
+            }
+            func at(_ second: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: 800_000_000 + second) }
+
             Task { @MainActor in
                 do {
                     let url = URL(fileURLWithPath: "\(storeURL.path)")
                     \(open)
                     let context = container.mainContext
-                    let server = HostConfig(
-                        id: UUID(),
-                        displayName: "db",
-                        hostname: "db.example",
-                        port: 22,
-                        username: "root",
-                        pollIntervalSeconds: 5,
-                        alertLookbackMinutes: 60
-                    )
-                    context.insert(ServerConfigRecord(from: server))
-                    context.insert(\(metric))
+                    let db = server("db"), cache = server("cache")
+                    for config in [db, cache] { context.insert(ServerConfigRecord(from: config)) }
+                    let metrics = [
+                        \(metrics)
+                    ]
+                    for metric in metrics { context.insert(metric) }
                     context.insert(KnownHostKeyRecord(host: "db.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:shipped", publicKey: "ssh-ed25519 AAAA"))
                     context.insert(KnownHostTrustEventRecord(host: "db.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:shipped", actionRaw: "trusted"))
-                    context.insert(SSHKeyRecord(name: "laptop", fingerprint: "SHA256:key", keychainID: "kc", keyType: "ed25519"))
+                    context.insert(KnownHostTrustEventRecord(host: "db.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:other", actionRaw: "mismatchDetected"))
+                    context.insert(SSHKeyRecord(name: "laptop", fingerprint: "SHA256:key", keychainID: "kc-laptop", keyType: "ed25519"))
                     try context.save()
                     print("created")
                     exit(0)
@@ -373,26 +457,40 @@ struct PersistentStoreAvailabilityTests {
             import Foundation
             import SwiftData
 
+            @MainActor func show(_ container: ModelContainer, as title: String) throws {
+                let context = container.mainContext
+                let servers = try context.fetch(FetchDescriptor<ServerConfigRecord>())
+                let names = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0.hostname) })
+                func text<Value>(_ value: Value?) -> String { value.map { "\\($0)" } ?? "nil" }
+
+                var lines = names.values.sorted().map { "server \\($0)" }
+                lines += try context.fetch(FetchDescriptor<KnownHostKeyRecord>())
+                    .map { "trust \\($0.host) \\($0.fingerprint)" }.sorted()
+                lines += try context.fetch(FetchDescriptor<KnownHostTrustEventRecord>())
+                    .map { "audit \\($0.actionRaw) \\($0.host) \\($0.fingerprint)" }.sorted()
+                lines += try context.fetch(FetchDescriptor<SSHKeyRecord>())
+                    .map { "key \\($0.name) \\($0.keychainID) \\($0.fingerprint) \\($0.keyType)" }.sorted()
+                let metrics = try context.fetch(FetchDescriptor<MetricRecordData>()).map { $0.toMetricRecord() }
+                lines += metrics.sorted { $0.timestamp < $1.timestamp }.map { row in
+                    let values = [
+                        text(row.cpuUsage), text(row.memoryUsage), text(row.diskUsage), text(row.cpuTemperature),
+                        text(row.networkRxBytes), text(row.networkTxBytes),
+                    ]
+                    return "metric \\(names[row.serverId] ?? "no server") \\(values.joined(separator: "/"))"
+                }
+                for line in lines { print("\\(title):\\(line)") }
+            }
+
             Task { @MainActor in
                 do {
                     let url = URL(fileURLWithPath: "\(storeURL.path)")
                     let container = try DataContainer.openPersistentStore(url: url)
+                    try show(container, as: "OPENED")
                     let context = container.mainContext
-                    let servers = try context.fetch(FetchDescriptor<ServerConfigRecord>())
-                    let trust = try context.fetch(FetchDescriptor<KnownHostKeyRecord>())
-                    let events = try context.fetchCount(FetchDescriptor<KnownHostTrustEventRecord>())
-                    let metrics = try context.fetch(FetchDescriptor<MetricRecordData>()).map { row -> String in
-                        let record = row.toMetricRecord()
-                        let values = [record.cpuUsage, record.memoryUsage, record.diskUsage, record.cpuTemperature]
-                        return values.map { value in value.map { "\\($0)" } ?? "nil" }.joined(separator: "/")
-                    }
-                    let keys = try context.fetchCount(FetchDescriptor<SSHKeyRecord>())
                     context.insert(KnownHostKeyRecord(host: "web.example", port: 22, username: "root", keyType: "ssh-ed25519", fingerprint: "SHA256:new", publicKey: "ssh-ed25519 BBBB"))
                     try context.save()
-                    // The upgraded store must open again as well.
-                    let again = try DataContainer.openPersistentStore(url: url)
-                    let saved = try again.mainContext.fetchCount(FetchDescriptor<KnownHostKeyRecord>())
-                    print("RESULT:\\(servers.map(\\.hostname)),\\(trust.map(\\.fingerprint)),\\(events),\\(metrics.joined(separator: ";")),\\(keys),saved=\\(saved)")
+                    // The upgraded store must open again as well, with the same rows.
+                    try show(try DataContainer.openPersistentStore(url: url), as: "REOPENED")
                     exit(0)
                 } catch {
                     print("open failed: \\(error)")
@@ -403,7 +501,11 @@ struct PersistentStoreAvailabilityTests {
             """,
             linkNodexCore: true
         )
-        return opened.split(whereSeparator: \.isNewline).first { $0.hasPrefix("RESULT:") }.map(String.init) ?? opened
+        func lines(_ title: String) -> [String] {
+            opened.split(whereSeparator: \.isNewline).filter { $0.hasPrefix(title + ":") }
+                .map { String($0.dropFirst(title.count + 1)) }
+        }
+        return (lines("OPENED"), lines("REOPENED"))
     }
 
     private static func gitShow(_ object: String) throws -> String {
