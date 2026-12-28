@@ -24,6 +24,22 @@ struct ContainerGroupHealthTests {
         #expect(site.isFiltered)
     }
 
+    /// The label that the list and the detail show agrees with the heading that the same label gives a group.
+    @Test(arguments: [
+        (nil, nil), ("", nil), (" \t ", nil), ("\n", nil), ("\r\n", nil), ("\u{00A0}", nil), ("web", "web"),
+        ("  web\n", "web"), ("my app", "my app"), (" Bücher-サービス ", "Bücher-サービス"),
+    ] as [(String?, String?)])
+    func aLabelIsShownTrimmedOrNotAtAll(raw: String?, shown: String?) {
+        #expect(ContainerLabelPolicy.shown(raw) == shown)
+        let compose = ContainerGroupMember(id: "a", name: "a", image: "i", composeProject: raw, isRunning: true)
+        let pod = ContainerGroupMember(id: "b", name: "b", image: "i", podName: raw, isRunning: true)
+        for (member, kind) in [(compose, ContainerGroupKind.compose), (pod, .pod)] {
+            let group = ContainerGroupingPolicy.summarize([member]).first
+            #expect((group?.kind == kind) == (shown != nil))
+            if let shown { #expect(group?.title.contains(shown) == true) }
+        }
+    }
+
     @Test
     func groupsWithNoVisibleMembersAreHidden() {
         let groups = ContainerGroupingPolicy.summarize(members(), visibleIDs: [])

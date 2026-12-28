@@ -197,10 +197,10 @@ struct DockerContainerDetailView: View {
             if let project = container.composeProject {
                 CardRow(title: "Compose", subtitle: project)
             }
-            if let service = normalizedContainerLabel(container.composeService) {
+            if let service = ContainerLabelPolicy.shown(container.composeService) {
                 CardRow(title: "Service", subtitle: service)
             }
-            if let pod = normalizedContainerLabel(container.podName) {
+            if let pod = ContainerLabelPolicy.shown(container.podName) {
                 CardRow(title: "Pod", subtitle: pod)
             }
         }
@@ -564,13 +564,6 @@ struct DockerContainerDetailView: View {
         if mb >= 1 { return String(format: "%.1f MB", mb) }
         if kb >= 1 { return String(format: "%.0f KB", kb) }
         return "\(bytes) B"
-    }
-
-    private func normalizedContainerLabel(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty
-        else { return nil }
-        return trimmed
     }
 
     private func activitySummary(_ window: ActivityWindow?) -> String {

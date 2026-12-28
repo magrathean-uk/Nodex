@@ -494,20 +494,13 @@ struct DockerView: View {
     }
 
     private func placeAndImage(of container: DockerContainer) -> String {
-        if let service = normalizedContainerLabel(container.composeService) {
+        if let service = ContainerLabelPolicy.shown(container.composeService) {
             return "\(service) • \(container.image)"
         }
-        if let pod = normalizedContainerLabel(container.podName) {
+        if let pod = ContainerLabelPolicy.shown(container.podName) {
             return "Pod \(pod) • \(container.image)"
         }
         return container.image
-    }
-
-    private func normalizedContainerLabel(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty
-        else { return nil }
-        return trimmed
     }
 
     private func groupBadgeIcon(_ kind: ContainerGroupKind) -> String {
