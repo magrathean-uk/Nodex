@@ -13,11 +13,17 @@ struct AlertRuleToggle: View {
 
     @State private var isOn = false
     @State private var problem: String?
+    /// What `isOn` and `problem` belong to.
+    @State private var shownKey: Key?
+    /// The newest choice made here for each service or container. iOS can answer an older one later.
+    @State private var newestChoice: [Key: UUID] = [:]
 
-    private struct Key: Equatable {
+    private struct Key: Hashable {
         let subject: HealthRuleSwitch
         let serverID: UUID
     }
+
+    private var key: Key { Key(subject: subject, serverID: serverID) }
 
     var body: some View {
         CardRow(
@@ -31,7 +37,8 @@ struct AlertRuleToggle: View {
                     .disabled(!isAvailable)
             }
         )
-        .task(id: Key(subject: subject, serverID: serverID)) {
+        .task(id: key) {
+            shownKey = key
             problem = nil
             reload()
         }
@@ -80,27 +87,26 @@ struct AlertRuleToggle: View {
             set: { newValue in
                 isOn = newValue
                 problem = nil
-                Task { await apply(newValue) }
+                let choice = UUID()
+                newestChoice[key] = choice
+                Task { await apply(newValue, choice: choice) }
             }
         )
     }
 
-    private func apply(_ on: Bool) async {
-        if on, !viewModel.isBackgroundAlertsEnabled(for: serverID) {
-            switch await viewModel.setBackgroundAlerts(enabled: true, for: serverID) {
-            case .applied:
-                break
-            case .notScheduled:
-                problem = "iOS did not schedule a check yet. Nodex asks again each time you leave the app."
-            case .authorizationDenied:
-                problem = "Notifications are off. Allow them for Nodex in iOS Settings."
-            case .unsupportedServer:
-                problem = "Background alerts aren't available for the demo server."
-            }
-        }
-        if !on || viewModel.isBackgroundAlertsEnabled(for: serverID) {
-            HealthRuleStorage.save(
-                subject.setting(on, in: HealthRuleStorage.load(for: serverID)), for: serverID)
+    private func apply(_ on: Bool, choice: UUID) async {
+        let result = await viewModel.setAlertRule(subject, on: on, for: serverID)
+        // The switch may show another service, container or server by now, or a newer choice.
+        guard shownKey == key, newestChoice[key] == choice else { return }
+        switch result {
+        case .applied, .superseded:
+            break
+        case .notScheduled:
+            problem = "iOS did not schedule a check yet. Nodex asks again each time you leave the app."
+        case .authorizationDenied:
+            problem = "Notifications are off. Allow them for Nodex in iOS Settings."
+        case .unsupportedServer:
+            problem = "Background alerts aren't available for the demo server."
         }
         reload()
     }
