@@ -70,6 +70,8 @@ final class NodexUITests: XCTestCase {
         launchIntoDemoMode(app)
 
         let disk = scrollToElement(in: app, identifier: "overview.reading.disk", fallbackLabel: "Disk", timeout: 28)
+        // The row can be tapped before the first poll, when the detail would open without a volume.
+        XCTAssertTrue(waitForPercentage("overview.reading.disk", in: app, timeout: 30), "Disk shows no measured value")
         tap(disk)
         XCTAssertTrue(waitForScreenTitle("Disk Detail", in: app, timeout: 10))
         assertVolumeRowFits(in: app, screen: "disk-detail")
