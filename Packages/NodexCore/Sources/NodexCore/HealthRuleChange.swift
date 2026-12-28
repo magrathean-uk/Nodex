@@ -54,7 +54,7 @@ public enum HealthRuleSwitch: Hashable, Sendable {
     public func setting(_ on: Bool, in rules: [HealthRule]) -> [HealthRule] {
         guard on != isOn(in: rules) else { return rules }
         guard on else {
-            // The rule for all services stays in force for the others.
+            // The rule for all services stays in force for the others, and for this one too if it never notifies.
             return rules.filter { !isNamed(in: $0) }.map { excludingUnit(from: $0) }
         }
         if case .service(let unit) = self,
@@ -87,7 +87,8 @@ public enum HealthRuleSwitch: Hashable, Sendable {
 
     private func excludingUnit(from rule: HealthRule) -> HealthRule {
         guard case .service(let unit) = self,
-            case .anyServiceFailed(let id, let excluding, let severity, true) = rule, !excluding.contains(unit)
+            case .anyServiceFailed(let id, let excluding, let severity, true) = rule,
+            !rule.isInformational, !excluding.contains(unit)
         else { return rule }
         return .anyServiceFailed(id: id, excluding: excluding + [unit], severity: severity, enabled: true)
     }

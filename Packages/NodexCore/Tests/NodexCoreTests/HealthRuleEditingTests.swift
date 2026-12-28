@@ -223,11 +223,17 @@ struct HealthRuleEditingTests {
             all, .serviceFailed(id: id, serviceName: "nginx.service", severity: .critical, enabled: true),
         ])
 
+        #expect(notifies(raised))
+
         // The other services stay informational.
         let added = nginx.setting(true, in: [all])
         #expect(added.first == all)
         #expect(added.map(\.subject) == ["anyService", "service|nginx.service"])
+        #expect(notifies(added))
         #expect(!HealthRuleSwitch.service("postgresql.service").isOn(in: added))
+
+        // Off again, the rule for all services still reports this one, without a notification.
+        #expect(nginx.setting(false, in: added) == [all])
     }
 
     // MARK: - Editor
