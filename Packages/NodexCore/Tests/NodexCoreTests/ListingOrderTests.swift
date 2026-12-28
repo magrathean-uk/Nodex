@@ -18,6 +18,18 @@ struct ListingOrderTests {
     }
 
     @Test
+    func aRequestOfAnEndedConnectionShowsNothing() {
+        var order = ListingOrder()
+        let old = order.begin(), late = order.begin()
+        order.forgetRequests()
+        let new = order.begin()
+        let shown = [
+            order.accepts(old, isListing: true), order.accepts(late, isListing: false), order.accepts(new, isListing: false),
+        ]
+        #expect(shown == [false, false, true])
+    }
+
+    @Test
     func answersInTheirOrderAllCount() {
         #expect(shown([(1, true), (2, false), (3, true)]) == [true, true, true])
         #expect(shown([(1, false), (2, true), (3, false)]) == [true, true, true])

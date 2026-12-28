@@ -203,6 +203,7 @@ extension AppViewModel {
         overview = AppViewModel.makeEmptyOverview()
         network = []
         services = []
+        servicesListingOrder.forgetRequests()
         hasServiceListing = false
         alerts = []
         alertsCheck = AlertsCheckStatus()

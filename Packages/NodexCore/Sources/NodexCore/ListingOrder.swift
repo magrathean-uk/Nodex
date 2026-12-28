@@ -16,6 +16,12 @@ public struct ListingOrder: Equatable, Sendable {
         return lastRequest
     }
 
+    /// Call when the list is cleared because its connection ended. No request made before may show its answer then.
+    public mutating func forgetRequests() {
+        newestAnswer = lastRequest
+        newestListing = lastRequest
+    }
+
     /// Whether the answer to `request` may be shown, which also records it as shown. A listing never replaces a newer
     /// listing. A failure replaces no newer answer at all: an older attempt that failed says nothing about a server
     /// that has answered since. An older listing may still follow a newer failure, because rows are better than none.

@@ -44,7 +44,19 @@ struct ServicesListingOrderRuntimeTests {
             var servicesListingOrder = ListingOrder()
             var catalogue: [String] = []
             func updateServiceShortcutCatalog(for id: UUID, services: [String]) { catalogue = services }
-            func recoverAfterServicesRead() {}
+            var recoveries = 0
+            func recoverAfterServicesRead() { recoveries += 1 }
+            /// As AppViewModel.disconnect does for the services; cancelAllTasks and resetLiveData need the whole app.
+            func endConnection() {
+                servicesSeedTask?.cancel()
+                servicesSeedTask = nil
+                services = []
+                servicesListingOrder.forgetRequests()
+                hasServiceListing = false
+                servicesError = nil
+                lastServicesListed = nil
+                connectionState = .disconnected
+            }
             func stopForHostKeyFailure(_ error: any Error, serverID: UUID) -> Bool { false }
             init() { selectedServerID = hostConfig.id }
         }
@@ -117,7 +129,48 @@ struct ServicesListingOrderRuntimeTests {
             show(label, model, await earlier.value, "")
         }
 
+        /// With rows on screen the start-up listing is not asked at all.
+        @MainActor func seeded() async {
+            let model = AppViewModel()
+            model.services = ["seeded"]
+            model.seedServicesIfNeeded(for: model.hostConfig)
+            let isAsking = model.servicesSeedTask != nil
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            print("seeded asking=\(isAsking) asked=\(model.monitoringService.seeds.count) list=\(model.services)")
+        }
+
+        /// The connection ends while both requests wait. With `returns` the user comes back to the same server first,
+        /// and its new start-up listing is still on its way when the old answers arrive.
+        @MainActor func teardown(_ label: String, _ answer: Answer, returns: Bool = false) async {
+            let model = AppViewModel()
+            model.seedServicesIfNeeded(for: model.hostConfig)
+            await waitUntil("the seed asks") { model.monitoringService.seeds.count == 1 }
+            let seeding = model.servicesSeedTask
+            let refreshing = Task { await model.refreshServices() }
+            await waitUntil("the refresh asks") { model.monitoringService.refreshes.count == 1 }
+            model.endConnection()
+            if returns {
+                model.connectionState = .connected
+                model.seedServicesIfNeeded(for: model.hostConfig)
+                await waitUntil("the next seed asks") { model.monitoringService.seeds.count == 2 }
+            }
+            model.monitoringService.seeds[0].answer(answer)
+            await seeding?.value
+            model.monitoringService.refreshes[0].answer(answer)
+            let recovered = await refreshing.value
+            show(label, model, recovered, "recoveries=\(model.recoveries)")
+            guard returns else { return }
+            let next = model.servicesSeedTask
+            model.monitoringService.seeds[1].answer(.rows(["new"]))
+            await next?.value
+            show("\(label)-answered", model, recovered, "")
+        }
+
         Task { @MainActor in
+            await seeded()
+            await teardown("ended-rows", .rows(["old"]))
+            await teardown("ended-failure", .failure("old"))
+            await teardown("returned", .rows(["old"]), returns: true)
             await race("late-rows", seed: .rows(["old"]), refresh: .rows(["new"]))
             await race("late-failure", seed: .failure("seed"), refresh: .rows(["new"]))
             await race("in-order", seed: .rows(["old"]), refresh: .rows(["new"]), seedFirst: true)
@@ -166,9 +219,18 @@ struct ServicesListingOrderRuntimeTests {
             "overtaken-rows \(new)",
             // The caller, such as the alerts check, goes on with the newer list instead of giving up.
             "overtaken-failure \(new)",
+            "seeded asking=false asked=0 list=[\"seeded\"]",
+            "ended-rows list=[] catalogue=[] listed=false error=none refresh=skipped recoveries=0",
+            "ended-failure list=[] catalogue=[] listed=false error=none refresh=skipped recoveries=0",
+            "returned list=[] catalogue=[] listed=false error=none refresh=skipped recoveries=0",
+            "returned-answered list=[\"new\"] catalogue=[] listed=true error=none refresh=skipped",
             "overtaken-by-failure list=[] catalogue=[] listed=false error=second refresh=failure(second)",
         ] {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
+        // The stand-in for the end of a connection does what the app does.
+        let reset = try ConnectionLifecycleRuntimeTests.declaration(
+            "func resetLiveData()", in: "Nodex/App/AppViewModel+Helpers.swift")
+        #expect(reset.contains("services = []\n        servicesListingOrder.forgetRequests()"))
     }
 }

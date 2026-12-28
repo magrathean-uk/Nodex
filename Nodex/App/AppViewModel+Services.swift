@@ -184,10 +184,10 @@ extension AppViewModel {
     }
 
     /// What a request asked later has already shown, for the caller of one that it overtook: the list on screen is
-    /// then the newer one, or its error.
+    /// then the newer one, or its error. Nothing was shown yet when the request belongs to a connection that ended.
     private var newerServicesAnswer: FeaturePollCoordinator.PollResult {
         if let servicesError { return .failure(servicesError, lastServicesUpdated ?? .now) }
-        return .success(lastServicesListed ?? .now)
+        return lastServicesListed.map { .success($0) } ?? .skipped
     }
 
     func refreshServicesForPolling() async -> FeaturePollCoordinator.PollResult {
