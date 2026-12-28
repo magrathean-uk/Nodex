@@ -27,11 +27,19 @@ struct KeychainAccessibilityChecksTests {
     /// vendored SwiftPM checkouts, and DerivedData live elsewhere.
     private static let productionRoots = [
         "Nodex/",
+        "NodexWidgets/",
         "Packages/NodexCore/Sources/",
     ]
 
-    private func enumerateProductionSwiftFiles() throws -> [URL] {
-        try SourceScan.swiftFiles(roots: Self.productionRoots)
+    /// The only file that may call the Keychain API.
+    private static let allowedFile = "Nodex/Models/Models.swift"
+
+    private typealias Source = (path: String, text: String)
+
+    private func productionSources() throws -> [Source] {
+        try SourceScan.swiftFiles(roots: Self.productionRoots).map { url in
+            (relativePath(of: url), try String(contentsOf: url, encoding: .utf8))
+        }
     }
 
     /// Path relative to the repo root, suitable for error-message attribution.
@@ -44,29 +52,45 @@ struct KeychainAccessibilityChecksTests {
         return url.path
     }
 
-    @Test
-    func secItemCallsAreConfinedToKeychainHelper() throws {
+    /// `SecItem*` uses outside `KeychainHelper`.
+    private func misplacedSecItemCalls(in sources: [Source]) -> [String] {
         let secItemSymbols = [
             "SecItemAdd",
             "SecItemUpdate",
             "SecItemCopyMatching",
             "SecItemDelete",
         ]
-        let allowedFile = "Nodex/Models/Models.swift"
-
-        for url in try enumerateProductionSwiftFiles() {
-            let relative = relativePath(of: url)
-            // Tests directories shouldn't be scanned, but be defensive.
-            guard !relative.contains("/Tests/") else { continue }
-
-            let text = try String(contentsOf: url, encoding: .utf8)
+        var violations: [String] = []
+        // Tests directories shouldn't be scanned, but be defensive.
+        for (path, text) in sources where path != Self.allowedFile && !path.contains("/Tests/") {
             for symbol in secItemSymbols where text.contains(symbol) {
-                #expect(
-                    relative == allowedFile,
-                    "\(symbol) usage outside KeychainHelper at \(relative)"
-                )
+                violations.append("\(symbol) usage outside KeychainHelper at \(path)")
             }
         }
+        return violations
+    }
+
+    @Test
+    func secItemCallsAreConfinedToKeychainHelper() throws {
+        #expect(misplacedSecItemCalls(in: try productionSources()) == [])
+    }
+
+    /// The widget compiles on its own, so both scans must read its sources too.
+    @Test
+    func aKeychainCallInTheWidgetFailsBothScans() throws {
+        var sources = try productionSources()
+        let widget = try #require(sources.firstIndex { $0.path.hasPrefix("NodexWidgets/") })
+        sources[widget].text += """
+
+            let query = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+            let status = SecItemAdd(query as CFDictionary, nil)
+            """
+
+        let path = sources[widget].path
+        #expect(misplacedSecItemCalls(in: sources) == ["SecItemAdd usage outside KeychainHelper at \(path)"])
+        #expect(
+            weakerAccessibilityTiers(in: sources)
+                == ["weaker Keychain tier 'kSecAttrAccessibleAfterFirstUnlock' present at \(path)"])
     }
 
     @Test
@@ -110,8 +134,8 @@ struct KeychainAccessibilityChecksTests {
         #expect(synchronizableFalseCount == 9, "expected synchronizable=false exactly 9 times (every SecItem* query); found \(synchronizableFalseCount)")
     }
 
-    @Test
-    func noWeakerAccessibilityTierAppearsInProduction() throws {
+    /// Uses of an accessibility tier weaker than `WhenUnlockedThisDeviceOnly`.
+    private func weakerAccessibilityTiers(in sources: [Source]) -> [String] {
         // These tiers are weaker than `WhenUnlockedThisDeviceOnly` because
         // they either persist secrets across reboots before unlock, allow
         // cross-device migration via iTunes/iCloud backup, or have unclear
@@ -129,14 +153,10 @@ struct KeychainAccessibilityChecksTests {
         // logic instead: total `WhenUnlocked` occurrences must equal
         // total `WhenUnlockedThisDeviceOnly` occurrences (same site).
 
-        for url in try enumerateProductionSwiftFiles() {
-            let relative = relativePath(of: url)
-            let text = try String(contentsOf: url, encoding: .utf8)
+        var violations: [String] = []
+        for (path, text) in sources {
             for weakTier in weakerTiers where text.contains(weakTier) {
-                #expect(
-                    Bool(false),
-                    "weaker Keychain tier '\(weakTier)' present at \(relative)"
-                )
+                violations.append("weaker Keychain tier '\(weakTier)' present at \(path)")
             }
 
             let whenUnlockedAny = countOccurrences(of: "WhenUnlocked", in: text)
@@ -144,11 +164,16 @@ struct KeychainAccessibilityChecksTests {
                 of: "WhenUnlockedThisDeviceOnly",
                 in: text
             )
-            #expect(
-                whenUnlockedAny == whenUnlockedStrict,
-                "found bare 'WhenUnlocked' (allows backup migration) at \(relative)"
-            )
+            if whenUnlockedAny != whenUnlockedStrict {
+                violations.append("found bare 'WhenUnlocked' (allows backup migration) at \(path)")
+            }
         }
+        return violations
+    }
+
+    @Test
+    func noWeakerAccessibilityTierAppearsInProduction() throws {
+        #expect(weakerAccessibilityTiers(in: try productionSources()) == [])
     }
 
     @Test
