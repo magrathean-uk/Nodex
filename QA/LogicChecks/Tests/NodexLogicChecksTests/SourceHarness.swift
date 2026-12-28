@@ -197,14 +197,45 @@ struct SourceHarness {
         try process.run()
         afterStart()
         let timedOut = ended.wait(timeout: .now() + limit) == .timedOut
+        // One that got away from `endTree` could keep Foundation waiting on Linux, so this has an end as well.
         if timedOut {
-            // With what it started, such as the frontend of a compiler: Foundation gives a process its own group.
-            let id = process.processIdentifier
-            kill(getpgid(id) == id ? -id : id, SIGKILL)
-            ended.wait()
+            endTree(of: process.processIdentifier)
+            _ = ended.wait(timeout: .now() + 10)
         }
         let texts = try files.map { String(decoding: try Data(contentsOf: $0), as: UTF8.self) }
-        return (process.terminationStatus, texts[0], texts[1], timedOut)
+        return (process.isRunning ? SIGKILL : process.terminationStatus, texts[0], texts[1], timedOut)
+    }
+
+    /// Kills a process and all that it started, such as the frontends of a compiler, which may be in process groups of
+    /// their own. Each one is stopped before its children are looked up, so that it cannot start another meanwhile.
+    private static func endTree(of root: pid_t) {
+        var found: Set<pid_t> = []
+        var new: Set<pid_t> = [root]
+        while !new.isEmpty {
+            for id in new { kill(id, SIGSTOP) }
+            found.formUnion(new)
+            let children = (try? runningProcesses())?.filter { found.contains($0.parent) }.map(\.id) ?? []
+            new = Set(children).subtracting(found)
+        }
+        // The group also holds those whose own parent has ended.
+        if getpgid(root) == root { kill(-root, SIGKILL) }
+        for id in found { kill(id, SIGKILL) }
+    }
+
+    static func runningProcesses() throws -> [(id: pid_t, parent: pid_t, command: String)] {
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-A", "-ww", "-o", "pid=,ppid=,args="]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        try ps.run()
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        ps.waitUntilExit()
+        return text.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: " ", maxSplits: 2)
+            guard fields.count == 3, let id = pid_t(fields[0]), let parent = pid_t(fields[1]) else { return nil }
+            return (id, parent, String(fields[2]))
+        }
     }
 
     /// Compiles `program` with the app's own `sourceFiles`, runs it and returns its output. A program that waits for

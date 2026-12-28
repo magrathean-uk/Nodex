@@ -14,41 +14,48 @@ struct SourceHarnessTests {
         }
     }
 
-    /// A source file that is a pipe without a writer: the compiler waits for it for good. What the compiler started
-    /// ends with it, so nobody waits at the pipe afterwards.
+    /// One of two source files is a pipe without a writer: the compiler waits for it for good. With two files it starts
+    /// frontends, and those have to end with it.
     @Test func aCompilerThatNeverEndsIsStoppedWithWhatItStarted() throws {
-        let source = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-\(UUID().uuidString).swift")
-        try #require(mkfifo(source.path, 0o600) == 0)
-        defer { try? FileManager.default.removeItem(at: source) }
-        let error = #expect(throws: SourceHarnessError.self) {
-            try SourceHarness.runCompiler(["-typecheck", source.path], within: 10)
+        try Self.withPipe { pipe in
+            let other = pipe.deletingLastPathComponent().appendingPathComponent("other.swift")
+            try "let other = 1\n".write(to: other, atomically: true, encoding: .utf8)
+            let error = #expect(throws: SourceHarnessError.self) {
+                try SourceHarness.runCompiler(
+                    ["-emit-library", other.path, pipe.path, "-o", pipe.path + ".library"], within: 10)
+            }
+            #expect(error?.description.contains("swiftc was stopped after 10 seconds") == true)
         }
-        #expect(error?.description.contains("swiftc was stopped after 10 seconds") == true)
-        #expect(Self.nobodyReads(source))
     }
 
+    /// `set -m` gives the child a process group of its own.
     @Test func aShellThatNeverEndsIsStoppedWithWhatItStarted() throws {
-        let input = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-\(UUID().uuidString)")
-        try #require(mkfifo(input.path, 0o600) == 0)
-        defer { try? FileManager.default.removeItem(at: input) }
-        let shell = Process()
-        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
-        shell.arguments = ["-c", "echo out; echo error >&2; cat '\(input.path)'; echo late"]
-        let error = #expect(throws: SourceHarnessError.self) { try SourceHarness.outputs(of: shell, within: 3) }
-        #expect(error?.description.hasSuffix("stopped after 3 seconds without an end\nout\nerror\n") == true)
-        #expect(Self.nobodyReads(input))
+        try Self.withPipe { pipe in
+            let shell = Process()
+            shell.executableURL = URL(fileURLWithPath: "/bin/bash")
+            shell.arguments = ["-c", "set -m; echo out; echo error >&2; cat '\(pipe.path)' & wait; echo late"]
+            let error = #expect(throws: SourceHarnessError.self) { try SourceHarness.outputs(of: shell, within: 3) }
+            #expect(error?.description.hasSuffix("stopped after 3 seconds without an end\nout\nerror\n") == true)
+        }
     }
 
-    /// Opening a named pipe for writing without waiting fails as long as no process has it open for reading, or
-    /// waits to. A killed process may take a moment to go.
-    private static func nobodyReads(_ pipe: URL) -> Bool {
-        for _ in 0..<100 {
-            let descriptor = open(pipe.path, O_WRONLY | O_NONBLOCK)
-            if descriptor < 0 { return errno == ENXIO }
-            close(descriptor)
-            Thread.sleep(forTimeInterval: 0.05)
+    /// Runs `body` with a named pipe that nobody writes to, and expects that no process with the pipe in its arguments
+    /// is left. Asks `ps`, because opening the pipe would let a waiting process go on and end. A killed one may take a
+    /// moment to go.
+    private static func withPipe(_ body: (URL) throws -> Void) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-stalled-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let pipe = directory.appendingPathComponent("pipe.swift")
+        try #require(mkfifo(pipe.path, 0o600) == 0)
+        try body(pipe)
+        var left: [String] = []
+        for _ in 0..<50 {
+            left = try SourceHarness.runningProcesses().map(\.command).filter { $0.contains(directory.lastPathComponent) }
+            if left.isEmpty { break }
+            Thread.sleep(forTimeInterval: 0.1)
         }
-        return false
+        #expect(left.isEmpty)
     }
 
     /// More than a pipe holds, on both outputs. Every line is another one, so that a lost, repeated or moved one shows.
