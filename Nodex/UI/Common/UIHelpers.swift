@@ -46,6 +46,18 @@ struct RunningActionRow: View {
     }
 }
 
+extension ContainerActivityTimelineKind {
+    /// The symbol of an activity row, the same for services and containers. The colour is not: a container event
+    /// takes it from its title.
+    var icon: String {
+        switch self {
+        case .action: return "bolt.fill"
+        case .event: return "clock.arrow.circlepath"
+        case .log: return "doc.text"
+        }
+    }
+}
+
 /// The app's own icon, masked to the icon shape. Falls back to an SF Symbol when the bundle icon is unavailable.
 struct AppIconView: View {
     @Environment(\.displayScale) private var displayScale

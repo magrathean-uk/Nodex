@@ -389,7 +389,7 @@ struct DockerContainerDetailView: View {
                     CardRow(
                         title: entry.title,
                         subtitle: entry.detail,
-                        leadingIcon: timelineIcon(entry.kind),
+                        leadingIcon: entry.kind.icon,
                         leadingIconColor: timelineColor(entry.kind, title: entry.title)
                     )
                 }
@@ -637,17 +637,6 @@ struct DockerContainerDetailView: View {
         if lower.contains("health") && lower.contains("unhealthy") { return DS.warning }
         if lower.contains("start") || lower.contains("unpause") { return DS.success }
         return DS.textSecondary
-    }
-
-    private func timelineIcon(_ kind: ContainerActivityTimelineKind) -> String {
-        switch kind {
-        case .action:
-            return "bolt.fill"
-        case .event:
-            return "clock.arrow.circlepath"
-        case .log:
-            return "doc.text"
-        }
     }
 
     private func timelineColor(_ kind: ContainerActivityTimelineKind, title: String) -> Color {
