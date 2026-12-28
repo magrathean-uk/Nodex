@@ -229,7 +229,11 @@ struct DockerContainerDetailView: View {
                 value: reading(s.memPercent0to100.map { String(format: "%.1f%%", $0) }),
                 isMonospaced: true
             )
-            CardRow(title: "Net I/O", value: networkReading(s), isMonospaced: true)
+            CardRow(
+                title: "Net I/O",
+                value: reading(MetricFormatPolicy.transferTotals(received: s.netRxBytes, sent: s.netTxBytes)),
+                isMonospaced: true
+            )
             CardRow(title: "PIDs", value: reading(s.pids.map { "\($0)" }), isMonospaced: true)
         }
         .animation(DS.valueChange, value: s.cpuPercent)
@@ -244,13 +248,6 @@ struct DockerContainerDetailView: View {
 
     private func reading(_ value: String?) -> String {
         value ?? "Unavailable"
-    }
-
-    private func networkReading(_ s: DockerContainerStats) -> String {
-        guard s.netRxBytes != nil || s.netTxBytes != nil else { return reading(nil) }
-        let received = s.netRxBytes.map { formatBytes($0) }
-        let sent = s.netTxBytes.map { formatBytes($0) }
-        return "\(reading(received)) / \(reading(sent))"
     }
 
     private var portsCard: some View {
@@ -555,16 +552,6 @@ struct DockerContainerDetailView: View {
     private var shortcutConfirmationTitle: String { shortcutConfirmation?.title ?? "Run Shortcut Action" }
 
     private var actionFailureTitle: String { actionFailure?.title ?? "Container action failed" }
-
-    private func formatBytes(_ bytes: Int64) -> String {
-        let kb = Double(bytes) / 1024
-        let mb = kb / 1024
-        let gb = mb / 1024
-        if gb >= 1 { return String(format: "%.1f GB", gb) }
-        if mb >= 1 { return String(format: "%.1f MB", mb) }
-        if kb >= 1 { return String(format: "%.0f KB", kb) }
-        return "\(bytes) B"
-    }
 
     private func normalizedContainerLabel(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),

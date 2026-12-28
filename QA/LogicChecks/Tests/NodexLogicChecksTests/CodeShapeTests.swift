@@ -23,6 +23,20 @@ struct CodeShapeTests {
         }
     }
 
+    /// `MetricFormatPolicy` divides by 1024 and says KiB. A formatter beside it once said KB for the same number (#201).
+    @Test
+    func byteSizesUseTheUnitsOfTheMetricPolicy() throws {
+        for url in try SourceScan.swiftFiles(roots: ["Nodex/", "NodexWidgets/"]) {
+            let code = try SourceScan.stripComments(try String(contentsOf: url, encoding: .utf8))
+            for unit in [" KB\"", " MB\"", " GB\"", " TB\""] {
+                #expect(!code.contains(unit), "\(url.lastPathComponent) labels a size with\(unit.dropLast())")
+            }
+        }
+        let detail = try SourceHarness.text("Nodex/UI/Screens/Docker/DockerContainerDetailView.swift")
+        #expect(SourceScan.stripCommentsAndStrings(detail)
+            .contains("MetricFormatPolicy.transferTotals(received: s.netRxBytes, sent: s.netTxBytes)"))
+    }
+
     @Test
     func scannerCatchesForbiddenShapesInCode() {
         #expect(SourceScan.forbiddenShapes(in: "let a = try! f()") == ["try!"])

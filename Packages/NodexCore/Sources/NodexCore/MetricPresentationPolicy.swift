@@ -49,6 +49,13 @@ public enum MetricFormatPolicy {
         return scaled(Double(bytes), suffix: "")
     }
 
+    /// Bytes received and sent since a counter began, in capacity units: "1.5 KiB / 648 B". A direction that was not
+    /// read says so and never reads as 0. Nil when neither was read.
+    public static func transferTotals(received: Int64?, sent: Int64?) -> String? {
+        guard received != nil || sent != nil else { return nil }
+        return [received, sent].map { $0.map(capacity) ?? "Unavailable" }.joined(separator: " / ")
+    }
+
     /// Bytes per second with the same units as capacity. Small fractions survive: 0.5 B/s, 1.5 KiB/s.
     public static func rate(bytesPerSecond: Double) -> String {
         guard bytesPerSecond.isFinite, bytesPerSecond > 0 else { return "0 B/s" }
