@@ -38,7 +38,7 @@ struct SettingsOutcomeWiringTests {
     @Test
     func onlyTheRunningSnippetShowsProgressAndLongOutputUsesOneFullScreen() throws {
         let ui = try Self.read(Self.tools)
-        #expect(ui.contains("SnippetProgressPolicy.isBusy(rowID: snippet.id, runningID: runningSnippetID)"))
+        #expect(ui.contains("if runs.isBusy(rowID: snippet.id) {"))
         #expect(!ui.contains("if isRunning { ProgressView()"))
         #expect(ui.contains("ToolOutputCard("))
         #expect(ui.components(separatedBy: "ToolFullOutputView(title:").count - 1 == 1)
