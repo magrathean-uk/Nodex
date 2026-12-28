@@ -177,8 +177,8 @@ final class SettingsState {
         viewModel.tmuxSessionName(for: server)
     }
 
-    func setTmuxWorkspaceEnabled(_ enabled: Bool) async -> QuickActionResult {
-        await viewModel.setTmuxWorkspaceEnabled(enabled)
+    func setTmuxWorkspaceEnabled(_ enabled: Bool, expectedServerID: UUID) async -> QuickActionResult {
+        await viewModel.setTmuxWorkspaceEnabled(enabled, expectedServerID: expectedServerID)
     }
 
     func captureTmuxWorkspace(lines: Int = 2000) async -> QuickActionResult {
@@ -206,12 +206,18 @@ final class SettingsState {
         await viewModel.killTmuxWorkspace(expectedServerID: expectedServerID)
     }
 
-    /// Insert-only snippets are typed without Enter. A send-with-confirmation snippet is never sent from the tap:
-    /// it runs only when `confirmedFor` is the active server's ID, the one its confirmation named.
-    func runSnippet(_ snippet: QuickCommandSnippet, confirmedFor serverID: UUID? = nil) async -> QuickActionResult {
+    /// Insert-only snippets are typed without Enter, and only on `tappedOn`, the server that was active at the tap:
+    /// this call can start after a switch. A send-with-confirmation snippet is never sent from the tap: it runs only
+    /// when `confirmedFor` is the active server's ID, the one its confirmation named.
+    func runSnippet(
+        _ snippet: QuickCommandSnippet, tappedOn tappedID: UUID? = nil, confirmedFor serverID: UUID? = nil
+    ) async -> QuickActionResult {
         switch snippet.mode {
         case .insertOnly:
-            return await viewModel.sendToTmuxWorkspace(snippet.command, submit: false)
+            guard let tappedID, PowerExecutionGuard.allows(expected: tappedID, active: viewModel.hostConfig.id) else {
+                return .failure(PowerExecutionGuard.refusal)
+            }
+            return await viewModel.sendToTmuxWorkspace(snippet.command, submit: false, expectedServerID: tappedID)
         case .sendWithConfirmation:
             guard let serverID, serverID == viewModel.hostConfig.id else {
                 return .failure("Not sent: confirm the snippet on the server it names.")

@@ -4,8 +4,10 @@ import Testing
 /// Issue #22 (D51): a snippet's mode decides how it reaches the tmux workspace. Compiles the app's real
 /// SettingsState.runSnippet, AppViewModel.sendToTmuxWorkspace and tmuxSessionName (cut by name) and the real
 /// TmuxWorkspacePolicy (cut by name from SSHRuntimePolicy.swift), against a fake SSH client that records every command and text sent to the workspace.
-/// Only the client and the view model's unrelated members are fakes.
+/// Only the client and the view model's unrelated members are fakes. The tap itself runs the real functions of
+/// SnippetsToolView, and TmuxWorkspaceServerSwitchTests runs the workspace's Enable and Disable on the same fakes.
 struct SnippetModeRuntimeTests {
+    static let snippetsView = "Nodex/UI/Screens/Settings/Tools/SnippetsToolView.swift"
     static let helpers = "Nodex/App/AppViewModel+Helpers.swift"
     static let settingsState = "Nodex/Models/Stores/SettingsState.swift"
 
@@ -15,6 +17,7 @@ struct SnippetModeRuntimeTests {
 
         struct HostConfig: Sendable {
             var id = UUID()
+            var displayName = "server"
             var tmuxEnabled = true
             var tmuxSessionName: String? = "work"
         }
@@ -22,6 +25,22 @@ struct SnippetModeRuntimeTests {
         enum QuickActionResult: Sendable {
             case success(String)
             case failure(String)
+            case unknown(String)
+            case sudoRefused(SudoPrimeFailure, String)
+        }
+        struct ServerCapabilities: Sendable { var tmuxWorks = true }
+        enum ServerFieldChange { case tmuxEnabled(Bool), tmuxSessionName(String), capabilities(ServerCapabilities) }
+
+        /// Records which servers were probed. `duringCheck` runs while the answer is still on its way.
+        @MainActor
+        final class MonitoringService {
+            private(set) var probed: [UUID] = []
+            var duringCheck: () -> Void = {}
+            func fetchCapabilities(host: HostConfig) async throws -> ServerCapabilities {
+                probed.append(host.id)
+                duringCheck()
+                return ServerCapabilities()
+            }
         }
 
         /// Records what reaches the tmux send seam: the literal text typed, and an ENTER when Enter was pressed.
@@ -38,6 +57,7 @@ struct SnippetModeRuntimeTests {
             /// The next text reaches tmux, but its answer is lost.
             func loseNextAnswer() { losesNextAnswer = true }
             private var losesNextAnswer = false
+            nonisolated func isHeld(_ id: UUID) -> Bool { false }
             func execute(on server: HostConfig, rawCommand: String, timeout: TimeInterval, channel: CommandChannel) async throws -> String {
                 hosts.append(server.id)
                 if rawCommand.hasSuffix(" Enter") {
@@ -75,7 +95,32 @@ struct SnippetModeRuntimeTests {
         final class AppViewModel {
             enum HapticEvent { case selection, light, medium, heavy, success, warning, error }
             let sshClient = SSHClient()
-            var hostConfig = HostConfig()
+            let monitoringService = MonitoringService()
+            var servers: [HostConfig]
+            var selectedServerID: UUID?
+            var capabilities: ServerCapabilities?
+            private(set) var saves: [UUID] = []
+            init() {
+                servers = [HostConfig()]
+                selectedServerID = servers[0].id
+            }
+            /// Reads through the app's own getter (`activeServer`). Setting it selects that server.
+            var hostConfig: HostConfig {
+                get { activeServer }
+                set {
+                    servers.removeAll { $0.id == newValue.id }
+                    servers.append(newValue)
+                    selectedServerID = newValue.id
+                }
+            }
+            static func createDefaultServer() -> HostConfig { HostConfig() }
+            @discardableResult
+            func updateServerFields(_ id: UUID, _ changes: [ServerFieldChange]) -> Bool {
+                saves.append(id)
+                guard let index = servers.firstIndex(where: { $0.id == id }) else { return false }
+                for case .tmuxEnabled(let enabled) in changes { servers[index].tmuxEnabled = enabled }
+                return true
+            }
             var isDemoMode = false
             var connectionState: ConnectionState = .connected
             var tmuxSendTail: Task<Void, Never>?
@@ -104,11 +149,21 @@ struct SnippetModeRuntimeTests {
         let snippet = try ConnectionLifecycleRuntimeTests.declaration("func runSnippet(", in: settingsState)
         let policy = try ConnectionLifecycleRuntimeTests.declaration(
             "enum TmuxWorkspacePolicy {", in: "Nodex/Services/SSH/Client/SSHRuntimePolicy.swift")
-        let members = ([send, sendNow, interrupt, kill, session] + rest).joined(separator: "\n\n")
+        let toggle = try [
+            ConnectionLifecycleRuntimeTests.declaration("func setTmuxWorkspaceEnabled(", in: helpers),
+            ConnectionLifecycleRuntimeTests.declaration("func mayApplyResult(", in: "Nodex/App/AppViewModel+Connection.swift"),
+            ConnectionLifecycleRuntimeTests.declaration("var hostConfig: HostConfig {", in: "Nodex/App/AppViewModel.swift")
+                .replacingOccurrences(of: "var hostConfig:", with: "var activeServer:"),
+        ]
+        let passThroughs = try [
+            "func setTmuxWorkspaceEnabled(", "var snippetTargetName: String {", "var snippetTargetID: UUID {",
+            "var selectedServerID: UUID? {",
+        ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: settingsState) }.joined(separator: "\n\n")
+        let members = ([send, sendNow, interrupt, kill, session] + rest + toggle).joined(separator: "\n\n")
         let types = [prelude, unknown, policy].joined(separator: "\n")
         let program =
             types + SourceHarness.waitUntil + "\n\nextension AppViewModel {\n" + members + "\n}\n\nextension SettingsState {\n"
-            + snippet + "\n}\n" + scenarios
+            + snippet + "\n\n" + passThroughs + "\n}\n" + scenarios
         let output = try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true)
         return output.split(whereSeparator: \.isNewline).map(String.init)
     }
@@ -119,7 +174,7 @@ struct SnippetModeRuntimeTests {
             let vm = await AppViewModel()
             let state = await SettingsState(viewModel: vm)
             let snippet = QuickCommandSnippet(title: "t", command: "df -hPT", mode: mode)
-            _ = await state.runSnippet(snippet)
+            _ = await state.runSnippet(snippet, tappedOn: vm.hostConfig.id)
             print("\(label) \(await vm.sshClient.sent)")
         }
         await tap("insert", .insertOnly)
@@ -157,6 +212,101 @@ struct SnippetModeRuntimeTests {
         #expect(lines.contains("other-server []"), "\(lines)")
     }
 
+    /// The Snippets screen around the real `tap`, `confirm` and `run` of SnippetsToolView.
+    static func snippetsScreen() throws -> String {
+        let functions = try ["func tap(", "func confirm(", "func run("]
+            .map { try ConnectionLifecycleRuntimeTests.declaration($0, in: snippetsView) }.joined(separator: "\n\n")
+        return """
+
+            @MainActor
+            final class SnippetsScreen {
+                let settings: SettingsState
+                var status: ToolStatusMessage?
+                var runningSnippetID: UUID?
+                var pendingSnippet: PendingSnippetRun?
+                init(settings: SettingsState) { self.settings = settings }
+
+            """ + functions + "\n}\n"
+    }
+
+    static let insertTapScenarios = #"""
+        /// Taps an insert-only row, runs `then` before the task of the tap can start, and prints what was sent, whether
+        /// the screen shows a failure, and whether every send went to the server that was active at the tap.
+        @MainActor func insert(
+            _ label: String, before: (AppViewModel) -> Void = { _ in }, then: (AppViewModel) -> Void = { _ in }
+        ) async {
+            let vm = AppViewModel()
+            before(vm)
+            let screen = SnippetsScreen(settings: SettingsState(viewModel: vm))
+            let tappedOn = vm.hostConfig.id
+            screen.tap(QuickCommandSnippet(title: "u", command: "uptime", mode: .insertOnly))
+            then(vm)
+            await waitUntil("\(label) has a result") { screen.status != nil && screen.runningSnippetID == nil }
+            let hosts = await vm.sshClient.hosts
+            print("\(label) \(await vm.sshClient.sent) \(screen.status?.isFailure == true) \(hosts.allSatisfy { $0 == tappedOn })")
+        }
+        await insert("same")
+        await insert("switched", then: { $0.hostConfig = HostConfig() })
+        await insert("demo", before: { $0.isDemoMode = true })
+        await insert("demo-switched", before: { $0.isDemoMode = true }, then: { $0.hostConfig = HostConfig() })
+        await insert("disconnected", before: { $0.connectionState = .disconnected })
+        await insert("disconnected-later", then: { $0.connectionState = .disconnected })
+        // Without a selection the first server is the active one, the same that a confirmation names.
+        await insert("unselected", before: { $0.servers.append(HostConfig()); $0.selectedServerID = nil })
+        await insert(
+            "unselected-switched", before: { $0.servers.append(HostConfig()); $0.selectedServerID = nil },
+            then: { $0.selectedServerID = $0.servers[1].id })
+        await insert("no-server", before: { $0.servers = []; $0.selectedServerID = nil })
+
+        /// The switch comes while the tapped insert waits behind another send.
+        @MainActor func insertQueued() async {
+            let vm = AppViewModel()
+            let state = SettingsState(viewModel: vm)
+            let screen = SnippetsScreen(settings: state)
+            let server = vm.hostConfig
+            await vm.sshClient.holdNextLiteralWrite()
+            let date = QuickCommandSnippet(title: "d", command: "date", mode: .sendWithConfirmation)
+            let first = Task { await state.runSnippet(date, confirmedFor: server.id) }
+            await waitUntil("the first text is in flight") { await vm.sshClient.literalHeld }
+            let tailBefore = vm.tmuxSendTail
+            screen.tap(QuickCommandSnippet(title: "u", command: "uptime", mode: .insertOnly))
+            await waitUntil("the insert has joined the queue") { vm.tmuxSendTail != tailBefore }
+            vm.hostConfig = HostConfig()
+            await vm.sshClient.releaseHeld()
+            _ = await first.value
+            await waitUntil("the insert has a result") { screen.status != nil }
+            let hosts = await vm.sshClient.hosts
+            print("queued \(await vm.sshClient.sent) \(screen.status?.isFailure == true) \(hosts.allSatisfy { $0 == server.id })")
+        }
+        await insertQueued()
+
+        /// The two IDs do not stand in for each other: neither call names the server its mode asks for.
+        @MainActor func mixedUp() async {
+            let vm = AppViewModel()
+            let state = SettingsState(viewModel: vm)
+            let id = vm.hostConfig.id
+            _ = await state.runSnippet(QuickCommandSnippet(title: "u", command: "uptime", mode: .insertOnly), confirmedFor: id)
+            _ = await state.runSnippet(QuickCommandSnippet(title: "u", command: "uptime", mode: .sendWithConfirmation), tappedOn: id)
+            print("mixed-up \(await vm.sshClient.sent)")
+        }
+        await mixedUp()
+        """#
+
+    /// Issue #211: an insert-only tap belongs to the server that was active at the tap. The task of the tap starts
+    /// later, and a switch before that, or while the insert waits in the queue, must not type it on another server.
+    @Test(.timeLimit(.minutes(5)))
+    func anInsertTapReachesOnlyTheServerItWasTappedOn() throws {
+        let lines = try Self.run(scenarios: Self.snippetsScreen() + Self.insertTapScenarios)
+        for expected in [
+            #"same ["TEXT:uptime"] false true"#, "switched [] true true", "demo [] false true", "demo-switched [] true true",
+            "disconnected [] true true", "disconnected-later [] true true", #"unselected ["TEXT:uptime"] false true"#,
+            "unselected-switched [] true true", "no-server [] true true", #"queued ["TEXT:date", "ENTER"] true true"#,
+            "mixed-up []",
+        ] {
+            #expect(lines.contains(expected), "\(expected) not in \(lines)")
+        }
+    }
+
     static let interleaveScenarios = #"""
         let vm = await AppViewModel()
         let state = await SettingsState(viewModel: vm)
@@ -167,7 +317,7 @@ struct SnippetModeRuntimeTests {
         let first = Task { @MainActor in await state.runSnippet(date, confirmedFor: server.id) }
         await waitUntil("the first text is in flight") { await vm.sshClient.literalHeld }
         let tailBefore = await vm.tmuxSendTail
-        let second = Task { @MainActor in await state.runSnippet(uptime) }
+        let second = Task { @MainActor in await state.runSnippet(uptime, tappedOn: server.id) }
         // The second send has joined the queue once it replaced the tail.
         await waitUntil("the second send has joined the queue") { vm.tmuxSendTail != tailBefore }
         await vm.sshClient.releaseHeld()
@@ -304,7 +454,8 @@ struct SnippetModeRuntimeTests {
         let vm = await AppViewModel()
         let state = await SettingsState(viewModel: vm)
         let command = "echo " + String(repeating: "x", count: 295)
-        _ = await state.runSnippet(QuickCommandSnippet(title: "l", command: command, mode: .insertOnly))
+        let server = await vm.hostConfig
+        _ = await state.runSnippet(QuickCommandSnippet(title: "l", command: command, mode: .insertOnly), tappedOn: server.id)
         let sent = await vm.sshClient.sent
         print("long \(command.count) \(sent == ["TEXT:" + command])")
         """#

@@ -10,7 +10,10 @@ extension AppViewModel {
         )
     }
 
-    func setTmuxWorkspaceEnabled(_ enabled: Bool) async -> QuickActionResult {
+    func setTmuxWorkspaceEnabled(_ enabled: Bool, expectedServerID: UUID) async -> QuickActionResult {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            return .failure(PowerExecutionGuard.refusal)
+        }
         // Taken for the remote checks only: every save names its own fields, by ID, onto the row as
         // saved when it lands (the user may change the host or password during the awaits).
         let server = hostConfig
@@ -24,7 +27,8 @@ extension AppViewModel {
         if enabled {
             do {
                 let caps = try await monitoringService.fetchCapabilities(host: server)
-                capabilities = caps
+                // The live copy belongs to the active server, which may be another one by now.
+                if mayApplyResult(for: server.id) { capabilities = caps }
                 guard caps.tmuxWorks else {
                     updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(false)])
                     return .failure("tmux is not available. Install tmux, then try again.")
