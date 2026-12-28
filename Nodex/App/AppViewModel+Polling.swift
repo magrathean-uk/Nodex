@@ -193,20 +193,7 @@ extension AppViewModel {
                 && !lowPowerMode
                 && (publicIPAge ?? .infinity) >= PublicIPPolicy.repeatInterval(after: publicIPRecord)
             if shouldFetchPublicIP {
-                publicIPTask?.cancel()
-                let token = UUID()
-                publicIPTaskToken = token
-                publicIPTask = Task { [weak self] in
-                    guard let self else { return }
-                    defer {
-                        if self.publicIPTaskToken == token {
-                            self.publicIPTask = nil
-                        }
-                    }
-                    let ip = try? await self.monitoringService.fetchPublicIPDirect(host: config)
-                    guard self.mayApplyResult(for: config.id) else { return }
-                    self.recordPublicIPResult(ip, at: Date())
-                }
+                lookUpPublicIP(for: config)
             }
         }
     }
@@ -551,9 +538,9 @@ extension AppViewModel {
             guard mayApplyResult(for: config.id) else { return .skipped }
             let feedback: RefreshFeedback = lastUpdated == before ? .skipped : .succeeded
             if config.publicIPEnabled, publicIP == nil {
-                let ip = try? await monitoringService.fetchPublicIPDirect(host: config)
+                // The poll above may have just started a lookup; this waits for that one instead of asking again.
+                await lookUpPublicIP(for: config).value
                 guard mayApplyResult(for: config.id) else { return .skipped }
-                recordPublicIPResult(ip, at: Date())
             }
             return feedback
         } catch {

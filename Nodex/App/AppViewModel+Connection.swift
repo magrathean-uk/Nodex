@@ -332,9 +332,18 @@ extension AppViewModel {
             clearPublicIP()
             return
         }
+        lookUpPublicIP(for: config)
+    }
+
+    /// Asks the server for its public address, or returns the lookup that already runs: one at a time, so the outside
+    /// service is asked once and an older answer or failure never follows a newer one. A server switch, a disconnect
+    /// and the background end a lookup through `cancelAllTasks`, so the running one belongs to the server on show.
+    @discardableResult
+    func lookUpPublicIP(for config: HostConfig) -> Task<Void, Never> {
+        if let publicIPTask { return publicIPTask }
         let token = UUID()
         publicIPTaskToken = token
-        publicIPTask = Task { [weak self] in
+        let lookup = Task { [weak self] in
             guard let self else { return }
             defer {
                 if self.publicIPTaskToken == token {
@@ -351,6 +360,8 @@ extension AppViewModel {
             guard self.mayApplyResult(for: config.id) else { return }
             self.recordPublicIPResult(ip, at: Date())
         }
+        publicIPTask = lookup
+        return lookup
     }
 
     func cancelAllTasks() {
