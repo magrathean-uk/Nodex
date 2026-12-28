@@ -20,10 +20,6 @@ extension OverviewView {
         await viewModel.refreshMetricsNow()
     }
 
-    func tint(for percent: Double) -> Color {
-        MetricSeverityPolicy.percent(percent).color
-    }
-
     func refreshCapabilitiesIfNeeded() async {
         guard viewModel.connectionState == .connected,
               !viewModel.capabilitiesReady,
