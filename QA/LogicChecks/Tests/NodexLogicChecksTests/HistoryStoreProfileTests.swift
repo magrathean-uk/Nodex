@@ -114,8 +114,8 @@ struct HistoryStoreProfileTests {
             for server in servers {
                 @MainActor func note(_ step: String, _ cost: Cost) { results[step, default: []].append(cost) }
                 @MainActor func read(hours: Double) {
-                    let rows = store.historyObservations(for: server, since: Date().addingTimeInterval(-hours * 3600))
-                    precondition(rows.count > 1000, "the store has no history to measure")
+                    let rows: [HistoryObservation]? = store.historyObservations(for: server, since: Date().addingTimeInterval(-hours * 3600))
+                    precondition((rows ?? []).count > 1000, "the store has no history to measure")
                 }
 
                 // An empty range, so this is the fetch, the conversion and the first retention.

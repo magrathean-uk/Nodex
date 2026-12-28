@@ -164,7 +164,8 @@ struct HistoryStoreReferenceTests {
             sample(1, nil, nil, 30, 40.5, nil, nil)
             sample(3, 0, 0, 0, 0, 0, 0)
             sample(1, 11, 21, nil, nil, 3, 4)
-            var csv = HistoryCSVFormatter.render(store.historyObservations(for: small, since: .distantPast))
+            let exported: [HistoryObservation]? = store.historyObservations(for: small, since: .distantPast)
+            var csv = HistoryCSVFormatter.render(exported ?? [])
             let dates = ISO8601DateFormatter()
             for second in 0..<4 {
                 csv = csv.replacingOccurrences(
