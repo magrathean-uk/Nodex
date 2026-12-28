@@ -112,23 +112,38 @@ struct MetricsStorePersistenceTests {
         #expect(output == ["failures=0 queued=1", "history=[9.0, 10.0, 11.0]", "stored=[9.0, 10.0, 11.0]"])
     }
 
+    /// `saved` is what a context of its own reads from the store, so rows that only the cache still shows do not count.
     @Test(.timeLimit(.minutes(5)))
     func aFailedClearSaysSoAndDropsNothing() throws {
         let output = try Self.run("""
-                let serverID = UUID()
-                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30)
-                @MainActor func state() -> String {
-                    let shown = store.records(for: serverID, since: .distantPast).count
-                    return "shown=\\(shown) queued=\\(store.pendingRecordCount) latest=\\(store.latestReadings[serverID] != nil)"
+                let serverID = UUID(), otherID = UUID()
+                let now = Date()
+                var names: [UUID: String] = [:]
+                let seed = ModelContext(container)
+                for (name, server, cpu) in [("own", serverID, 9.0), ("other", otherID, 19.0)] {
+                    let row = MetricRecordData(
+                        serverId: server, timestamp: now.addingTimeInterval(-120), cpuUsage: cpu, memoryUsage: 29, diskUsage: 39)
+                    names[row.id] = name
+                    seed.insert(row)
+                }
+                try seed.save()
+                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30, timestamp: now)
+
+                @MainActor func state() throws -> String {
+                    let shown = store.records(for: serverID, since: .distantPast).compactMap(\\.cpuUsage)
+                    let saved = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>())
+                        .map { "\\(names[$0.id] ?? "unknown") \\($0.cpuUsage)" }.sorted()
+                    return "shown=\\(shown) queued=\\(store.pendingRecordCount) "
+                        + "latest=\\(store.latestReadings[serverID] != nil) saved=\\(saved)"
                 }
                 let failed = store.clearRecords(for: serverID, save: { _ in throw Boom() })
-                print("cleared=\\(failed) \\(state())")
+                print("cleared=\\(failed) \\(try state())")
                 let cleared = store.clearRecords(for: serverID)
-                print("cleared=\\(cleared) \\(state())")
+                print("cleared=\\(cleared) \\(try state())")
         """)
         #expect(output == [
-            "cleared=false shown=1 queued=1 latest=true",
-            "cleared=true shown=0 queued=0 latest=false",
+            #"cleared=false shown=[9.0, 10.0] queued=1 latest=true saved=["other 19.0", "own 9.0"]"#,
+            #"cleared=true shown=[] queued=0 latest=false saved=["other 19.0"]"#,
         ])
     }
 
