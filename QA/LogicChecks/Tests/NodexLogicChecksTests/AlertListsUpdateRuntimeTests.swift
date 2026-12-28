@@ -309,7 +309,7 @@ struct AlertListsUpdateRuntimeTests {
             #expect(try shown("overview \(state) cost") == "reads=1 sorts=0", "\(state)")
         }
         // The alerts alone: no service listing is shown.
-        for state in ["disconnected", "connecting"] {
+        for state in ["disconnected", "connecting", "loading"] {
             #expect(try shown("list \(state) cost") == "reads=1 sorts=1", "\(state)")
         }
     }

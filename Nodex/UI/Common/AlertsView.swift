@@ -264,6 +264,12 @@ struct AlertsView: View {
                 title: "Connecting…",
                 subtitle: "Hang tight while we connect"
             )
+        } else if viewModel.servicesError == nil && viewModel.services.isEmpty && !viewModel.hasServiceListing {
+            EmptyStateCard(
+                icon: "bolt.horizontal",
+                title: "Loading services…",
+                subtitle: "Waiting for the first listing"
+            )
         } else {
             serviceJournalListing
         }
@@ -278,12 +284,6 @@ struct AlertsView: View {
                 icon: "exclamationmark.triangle.fill",
                 title: "Services unavailable",
                 subtitle: error
-            )
-        } else if viewModel.services.isEmpty && !viewModel.hasServiceListing {
-            EmptyStateCard(
-                icon: "bolt.horizontal",
-                title: "Loading services…",
-                subtitle: "Waiting for the first listing"
             )
         } else if units.isEmpty {
             EmptyStateCard(
