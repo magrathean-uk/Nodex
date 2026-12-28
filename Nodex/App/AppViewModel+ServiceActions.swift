@@ -95,6 +95,7 @@ extension AppViewModel {
     /// Runs only on the server the confirmation named. The active server is read once, checked against
     /// `expectedServerID` and then used for the send, so a switch at any later moment cannot redirect the command.
     /// `passwordIsTyped`: the user has just entered the password. Any other is not sent once sudo has rejected it.
+    /// The caller reads the service list again; doing it here as well would ask the server twice.
     func manageService(
         _ serviceName: String, action: ServiceAction, expectedServerID: UUID, sudoPassword: String?,
         passwordIsTyped: Bool = false
@@ -158,9 +159,6 @@ extension AppViewModel {
             let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
             if action == .status, !SystemdServiceStatePolicy.isActiveStateWord(trimmed) {
                 throw SSHError.commandFailed(trimmed.isEmpty ? "systemctl named no state." : trimmed)
-            }
-            if action.refreshesServices {
-                Task { await refreshServices() }
             }
             triggerHaptic(.success)
             appendActionTranscript(

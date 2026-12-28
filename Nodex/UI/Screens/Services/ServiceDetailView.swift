@@ -660,9 +660,10 @@ struct ServiceDetailView: View {
             } else {
                 selectedAction = nil
             }
-            // Re-read the row and the detail so both describe the state after the action.
+            // Re-read the row and the detail so both describe the state after the action. The action outlives the page,
+            // so each read first checks that its server is still the selected one.
             if action.refreshesServices {
-                await viewModel.refreshServices()
+                if isOnSelectedServer { await viewModel.refreshServices() }
                 await loadDetails()
             }
             await loadTimeline()
