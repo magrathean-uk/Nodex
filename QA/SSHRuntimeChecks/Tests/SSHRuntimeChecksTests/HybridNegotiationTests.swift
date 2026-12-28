@@ -21,9 +21,11 @@ struct AcceptAndRecordHybridAuth: NIOSSHServerUserAuthenticationDelegate {
     }
 }
 
+/// The hybrid exchange needs macOS 26. The package runs from macOS 15, where `@available` makes a test count as
+/// skipped; a guard that returns would count it as passed.
 struct HybridNegotiationTests {
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, *)
     @Test func explicitExchangePreservesSessionAndDirectionalKeys() throws {
-        guard #available(macOS 26, iOS 26, tvOS 26, watchOS 26, *) else { return }
         let allocator = ByteBufferAllocator()
         let host = NIOSSHPrivateKey(ed25519Key: .init())
         let clientConfig = SSHClientConfiguration(userAuthDelegate: SimplePasswordDelegate(username: "test", password: "test"), serverAuthDelegate: AcceptAnyHostKey())
@@ -44,8 +46,8 @@ struct HybridNegotiationTests {
     }
     /// Runs on until the server reads the client's sign-in request. That request is encrypted, so both sides have
     /// exchanged NEWKEYS and derived the same keys; the two exchange messages alone would not show it.
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, *)
     @Test func explicitHybridNegotiatesThroughHandlers() throws {
-        guard #available(macOS 26, iOS 26, tvOS 26, watchOS 26, *) else { return }
         var cc = SSHClientConfiguration(userAuthDelegate: SimplePasswordDelegate(username: "test", password: "test"), serverAuthDelegate: AcceptAnyHostKey())
         let host = NIOSSHPrivateKey(ed25519Key: .init())
         let signIn = AcceptAndRecordHybridAuth()
@@ -81,8 +83,8 @@ struct HybridNegotiationTests {
         _ = try? server.finish()
     }
 
+    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, *)
     @Test func invalidHybridInputDisconnectsWithoutNewKeys() throws {
-        guard #available(macOS 26, iOS 26, tvOS 26, watchOS 26, *) else { return }
         var cc = SSHClientConfiguration(userAuthDelegate: SimplePasswordDelegate(username: "test", password: "test"), serverAuthDelegate: AcceptAnyHostKey())
         let host = NIOSSHPrivateKey(ed25519Key: .init())
         var sc = SSHServerConfiguration(hostKeys: [host], userAuthDelegate: DenyHybridAuth())
