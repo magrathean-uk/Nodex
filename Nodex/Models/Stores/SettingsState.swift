@@ -214,6 +214,8 @@ final class SettingsState {
     ) async -> QuickActionResult {
         switch snippet.mode {
         case .insertOnly:
+            // Without a saved server the active one is a placeholder with a new ID at each read.
+            guard !viewModel.servers.isEmpty else { return .failure("No server is configured. Nothing was sent.") }
             guard let tappedID, PowerExecutionGuard.allows(expected: tappedID, active: viewModel.hostConfig.id) else {
                 return .failure(PowerExecutionGuard.refusal)
             }

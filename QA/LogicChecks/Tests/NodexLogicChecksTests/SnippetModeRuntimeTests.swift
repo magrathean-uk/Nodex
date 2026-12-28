@@ -244,6 +244,7 @@ struct SnippetModeRuntimeTests {
             await waitUntil("\(label) has a result") { screen.status != nil && screen.runningSnippetID == nil }
             let hosts = await vm.sshClient.hosts
             print("\(label) \(await vm.sshClient.sent) \(screen.status?.isFailure == true) \(hosts.allSatisfy { $0 == tappedOn })")
+            print("\(label) says \(screen.status?.text ?? "")")
         }
         await insert("same")
         await insert("switched", then: { $0.hostConfig = HostConfig() })
@@ -301,7 +302,8 @@ struct SnippetModeRuntimeTests {
             #"same ["TEXT:uptime"] false true"#, "switched [] true true", "demo [] false true", "demo-switched [] true true",
             "disconnected [] true true", "disconnected-later [] true true", #"unselected ["TEXT:uptime"] false true"#,
             "unselected-switched [] true true", "no-server [] true true", #"queued ["TEXT:date", "ENTER"] true true"#,
-            "mixed-up []",
+            "mixed-up []", "switched says The active server changed. Nothing was sent.",
+            "no-server says No server is configured. Nothing was sent.",
         ] {
             #expect(lines.contains(expected), "\(expected) not in \(lines)")
         }

@@ -27,8 +27,11 @@ extension AppViewModel {
         if enabled {
             do {
                 let caps = try await monitoringService.fetchCapabilities(host: server)
-                // The live copy belongs to the active server, which may be another one by now.
-                if mayApplyResult(for: server.id) { capabilities = caps }
+                // The user may have switched or disconnected meanwhile: the next command would sign in there again.
+                guard mayApplyResult(for: server.id), connectionState == .connected else {
+                    return .failure("The connection changed. The tmux workspace was not enabled.")
+                }
+                capabilities = caps
                 guard caps.tmuxWorks else {
                     updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(false)])
                     return .failure("tmux is not available. Install tmux, then try again.")

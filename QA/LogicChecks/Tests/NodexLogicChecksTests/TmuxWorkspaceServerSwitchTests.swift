@@ -75,12 +75,15 @@ struct TmuxWorkspaceServerSwitchTests {
             before(vm)
             let screen = WorkspaceScreen(settings: SettingsState(viewModel: vm))
             func name(_ id: UUID) -> String { id == a.id ? "A" : id == b.id ? "B" : "?" }
-            var ended = false
-            if duringCheck { vm.monitoringService.duringCheck = { then(vm, b.id); ended = true } }
-            screen.tapToggle(vm.hostConfig)
-            if !duringCheck { then(vm, b.id) }
-            // A result for a server that is no longer shown sets no status, but the row of the check is saved.
-            await waitUntil("\(label) has a result") { screen.status != nil || (ended && !vm.saves.isEmpty) }
+            if duringCheck {
+                // Awaited to its end, because a result for a server that is no longer shown sets no status.
+                vm.monitoringService.duringCheck = { then(vm, b.id) }
+                await screen.toggleWorkspace(enabled: !enabled, on: a.id)
+            } else {
+                screen.tapToggle(vm.hostConfig)
+                then(vm, b.id)
+                await waitUntil("\(label) has a result") { screen.status != nil }
+            }
             let hosts = await vm.sshClient.hosts
             print(
                 label, "A=\(vm.servers[1].tmuxEnabled) B=\(vm.servers[0].tmuxEnabled)",
@@ -94,13 +97,16 @@ struct TmuxWorkspaceServerSwitchTests {
         await toggle("enable-switched", enabled: false, then: { $0.selectedServerID = $1 })
         await toggle("enable-unselected", enabled: false, then: { vm, _ in vm.selectedServerID = nil })
         await toggle("enable-switched-during", enabled: false, then: { $0.selectedServerID = $1 }, duringCheck: true)
+        await toggle(
+            "enable-disconnected-during", enabled: false, then: { vm, _ in vm.connectionState = .disconnected },
+            duringCheck: true)
         await toggle("demo", enabled: true, before: { $0.isDemoMode = true })
         await toggle("demo-switched", enabled: true, before: { $0.isDemoMode = true }, then: { $0.selectedServerID = $1 })
         await toggle("disconnected", enabled: true, before: { $0.connectionState = .disconnected })
         """#
 
     /// Issue #211: Enable and Disable belong to the row that was tapped. The task of the tap starts later, and a
-    /// switch before that must change neither server; a switch during the check still saves only the tapped row.
+    /// switch before that must change neither server. A switch or a disconnect during the check sends nothing more.
     @Test(.timeLimit(.minutes(5)))
     func aToggleChangesOnlyTheServerWhoseRowWasTapped() throws {
         let lines = try SnippetModeRuntimeTests.run(scenarios: Self.workspaceScreen() + Self.toggleScenarios)
@@ -112,7 +118,8 @@ struct TmuxWorkspaceServerSwitchTests {
             #"enable A=true B=false saved=["A"] probed=["A"] sent=["A"] live=true failed=false"#,
             "enable-switched A=false B=false \(nothing) failed=true",
             "enable-unselected A=false B=false \(nothing) failed=true",
-            #"enable-switched-during A=true B=false saved=["A"] probed=["A"] sent=["A"] live=false failed=none"#,
+            #"enable-switched-during A=false B=false saved=[] probed=["A"] sent=[] live=false failed=none"#,
+            #"enable-disconnected-during A=false B=false saved=[] probed=["A"] sent=[] live=false failed=true"#,
             #"demo A=false B=true saved=["A"] probed=[] sent=[] live=false failed=false"#,
             "demo-switched A=true B=true \(nothing) failed=true",
             "disconnected A=true B=true \(nothing) failed=true",
