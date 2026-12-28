@@ -13,9 +13,16 @@ extension AlertLocalState {
 }
 
 extension AppViewModel {
-    /// The alerts to list. `alerts` holds the snoozed ones as well, so that they are counted and can be woken.
-    var listedAlerts: [AlertItem] { alerts.filter { !$0.isSnoozedAway } }
-    var snoozedAlerts: [AlertItem] { alerts.filter(\.isSnoozedAway) }
+    /// The alerts to list, and the snoozed ones, which are counted apart and can be woken. One look at the clock per
+    /// alert decides, so an alert whose snooze ends meanwhile is in one of the two and never in neither.
+    var alertsBySnooze: (listed: [AlertItem], snoozed: [AlertItem]) {
+        var listed: [AlertItem] = []
+        var snoozed: [AlertItem] = []
+        for alert in alerts {
+            if alert.isSnoozedAway { snoozed.append(alert) } else { listed.append(alert) }
+        }
+        return (listed, snoozed)
+    }
 
     func loadAlertOverrides() {
         guard

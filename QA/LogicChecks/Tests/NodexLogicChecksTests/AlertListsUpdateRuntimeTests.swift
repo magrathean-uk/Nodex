@@ -22,6 +22,9 @@ struct AlertListsUpdateRuntimeTests {
         let program = try [
             "import NodexCore", models.replacingOccurrences(of: clock, with: "isSnoozed(now: Clock.next())"),
             standIns,
+            "extension AppViewModel {\n"
+                + ConnectionLifecycleRuntimeTests.declaration(
+                    "var alertsBySnooze:", in: "Nodex/App/AppViewModel+AlertOverrides.swift") + "\n}",
             ConnectionLifecycleRuntimeTests.declaration("private struct JournalRootPrompt:", in: view),
             ConnectionLifecycleRuntimeTests.declaration("private struct ServerBound<", in: view),
             alertsViewStart + text[start.lowerBound..<end.lowerBound],
@@ -177,9 +180,12 @@ struct AlertListsUpdateRuntimeTests {
             var isDemoMode = true
             var connectionState = ConnectionState.connected
             var alertsCheck = AlertsCheckStatus(lastSuccess: Clock.start, windowMinutes: 60)
-            var alerts: [AlertItem] = []
-            var listedAlerts: [AlertItem] { Count.alertReads += 1; return alerts.filter { !$0.isSnoozedAway } }
-            var snoozedAlerts: [AlertItem] { alerts.filter(\.isSnoozedAway) }
+            var stored: [AlertItem] = []
+            /// Counted, whichever property of the app looks at them.
+            var alerts: [AlertItem] {
+                get { Count.alertReads += 1; return stored }
+                set { stored = newValue }
+            }
             var services: [ServiceInfo] = []
             var servicesError: String?
             var hasServiceListing = true
@@ -205,8 +211,7 @@ struct AlertListsUpdateRuntimeTests {
             @State private var rootPrompt: JournalRootPrompt? = nil
             @State private var isEnablingRoot = false
             var body: some View {
-                alertsSection
-                snoozedSection
+                alertSections
                 serviceJournalSection
             }
 
@@ -322,6 +327,7 @@ struct AlertListsUpdateRuntimeTests {
             let list = try shown("list snooze ends after \(looks)")
             #expect(list.contains("No Other Active Alerts | 1 alert is snoozed."), "\(list)")
             #expect(list.contains("(0 active, 0 resolved, 1 snoozed."), "\(list)")
+            #expect(list.contains("# Snoozed | - asleep | "), "\(list)")
         }
     }
 

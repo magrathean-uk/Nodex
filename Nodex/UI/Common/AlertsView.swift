@@ -37,9 +37,7 @@ struct AlertsView: View {
             AppSegmentedControl(selection: $alertFilter, options: AlertsFilter.allCases) { $0.rawValue }
                 .plainListRow()
 
-            alertsSection
-
-            snoozedSection
+            alertSections
 
             Card { InspectionLink(kind: .logs) }
 
@@ -155,14 +153,20 @@ struct AlertsView: View {
 
     // MARK: - Alerts Section
 
-    private var alertsSection: some View {
-        // Read, filtered and sorted once per update, so that the counts, the empty text and the rows agree.
-        let listed = viewModel.listedAlerts
+    /// Both cards show one reading, so that the counts, the empty text and the rows agree when a snooze ends meanwhile.
+    @ViewBuilder
+    private var alertSections: some View {
+        let reading = viewModel.alertsBySnooze
+        alertsSection(reading.listed, snoozedCount: reading.snoozed.count)
+        snoozedSection(reading.snoozed)
+    }
+
+    private func alertsSection(_ listed: [AlertItem], snoozedCount: Int) -> some View {
         let shown = filteredAlerts(listed)
-        return Card(title: "Alerts", footer: countsFooter(listed)) {
+        return Card(title: "Alerts", footer: countsFooter(listed, snoozedCount: snoozedCount)) {
             AlertsCheckNotices()
             if shown.isEmpty {
-                emptyAlertsView(listed)
+                emptyAlertsView(listed, snoozedCount: snoozedCount)
             } else {
                 alertCards(shown)
             }
@@ -171,8 +175,7 @@ struct AlertsView: View {
 
     /// Snoozed alerts still count as open, and a snooze tapped by mistake can be cleared here.
     @ViewBuilder
-    private var snoozedSection: some View {
-        let snoozed = viewModel.snoozedAlerts
+    private func snoozedSection(_ snoozed: [AlertItem]) -> some View {
         if !snoozed.isEmpty {
             Card(title: "Snoozed", footer: "Still open, but hidden on this device until the snooze ends. Open one to clear it.") {
                 alertCards(snoozed)
@@ -188,8 +191,8 @@ struct AlertsView: View {
         }
     }
 
-    private func emptyAlertsView(_ listed: [AlertItem]) -> some View {
-        let state = emptyState(listed)
+    private func emptyAlertsView(_ listed: [AlertItem], snoozedCount: Int) -> some View {
+        let state = emptyState(listed, snoozedCount: snoozedCount)
         return ContentUnavailableView {
             Label {
                 Text(state.title)
@@ -303,21 +306,20 @@ struct AlertsView: View {
 
     // MARK: - Computed Properties
 
-    private func countsFooter(_ listed: [AlertItem]) -> String? {
+    private func countsFooter(_ listed: [AlertItem], snoozedCount: Int) -> String? {
         guard let lastSuccess = viewModel.alertsCheck.lastSuccess else { return nil }
         let counts = AlertsDisclosurePolicy.counts(resolvedFlags: listed.map(\.isResolved))
-        let snoozed = viewModel.alerts.count - listed.count
         return "\(counts.active) active, \(counts.resolved) resolved"
-            + (snoozed > 0 ? ", \(snoozed) snoozed" : "")
+            + (snoozedCount > 0 ? ", \(snoozedCount) snoozed" : "")
             + ". Checked \(lastSuccess.formatted(date: .omitted, time: .shortened))."
     }
 
-    private func emptyState(_ listed: [AlertItem]) -> AlertsEmptyState {
+    private func emptyState(_ listed: [AlertItem], snoozedCount: Int) -> AlertsEmptyState {
         AlertsEmptyState(
             filter: alertFilter,
             check: viewModel.alertsCheck,
             active: listed.filter { !$0.isResolved }.count,
-            snoozed: viewModel.alerts.count - listed.count
+            snoozed: snoozedCount
         )
     }
 

@@ -17,8 +17,9 @@ struct AlertsExpandableSection: View {
 
     var body: some View {
         // Read once per update, so that the label, the counts and the rows agree when a snooze ends meanwhile.
-        let alerts = viewModel.listedAlerts
-        let snoozedCount = viewModel.alerts.count - alerts.count
+        let reading = viewModel.alertsBySnooze
+        let alerts = reading.listed
+        let snoozedCount = reading.snoozed.count
         let counts = AlertsDisclosurePolicy.counts(resolvedFlags: alerts.map(\.isResolved))
         let summary = viewModel.alertsCheck.summary(active: counts.active, resolved: counts.resolved)
         let labelColor = headerColor(summary, alerts: alerts)

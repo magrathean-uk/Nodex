@@ -159,7 +159,7 @@ struct AlertCoverageRuntimeTests {
     @Test func theEmptyAlertsListShowsTheDecidedState() throws {
         let code = try Self.code("Nodex/UI/Common/AlertsView.swift")
         for required in [
-            "check: viewModel.alertsCheck", "snoozed: viewModel.alerts.count - listed.count", "Text(state.title)",
+            "check: viewModel.alertsCheck", "snoozed: snoozedCount", "Text(state.title)",
             "Text(state.subtitle)", "AlertsCheckNotices()",
         ] {
             #expect(code.contains(required), "missing \(required)")
