@@ -3,7 +3,7 @@ import Testing
 
 /// An alert the user snoozed or acknowledged stays that way through the next checks. Compiles the app's own
 /// AppViewModel+AlertOverrides.swift with refreshAlertsNow and readAlerts (cut by name from AppViewModel+Alerts.swift)
-/// and the real AlertEngine, against a fake journal that reports the same kernel error every time.
+/// and the real AlertEngine, against a fake journal that reports the same kernel error every time, or the entries a scenario gives it.
 struct AlertOverrideRefreshRuntimeTests {
     private static let prelude = #"""
         import NodexCore
@@ -16,11 +16,14 @@ struct AlertOverrideRefreshRuntimeTests {
         struct SSHClient { func isHeld(_ serverID: UUID) -> Bool { false } }
 
         @MainActor final class FakeMonitoring {
+            var events: [LogEvent]?
+            var minutesRead: [Int] = []
             func fetchRecentLogs(
                 host: HostConfig, minutesBack: Int, lines: Int, useRoot: Bool, sudoPassword: String? = nil,
                 failedUnits: [String]
             ) async throws -> JournalReading {
-                JournalReading(events: [
+                minutesRead.append(minutesBack)
+                return JournalReading(events: events ?? [
                     LogEvent(
                         id: UUID(), timestamp: Date(), category: .system, severity: .critical,
                         message: "Filesystem error", sourceService: "kernel")
@@ -102,6 +105,23 @@ struct AlertOverrideRefreshRuntimeTests {
             later.loadAlertOverrides()
             _ = await later.refreshAlertsNow()
             show("acknowledged", later)
+
+            // An alert that the next check no longer finds: open inside the window of the check, resolved once older,
+            // and dropped once older than the history is kept.
+            for hours in [0.5, 25, 73] {
+                let aging = AppViewModel(server: server)
+                aging.monitoringService.events = [
+                    LogEvent(
+                        id: UUID(), timestamp: Date(timeIntervalSinceNow: -hours * 3600), category: .system,
+                        severity: .critical, message: "Disk error", sourceService: "kernel")
+                ]
+                _ = await aging.refreshAlertsNow()
+                let found = aging.alerts.map(\.statusLabel)
+                aging.monitoringService.events = []
+                _ = await aging.refreshAlertsNow()
+                print("aged \(hours) found=\(found) then=\(aging.alerts.map(\.statusLabel))"
+                    + " minutes=\(aging.monitoringService.minutesRead)")
+            }
             UserDefaults.standard.removeObject(forKey: model.userDefaultsAlertOverridesKey)
             exit(0)
         }
@@ -137,6 +157,9 @@ struct AlertOverrideRefreshRuntimeTests {
             "restarted listed=0 snoozed=1 acknowledged=0",
             "no-list listed=0 snoozed=1 acknowledged=0",
             "acknowledged listed=1 snoozed=0 acknowledged=1",
+            #"aged 0.5 found=["Active"] then=["Active"] minutes=[60, 60]"#,
+            #"aged 25.0 found=["Active"] then=["Resolved"] minutes=[60, 60]"#,
+            #"aged 73.0 found=["Active"] then=[] minutes=[60, 60]"#,
         ] {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
