@@ -205,17 +205,38 @@ public enum FleetFilter: Hashable, Sendable {
 public enum FleetGroupID: Hashable, Sendable {
     case named(String)
     case none
+
+    public init(groupName: String?) {
+        self = groupName.map(FleetGroupID.named) ?? FleetGroupID.none
+    }
+
+    /// Display order: names alphabetically, the missing-group bucket last. Names that differ only in case keep
+    /// one fixed order, because the callers sort the keys of a dictionary.
+    public static func precedes(_ lhs: FleetGroupID, _ rhs: FleetGroupID) -> Bool {
+        switch (lhs, rhs) {
+        case (.none, _): return false
+        case (_, .none): return true
+        case (.named(let a), .named(let b)):
+            let order = a.localizedCaseInsensitiveCompare(b)
+            return order == .orderedSame ? a < b : order == .orderedAscending
+        }
+    }
+
+    /// A real group with the name of the missing-group bucket is quoted, so that two headings never read the same.
+    public var title: String {
+        let missing = "No group"
+        switch self {
+        case .named(let name):
+            return name.caseInsensitiveCompare(missing) == .orderedSame ? "Group “\(name)”" : name
+        case .none: return missing
+        }
+    }
 }
 
 public struct FleetGroupSummary: Equatable, Identifiable, Sendable {
     public var id: FleetGroupID
     public var summary: FleetSummary
-    public var title: String {
-        switch id {
-        case .named(let name): return name
-        case .none: return "No group"
-        }
-    }
+    public var title: String { id.title }
 }
 
 public struct FleetBoard: Equatable, Sendable {
@@ -367,14 +388,8 @@ public final class FleetSummaryIndex {
         guard new != members || membershipBuildCount == 0 else { return }
         members = new
         membershipBuildCount += 1
-        groupMembers = Dictionary(grouping: new) { $0.groupName.map(FleetGroupID.named) ?? .none }
-        groupOrder = groupMembers.keys.sorted { lhs, rhs in
-            switch (lhs, rhs) {
-            case (.none, _): return false
-            case (_, .none): return true
-            case (.named(let a), .named(let b)): return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
-            }
-        }
+        groupMembers = Dictionary(grouping: new) { FleetGroupID(groupName: $0.groupName) }
+        groupOrder = groupMembers.keys.sorted(by: FleetGroupID.precedes)
         let known = Set(new.map(\.id))
         readings = readings.filter { known.contains($0.key) }
         cache.removeAll()
