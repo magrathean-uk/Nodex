@@ -279,15 +279,16 @@ struct LateAlertChoiceRuntimeTests {
             answer(0, true)
             print("rule off", await first, isOn(a), ruleSubjects(a), HealthRuleStore.writes)
 
-            // The other rule is a choice of its own.
+            // The other rule is a choice of its own, and the server's alerts are on when the late answer comes.
             async let service = model.setAlertRule(ssh, on: true, for: a)
             await asked(2)
             async let container = model.setAlertRule(web, on: true, for: a)
             await asked(3)
             _ = await model.setAlertRule(ssh, on: false, for: a)
-            answer(1, true)
             answer(2, true)
-            print("other rule", await service, await container, isOn(a), ruleSubjects(a), HealthRuleStore.writes)
+            let added = await container
+            answer(1, true)
+            print("other rule", await service, added, isOn(a), ruleSubjects(a), HealthRuleStore.writes)
 
             // Off for the server keeps the rules it has and adds none.
             _ = await model.setBackgroundAlerts(enabled: false, for: a)
