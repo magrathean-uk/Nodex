@@ -18,8 +18,10 @@ struct AlertCoverageRuntimeTests {
     }
 
     static let scenarios = #"""
-        func service(_ name: String, _ state: ServiceState) -> ServiceInfo {
-            ServiceInfo(id: name, name: name, description: "", loadState: "loaded", activeState: "", subState: "", state: state)
+        func service(_ name: String, _ state: ServiceState, description: String = "") -> ServiceInfo {
+            ServiceInfo(
+                id: name, name: name, description: description, loadState: "loaded", activeState: "", subState: "",
+                state: state)
         }
         func event(
             _ source: String?, _ severity: AlertSeverity, _ message: String, priority: Int? = nil, program: String? = nil
@@ -77,7 +79,8 @@ struct AlertCoverageRuntimeTests {
             let ordered = events.enumerated()
                 .sorted { ($0.element.timestamp, $0.offset) < ($1.element.timestamp, $1.offset) }.map(\.element)
             for alert in AlertEngine().aggregateAlerts(events: events, services: services) {
-                let raw = events.isEmpty ? alert.rawLog : ordered.map(rawLine).joined(separator: "\n")
+                // Without a log line, the description of the service stands in.
+                let raw = events.isEmpty ? "Example web server" : ordered.map(rawLine).joined(separator: "\n")
                 let isLog = alert.serviceName == nil
                 let span = isLog ? "\(Int(alert.firstSeen.timeIntervalSince(day)))...\(Int(alert.lastSeen.timeIntervalSince(day)))" : "now"
                 print("\(label) \(alert.title)/\(alert.message)/\(alert.category.rawValue)/\(alert.statusLabel)/count=\(alert.occurrenceCount)"
@@ -93,7 +96,7 @@ struct AlertCoverageRuntimeTests {
         detail("one", [at(3, "kernel", "Oops")], [mail])
         detail("twelve-reversed", (0..<12).reversed().map { at(Double($0), "kernel", "Oops") }, [mail])
         detail("failed-tied", (0..<14).map { at(Double(-($0 / 2)), "web.service", "line \($0)") }, [web])
-        detail("failed-without-log", [], [web])
+        detail("failed-without-log", [], [service("web.service", .failed, description: "Example web server")])
         """#
 
     @Test func aFailedServiceStaysCriticalWhateverItLogged() throws {
@@ -122,7 +125,7 @@ struct AlertCoverageRuntimeTests {
         }
         #expect(lines.sorted() == [
             "failed-tied Service failed: web.service/Service failed/service/Failed/count=1/span=now/last=true/logs=10/related=true/raw=true",
-            "failed-without-log Service failed: web.service/Service failed/service/Failed/count=1/span=now/last=true/logs=0/related=true/raw=true",
+            "failed-without-log Service failed: web.service/Example web server/service/Failed/count=1/span=now/last=true/logs=0/related=true/raw=true",
             "one Oops/Oops/system/Active/count=1/span=3...3/last=true/logs=1/related=true/raw=true",
             "tied c/c/system/Active/count=3/span=0...5/last=true/logs=3/related=true/raw=true",
             "tied-no-source Low/Low/system/Active/count=2/span=0...0/last=true/logs=2/related=true/raw=true",

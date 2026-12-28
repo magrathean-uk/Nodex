@@ -122,6 +122,22 @@ struct AlertOverrideRefreshRuntimeTests {
                 print("aged \(hours) found=\(found) then=\(aging.alerts.map(\.statusLabel))"
                     + " minutes=\(aging.monitoringService.minutesRead)")
             }
+
+            // A read that reaches the line limit says how far back it went, and an alert it pushed out stays open.
+            func entry(_ message: String, secondsAgo: Double) -> LogEvent {
+                LogEvent(
+                    id: UUID(), timestamp: Date(timeIntervalSinceNow: -secondsAgo), category: .system,
+                    severity: .critical, message: message, sourceService: "kernel")
+            }
+            let busy = AppViewModel(server: server)
+            busy.monitoringService.events = [entry("Disk error", secondsAgo: 1800)]
+            _ = await busy.refreshAlertsNow()
+            let unlimited = busy.alertsCheck.gaps.readBackTo == nil
+            let flood = (0..<400).map { entry("Link down", secondsAgo: Double($0)) }
+            busy.monitoringService.events = flood
+            _ = await busy.refreshAlertsNow()
+            print("limited before=\(unlimited) readBack=\(busy.alertsCheck.gaps.readBackTo == flood.last?.timestamp)"
+                + " \(busy.alerts.map { "\($0.title) \($0.statusLabel) \($0.occurrenceCount) \($0.relatedLogs.count)" })")
             UserDefaults.standard.removeObject(forKey: model.userDefaultsAlertOverridesKey)
             exit(0)
         }
@@ -160,6 +176,7 @@ struct AlertOverrideRefreshRuntimeTests {
             #"aged 0.5 found=["Active"] then=["Active"] minutes=[60, 60]"#,
             #"aged 25.0 found=["Active"] then=["Resolved"] minutes=[60, 60]"#,
             #"aged 73.0 found=["Active"] then=[] minutes=[60, 60]"#,
+            #"limited before=true readBack=true ["Link down Active 400 10", "Disk error Active 1 1"]"#,
         ] {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
