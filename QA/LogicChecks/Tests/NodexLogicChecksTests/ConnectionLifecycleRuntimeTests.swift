@@ -73,6 +73,7 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Polling.swift", "func detectDistro(from"),
         ("Nodex/App/AppViewModel+Polling.swift", "enum RefreshScope {"),
         ("Nodex/App/AppViewModel+Polling.swift", "func refreshNow(scope:"),
+        ("Nodex/App/AppViewModel+Polling.swift", "private func refreshServicesAndAlerts()"),
         ("Nodex/App/AppViewModel+Polling.swift", "func refreshMetricsNow()"),
         ("Nodex/App/AppViewModel+Services.swift", "func startServicesPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func featurePollMayContinue("),
