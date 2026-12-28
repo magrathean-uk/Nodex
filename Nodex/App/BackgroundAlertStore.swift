@@ -132,6 +132,13 @@ enum BackgroundAlertStore {
         return (latest ?? 0) > stamp
     }
 
+    /// Whether the server got another address or account after the evaluation `stamp` began.
+    private static func isOfEarlierEndpoint(_ stamp: UInt64, serverID: UUID) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (endpointStamps[serverID] ?? 0) > stamp
+    }
+
     /// Starts an evaluation: its stamp and the state it decides from, atomically.
     static func beginEvaluation() -> (stamp: UInt64, state: BackgroundAlertState) {
         stateLock.lock()
@@ -371,7 +378,8 @@ enum BackgroundAlertStore {
     /// every unsubmitted finding unannounced and the next cycle submits it. The same
     /// goes for a post that iOS refused (`post` returns false). The
     /// current state is re-read before each post, so a Snooze, an Acknowledge, a rule
-    /// change or switching alerts off while an earlier post was suspended is honoured.
+    /// change or switching alerts off while an earlier post was suspended is honoured. Once the server has another
+    /// address or account nothing more is posted, and an alert that was on its way then is cleared.
     @MainActor
     static func deliver(
         serverID: UUID, decision: BackgroundAlertDecision,
@@ -388,12 +396,14 @@ enum BackgroundAlertStore {
         for finding in decision.notify {
             guard shouldPost(serverID: serverID, finding: finding, stamp: stamp) else { continue }
             if await post(finding) {
+                if isOfEarlierEndpoint(stamp, serverID: serverID) { return clearDelivered([finding.id]) }
                 markPosted(
                     serverID: serverID, finding: finding, decision: decision, seenOverrides: seenOverrides, stamp: stamp)
             }
             if isCancelled() { return }
         }
         for (findingID, alert) in decision.recovered {
+            guard !isOfEarlierEndpoint(stamp, serverID: serverID) else { return }
             clearDelivered([findingID])
             if notifyRecoveries, alert.severity != .info, !decision.silentRecoveryIDs.contains(findingID),
                 isEnabled(serverID: serverID) {

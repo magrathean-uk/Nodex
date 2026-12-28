@@ -642,9 +642,12 @@ public enum AlertDeliveryPolicy {
                 kept.snoozedUntil = until
             }
             if state.acknowledgedAt != nil, currentRuleIDs.contains(ruleID) || skippedRuleIDs.contains(ruleID) {
-                // Each finding leaves the acknowledgement when it recovers, and the last one ends it.
-                let covered = state.acknowledgedFindingIDs.map { ids in
-                    skippedRuleIDs.contains(ruleID) ? ids : ids.filter(currentIDs.contains)
+                // Each finding leaves the acknowledgement when it recovers, and the last one ends it. An older
+                // acknowledgement gets its findings here, while the ones it covers are still stored as firing.
+                var covered = state.acknowledgedFindingIDs
+                if !skippedRuleIDs.contains(ruleID) {
+                    let firing = previouslyFiring.filter { $0.value.ruleID == ruleID }.keys.sorted()
+                    covered = (covered ?? (firing.isEmpty ? nil : firing))?.filter(currentIDs.contains)
                 }
                 if covered?.isEmpty != true {
                     kept.acknowledgedAt = state.acknowledgedAt

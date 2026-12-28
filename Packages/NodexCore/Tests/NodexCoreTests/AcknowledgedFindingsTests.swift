@@ -56,7 +56,18 @@ struct AcknowledgedFindingsTests {
         #expect(!AlertDeliveryPolicy.isCovered(b, byAcknowledgementIn: stored, firing: firing))
         let next = AlertDeliveryPolicy.decide(
             findings: [a], previouslyFiring: firing, overrides: [rule: stored], now: now)
-        #expect(next.notify.isEmpty && next.newOverrides[rule] == stored)
+        #expect(next.notify.isEmpty && next.newOverrides[rule]?.acknowledgedAt == now)
+        #expect(next.newOverrides[rule]?.acknowledgedFindingIDs == [a.id])
+        // The app sees B in place of A first. That ends the acknowledgement, so the next check reports B.
+        let seen = AlertDeliveryPolicy.decide(
+            findings: [b], previouslyFiring: firing, overrides: [rule: stored], now: now)
+        #expect(seen.newOverrides[rule] == nil)
+        // Without a reading, or with nothing stored as firing, it stays as it is.
+        let unread = AlertDeliveryPolicy.decide(
+            findings: [], previouslyFiring: firing, overrides: [rule: stored], skippedRuleIDs: [rule], now: now)
+        #expect(unread.newOverrides[rule] == stored)
+        let unknown = AlertDeliveryPolicy.decide(findings: [a], previouslyFiring: [:], overrides: [rule: stored], now: now)
+        #expect(unknown.notify.isEmpty && unknown.newOverrides[rule] == stored)
     }
 
     @Test func theFindingsOfAnAcknowledgementAreStored() throws {

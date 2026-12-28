@@ -17,6 +17,8 @@ struct AlertValidityRuntimeTests {
         }
         /// One background check: the real policy decides from the stored state, and the real `deliver` posts and saves.
         /// `duringPost` runs while the first notification is on its way.
+        /// What it clears and the recoveries it reports go to `log`.
+        @MainActor var log: [String] = []
         @MainActor func check(
             _ server: UUID, _ findings: [HealthFinding], duringPost: @escaping () -> Void = {}
         ) async -> [String] {
@@ -30,7 +32,10 @@ struct AlertValidityRuntimeTests {
                 serverID: server, decision: decision, seenOverrides: seen, notifyRecoveries: true, allRulesChecked: true,
                 isCancelled: { false }, stamp: stamp,
                 post: { posted.append($0.title); if posted.count == 1 { duringPost() }; return true },
-                clearDelivered: { _ in }, postRecovery: { _ in })
+                clearDelivered: { ids in
+                    log += findings.filter { ids.contains($0.id) }.map { "cleared " + $0.title }
+                },
+                postRecovery: { log.append("recovered " + $0.title) })
             return posted
         }
         func foreground(_ server: UUID, _ findings: [HealthFinding]) {
@@ -94,10 +99,22 @@ struct AlertValidityRuntimeTests {
                     _ = BackgroundAlertStore.endpointChanged(serverID: server)
                 })
                 print("during", late, known(server))
+                // A fault and a recovery in one check: with the address unchanged both are reported.
+                for moves in [false, true] {
+                    _ = await check(server, [nginx])
+                    log = []
+                    let posted = await check(server, [disk], duringPost: {
+                        if moves { _ = BackgroundAlertStore.endpointChanged(serverID: server) }
+                    })
+                    print("moves", moves, posted, log, known(server))
+                    _ = BackgroundAlertStore.endpointChanged(serverID: server)
+                }
             """#)
         #expect(lines == [
             "first [\"nginx\"]", "acknowledged []", "cleared true []", "kept 0 0 0", "again [\"nginx\"]",
             "during [\"disk\"] []",
+            "moves false [\"disk\"] [\"recovered nginx\"] [\"disk\"]",
+            "moves true [\"disk\"] [\"cleared disk\"] []",
         ])
         let commit = try ConnectionLifecycleRuntimeTests.declaration(
             "func commitServerCredentials(", in: "Nodex/App/AppViewModel+ServerList.swift")
