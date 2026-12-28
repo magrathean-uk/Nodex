@@ -694,10 +694,10 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
     public var firing: [UUID: [String: FiringAlert]]
     /// Snooze/acknowledge overrides per server, keyed by rule ID.
     public var overrides: [UUID: [UUID: AlertLocalOverrideState]]
-    /// When each server was last actually probed. Distinct from `lastRunAt`:
-    /// a cycle whose time budget expires may run without reaching every server,
-    /// so the UI must report this per-server time, not the global one.
+    /// When each server was last actually probed. There is no time for the whole run: a cycle whose time budget
+    /// expires may run without reaching every server.
     public var lastCheckedAt: [UUID: Date]
+    /// Nothing sets or reads it any more. State stored by older versions holds it.
     public var lastRunAt: Date?
     /// Findings that recovered within the re-notification cooldown, per server.
     public var recentlyRecovered: [UUID: [String: RecoveredAlertMemory]]

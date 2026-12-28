@@ -192,13 +192,6 @@ extension AppViewModel {
         )
     }
 
-    func serviceState(for name: String) -> ServiceState {
-        if let match = services.first(where: { $0.name == name }) {
-            return match.state
-        }
-        return .other("inactive")
-    }
-
     func resetLiveData() {
         overview = AppViewModel.makeEmptyOverview()
         network = []

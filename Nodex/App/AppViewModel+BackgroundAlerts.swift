@@ -276,7 +276,6 @@ extension AppViewModel {
             since: started)
 
         guard !Task.isCancelled else { return }
-        BackgroundAlertStore.update { $0.lastRunAt = Date() }
         logger.info("Background health check completed")
     }
 
