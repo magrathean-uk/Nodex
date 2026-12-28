@@ -1,3 +1,4 @@
+import Accessibility
 import Foundation
 import NodexCore
 import SwiftUI
@@ -6,7 +7,8 @@ struct DiagnosticsToolView: View {
     let settings: SettingsState
     @State private var report = ""
     @State private var reportAt: Date?
-    @State private var reportURL: URL?
+    /// Nil until a report is there.
+    @State private var share: ReportShare?
     @State private var isWorking = false
     @State private var requests = ShareRequestTracker()
 
@@ -26,8 +28,8 @@ struct DiagnosticsToolView: View {
                         if isWorking { ProgressView().controlSize(.small) }
                     }
                 )
-                if let reportURL {
-                    ShareLink(item: reportURL) {
+                if let url = share?.url {
+                    ShareLink(item: url) {
                         CardRow(
                             title: "Share Diagnostics",
                             value: "TXT",
@@ -35,6 +37,11 @@ struct DiagnosticsToolView: View {
                             leadingIconColor: DS.textSecondary
                         )
                     }
+                }
+                if let problem = share?.problem {
+                    Text(problem)
+                        .font(DS.rowSubtitleFont)
+                        .foregroundStyle(DS.destructive)
                 }
             }
 
@@ -53,7 +60,7 @@ struct DiagnosticsToolView: View {
     private func clearReport() {
         report = ""
         reportAt = nil
-        reportURL = nil
+        share = nil
     }
 
     private func generate() async {
@@ -67,13 +74,14 @@ struct DiagnosticsToolView: View {
         isWorking = false
         report = output
         reportAt = Date()
-        do {
-            reportURL = try token.serverID.map { id in
-                try ExportFolder.temporary.write(
-                    Data(output.utf8), named: "nodex-diagnostics.txt", serverID: id)
-            }
-        } catch {
-            reportURL = nil
+        let share = ReportShare(serverID: token.serverID) { id in
+            try ExportFolder.temporary.write(
+                Data(output.utf8), named: "nodex-diagnostics.txt", serverID: id)
+        }
+        self.share = share
+        if let problem = share.problem {
+            // The message appears below the button, where VoiceOver would not notice it.
+            AccessibilityNotification.Announcement(problem).post()
         }
     }
 }
