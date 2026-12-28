@@ -604,7 +604,7 @@ struct ConnectionLifecycleRuntimeTests {
             for held in 1..<commands.count {
                 let made = all[..<held].joined(separator: ",")
                 lines.append("obsolete-\(scope)-switched-in-\(commands[held - 1])=\(made) skipped")
-                lines.append("obsolete-\(scope)-cancelled-in-\(commands[held - 1])=\(made)")
+                lines.append("obsolete-\(scope)-cancelled-in-\(commands[held - 1])=\(made) skipped")
             }
             return lines
         })
@@ -1362,7 +1362,7 @@ struct ConnectionLifecycleRuntimeTests {
                 let switched = await run(scope, hold: command) { model, _ in switchToConnected(model, "obsolete-b") }
                 print("obsolete-\(scope)-switched-in-\(command)=\(switched.reads) \(switched.feedback)")
                 let cancelled = await run(scope, hold: command) { $1.cancel() }
-                print("obsolete-\(scope)-cancelled-in-\(command)=\(cancelled.reads)")
+                print("obsolete-\(scope)-cancelled-in-\(command)=\(cancelled.reads) \(cancelled.feedback)")
             }
         }
         // The switch is next in line behind the refresh, so it comes before the task that polls.

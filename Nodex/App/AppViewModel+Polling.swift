@@ -534,8 +534,8 @@ extension AppViewModel {
             if mayReadOn() { parts.append(await refreshServices().refreshFeedback) }
             if mayReadOn() { parts.append(await refreshAlertsNow().refreshFeedback) }
         }
-        // Another server was selected meanwhile: what is on screen now was not refreshed.
-        guard hostConfig.id == serverID else { return .skipped }
+        // Another server was selected meanwhile, or the refresh was given up: what is on screen now was not all refreshed.
+        guard mayReadOn() else { return .skipped }
         return connectionState == .connected ? .combined(parts) : .failed
     }
 
