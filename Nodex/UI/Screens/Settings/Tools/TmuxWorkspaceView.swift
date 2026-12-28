@@ -10,7 +10,7 @@ private struct PendingTmuxKill {
 
 struct TmuxWorkspaceView: View {
     let settings: SettingsState
-    @State private var commandText = ""
+    @State private var draft = CommandDraft()
     @State private var output = ""
     @State private var outputAt: Date?
     @State private var latestAttemptFailed = false
@@ -115,7 +115,7 @@ struct TmuxWorkspaceView: View {
 
     private var commandSection: some View {
         Card(title: "Send") {
-            TextField("Command", text: $commandText)
+            TextField("Command", text: $draft.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(DS.codeFont)
@@ -126,7 +126,7 @@ struct TmuxWorkspaceView: View {
                     Task { await sendCommand(to: serverID) }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isWorking || !isReachable || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isWorking || !isReachable || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 Button("Enter") {
                     guard let serverID = settings.selectedServerID else { return }
@@ -220,14 +220,10 @@ struct TmuxWorkspaceView: View {
     }
 
     private func sendCommand(to serverID: UUID) async {
-        let command = commandText
-        let result = await runAction { await settings.sendToTmuxWorkspace(command, expectedServerID: serverID) }
-        if case .failure? = result {
-            // The command stays in the field, so that it is not lost with a send that did not work.
-        } else if commandText == command {
-            // Text typed while this was being sent, possibly for another server, is not the sent command.
-            commandText = ""
-        }
+        let sent = draft
+        let result = await runAction { await settings.sendToTmuxWorkspace(sent.text, expectedServerID: serverID) }
+        // Without a success, or after a switch, the text stays: it was not sent, or it may be meant for another server.
+        if case .success? = result { draft.clear(afterSending: sent) }
         await captureAfterInput(to: serverID)
     }
 
