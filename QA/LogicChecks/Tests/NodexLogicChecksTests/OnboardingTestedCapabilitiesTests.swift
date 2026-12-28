@@ -61,19 +61,19 @@ struct OnboardingTestedCapabilitiesTests {
                 try env.coordinator.submit(draft: draft(user: user), testedCapabilities: nil, testPassed: false).server
             }
             let mine = try env.coordinator.submit(draft: draft(), testedCapabilities: tested, testedFor: testedFor, testPassed: true).server
-            var prefetch = ServerSetupPrefetch<String>(testedFor: testedFor)
+            let prefetch = ServerSetupPrefetch<String>(testedFor: testedFor)
             prefetch.readings = "readings"
             print("i11:prefetch:unsaved=\\(prefetch.readings(for: mine) ?? "nil")")
             prefetch.serverSaved(mine, from: draft())
             print("i11:prefetch:mine=\\(prefetch.readings(for: mine) ?? "nil"),none=\\(prefetch.readings(for: nil) ?? "nil")")
             print("i11:prefetch:sameEndpoint=\\(prefetch.readings(for: try other("root")) ?? "nil"),otherCase=\\(prefetch.readings(for: try other("Root")) ?? "nil")")
-            func edited(_ change: (inout HostConfig) -> Void) -> String {
+            @MainActor func edited(_ change: (inout HostConfig) -> Void) -> String {
                 var server = mine
                 change(&server)
                 return prefetch.readings(for: server) ?? "nil"
             }
             print("i11:prefetch:renamed=\\(edited { $0.displayName = "x" }),host=\\(edited { $0.hostname = "b.example" }),port=\\(edited { $0.port = 23 }),case=\\(edited { $0.username = "Root" }),key=\\(edited { $0.authMethod = .none })")
-            var late = ServerSetupPrefetch<String>(testedFor: testedFor)
+            let late = ServerSetupPrefetch<String>(testedFor: testedFor)
             late.serverSaved(mine, from: draft())
             let before = late.readings(for: mine) ?? "nil"
             late.readings = "late"
@@ -169,8 +169,8 @@ struct OnboardingTestedCapabilitiesTests {
         #expect(view.contains("if !didCompleteOnboarding { clearTest() }"))
         // The readings reach the app only through the check of the server they belong to.
         #expect(view.components(separatedBy: "viewModel.applyOnboardingPrefetch(").count - 1 == 1)
-        #expect(view.contains("guard let readings = prefetch?.readings(for: selected) else { return }"))
-        #expect(view.contains("prefetch?.serverSaved(result.server, from: draft)"))
+        #expect(view.contains("guard let readings = prefetch.readings(for: selected) else { return }"))
+        #expect(view.contains("onboardingPrefetch.serverSaved(result.server, from: draft)"))
         #expect(view.components(separatedBy: "onEdit: clearTest").count - 1 == 2, "both steps clear on an edit")
         let session = SourceScan.stripCommentsAndStrings(
             try SourceHarness.text("Nodex/Services/SSH/Client/PrivateSSHSession.swift"))
@@ -179,6 +179,23 @@ struct OnboardingTestedCapabilitiesTests {
         }
         #expect(session.contains("KnownHostsStore.shared.isAvailable"))
         #expect(session.components(separatedBy: "HostKeyHoldCheck.verify()").count - 1 == 3)
+    }
+
+    /// The save tells two spellings of one text apart, so an edit from one to the other must end the test as well.
+    @Test
+    func anotherSpellingIsAnEdit() throws {
+        let path = "Nodex/UI/Screens/Onboarding/OnboardingConnectionAuthStep.swift"
+        let output = try SourceHarness.run(
+            sourceFiles: [],
+            program: ConnectionLifecycleRuntimeTests.declaration("struct SentText: Equatable {", in: path) + #"""
+
+                print("caf\u{E9}" == "cafe\u{301}", SentText("caf\u{E9}") == SentText("cafe\u{301}"), SentText("a") == SentText("a"))
+                """#)
+        #expect(output == "true false true\n")
+        let step = try SourceHarness.text(path)
+        for field in ["ServerInputNormalizer.username(draft.username)", "draft.password", "draft.sshKeyPassphrase"] {
+            #expect(step.contains(".onChange(of: SentText(\(field)))"), "\(field)")
+        }
     }
 
     /// The private connection method keeps out of the pool: it never reads or writes `connections`,

@@ -340,8 +340,9 @@ struct OnboardingFlow: View {
         test.passed = true
         keyImportError = nil
         isHandedOver = true
-        onboardingPrefetch = ServerSetupPrefetch(testedFor: identity)
-        startPrefetch(for: config, on: session, using: monitoring, capabilities: caps)
+        let prefetch = ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>(testedFor: identity)
+        onboardingPrefetch = prefetch
+        startPrefetch(prefetch, for: config, on: session, using: monitoring, capabilities: caps)
         viewModel.triggerHaptic(.success)
     }
 
@@ -408,6 +409,7 @@ struct OnboardingFlow: View {
 
     /// Reads the first screen's data while the user finishes, then closes the test's connection.
     private func startPrefetch(
+        _ prefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>,
         for config: HostConfig,
         on session: PrivateSSHSession,
         using monitoring: MonitoringService,
@@ -418,17 +420,15 @@ struct OnboardingFlow: View {
             let readings = await viewModel.prefetchOnboardingData(
                 for: config, using: monitoring, capabilities: capabilities)
             guard !Task.isCancelled else { return }
-            var prefetch = onboardingPrefetch
-            prefetch?.readings = readings
-            onboardingPrefetch = prefetch
+            prefetch.readings = readings
             // Continue may have come first: the server is then already saved.
             apply(prefetch)
         }
     }
 
-    private func apply(_ prefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>?) {
+    private func apply(_ prefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>) {
         let selected = viewModel.servers.first { $0.id == viewModel.selectedServerID }
-        guard let readings = prefetch?.readings(for: selected) else { return }
+        guard let readings = prefetch.readings(for: selected) else { return }
         viewModel.applyOnboardingPrefetch(readings)
     }
 
@@ -521,10 +521,10 @@ struct OnboardingFlow: View {
             didCompleteOnboarding = false
             return false
         }
-        var prefetch = onboardingPrefetch
-        prefetch?.serverSaved(result.server, from: draft)
-        onboardingPrefetch = prefetch
-        apply(prefetch)
+        if let onboardingPrefetch {
+            onboardingPrefetch.serverSaved(result.server, from: draft)
+            apply(onboardingPrefetch)
+        }
         return true
     }
 }

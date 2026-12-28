@@ -87,7 +87,9 @@ extension ServerSetupCoordinator {
 
 /// What a passed connection test read ahead for the first screen. It belongs to the one server that was saved from
 /// that test: another profile with the same address, even one whose user name differs only by case, never gets it.
-struct ServerSetupPrefetch<Readings> {
+/// A class, because the readings can arrive after the setup has closed and its view state is gone.
+@MainActor
+final class ServerSetupPrefetch<Readings> {
     /// Nil until they arrive, which can be after the server was saved.
     var readings: Readings?
     private let tested: ServerSetupTestIdentity
@@ -98,7 +100,7 @@ struct ServerSetupPrefetch<Readings> {
     }
 
     /// Call once `server` is saved from `draft`.
-    mutating func serverSaved(_ server: HostConfig, from draft: ServerDraft) {
+    func serverSaved(_ server: HostConfig, from draft: ServerDraft) {
         saved = tested == ServerSetupTestIdentity(draft: draft) ? server : nil
     }
 
