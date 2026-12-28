@@ -221,7 +221,8 @@ struct TmuxWorkspaceView: View {
 
     private func sendCommand(to serverID: UUID) async {
         let sent = draft
-        let result = await runAction { await settings.sendToTmuxWorkspace(sent.text, expectedServerID: serverID) }
+        let command = sent.text
+        let result = await runAction { await settings.sendToTmuxWorkspace(command, expectedServerID: serverID) }
         // Without a success, or after a switch, the text stays: it was not sent, or it may be meant for another server.
         if case .success? = result { draft.clear(afterSending: sent) }
         await captureAfterInput(to: serverID)

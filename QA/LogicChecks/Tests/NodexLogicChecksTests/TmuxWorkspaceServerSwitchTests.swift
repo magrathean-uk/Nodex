@@ -24,7 +24,7 @@ struct TmuxWorkspaceServerSwitchTests {
         // The task can start after a switch: each action carries the server that was on screen at the tap.
         for call in ["killTmuxWorkspace(expectedServerID: pending.serverID)", "interruptTmuxWorkspace(expectedServerID: serverID)",
                      "sendCommand(to: serverID)", "pressEnterInTmuxWorkspace(expectedServerID: serverID)",
-                     "sendToTmuxWorkspace(sent.text, expectedServerID: serverID)"] {
+                     "sendToTmuxWorkspace(command, expectedServerID: serverID)"] {
             #expect(source.contains(call), "\(call)")
         }
     }
@@ -72,8 +72,8 @@ struct TmuxWorkspaceServerSwitchTests {
         let bodyStart = try #require(onSwitch.range(of: "{ _, _ in"))
         let members = try [
             "private func captureIfNothingShown(", "private func sendCommand(", "private func captureAfterInput(",
-            "private func capture(", "private func runAction(", "private func resultForShownServer(",
-        ].map { try cut($0).replacingOccurrences(of: "private func", with: "@discardableResult func") }
+            "private func capture(", "@discardableResult\n    private func runAction(", "private func resultForShownServer(",
+        ].map { try cut($0).replacingOccurrences(of: "private func", with: "func") }
         return try """
             import NodexCore
 
