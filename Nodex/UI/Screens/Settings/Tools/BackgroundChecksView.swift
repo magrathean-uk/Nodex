@@ -58,7 +58,7 @@ struct BackgroundChecksView: View {
                         title: finding.title,
                         value: finding.severity.rawValue.capitalized,
                         leadingIcon: "exclamationmark.triangle",
-                        leadingIconColor: color(for: finding.severity)
+                        leadingIconColor: finding.severity.color
                     )
                 }
                 CardRow(
@@ -109,7 +109,7 @@ struct BackgroundChecksView: View {
             let count = report.findings.count
             return Appearance(
                 title: count == 1 ? "1 active finding" : "\(count) active findings", icon: "bell.badge.fill",
-                color: color(for: severity))
+                color: severity.color)
         case .outOfDate:
             return Appearance(
                 title: "Out of date",
@@ -133,14 +133,6 @@ struct BackgroundChecksView: View {
                 icon: "circle.dashed", color: DS.textSecondary)
         case .clear:
             return Appearance(title: "All clear", icon: "checkmark.circle.fill", color: DS.success)
-        }
-    }
-
-    private func color(for severity: HealthRuleSeverity) -> Color {
-        switch severity {
-        case .info: return DS.textSecondary
-        case .warning: return DS.warning
-        case .critical: return DS.destructive
         }
     }
 }
