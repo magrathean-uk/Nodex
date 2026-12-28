@@ -260,16 +260,18 @@ struct StoreFailureSurfacingTests {
             func metric(
                 _ second: TimeInterval, _ serverID: UUID, cpu: Double?, memory: Double?, id: UUID = UUID()
             ) -> MetricRecord {
-                MetricRecord(
-                    id: id, serverId: serverID, timestamp: Date(timeIntervalSinceReferenceDate: 800_000_000 + second),
-                    cpuUsage: cpu, memoryUsage: memory, diskUsage: 3, cpuTemperature: 41, networkRxBytes: 5,
-                    networkTxBytes: 6)
+                let time = Date(timeIntervalSinceReferenceDate: 800_000_000 + second)
+                return MetricRecord(
+                    id: id, serverId: serverID, timestamp: time, cpuUsage: cpu, memoryUsage: memory, diskUsage: 3,
+                    cpuTemperature: 41, networkRxBytes: 5, networkTxBytes: 6,
+                    diskObservedAt: time.addingTimeInterval(-10), temperatureObservedAt: time.addingTimeInterval(-20))
             }
             func text(_ row: MetricRecord) -> String {
                 let time = row.timestamp.timeIntervalSinceReferenceDate
                 let values: [Any?] = [
                     row.cpuUsage, row.memoryUsage, row.diskUsage, row.cpuTemperature, row.networkRxBytes,
-                    row.networkTxBytes,
+                    row.networkTxBytes, row.diskObservedAt?.timeIntervalSinceReferenceDate,
+                    row.temperatureObservedAt?.timeIntervalSinceReferenceDate,
                 ]
                 let read = values.map { value in value.map { "\\($0)" } ?? "nil" }.joined(separator: "/")
                 return "\\(time) \\(row.id) \\(row.serverId) \\(read)"
