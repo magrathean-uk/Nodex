@@ -350,7 +350,6 @@ struct ActionOutcomeRuntimeTests {
             var transcript: [ActionTranscriptEntry] = []
             var runningActions = RunningActions()
             var disconnects = 0
-            func refreshServices() async {}
             func applySimulatedServiceState<A>(_ serviceName: String, action: A) {}
             init(sshClient: SSHClient) { self.sshClient = sshClient }
             func triggerHaptic(_ event: HapticEvent) {}
@@ -570,6 +569,7 @@ struct ActionOutcomeRuntimeTests {
             var haptics: [HapticEvent] = []
             init(monitoring: DockerMonitoring) { monitoringService = monitoring }
             func triggerHaptic(_ event: HapticEvent) { haptics.append(event) }
+            func mayApplyResult(for serverID: UUID) -> Bool { hostConfig.id == serverID }
             func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
             var refreshes = 0
             var notedDuringRefresh = false
