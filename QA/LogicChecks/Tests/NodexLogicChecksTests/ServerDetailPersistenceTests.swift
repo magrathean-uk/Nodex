@@ -930,9 +930,9 @@ struct ServerDetailPersistenceTests {
                 print("d30sudoRetry:sudo=\\(sudo()),ref=\\(relaunch(writable, env).server(for: id)?.sudoKeychainID == KeychainID.sudo(for: id))")
             }
 
-            // (c) Review-5 medium 4: a Key Library deletion is pending in the shared context (its own save was
-            // refused) when a server edit's save is refused too. The deletion stays pending, and the server row
-            // the context holds for autosave is the saved one.
+            // (c) Review-5 medium 4: another store's row deletion is pending in the shared context when a server
+            // edit's save is refused. The deletion stays pending, and the server row the context holds for autosave
+            // is the saved one.
             do {
                 let writable = try open("shared")
                 let readOnly = try open("shared", allowsSave: false)
@@ -940,16 +940,11 @@ struct ServerDetailPersistenceTests {
                 let id = try seed(env)
                 let before = env.store.server(for: id)!
                 let keyID = KeychainID.sshKey(for: UUID())
-                try env.vault.saveString("library-key", id: keyID)
                 writable.mainContext.insert(SSHKeyRecord(name: "Library", fingerprint: "test", keychainID: keyID, keyType: "ed25519"))
                 try writable.mainContext.save()
                 let context = readOnly.mainContext
                 env.store.setModelContext(context)
-                // SSHKeyStore.delete: the secret goes, the row deletion is staged, its refused save is ignored.
-                let record = try context.fetch(FetchDescriptor<SSHKeyRecord>()).first!
-                env.vault.clearAuthSecret(id: record.keychainID)
-                context.delete(record)
-                try? context.save()
+                context.delete(try context.fetch(FetchDescriptor<SSHKeyRecord>()).first!)
                 let screen = env.open(id)
                 screen.setHost("changed.example", user: "root")
                 let saved = env.leave(screen)
