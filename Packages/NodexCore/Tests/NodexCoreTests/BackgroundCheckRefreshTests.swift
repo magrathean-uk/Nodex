@@ -114,7 +114,8 @@ struct BackgroundCheckRefreshTests {
         #expect(list.lines(after: 64)?.contains("snoozed: Snoozed") == true)
         // The snooze has ended, and its last check is still fresh.
         #expect(list.lines(after: 65)?.suffix(3) == ["fresh: All clear", "snoozed: All clear", "off: Alerts are off"])
-        #expect(list.shown.last?.reports.first { $0.serverName == "clear" }?.detail?.contains("over an hour old") == true)
+        let old = list.shown.last?.reports.first { $0.serverName == "clear" }
+        #expect(old?.detail?.contains("over an hour old") == true)
     }
 
     /// The screen starts the refresh again when the clock is changed; from there on the new time counts.

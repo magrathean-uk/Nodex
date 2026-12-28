@@ -8,9 +8,9 @@ struct BackgroundChecksRefreshWiringTests {
         let text = SourceScan.stripCommentsAndStrings(
             try SourceHarness.text("Nodex/UI/Screens/Settings/Tools/BackgroundChecksView.swift"))
         #expect(text.contains(".task(id: refreshKey)"))
-        #expect(text.contains("guard refreshKey.isInFront else { return }"))
+        #expect(text.contains("guard refreshKey.isVisible else { return }"))
         #expect(text.contains("BackgroundCheckRefresh.run { reload(now: $0) }"))
-        #expect(text.contains("isInFront: scenePhase == .active"))
+        #expect(text.contains("isVisible: scenePhase != .background"))
         #expect(text.contains("($0.id, $0.displayName)"))
         #expect(text.contains("NSSystemClockDidChange"))
         for read in ["evaluateHealthRules", "refreshAll", "scheduleBackgroundHealthCheck", "fleetCheck"] {

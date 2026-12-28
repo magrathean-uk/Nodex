@@ -21,7 +21,7 @@ struct BackgroundChecksView: View {
     /// The list is evaluated again as soon as one of these changes.
     private struct RefreshKey: Equatable {
         let servers: [UUID: String]
-        let isInFront: Bool
+        let isVisible: Bool
         let revision: Int
     }
 
@@ -44,7 +44,7 @@ struct BackgroundChecksView: View {
         // Checks run while the app is closed, so the stored results can be newer on return. Reads only what is
         // stored on this device, and stops while the app or the list is hidden.
         .task(id: refreshKey) {
-            guard refreshKey.isInFront else { return }
+            guard refreshKey.isVisible else { return }
             await BackgroundCheckRefresh.run { reload(now: $0) }
         }
         .onReceive(
@@ -60,8 +60,9 @@ struct BackgroundChecksView: View {
 
     private var refreshKey: RefreshKey {
         RefreshKey(
-            servers: Dictionary(watchedServers.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first }),
-            isInFront: scenePhase == .active, revision: revision)
+            servers: Dictionary(
+                watchedServers.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first }),
+            isVisible: scenePhase != .background, revision: revision)
     }
 
     /// Returns when time alone next changes one of the reports.
