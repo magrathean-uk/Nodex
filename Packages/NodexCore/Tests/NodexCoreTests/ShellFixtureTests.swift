@@ -40,13 +40,19 @@ struct ShellFixtureTests {
     @Test func thisProcessNeverHasAStandInOpen() throws {
         var fixture = try ShellFixture("open")
         defer { fixture.remove() }
-        let folder = fixture.programs.path
-        let watch = OpenFileWatch(folder: folder)
+        let watch = OpenFileWatch(fixture.programs)
         watch.start()
         defer { _ = watch.stop() }
         try fixture.add("tool", "exit 0\n" + String(repeating: "# padding padding padding padding\n", count: 500_000))
         #expect(watch.stop() == [])
         #expect(try fixture.run("tool").status == 0)
+
+        // The watch does see a file that is open.
+        let control = OpenFileWatch(fixture.programs)
+        let writer = try FileHandle(forWritingTo: fixture.programs.appendingPathComponent("tool"))
+        defer { try? writer.close() }
+        control.start()
+        #expect(control.stop().count == 1)
     }
 
     @Test func aStandInThatIsStillOpenForWritingIsNamedAsBusy() throws {
@@ -89,13 +95,14 @@ private final class OpenFileWatch: @unchecked Sendable {
     private var seen: Set<String> = []
     private var stopped = false
 
-    init(folder: String) { self.folder = folder }
+    /// The system reports paths without symbolic links, so only the two last names of the folder are compared.
+    init(_ folder: URL) { self.folder = "/" + folder.pathComponents.suffix(2).joined(separator: "/") + "/" }
 
     func start() {
         let began = DispatchSemaphore(value: 0)
         Thread.detachNewThread { [self] in
             began.signal()
-            while !lock.withLock({ stopped }) { look() }
+            repeat { look() } while !lock.withLock({ stopped })
             ended.signal()
         }
         began.wait()
@@ -110,7 +117,7 @@ private final class OpenFileWatch: @unchecked Sendable {
         let files = FileManager.default
         for descriptor in (try? files.contentsOfDirectory(atPath: "/proc/self/fd")) ?? [] {
             guard let path = try? files.destinationOfSymbolicLink(atPath: "/proc/self/fd/\(descriptor)"),
-                path.hasPrefix(folder + "/") else { continue }
+                path.contains(folder) else { continue }
             _ = lock.withLock { seen.insert(path) }
         }
     }
