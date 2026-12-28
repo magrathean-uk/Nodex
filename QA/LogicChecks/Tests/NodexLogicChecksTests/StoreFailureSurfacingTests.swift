@@ -318,6 +318,8 @@ struct StoreFailureSurfacingTests {
                     /// number of the save that fails.
                     @MainActor func launch(failing: Int? = nil) throws -> Int {
                         let container = try DataContainer.openPersistentStore(url: store)
+                        // A context is only valid while its container lives.
+                        defer { withExtendedLifetime(container) {} }
                         var saves = 0
                         DataMigration.migrateIfNeeded(context: container.mainContext, defaults: defaults, save: {
                             saves += 1
@@ -329,6 +331,7 @@ struct StoreFailureSurfacingTests {
                     /// Opens the store anew and compares every row in it with the expected ones.
                     @MainActor func report(_ step: String, saves: Int, metrics expected: [MetricRecord]) throws {
                         let container = try DataContainer.openPersistentStore(url: store)
+                        defer { withExtendedLifetime(container) {} }
                         let servers = try container.mainContext.fetch(FetchDescriptor<ServerConfigRecord>())
                             .map { $0.toHostConfig() }.sorted { $0.port < $1.port }
                         let metrics = try container.mainContext.fetch(FetchDescriptor<MetricRecordData>())
