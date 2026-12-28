@@ -104,6 +104,97 @@ final class FleetSummaryPolicyTests: XCTestCase {
         XCTAssertEqual(index.board(filter: .favorites, now: now, pollInterval: interval).total.serverCount, 1)
     }
 
+    /// Asks two indexes that were fed the same: one for the board, one for each group alone.
+    private func assertGroupsMatchBoard(
+        _ whole: FleetSummaryIndex, _ single: FleetSummaryIndex, filter: FleetFilter, at date: Date,
+        polled: Set<UUID>? = nil, line: UInt = #line
+    ) {
+        let board = whole.board(filter: filter, now: date, pollInterval: interval, polledServerIDs: polled)
+        let ids = single.groupIDs(filter: filter)
+        XCTAssertEqual(ids, board.groups.map(\.id), line: line)
+        let groups = ids.compactMap {
+            single.group($0, filter: filter, now: date, pollInterval: interval, polledServerIDs: polled)
+        }
+        XCTAssertEqual(groups, board.groups, line: line)
+    }
+
+    func testOneGroupAloneEqualsTheSameGroupOnTheBoard() {
+        let a = member("alpha", group: "Web", tags: ["eu"]), b = member("bravo", group: "Db", favourite: true)
+        let c = member("charlie", group: "Db", tags: ["eu"]), d = member("delta")
+        let whole = FleetSummaryIndex(members: [a, b, c, d]), single = FleetSummaryIndex(members: [a, b, c, d])
+        func set(_ value: FleetLatestReadings?, for id: UUID) {
+            whole.setReadings(value, for: id)
+            single.setReadings(value, for: id)
+        }
+        set(readings(age: 1, cpu: 85, memory: 95), for: a.id)
+        set(readings(age: 1, disk: 97), for: b.id)
+        set(readings(age: 70, cpu: 91), for: c.id)
+        let filters: [FleetFilter] = [.all, .favorites, .noGroup, .group("Db"), .group("Gone"), .tag("eu"), .tag("gone")]
+        // Forward past the delayed, stale and confirmed limits, a day in the background, and a clock set back.
+        for offset in [0, 14, 15, 30, 60, 120, 300, 86_400, 0] as [TimeInterval] {
+            for filter in filters {
+                for polled in [nil, [], [a.id], [c.id]] as [Set<UUID>?] {
+                    assertGroupsMatchBoard(
+                        whole, single, filter: filter, at: now.addingTimeInterval(offset), polled: polled)
+                }
+            }
+        }
+        // New and cleared readings within one cache period.
+        set(readings(age: 0, cpu: 99), for: d.id)
+        assertGroupsMatchBoard(whole, single, filter: .all, at: now)
+        set(nil, for: a.id)
+        assertGroupsMatchBoard(whole, single, filter: .all, at: now)
+        // Moved, starred, and removed servers.
+        var moved = b
+        moved.groupName = "Web"
+        moved.isFavorite = false
+        for members in [[a, moved, c, d], [a, c], []] {
+            whole.updateMembers(members)
+            single.updateMembers(members)
+            for filter in filters { assertGroupsMatchBoard(whole, single, filter: filter, at: now) }
+        }
+        XCTAssertEqual(single.boardBuildCount, 0)
+    }
+
+    func testAGroupAgesAndFollowsTheSelectionWithoutABoard() {
+        let a = member("alpha", group: "Web"), b = member("bravo", group: "Db")
+        let index = FleetSummaryIndex(members: [a, b])
+        index.setReadings(readings(age: 0), for: a.id)
+        func web(after offset: TimeInterval, polled: UUID) -> FleetCoverage? {
+            index.group(
+                .named("Web"), filter: .all, now: now.addingTimeInterval(offset), pollInterval: interval,
+                polledServerIDs: [polled])?.summary.coverage
+        }
+        XCTAssertEqual(web(after: 0, polled: a.id)?.fresh, 1)
+        // No poll succeeded since: the clock alone ages the reading.
+        XCTAssertEqual(web(after: 25, polled: a.id)?.delayed, 1)
+        XCTAssertEqual(web(after: 3_600, polled: a.id)?.stale, 1)
+        XCTAssertEqual(web(after: 3_600, polled: b.id)?.notConnected, 1)
+        XCTAssertEqual(web(after: 3_600, polled: b.id)?.stale, 0)
+        XCTAssertNil(index.group(.named("Gone"), filter: .all, now: now, pollInterval: interval))
+    }
+
+    func testATickBuildsOneBoardForAnyNumberOfGroupCards() {
+        let members = (0..<20).map { member("server \($0)", group: "Group \($0 / 2)") }
+        let index = FleetSummaryIndex(members: members)
+        for tick in 1...3 {
+            let date = now.addingTimeInterval(Double(tick) * 15)
+            _ = index.board(filter: .all, now: date, pollInterval: interval)
+            for id in index.groupIDs(filter: .all) {
+                XCTAssertNotNil(index.group(id, filter: .all, now: date, pollInterval: interval))
+            }
+            XCTAssertEqual(index.boardBuildCount, tick)
+            XCTAssertEqual(index.groupComputeCount, tick * 10)
+        }
+        // One new reading in the same period: one group is summarised again, whoever asks first.
+        index.setReadings(readings(age: 1), for: members[0].id)
+        for id in index.groupIDs(filter: .all) {
+            _ = index.group(id, filter: .all, now: now.addingTimeInterval(45), pollInterval: interval)
+        }
+        XCTAssertEqual(index.groupComputeCount, 31)
+        XCTAssertEqual(index.boardBuildCount, 3)
+    }
+
     func testRemovedServerLosesItsReadings() {
         let a = member("alpha"), b = member("bravo")
         let index = FleetSummaryIndex(members: [a, b])

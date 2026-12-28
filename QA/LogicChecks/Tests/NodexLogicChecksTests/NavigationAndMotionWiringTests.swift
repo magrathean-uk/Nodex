@@ -54,6 +54,15 @@ struct NavigationAndMotionWiringTests {
         #expect(view.contains("switchServerAndReconnect(id)"))
     }
 
+    /// Every group card has a clock of its own, so only the summary card may put a whole board together.
+    @Test func fleetGroupCardsReadOnlyTheirOwnGroup() throws {
+        let board = try source("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift")
+        #expect(board.components(separatedBy: "index.board(").count == 2)
+        let cards = try #require(board.range(of: "ForEach(groupIDs, id: \\.self)"))
+        #expect(board[cards.upperBound...].contains("index.group("))
+        #expect(!board[cards.upperBound...].contains("index.board("))
+    }
+
     /// The short readings of the other servers go through the gate, ask the user nothing and never use sudo.
     @Test func fleetCheckUsesTheGateWithoutPromptsOrSudo() throws {
         let check = try source("Nodex/App/AppViewModel+FleetCheck.swift")

@@ -82,13 +82,18 @@ struct FleetBoardSection: View {
         let options = filterOptions
         let filter = options.contains(filterSelection) ? filterSelection : .all
         let _ = syncIndex()
-        let groupIDs = currentBoard(filter: filter, now: .now).groups.map(\.id)
+        // Read here, not in the clocks, so that a new selection or interval redraws every card at once.
+        let polled = polledServerIDs
+        let pollInterval = viewModel.configuredPollInterval
+        let groupIDs = index.groupIDs(filter: filter)
 
         // A failed poll changes nothing the board reads, so a clock ages the readings. The period
         // matches the cache bucket in FleetSummaryIndex. One clock per card keeps each a list section.
         TimelineView(.periodic(from: .now, by: 15)) { context in
             summaryCard(
-                filter: filter, options: options, board: currentBoard(filter: filter, now: context.date),
+                filter: filter, options: options,
+                board: index.board(
+                    filter: filter, now: context.date, pollInterval: pollInterval, polledServerIDs: polled),
                 now: context.date)
         }
             .task(id: viewModel.servers.map(\.id)) {
@@ -102,18 +107,14 @@ struct FleetBoardSection: View {
         if groupIDs.count > 1 {
             ForEach(groupIDs, id: \.self) { id in
                 TimelineView(.periodic(from: .now, by: 15)) { context in
-                    if let group = currentBoard(filter: filter, now: context.date).groups.first(where: { $0.id == id }) {
+                    // Only this group: a whole board per card made every tick cost groups times groups.
+                    if let group = index.group(
+                        id, filter: filter, now: context.date, pollInterval: pollInterval, polledServerIDs: polled) {
                         groupCard(group, now: context.date)
                     }
                 }
             }
         }
-    }
-
-    private func currentBoard(filter: FleetFilter, now: Date) -> FleetBoard {
-        index.board(
-            filter: filter, now: now, pollInterval: viewModel.configuredPollInterval,
-            polledServerIDs: polledServerIDs)
     }
 
     /// Only the selected server is ever polled, and not while the app is disconnected from it.
