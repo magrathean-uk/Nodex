@@ -147,6 +147,71 @@ struct LogAndUptimeToolTests {
         #expect(UptimeCheckStore.load(for: first, sshPort: 22, defaults: defaults).count == 1)
     }
 
+    /// A screen keeps the list of one server while the selection moves on, and an edit made in it arrives late.
+    @Test func aLateEditNeverReachesTheListOfAnotherServer() throws {
+        let suite = "nodex-uptime-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (first, second) = (UUID(), UUID())
+        let site = try UptimeCheckPolicy.makeCheck(kind: .http, target: "one.invalid", number: "")
+        let other = try UptimeCheckPolicy.makeCheck(kind: .ping, target: "two.invalid", number: "")
+        let late = try UptimeCheckPolicy.makeCheck(kind: .tcp, target: "one.invalid", number: "443")
+        func list(_ serverID: UUID) -> UptimeCheckList {
+            UptimeCheckStore.list(for: serverID, sshPort: serverID == first ? 22 : 2222, defaults: defaults)
+        }
+        func save(_ list: UptimeCheckList, selected: UUID?) -> Bool {
+            UptimeCheckStore.save(list, selectedServerID: selected, defaults: defaults)
+        }
+        UptimeCheckStore.save([site], for: first, defaults: defaults)
+        UptimeCheckStore.save([other], for: second, defaults: defaults)
+
+        // The form adds, an open menu deletes; the second server or none is selected by then.
+        let shown = list(first)
+        for edit in [shown.adding(late), shown.removing(site)] {
+            for selected in [second, nil] {
+                #expect(!save(edit, selected: selected))
+                #expect(list(first).checks == [site])
+                #expect(list(second).checks == [other])
+            }
+        }
+
+        // Back on the first server the same edits count again, for that server only.
+        #expect(save(shown.adding(late), selected: first))
+        #expect(list(first).checks == [site, late])
+        #expect(save(list(first).removing(site), selected: first))
+        #expect(list(first).checks == [late])
+        #expect(list(second).checks == [other])
+
+        // A deleted server gets no list back from a screen that still shows it.
+        let deleted = list(first)
+        UptimeCheckStore.remove(first, defaults: defaults)
+        #expect(!save(deleted.removing(late), selected: second))
+        #expect(list(first).checks.map(\.target) == ["127.0.0.1:22"])
+    }
+
+    /// A refused edit writes nothing, so a server without a list keeps its default, which follows the SSH port.
+    @Test func aRefusedEditKeepsNoListApartFromAnEmptyOne() throws {
+        let suite = "nodex-uptime-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (first, second) = (UUID(), UUID())
+        let shown = UptimeCheckStore.list(for: first, sshPort: 22, defaults: defaults)
+        #expect(shown.serverID == first)
+        #expect(shown.checks.map(\.target) == ["127.0.0.1:22"])
+        let emptied = shown.removing(try #require(shown.checks.first))
+
+        #expect(!UptimeCheckStore.save(emptied, selectedServerID: second, defaults: defaults))
+        #expect(defaults.data(forKey: UptimeCheckStore.key) == nil)
+        for (server, port) in [(first, 2200), (second, 2222)] {
+            let checks = UptimeCheckStore.list(for: server, sshPort: port, defaults: defaults).checks
+            #expect(checks.map(\.target) == ["127.0.0.1:\(port)"])
+        }
+
+        #expect(UptimeCheckStore.save(emptied, selectedServerID: first, defaults: defaults))
+        #expect(UptimeCheckStore.list(for: first, sshPort: 22, defaults: defaults).checks.isEmpty)
+        #expect(UptimeCheckStore.list(for: second, sshPort: 2222, defaults: defaults).checks.count == 1)
+    }
+
     /// Runs a command with only the stand-ins and a few standard tools on PATH.
     private func run(_ command: String, stubs: [String: String]) throws -> (output: String, status: Int32) {
         let files = FileManager.default
