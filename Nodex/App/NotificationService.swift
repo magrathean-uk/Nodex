@@ -172,7 +172,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         default:
             // A default tap opens the notification's server and names the finding, or explains it is gone (issue #35).
             guard let findingID = userInfo[Self.findingIDKey] as? String else { break }
-            NodexIntentRouteStore.queue(
+            await NodexIntentRouteStore.queue(
                 NodexIntentRoute(
                     tabIdentifier: "overview",
                     serverID: serverID,

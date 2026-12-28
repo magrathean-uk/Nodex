@@ -65,17 +65,15 @@ struct NodexIntentRoute: Codable, Equatable {
     var alertFindingID: String? = nil
 }
 
-/// The one route that waits to be opened. Shortcuts, notifications and the widget write it, on any thread.
+/// The one route that waits to be opened. Shortcuts, notifications and the widget write it. All of it runs on the main
+/// actor, so nothing comes between reading the slot and emptying it, and taking one route never removes a newer one.
+/// A lock would not do: UserDefaults reports a change to SwiftUI before the write returns, and SwiftUI may then wait
+/// for the main thread, which could be waiting for that lock.
+@MainActor
 enum NodexIntentRouteStore {
-    /// Held from reading the slot to emptying it, so that taking one route never removes a newer one. Recursive,
-    /// because UserDefaults reports a change before the write returns, and the tab shell then takes the route.
-    private static let lock = NSRecursiveLock()
-
     static func queue(_ route: NodexIntentRoute) {
         guard let data = try? JSONEncoder().encode(route) else { return }
-        lock.withLock {
-            NodexSystemSurfaceStorage.defaults.set(data, forKey: AppViewModel.userDefaultsIntentRouteKey)
-        }
+        NodexSystemSurfaceStorage.defaults.set(data, forKey: AppViewModel.userDefaultsIntentRouteKey)
     }
 
     static var hasPending: Bool {
@@ -83,18 +81,14 @@ enum NodexIntentRouteStore {
     }
 
     static func consume() -> NodexIntentRoute? {
-        lock.withLock {
-            let route = pending()
-            if route != nil { empty() }
-            return route
-        }
+        let route = pending()
+        if route != nil { empty() }
+        return route
     }
 
     /// Drops a route that can act on a server. An opened alert only shows its server and finding, so it stays.
     static func dropAction() {
-        lock.withLock {
-            if let route = pending(), route.alertFindingID == nil { empty() }
-        }
+        if let route = pending(), route.alertFindingID == nil { empty() }
     }
 
     private static func pending() -> NodexIntentRoute? {
@@ -597,7 +591,7 @@ struct OpenNodexTabIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: tab.rawValue,
                 serverID: nil,
@@ -637,7 +631,7 @@ struct OpenServerInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: tab.rawValue,
                 serverID: server.id,
@@ -662,7 +656,7 @@ struct RefreshCurrentServerIntent: AppIntent {
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.overview.rawValue,
                 serverID: nil,
@@ -697,7 +691,7 @@ struct RefreshServerInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.overview.rawValue,
                 serverID: server.id,
@@ -732,7 +726,7 @@ struct OpenServiceInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.services.rawValue,
                 serverID: service.serverID,
@@ -766,7 +760,7 @@ struct OpenContainerInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.docker.rawValue,
                 serverID: container.serverID,
@@ -806,7 +800,7 @@ struct RunServiceActionInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.services.rawValue,
                 serverID: service.serverID,
@@ -846,7 +840,7 @@ struct RunContainerActionInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.docker.rawValue,
                 serverID: container.serverID,
@@ -880,7 +874,7 @@ struct RunHealthChecksInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.settings.rawValue,
                 serverID: server.id,
@@ -914,7 +908,7 @@ struct OpenLogsInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.settings.rawValue,
                 serverID: server.id,
@@ -948,7 +942,7 @@ struct RunUptimeChecksInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.settings.rawValue,
                 serverID: server.id,
@@ -988,7 +982,7 @@ struct CreateSupportBundleInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.settings.rawValue,
                 serverID: server.id,
