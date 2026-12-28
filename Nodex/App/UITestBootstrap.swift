@@ -78,6 +78,7 @@ enum UITestBootstrap {
         let context = container.mainContext
         deleteAll(ServerConfigRecord.self, in: context)
         deleteAll(KnownHostKeyRecord.self, in: context)
+        deleteAll(KnownHostTrustEventRecord.self, in: context)
         deleteAll(SSHKeyRecord.self, in: context)
         deleteAll(MetricRecordData.self, in: context)
         try? context.save()
