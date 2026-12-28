@@ -61,6 +61,9 @@ struct NavigationAndMotionWiringTests {
         let cards = try #require(board.range(of: "ForEach(groupIDs, id: \\.self)"))
         #expect(board[cards.upperBound...].contains("index.group("))
         #expect(!board[cards.upperBound...].contains("index.board("))
+        // Low Power Mode and heat change the interval without a redraw, so both clocks read it at every tick.
+        let live = "now: context.date, pollInterval: viewModel.configuredPollInterval,"
+        #expect(board.components(separatedBy: live).count == 3)
     }
 
     /// The short readings of the other servers go through the gate, ask the user nothing and never use sudo.

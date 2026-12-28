@@ -82,9 +82,10 @@ struct FleetBoardSection: View {
         let options = filterOptions
         let filter = options.contains(filterSelection) ? filterSelection : .all
         let _ = syncIndex()
-        // Read here, not in the clocks, so that a new selection or interval redraws every card at once.
+        // Read here so that a new selection or interval redraws every card at once. The clocks read the interval
+        // again, because Low Power Mode and heat change it without a redraw.
         let polled = polledServerIDs
-        let pollInterval = viewModel.configuredPollInterval
+        let _ = viewModel.configuredPollInterval
         let groupIDs = index.groupIDs(filter: filter)
 
         // A failed poll changes nothing the board reads, so a clock ages the readings. The period
@@ -93,7 +94,8 @@ struct FleetBoardSection: View {
             summaryCard(
                 filter: filter, options: options,
                 board: index.board(
-                    filter: filter, now: context.date, pollInterval: pollInterval, polledServerIDs: polled),
+                    filter: filter, now: context.date, pollInterval: viewModel.configuredPollInterval,
+                    polledServerIDs: polled),
                 now: context.date)
         }
             .task(id: viewModel.servers.map(\.id)) {
@@ -109,7 +111,8 @@ struct FleetBoardSection: View {
                 TimelineView(.periodic(from: .now, by: 15)) { context in
                     // Only this group: a whole board per card made every tick cost groups times groups.
                     if let group = index.group(
-                        id, filter: filter, now: context.date, pollInterval: pollInterval, polledServerIDs: polled) {
+                        id, filter: filter, now: context.date, pollInterval: viewModel.configuredPollInterval,
+                        polledServerIDs: polled) {
                         groupCard(group, now: context.date)
                     }
                 }
