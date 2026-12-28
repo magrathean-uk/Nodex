@@ -5,8 +5,7 @@ import Testing
 /// for `df` and `timeout`.
 struct StaticPollStorageTests {
     static func poll(df: String) throws -> (output: String, status: Int32) {
-        let script = try CommandFallbackRuntimeTests.run("print(SSHCommand.staticPoll.raw)", withCallers: true)
-            .joined(separator: "\n")
+        let script = try CommandFallbackRuntimeTests.script("staticPoll")
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-df-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -253,7 +253,7 @@ struct ServerDetailPersistenceTests {
     }
 
     func tempKeyFile(_ contents: String) -> String {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-key-\\(UUID().uuidString)")
+        let url = harnessDirectory.appendingPathComponent("nodex-key-\\(UUID().uuidString)")
         try? Data(contents.utf8).write(to: url)
         return url.path
     }
@@ -666,12 +666,9 @@ struct ServerDetailPersistenceTests {
                 ServerConfigRecord.self, SSHKeyRecord.self, MetricRecordData.self, KnownHostKeyRecord.self,
                 KnownHostTrustEventRecord.self,
             ])
-            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-order-\\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: temp) }
             func open(_ name: String, allowsSave: Bool = true) throws -> ModelContainer {
                 try ModelContainer(for: schema, configurations: [ModelConfiguration(
-                    name, schema: schema, url: temp.appendingPathComponent(name + ".store"),
+                    name, schema: schema, url: harnessDirectory.appendingPathComponent(name + ".store"),
                     allowsSave: allowsSave, cloudKitDatabase: .none
                 )])
             }
@@ -1214,15 +1211,7 @@ struct ServerDetailPersistenceTests {
     static let sourceFiles = [
         "Nodex/UI/Screens/Onboarding/ServerSetupCoordinator.swift",
         "Nodex/UI/Screens/Onboarding/ServerDraft.swift",
-        "Nodex/Models/Stores/ServerPersistenceStore.swift",
-        "Nodex/Models/Stores/HostKeyTrustStore.swift",
-        "Nodex/Models/Stores/MetricsStore.swift",
-        "Nodex/Models/Stores/CredentialStore.swift",
-        "Nodex/Models/Data/PersistentModels.swift",
-        "Nodex/Models/Data/MetricRecordData.swift",
-        "Nodex/Models/Models.swift",
-        "Nodex/Core/Utils/Logging.swift",
-    ]
+    ] + ServerPersistenceOrderTests.sourceFiles
 
     static let expected = [
         // #14

@@ -575,15 +575,8 @@ struct BackgroundAlertingRuntimeTests {
     /// The text of `func name` (signature to closing brace) in comment- and string-stripped source.
     private func body(of name: String, in source: String) throws -> String {
         let start = try #require(source.range(of: "func \(name)"), "no func \(name)")
-        let open = try #require(source[start.upperBound...].firstIndex(of: "{"))
-        var depth = 0
-        var index = open
-        while index < source.endIndex {
-            if source[index] == "{" { depth += 1 }
-            if source[index] == "}" { depth -= 1; if depth == 0 { break } }
-            index = source.index(after: index)
-        }
-        return String(source[start.lowerBound...index])
+        let braces = try #require(SourceScan.braces(in: source.unicodeScalars, from: start.upperBound), "func \(name) is unbalanced")
+        return String(source[start.lowerBound...braces.upperBound])
     }
 
     /// The text between the parentheses of the first call of `needle` (which ends in "("), balanced.

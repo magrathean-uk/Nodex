@@ -143,9 +143,7 @@ struct NetworkReadinessRuntimeTests {
         }
         // Network readings need no sudo, so that tab does not ask for it.
         #expect(!network.contains("SudoSuggestionBanner"))
-        let polling = try text("Nodex/App/AppViewModel+Polling.swift")
         let refresh = try ConnectionLifecycleRuntimeTests.declaration("func refreshCapabilities() async {", in: "Nodex/App/AppViewModel+Polling.swift")
-        #expect(!polling.isEmpty)
         // A failed check is not marked ready.
         #expect(!refresh.components(separatedBy: "} catch {").last!.contains("capabilitiesReady = true"))
     }

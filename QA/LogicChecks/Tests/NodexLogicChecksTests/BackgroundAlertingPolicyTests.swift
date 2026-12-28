@@ -974,8 +974,7 @@ struct ResetAppServerListTests {
     func deletedServersStayGoneAfterAnAddAndARelaunch() throws {
         let program = DemoModeDisableTests.prelude + DemoModeDisableTests.actions + #"""
 
-            let storeURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nodex-reset-\(UUID().uuidString).store")
+            let storeURL = harnessDirectory.appendingPathComponent("Reset.store")
 
             @MainActor
             func server(_ name: String) -> HostConfig {

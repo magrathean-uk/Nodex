@@ -96,12 +96,9 @@ struct PersistentStoreAvailabilityTests {
             import SwiftData
 
             Task { @MainActor in
-                let directory = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("nodex-store-\\(UUID().uuidString)", isDirectory: true)
-                try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let broken = directory.appendingPathComponent("Broken.store")
+                let broken = harnessDirectory.appendingPathComponent("Broken.store")
                 try! Data(repeating: 0x5A, count: 8192).write(to: broken)
-                let healthy = directory.appendingPathComponent("Nodex.store")
+                let healthy = harnessDirectory.appendingPathComponent("Nodex.store")
 
                 var openThrew = false
                 do { _ = try DataContainer.openPersistentStore(url: broken) } catch { openThrew = true }
@@ -156,9 +153,7 @@ struct PersistentStoreAvailabilityTests {
             let damaged = Data(repeating: 0x5A, count: 8192)
 
             Task { @MainActor in
-                let directory = files.temporaryDirectory
-                    .appendingPathComponent("nodex-aside-\\(UUID().uuidString)", isDirectory: true)
-                try! files.createDirectory(at: directory, withIntermediateDirectories: true)
+                let directory = harnessDirectory
                 let store = directory.appendingPathComponent("Nodex.store")
                 try! damaged.write(to: store)
                 func folders() -> [URL] {

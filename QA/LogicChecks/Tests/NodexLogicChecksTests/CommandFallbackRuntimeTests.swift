@@ -14,41 +14,7 @@ struct CommandFallbackRuntimeTests {
 
     /// Every declaration in `path` that starts with `start`, each through its matching closing brace.
     static func declarations(_ start: String, in path: String) throws -> [String] {
-        let text = try SourceHarness.text(path)
-        var found: [String] = []
-        var searchFrom = text.startIndex
-        while let range = text.range(of: start, range: searchFrom..<text.endIndex) {
-            let chars = Array(text[range.lowerBound...])
-            var depth = 0
-            var index = 0
-            var inString = false
-            var inLineComment = false
-            var end: Int?
-            while index < chars.count, end == nil {
-                let char = chars[index]
-                let next: Character? = index + 1 < chars.count ? chars[index + 1] : nil
-                if inLineComment {
-                    if char == "\n" { inLineComment = false }
-                } else if inString {
-                    if char == "\\" { index += 1 } else if char == "\"" { inString = false }
-                } else if char == "/" && next == "/" {
-                    inLineComment = true
-                } else if char == "\"" {
-                    inString = true
-                } else if char == "{" {
-                    depth += 1
-                } else if char == "}" {
-                    depth -= 1
-                    if depth == 0 { end = index }
-                }
-                index += 1
-            }
-            guard let end else { throw SourceHarnessError.compileFailed("unbalanced \(start) in \(path)") }
-            found.append(String(chars[0...end]))
-            searchFrom = range.upperBound
-        }
-        if found.isEmpty { throw SourceHarnessError.compileFailed("missing \(start) in \(path)") }
-        return found
+        try SourceHarness.declarations(start, in: path)
     }
 
     static func run(_ scenarios: String, withCallers: Bool = false) throws -> [String] {
@@ -80,6 +46,16 @@ struct CommandFallbackRuntimeTests {
             linkNodexCore: true
         )
         return output.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    private static let scripts = OncePerKey<String>()
+
+    /// The text of one of the app's commands, such as `services`, as SSHCommands.swift writes it. The program that
+    /// prints it is built once per command.
+    static func script(_ command: String) throws -> String {
+        try scripts.value(for: command) {
+            try run("print(SSHCommand.\(command).raw)", withCallers: true).joined(separator: "\n")
+        }
     }
 
     /// The app's MonitoringService reads (cut by name from Stores.swift) over the same SSHClient, so the plan

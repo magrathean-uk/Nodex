@@ -178,17 +178,13 @@ struct DemoModeDisableTests {
             )
         }
 
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nodex-demo-\\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
         /// A launch: a new container and context on the same on-disk store, and a fresh store load.
         @MainActor
         func launch(_ name: String, secrets: MemorySecureStore) throws -> (ServerPersistenceStore, ModelContainer) {
             let schema = Schema([
                 ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
             ])
-            let url = directory.appendingPathComponent("\\(name).store")
+            let url = harnessDirectory.appendingPathComponent("\\(name).store")
             let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: url)])
             let context = ModelContext(container)
             KnownHostsStore.shared.configure(context: context)

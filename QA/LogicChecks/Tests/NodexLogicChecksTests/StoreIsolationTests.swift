@@ -6,7 +6,7 @@ import Testing
 /// Issue #26 items 15, 16, 31, 34, round 2 (lane I8, D66, D68): time-weighted averages, store writes on
 /// short-lived contexts, one-save host-key removal, persisted thinning, bounded retry queue. Real store code.
 struct StoreIsolationTests {
-    private static let modelSources = [
+    static let modelSources = [
         "Nodex/Models/Models.swift",
         "Nodex/Models/Data/PersistentModels.swift",
         "Nodex/Models/Data/MetricRecordData.swift",

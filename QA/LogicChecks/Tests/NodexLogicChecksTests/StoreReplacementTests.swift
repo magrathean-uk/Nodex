@@ -21,8 +21,7 @@ struct StoreReplacementTests {
 
             struct Boom: Error {}
             let files = FileManager.default
-            let directory = files.temporaryDirectory
-                .appendingPathComponent("nodex-replace-\\(UUID().uuidString)", isDirectory: true)
+            let directory = harnessDirectory
             let store = directory.appendingPathComponent("Nodex.store")
             let damaged = Data(repeating: 0x5A, count: 8192)
 
@@ -34,10 +33,8 @@ struct StoreReplacementTests {
 
             Task { @MainActor in
                 do {
-                    try files.createDirectory(at: directory, withIntermediateDirectories: true)
                     try damaged.write(to: store)
             \(body)
-                    try? files.removeItem(at: directory)
                     exit(0)
                 } catch {
                     print(error)
