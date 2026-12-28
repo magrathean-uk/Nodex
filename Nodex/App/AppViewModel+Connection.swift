@@ -173,6 +173,11 @@ extension AppViewModel {
         pollTask != nil && connectionState != .connected && !hasCurrentConnectAttempt && reconnectTask == nil
     }
 
+    /// Going to the background stopped that loop, and nothing has ended or replaced the session since.
+    var isPollingPaused: Bool {
+        resumesPollingOnReturn && !hasSessionWork && connectionState != .disconnected
+    }
+
     private var hasCurrentConnectAttempt: Bool {
         guard let attempt = connectAttemptInFlight else { return false }
         return attempt.token == connectionAttemptToken && attempt.serverID == selectedServerID

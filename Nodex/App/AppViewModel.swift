@@ -220,6 +220,8 @@ final class AppViewModel {
     var isSceneActive = true
     /// Going to the background ended a poll loop that went on after a failed reading.
     @ObservationIgnored var resumesPollingOnReturn = false
+    /// The poll loop that a return started again (`pollTaskToken`), until the app is left.
+    @ObservationIgnored var resumedPollLoop: UUID?
 
     var consecutiveFailures = 0
     /// The failed poll that `consecutiveFailures` counted last (`inFlightPollOnceToken`).

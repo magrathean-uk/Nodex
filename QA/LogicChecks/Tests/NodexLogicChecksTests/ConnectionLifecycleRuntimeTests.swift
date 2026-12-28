@@ -1011,6 +1011,7 @@ struct ConnectionLifecycleRuntimeTests {
         var backgroundDisconnectTask: Task<Void, Never>?
         var isSceneActive = true
         var resumesPollingOnReturn = false
+        var resumedPollLoop: UUID?
         var consecutiveFailures = 0
         var countedFailedPoll: UUID?
         let maxConsecutiveFailures = 5

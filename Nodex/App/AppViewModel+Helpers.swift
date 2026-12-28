@@ -29,16 +29,18 @@ extension AppViewModel {
         screensAreInFront()
         reconcileBackgroundAlertsWhenConnected()
 
-        let resumesPolling = resumesPollingOnReturn
+        let resumesPolling = isPollingPaused
         resumesPollingOnReturn = false
         guard !isManuallyDisconnected, !servers.isEmpty else { return }
 
         // Back before the session ended: polling that went on after a failed reading goes on, also without
-        // Auto-connect. Anything that connected, ended or held the server meanwhile decides instead.
-        if connectionState == .connected
-            || (resumesPolling && !hasSessionWork && connectionState != .disconnected && !sshClient.isHeld(hostConfig.id)) {
+        // Auto-connect. Anything that connected, ended or held the server meanwhile decides instead. Every window
+        // reports its return, and the error can still stand when the second one does.
+        if connectionState == .connected || (resumesPolling && !sshClient.isHeld(hostConfig.id))
+            || (isPollingAfterAFailure && resumedPollLoop == pollTaskToken) {
             if pollTask == nil {
                 startPolling()
+                if resumesPolling { resumedPollLoop = pollTaskToken }
             } else {
                 resumeRequestedFeaturePolls()
             }
@@ -61,6 +63,7 @@ extension AppViewModel {
     /// cadence and skip the fetches that fall due, and none starts, until the scene is active again (#16).
     /// This and sceneDidEnterBackground() are for the whole app: NodexApp calls them once no window is active.
     func sceneDidBecomeInactive() {
+        resumedPollLoop = nil
         featurePollCoordinator.isPaused = true
     }
 
@@ -68,11 +71,13 @@ extension AppViewModel {
         isSceneActive = false
         cancelFleetCheck()
         scheduleBackgroundHealthCheck()
-        guard !isManuallyDisconnected, hasSessionWork else { return }
+        resumedPollLoop = nil
+        // App Lock may have covered the last return: the polling is then still paused, and the session still open.
+        guard !isManuallyDisconnected, hasSessionWork || isPollingPaused else { return }
 
         // An attempt goes on for the time an open session gets, because the user may be approving the sign-in in
         // another app. What it opens ends with the grace time like any other session.
-        let wasPollingAfterAFailure = isPollingAfterAFailure
+        let wasPollingAfterAFailure = isPollingAfterAFailure || isPollingPaused
         if connectionState == .connected || wasPollingAfterAFailure { cancelAllTasks() }
         resumesPollingOnReturn = wasPollingAfterAFailure
 

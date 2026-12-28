@@ -97,6 +97,73 @@ struct FailedPollRuntimeTests {
         })
     }
 
+    /// Two windows report the same return, and the first resumed poll has not answered yet.
+    @Test(.timeLimit(.minutes(5)))
+    func aSecondWindowKeepsTheResumedPolling() throws {
+        let lines = try Self.run(#"""
+            let model = await connected("windows")
+            model.autoConnect = true
+            model.monitoringService.pollOutcomes = [refused]
+            await waitUntil("a poll fails") { isError(model) }
+            let before = await attempts(model)
+            model.sceneDidEnterBackground()
+            model.monitoringService.holdNextPoll = true
+            model.sceneDidBecomeActive()
+            let resumed = model.pollTaskToken
+            await waitUntil("the resumed poll is held") { model.monitoringService.isHoldingPoll }
+            print("error=\(isError(model))")
+            model.sceneDidBecomeActive()
+            await pause(200)
+            print("same loop=\(model.pollTaskToken == resumed && model.pollTask != nil) new-attempts=\(await attempts(model) - before)")
+            model.monitoringService.releasePoll(throwing: refused)
+            await waitUntil("polling works again") { model.connectionState == .connected }
+
+            // Any later return with an error connects again, as before.
+            model.monitoringService.pollOutcomes = [refused]
+            await waitUntil("another poll fails") { isError(model) }
+            model.sceneDidBecomeInactive()
+            model.sceneDidBecomeActive()
+            await waitUntil("it connects again") { model.connectionState == .connected }
+            print("later new-attempts=\(await attempts(model) - before)")
+            """#)
+        #expect(lines == ["error=true", "same loop=true new-attempts=0", "later new-attempts=1"])
+    }
+
+    /// The user comes back within the grace time, does not unlock the app and leaves again.
+    @Test(.timeLimit(.minutes(5)))
+    func aReturnUnderAppLockStillEndsTheSession() throws {
+        let lines = try Self.run(#"""
+            let model = await connected("lock")
+            model.autoConnect = false
+            model.monitoringService.pollOutcomes = [refused]
+            await waitUntil("a poll fails") { isError(model) }
+            model.sceneDidEnterBackground()
+            model.cancelBackgroundDisconnect()  // what App Lock's cover does in place of sceneDidBecomeActive()
+            await pause(1_000)
+            print("covered error=\(isError(model)) polling=\(model.pollTask != nil)")
+            model.sceneDidEnterBackground()
+            let away = model.backgroundDisconnectTask != nil
+            model.sceneDidBecomeActive()
+            await waitUntil("polling works again") { model.connectionState == .connected }
+            print("grace=\(away) unlocked polling=\(model.pollTask != nil)")
+
+            model.monitoringService.pollOutcomes = [refused]
+            await waitUntil("another poll fails") { isError(model) }
+            model.sceneDidEnterBackground()
+            model.cancelBackgroundDisconnect()
+            model.sceneDidEnterBackground()
+            await pause(1_300)
+            print("left state=\(model.connectionState)")
+            model.cancelBackgroundDisconnect()
+            model.sceneDidEnterBackground()
+            print("ended grace=\(model.backgroundDisconnectTask != nil)")
+            """#)
+        #expect(lines == [
+            "covered error=true polling=false", "grace=true unlocked polling=true", "left state=disconnected",
+            "ended grace=false",
+        ])
+    }
+
     /// The poll loop and three refreshes wait for the same poll.
     @Test(.timeLimit(.minutes(5)))
     func aSharedFailureCountsOnce() throws {
