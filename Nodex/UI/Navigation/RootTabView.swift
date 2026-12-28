@@ -1,6 +1,7 @@
 import NodexCore
 import SwiftUI
 
+/// The tabs. `ContentGate` shows them only while there is a server and onboarding otherwise.
 struct RootTabView: View {
     @Environment(AppViewModel.self) private var viewModel
     @AppStorage("com.nodex.theme") private var themeSelection: Int = 0
@@ -19,16 +20,10 @@ struct RootTabView: View {
     var body: some View {
         ZStack {
             AppBackground().ignoresSafeArea()
-            Group {
-                if viewModel.servers.isEmpty {
-                    OnboardingView(onComplete: handleOnboardingComplete)
-                } else {
-                    RootTabShell(
-                        selectedTab: $selectedTab,
-                        refreshes: $refreshes
-                    )
-                }
-            }
+            RootTabShell(
+                selectedTab: $selectedTab,
+                refreshes: $refreshes
+            )
             if showInitialSync {
                 let attempt = initialSyncAttempt
                 InitialSyncOverlay(
@@ -55,7 +50,6 @@ struct RootTabView: View {
             }
         }
         .animation(DS.contentReveal, value: showInitialSync)
-        .animation(DS.springSnappy, value: viewModel.servers.isEmpty)
         .preferredColorScheme(colorSchemeOverride)
         .sensoryFeedback(viewModel.hapticEvent.sensoryFeedback, trigger: viewModel.hapticTrigger)
         .hostKeyPromptPresentation()
@@ -147,29 +141,6 @@ struct RootTabView: View {
         } else {
             Task { await viewModel.stopNetworkStreaming() }
         }
-    }
-    /// False keeps onboarding open: the server could not be saved.
-    private func handleOnboardingComplete(_ result: ServerSetupResult) -> Bool {
-        guard viewModel.addServer(result.server) else { return false }
-        let decision = ServerAddFlowPolicy.decision(
-            for: result,
-            autoConnect: viewModel.autoConnect,
-            connectionIssue: viewModel.connectionIssue(for: result.server),
-            isDemoMode: viewModel.isDemoMode
-        )
-        if decision.shouldOpenSettings {
-            viewModel.shouldNavigateToSettings = true
-        }
-        if decision.shouldConnect {
-            beginInitialSync()
-            Task {
-                await viewModel.connect(
-                    assumeConnected: result.shouldConnect,
-                    preservePrefetch: true
-                )
-            }
-        }
-        return true
     }
     private var colorSchemeOverride: ColorScheme? {
         switch themeSelection {

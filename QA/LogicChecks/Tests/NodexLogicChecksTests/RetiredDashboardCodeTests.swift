@@ -28,6 +28,28 @@ struct RetiredDashboardCodeTests {
         }
     }
 
+    /// First launch, the last deletion, a reset and the end of the demo all reach the one onboarding of the gate.
+    /// The other one is the sheet in Settings that adds a server.
+    @Test func onlyTheGateShowsOnboardingInPlaceOfTheTabs() throws {
+        let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
+        let onboarding = try #require(gate.range(of: "} else if !hasCompletedOnboarding || !viewModel.hasAnyServers {"))
+        let tabs = try #require(gate.range(of: "RootTabView()"))
+        let between = gate[onboarding.upperBound..<tabs.lowerBound]
+        #expect(between.contains("onboardingFlow") && between.contains("} else {"))
+        #expect(try source("Nodex/App/AppViewModel.swift").contains("var hasAnyServers: Bool { !servers.isEmpty }"))
+        var users: [String: Int] = [:]
+        for path in try SourceScan.swiftFiles(roots: ["Nodex/"]) {
+            let text = SourceScan.stripCommentsAndStrings(try String(contentsOf: path, encoding: .utf8))
+            for call in ["RootTabView()", "OnboardingFlow(", "OnboardingView("] where text.contains(call) {
+                users["\(call) \(path.lastPathComponent)", default: 0] += text.components(separatedBy: call).count - 1
+            }
+        }
+        #expect(users == [
+            "RootTabView() ContentGate.swift": 1, "OnboardingFlow( ContentGate.swift": 1,
+            "OnboardingFlow( OnboardingView.swift": 1, "OnboardingView( SettingsView.swift": 1,
+        ])
+    }
+
     @Test func onboardingWrapperTakesNoDiscardedDraft() throws {
         let text = try source("Nodex/UI/Screens/Onboarding/OnboardingView.swift")
         let start = try #require(text.range(of: "struct OnboardingView"))

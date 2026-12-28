@@ -76,45 +76,32 @@ struct OnboardingBottomBar: View {
     var primaryDisabled: Bool = false
     var isLoading: Bool = false
     var loadingTitle: String? = nil
-    var secondaryTitle: String? = nil
-    var onSecondary: (() -> Void)? = nil
     let onPrimary: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppViewModel.self) private var viewModel
 
     var body: some View {
-        VStack(spacing: AppSpacing.m) {
-            Button(action: onPrimary) {
-                if isLoading {
-                    HStack(spacing: AppSpacing.s) {
-                        ProgressView()
-                        Text(loadingTitle ?? primaryTitle)
-                    }
-                } else {
-                    Text(primaryTitle)
+        Button(action: onPrimary) {
+            if isLoading {
+                HStack(spacing: AppSpacing.s) {
+                    ProgressView()
+                    Text(loadingTitle ?? primaryTitle)
                 }
-            }
-            .primaryActionButton()
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("onboarding.primary")
-            .accessibilityLabel(primaryTitle)
-            .disabled(primaryDisabled)
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    guard !primaryDisabled else { return }
-                    viewModel.triggerHaptic(.light)
-                }
-            )
-
-            if let secondaryTitle, let onSecondary {
-                Button(secondaryTitle) {
-                    viewModel.triggerHaptic(.light)
-                    onSecondary()
-                }
-                .secondaryActionButton()
-                .accessibilityIdentifier("onboarding.secondary")
+            } else {
+                Text(primaryTitle)
             }
         }
+        .primaryActionButton()
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("onboarding.primary")
+        .accessibilityLabel(primaryTitle)
+        .disabled(primaryDisabled)
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                guard !primaryDisabled else { return }
+                viewModel.triggerHaptic(.light)
+            }
+        )
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: isLoading)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: primaryTitle)
     }

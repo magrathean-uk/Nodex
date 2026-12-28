@@ -1633,7 +1633,7 @@ struct ConnectionLifecycleRuntimeTests {
         let held = model.sshClient.isHeld(deleted.id)
         model.deleteServer(deleted.id)  // Settings: Delete Server
         print("deleted-held=\(held) after-delete=\(model.sshClient.isHeld(deleted.id))")
-        // Add Server again for d.example:22 with "Later" (RootTabView.handleOnboardingComplete adds it and,
+        // Add Server again for d.example:22 with "Later" (the settings screen adds it and,
         // without credentials, does not connect); the detail screen then saves a password, and its leave
         // reconnects (an automatic connect).
         var fresh = HostConfig(hostname: "d.example")
