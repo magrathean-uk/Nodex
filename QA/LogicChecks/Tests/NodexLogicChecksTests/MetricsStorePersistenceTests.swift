@@ -112,7 +112,6 @@ struct MetricsStorePersistenceTests {
         #expect(output == ["failures=0 queued=1", "history=[9.0, 10.0, 11.0]", "stored=[9.0, 10.0, 11.0]"])
     }
 
-    /// `saved` is what a context of its own reads from the store, so rows that only the cache still shows do not count.
     @Test(.timeLimit(.minutes(5)))
     func aFailedClearSaysSoAndDropsNothing() throws {
         let output = try Self.run("""
@@ -129,6 +128,7 @@ struct MetricsStorePersistenceTests {
                 try seed.save()
                 store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30, timestamp: now)
 
+                // `saved` is read by a context of its own, so rows that only the cache still shows do not count.
                 @MainActor func state() throws -> String {
                     let shown = store.records(for: serverID, since: .distantPast).compactMap(\\.cpuUsage)
                     let saved = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>())
