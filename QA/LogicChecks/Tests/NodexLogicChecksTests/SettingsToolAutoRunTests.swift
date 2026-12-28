@@ -69,27 +69,31 @@ struct SettingsToolAutoRunTests {
             import NodexCore
             struct Server { let id: UUID; let displayName: String }
             struct Failed: LocalizedError { var errorDescription: String? { "no answer" } }
+            @MainActor var usedServers: [UUID] = []
             @MainActor final class Settings {
                 let servers = [Server(id: UUID(), displayName: "one"), Server(id: UUID(), displayName: "two")]
                 var selectedServerID: UUID?
                 var asked: [String] = []
+                init() { usedServers += servers.map(\\.id) }
                 /// What each request writes once it is let go on; nil fails it.
                 var answers: [CheckedContinuation<[String: Data]?, Never>] = []
                 func createSupportBundle(includeDocker: Bool, includeJournal: Bool) async throws -> URL {
                     let server = servers.first { $0.id == selectedServerID }!
                     asked.append(server.displayName)
+                    let request = asked.count
                     guard let files = await withCheckedContinuation({ answers.append($0) }) else { throw Failed() }
-                    return try ExportFolder.temporary.writeFolder(files, named: "b.nodexbundle", serverID: server.id)
+                    return try ExportFolder.temporary.writeFolder(files, named: "b.nodexbundle", serverID: server.id, request: request)
                 }
             }
             @MainActor final class Screen {
-                let settings = Settings()
+                let settings: Settings
                 let autoRunServerID: UUID?
                 var didAutoRun = false, includeDocker = true, includeJournal = false, isWorking = false
                 var bundleURL: URL?
                 var status: ToolStatusMessage?
                 var requests = ShareRequestTracker()
-                init(selected: Int = 0) {
+                init(selected: Int = 0, sharing shared: Settings? = nil) {
+                    settings = shared ?? Settings()
                     autoRunServerID = settings.servers[0].id
                     settings.selectedServerID = settings.servers[selected].id
                 }
@@ -105,7 +109,6 @@ struct SettingsToolAutoRunTests {
                     let folder = ExportFolder.temporary.root.appendingPathComponent(settings.servers[0].id.uuidString)
                     return (try? FileManager.default.contentsOfDirectory(atPath: folder.path).count) ?? 0
                 }
-                deinit { for server in settings.servers { ExportFolder.temporary.remove(serverID: server.id) } }
             }
             \(SourceHarness.waitUntil)
             Task { @MainActor in
@@ -116,12 +119,15 @@ struct SettingsToolAutoRunTests {
                     await waitUntil("the bundle is asked for") { screen.settings.answers.count == 1 }
                     screen.settings.answers[0].resume(returning: nil)
                     await first.value
-                    screen.settings.selectedServerID = screen.settings.servers[1].id
-                    let again = Task { await screen.appear() }
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    screen.show("failed")
-                    if screen.settings.answers.count > 1 { screen.settings.answers[1].resume(returning: nil) }
-                    await again.value
+                    // First on the same server, which the route did name.
+                    for (label, server) in [("back", 0), ("switched", 1)] {
+                        screen.settings.selectedServerID = screen.settings.servers[server].id
+                        let again = Task { await screen.appear() }
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        screen.show(label)
+                        guard screen.settings.answers.count == 1 else { exit(0) }
+                        await again.value
+                    }
                     // An explicit tap still works.
                     let tap = Task { await screen.tapCreate() }
                     await waitUntil("the tap asks") { screen.settings.asked.count == 2 }
@@ -149,25 +155,35 @@ struct SettingsToolAutoRunTests {
                     await older.value
                     screen.show("reversed")
                     print("reversed: same link=\\(shared == screen.bundleURL) kept=\\(screen.kept)")
+                    // The screen was left and opened again: the next bundle takes the place of the one before.
+                    let reopened = Screen(sharing: screen.settings)
+                    let next = Task { await reopened.tapCreate() }
+                    await waitUntil("the new screen asks") { screen.settings.answers.count == 3 }
+                    screen.settings.answers[2].resume(returning: ["next.txt": Data()])
+                    await next.value
+                    reopened.show("reopened")
+                    print("reopened: kept=\\(screen.kept)")
                     let third = Task { await screen.tapCreate() }
-                    await waitUntil("the third one asks") { screen.settings.answers.count == 3 }
-                    screen.settings.answers[2].resume(returning: nil)
+                    await waitUntil("the last one asks") { screen.settings.answers.count == 4 }
+                    screen.settings.answers[3].resume(returning: nil)
                     await third.value
-                    screen.show("replaced")
-                    print("replaced: kept=\\(screen.kept)")
+                    screen.show("failed")
                 }
+                for server in usedServers { ExportFolder.temporary.remove(serverID: server) }
                 exit(0)
             }
             dispatchMain()
             """)
         #expect(output == [
-            "failed: asked=[\"one\"] files=[] failed=true busy=false",
+            "back: asked=[\"one\"] files=[] failed=true busy=false",
+            "switched: asked=[\"one\"] files=[] failed=true busy=false",
             "tapped: asked=[\"one\", \"two\"] files=[\"tapped.txt\"] failed=false busy=false",
             "moved: asked=[] files=[] failed=false busy=false",
             "reversed: asked=[\"one\", \"one\"] files=[\"new.txt\"] failed=false busy=false",
             "reversed: same link=true kept=1",
-            "replaced: asked=[\"one\", \"one\", \"one\"] files=[] failed=true busy=false",
-            "replaced: kept=0",
+            "reopened: asked=[\"one\", \"one\", \"one\"] files=[\"next.txt\"] failed=false busy=false",
+            "reopened: kept=1",
+            "failed: asked=[\"one\", \"one\", \"one\", \"one\"] files=[] failed=true busy=false",
         ])
     }
 

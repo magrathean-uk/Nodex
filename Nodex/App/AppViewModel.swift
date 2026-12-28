@@ -222,6 +222,8 @@ final class AppViewModel {
     var consecutiveFailures = 0
     let maxConsecutiveFailures = 5
     let maxActionTranscriptEntries = 100
+    /// The support bundles asked for since launch, which deletes the earlier ones.
+    @ObservationIgnored var supportBundleRequests = 0
     let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
     let userDefaultsServersKey = "com.nodex.servers"
     let userDefaultsAutoConnectKey = "com.nodex.autoconnect"

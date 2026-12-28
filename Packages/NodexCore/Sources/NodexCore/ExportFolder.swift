@@ -20,22 +20,41 @@ public struct ExportFolder: Sendable {
         return url
     }
 
-    /// Writes several files into one folder and returns it. Each call gets a place of its own, so an earlier request
-    /// that ends later never changes what a newer one shares. `removeFolder` deletes one that is no longer wanted.
-    public func writeFolder(_ files: [String: Data], named name: String, serverID: UUID) throws -> URL {
-        let folder = try createFolder(for: serverID)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-            .appendingPathComponent(name, isDirectory: true)
-        try createFolder(at: folder)
-        for (file, contents) in files {
-            try write(contents, to: folder.appendingPathComponent(file))
+    /// Writes several files into one folder and returns it. `request` numbers the requests in the order they began,
+    /// and each has a place of its own. A newer folder replaces the earlier ones of the server. A request that ends
+    /// after a newer one has written changes nothing and throws `Superseded`; one that fails leaves nothing behind.
+    public func writeFolder(
+        _ files: [String: Data], named name: String, serverID: UUID, request: Int
+    ) throws -> URL {
+        let place = try createFolder(for: serverID)
+        guard try requests(in: place).allSatisfy({ $0 < request }) else { throw Superseded() }
+        let own = place.appendingPathComponent(Self.requestPrefix + "\(request)", isDirectory: true)
+        let folder = own.appendingPathComponent(name, isDirectory: true)
+        do {
+            try createFolder(at: folder)
+            for (file, contents) in files {
+                try write(contents, to: folder.appendingPathComponent(file))
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: own)
+            throw error
+        }
+        for earlier in try requests(in: place) where earlier < request {
+            try? FileManager.default.removeItem(at: place.appendingPathComponent(Self.requestPrefix + "\(earlier)"))
         }
         return folder
     }
 
-    /// Removes what one `writeFolder` call created.
-    public func removeFolder(_ folder: URL) {
-        try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
+    public struct Superseded: LocalizedError {
+        public var errorDescription: String? { "A newer export of this server replaced this one." }
+    }
+
+    private static let requestPrefix = "request-"
+
+    private func requests(in place: URL) throws -> [Int] {
+        try FileManager.default.contentsOfDirectory(atPath: place.path).compactMap { name in
+            name.hasPrefix(Self.requestPrefix) ? Int(name.dropFirst(Self.requestPrefix.count)) : nil
+        }
     }
 
     public func remove(serverID: UUID) {

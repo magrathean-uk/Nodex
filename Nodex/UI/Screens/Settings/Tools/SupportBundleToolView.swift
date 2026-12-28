@@ -114,7 +114,6 @@ struct SupportBundleToolView: View {
         // A new attempt retires any earlier share, and only this attempt may publish a result.
         let token = requests.begin(serverID: settings.selectedServerID)
         let serverName = settings.servers.first { $0.id == token.serverID }?.displayName ?? "the selected server"
-        if let bundleURL { ExportFolder.temporary.removeFolder(bundleURL) }
         bundleURL = nil
         status = nil
         isWorking = true
@@ -122,10 +121,7 @@ struct SupportBundleToolView: View {
         do {
             let url = try await settings.createSupportBundle(
                 includeDocker: includeDocker, includeJournal: includeJournal)
-            guard requests.isCurrent(token) else {
-                ExportFolder.temporary.removeFolder(url)
-                return
-            }
+            guard requests.isCurrent(token) else { return }
             bundleURL = url
             status = .success("Bundle ready for \(serverName).")
         } catch {
