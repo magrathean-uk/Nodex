@@ -539,7 +539,7 @@ extension AppViewModel {
             let feedback: RefreshFeedback = lastUpdated == before ? .skipped : .succeeded
             if config.publicIPEnabled, publicIP == nil {
                 // The poll above may have just started a lookup; this waits for that one instead of asking again.
-                await lookUpPublicIP(for: config).value
+                await waitForPublicIP(lookUpPublicIP(for: config))
                 guard mayApplyResult(for: config.id) else { return .skipped }
             }
             return feedback

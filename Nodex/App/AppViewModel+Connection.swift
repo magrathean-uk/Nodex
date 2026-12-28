@@ -364,6 +364,18 @@ extension AppViewModel {
         return lookup
     }
 
+    /// Waits until the lookup ends or the caller is cancelled. A refresh that is given up must not hold back the next
+    /// one until the lookup answers, and the lookup goes on for whoever else waits.
+    func waitForPublicIP(_ lookup: Task<Void, Never>) async {
+        let ended = AsyncStream<Void> { continuation in
+            Task {
+                await lookup.value
+                continuation.finish()
+            }
+        }
+        for await _ in ended {}
+    }
+
     func cancelAllTasks() {
         connectionAttemptToken = UUID()
         pollTask?.cancel()

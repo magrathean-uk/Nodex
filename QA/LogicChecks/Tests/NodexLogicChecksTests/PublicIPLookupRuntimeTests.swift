@@ -165,6 +165,19 @@ struct PublicIPLookupRuntimeTests {
                 await settle()
                 show("off", model)
             }
+            // A refresh is given up while it waits: it ends at once, and the lookup goes on for the next refresh.
+            do {
+                let model = AppViewModel()
+                let refresh = Task { await model.refreshMetricsNow() }
+                await waitUntil("the refresh asks") { model.asked == 1 }
+                await settle()
+                refresh.cancel()
+                show("cancelled", model, "\(await refresh.value)")
+                let next = Task { await model.refreshMetricsNow() }
+                await settle()
+                await answer(model, 0, "192.0.2.6")
+                show("cancelled-next", model, "\(await next.value)")
+            }
             // Another server is selected while a refresh waits: it asks for itself, and the late answer is dropped.
             do {
                 let model = AppViewModel()
@@ -190,6 +203,7 @@ struct PublicIPLookupRuntimeTests {
         ("func mayApplyResult(", "Nodex/App/AppViewModel+Connection.swift"),
         ("func seedPublicIPIfNeeded(", "Nodex/App/AppViewModel+Connection.swift"),
         ("func lookUpPublicIP(", "Nodex/App/AppViewModel+Connection.swift"),
+        ("func waitForPublicIP(", "Nodex/App/AppViewModel+Connection.swift"),
         ("func cancelAllTasks()", "Nodex/App/AppViewModel+Connection.swift"),
         ("func performPollOnce()", "Nodex/App/AppViewModel+Polling.swift"),
         ("func pollOnce()", "Nodex/App/AppViewModel+Polling.swift"),
@@ -217,6 +231,8 @@ struct PublicIPLookupRuntimeTests {
             "interval \(row(1, "none", ["failure"], failed: true))",
             "retry \(row(2, "192.0.2.3", ["failure", "192.0.2.3"])) succeeded",
             "off \(row(0, "none", []))",
+            "cancelled \(row(1, "none", [], running: true)) skipped",
+            "cancelled-next \(row(1, "192.0.2.6", ["192.0.2.6"])) succeeded",
             "switched \(row(2, "none", [], running: true)) skipped",
             "switched-answered \(row(2, "192.0.2.5", ["192.0.2.5"]))",
         ] {
