@@ -293,6 +293,44 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("added false true"), "\(output)")
     }
 
+    /// A service recovered, and while an alert about the disk is being posted, before the recovery is announced,
+    /// something changes. A rule that is gone or edited announces no recovery and clears nothing; a change to
+    /// another rule, or a foreground check that still sees the fault, leaves the recovery as it was (D85, D141).
+    @Test func aRuleThatChangesDuringTheDeliveryAnnouncesNoRecovery() throws {
+        let output = try runStore("""
+            let disk = UUID(), named = UUID()
+            let diskRule = HealthRule.threshold(id: disk, metric: .disk, warning: 80, critical: 95, enabled: true)
+            func service(_ name: String) -> HealthRule {
+                .serviceFailed(id: named, serviceName: name, severity: .critical, enabled: true)
+            }
+            let old = [diskRule, service("nginx.service")]
+            let fault = finding(named, "Service failed: nginx.service")
+            @MainActor func run(_ label: String, _ change: (UUID) -> Void) async {
+                let server = UUID()
+                BackgroundAlertStore.setEnabled(true, serverID: server)
+                _ = await cycle(server, [fault])
+                let next = await cycle(server, [finding(disk, "DISK threshold")], duringPost: { _ in change(server) })
+                print(label, next.posted.count, next.cleared == [fault.id], next.recovered, firingTitles(server))
+            }
+            func save(_ rules: [HealthRule]) -> (UUID) -> Void {
+                { _ = BackgroundAlertStore.rulesChanged(serverID: $0, from: old, to: rules) }
+            }
+            await run("nothing", { _ in })
+            await run("removed", save([diskRule]))
+            await run("edited", save([diskRule, service("caddy.service")]))
+            await run("unrelated", save(old + [.portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)]))
+            await run("still failing", { foreground($0, [fault]) })
+            await run("switched off", { BackgroundAlertStore.setEnabled(false, serverID: $0) })
+            """)
+        let announced = "1 true [\"Service failed: nginx.service\"] [\"DISK threshold\"]"
+        #expect(output.contains("nothing \(announced)"), "\(output)")
+        #expect(output.contains("removed 1 false [] [\"DISK threshold\"]"), "\(output)")
+        #expect(output.contains("edited 1 false [] [\"DISK threshold\"]"), "\(output)")
+        #expect(output.contains("unrelated \(announced)"), "\(output)")
+        #expect(output.contains("still failing \(announced)"), "\(output)")
+        #expect(output.contains("switched off 1 true [] []"), "\(output)")
+    }
+
     /// A check that could not read the rules moves only the connection's time, not the rules'.
     @Test func onlyACheckOfEveryRuleMovesTheRulesTime() throws {
         let output = try runStore("""
