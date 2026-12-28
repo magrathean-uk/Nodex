@@ -474,6 +474,28 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// #176: only the hosts whose row was saved count as added, become selected or name what was left out. The
+    /// rest are reported, and importing the same text again adds them without a second copy of the others.
+    @Test(.timeLimit(.minutes(5)))
+    func importReportsOnlySavedHosts() throws {
+        try Self.expectLines([
+            "import-both-beside added=2 not-saved=0 skipped=0 keys=1 forwards=1 servers=a.example,c.example,d.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-first-beside added=1 not-saved=1 skipped=0 keys=1 forwards=0 servers=a.example,c.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-second-beside added=1 not-saved=1 skipped=0 keys=0 forwards=1 servers=a.example,d.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-neither-beside added=0 not-saved=2 skipped=0 keys=0 forwards=0 servers=a.example listed=true selected=a.example favourites=1 catalogue=false",
+            "import-both-alone added=2 not-saved=0 skipped=0 keys=1 forwards=1 servers=c.example,d.example listed=true selected=c.example favourites=0 catalogue=true",
+            "import-first-alone added=1 not-saved=1 skipped=0 keys=1 forwards=0 servers=c.example listed=true selected=c.example favourites=0 catalogue=true",
+            "import-second-alone added=1 not-saved=1 skipped=0 keys=0 forwards=1 servers=d.example listed=true selected=d.example favourites=0 catalogue=true",
+            "import-neither-alone added=0 not-saved=2 skipped=0 keys=0 forwards=0 servers= listed=true selected=none favourites=0 catalogue=false",
+            "import-both-again added=0 not-saved=0 skipped=2 keys=0 forwards=0 servers=a.example,c.example,d.example listed=true selected=a.example favourites=1 catalogue=false",
+            "import-first-again added=1 not-saved=0 skipped=1 keys=0 forwards=1 servers=a.example,c.example,d.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-second-again added=1 not-saved=0 skipped=1 keys=1 forwards=0 servers=a.example,d.example,c.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-neither-again added=2 not-saved=0 skipped=0 keys=1 forwards=1 servers=a.example,c.example,d.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-unread added=0 not-saved=2 skipped=0 keys=0 forwards=0 servers= listed=true selected=missing favourites=0 catalogue=false",
+            "import-read-again added=1 not-saved=0 skipped=1 keys=0 forwards=1 servers=a.example,c.example,d.example listed=true selected=a.example favourites=0 catalogue=true",
+        ])
+    }
+
     /// D37 (b): onboarding's Test Connection, an explicit user action, shows the first trust prompt for a
     /// host whose saved server is held (that server stays held). The harness cannot build the SwiftUI
     /// onboarding view, so the scenario calls the view model function its Test Connection calls, then runs
@@ -916,9 +938,15 @@ struct ConnectionLifecycleRuntimeTests {
     @MainActor final class FakeServerStore {
         var servers: [HostConfig] = []
         var favoriteServerIDs: Set<UUID> = []
-        let loadFailed = false
+        var loadFailed = false
         func save() {}
-        func add(_ server: HostConfig) -> Bool { servers.append(server); return true }
+        /// Hosts whose row is not saved; the list then stays as it was, as in ServerPersistenceStore.add.
+        var refusedHosts: Set<String> = []
+        func add(_ server: HostConfig) -> Bool {
+            guard !loadFailed, !refusedHosts.contains(server.hostname) else { return false }
+            servers.append(server)
+            return true
+        }
         /// A refused save keeps the row, as ServerPersistenceStore.delete does.
         var refuseDelete = false
         func delete(_ id: UUID, metricsStore: FakeMetricsStore) -> Bool {
@@ -965,6 +993,15 @@ struct ConnectionLifecycleRuntimeTests {
         let metricsStore = FakeMetricsStore()
         var favoriteServerIDs: Set<UUID> = []
         var serversLoadFailed = false
+        /// What the next read of the saved servers finds; nil while they still cannot be read.
+        var rowsAfterRetry: [HostConfig]?
+        func retryServerLoad() {
+            guard let rowsAfterRetry else { return }
+            serverStore.loadFailed = false
+            serverStore.servers = rowsAfterRetry
+            serversLoadFailed = false
+            servers = rowsAfterRetry
+        }
         var alertHistoryByServerID: [UUID: [String]] = [:]
         var alertOverridesByServerID: [UUID: [String]] = [:]
         func saveAlertOverrides() {}
@@ -1686,6 +1723,55 @@ struct ConnectionLifecycleRuntimeTests {
         print("import-first selected=\(empty.servers.first { $0.id == empty.selectedServerID }?.hostname ?? "none") servers=\(empty.servers.count)")
     }
 
+    /// Two hosts, of which the store saves both, only one, or none, beside a selected server and without one.
+    @MainActor func importWithRefusedSaves() async {
+        let hosts = [
+            SSHConfigHostCandidate(alias: "c", hostname: "c.example", username: "ops", identityFile: "~/.ssh/id_ed25519"),
+            SSHConfigHostCandidate(alias: "d", hostname: "d.example", username: "ops", localForwards: [SSHConfigForwardRule(bindPort: 8080, targetHost: "localhost", targetPort: 80)]),
+        ]
+        @MainActor func report(_ name: String, _ model: AppViewModel, _ summary: SSHConfigImportSummary, refreshes: Int) {
+            let selected = model.servers.first { $0.id == model.selectedServerID }?.hostname
+            print("import-\(name) added=\(summary.added) not-saved=\(summary.notSaved) skipped=\(summary.skipped)"
+                + " keys=\(summary.withoutKeyFile) forwards=\(summary.withoutForwards)"
+                + " servers=\(model.servers.map(\.hostname).joined(separator: ",")) listed=\(model.servers == model.serverStore.servers)"
+                + " selected=\(selected ?? (model.selectedServerID == nil ? "none" : "missing"))"
+                + " favourites=\(model.favoriteServerIDs.count) catalogue=\(model.surfaceRefreshes > refreshes)")
+        }
+        let schedules: [(String, Set<String>)] = [
+            ("both", []), ("first", ["d.example"]), ("second", ["c.example"]), ("neither", ["c.example", "d.example"]),
+        ]
+        for (name, refused) in schedules {
+            let model = makeModel("import-\(name)")
+            model.favoriteServerIDs = [model.hostConfig.id]
+            model.serverStore.refusedHosts = refused
+            report("\(name)-beside", model, model.importSSHConfigHosts(hosts), refreshes: 0)
+
+            let empty = makeModel("import-\(name)-empty")
+            empty.serverStore.servers = []
+            empty.servers = []
+            empty.selectedServerID = nil
+            empty.serverStore.refusedHosts = refused
+            report("\(name)-alone", empty, empty.importSSHConfigHosts(hosts), refreshes: 0)
+
+            // The same text again, once the store saves: only what is missing is added.
+            let refreshes = model.surfaceRefreshes
+            model.serverStore.refusedHosts = []
+            report("\(name)-again", model, model.importSSHConfigHosts(hosts), refreshes: refreshes)
+        }
+
+        // The saved servers could not be read: nothing is added until they can, and then c is no new host.
+        let unread = makeModel("import-unread")
+        let rows = unread.servers + [HostConfig(hostname: "c.example", username: "ops", authMethod: .none)]
+        unread.serverStore.servers = []
+        unread.serverStore.loadFailed = true
+        unread.servers = []
+        unread.serversLoadFailed = true
+        unread.selectedServerID = rows[0].id
+        report("unread", unread, unread.importSSHConfigHosts(hosts), refreshes: 0)
+        unread.rowsAfterRetry = rows
+        report("read-again", unread, unread.importSSHConfigHosts(hosts), refreshes: 0)
+    }
+
     /// Runs alone, after deletedServerTakesItsHolds.
     @MainActor func onboardingTestOfHeldHost() async {
         let center = HostKeyPromptCenter.shared
@@ -2079,6 +2165,7 @@ struct ConnectionLifecycleRuntimeTests {
             }
             group.addTask { await refusedDeleteKeepsTheServer() }
             group.addTask { await importBesideAConnectedServer() }
+            group.addTask { await importWithRefusedSaves() }
             group.addTask { await retryOfferedAfterSwitchToHeldServer() }
             group.addTask { await servicesResultAfterHold() }
             group.addTask { await connectTappedForAnotherServer() }
