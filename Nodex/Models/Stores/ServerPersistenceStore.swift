@@ -387,7 +387,8 @@ final class ServerPersistenceStore {
     private func normalizeKeychainIDsIfNeeded() {
         guard !servers.isEmpty else { return }
         var updatedServers: [HostConfig] = []
-        var didChange = false
+        /// Copied, not moved: the saved rows read the old items until the new references are saved.
+        var copies: [(oldID: String, newID: String)] = []
 
         for server in servers {
             var updated = server
@@ -397,14 +398,14 @@ final class ServerPersistenceStore {
             let canonicalAuthIDs = [targetAuthID, CredentialIdentifiers.alternateAuth(for: server.id)]
             switch server.authMethod {
             case .password(let id) where !canonicalAuthIDs.contains(id):
-                if migrateKeychainData(from: id, to: targetAuthID) {
+                if copyKeychainData(from: id, to: targetAuthID) {
                     updated.authMethod = .password(keychainID: targetAuthID)
-                    didChange = true
+                    copies.append((id, targetAuthID))
                 }
             case .keyData(let id) where !canonicalAuthIDs.contains(id):
-                if migrateKeychainData(from: id, to: targetAuthID) {
+                if copyKeychainData(from: id, to: targetAuthID) {
                     updated.authMethod = .keyData(keychainID: targetAuthID)
-                    didChange = true
+                    copies.append((id, targetAuthID))
                 }
             default:
                 break
@@ -412,25 +413,31 @@ final class ServerPersistenceStore {
 
             if let sudoID = server.sudoKeychainID {
                 let targetSudoID = KeychainID.sudo(for: server.id)
-                if migrateKeychainData(from: sudoID, to: targetSudoID) {
+                if copyKeychainData(from: sudoID, to: targetSudoID) {
                     updated.sudoKeychainID = targetSudoID
-                    didChange = true
+                    copies.append((sudoID, targetSudoID))
                 }
             }
 
             updatedServers.append(updated)
         }
 
-        if didChange {
-            servers = updatedServers
-            save()
+        guard !copies.isEmpty else { return }
+        let before = servers
+        servers = updatedServers
+        if save() {
+            for copy in copies { credentialVault.clearAuthSecret(id: copy.oldID) }
+        } else {
+            // The rows still name the old items, which are all there. The next launch tries again.
+            restage(previous: before)
+            for copy in copies { credentialVault.clearAuthSecret(id: copy.newID) }
         }
     }
 
-    private func migrateKeychainData(from oldID: String, to newID: String) -> Bool {
+    private func copyKeychainData(from oldID: String, to newID: String) -> Bool {
         guard oldID != newID else { return false }
         do {
-            return try credentialVault.migrateSecret(from: oldID, to: newID) == newID
+            return try credentialVault.copySecret(from: oldID, to: newID) == newID
         } catch {
             return false
         }

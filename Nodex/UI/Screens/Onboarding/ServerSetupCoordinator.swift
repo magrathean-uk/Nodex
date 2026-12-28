@@ -812,10 +812,12 @@ struct ServerSetupCoordinator {
         var finished = result
         finished.sudoOverwrite = nil
         finished.keyFilePassphraseOverwrite = nil
-        if let passphrase = result.keyFilePassphraseOverwrite,
-            (try? credentials.saveString(passphrase, id: KeychainID.authPassphrase(for: result.server.id))) == nil {
-            finished.committedAuth = false
-            finished.problems.append(.credentialWriteFailed)
+        if let passphrase = result.keyFilePassphraseOverwrite {
+            if (try? credentials.saveString(passphrase, id: KeychainID.authPassphrase(for: result.server.id))) == nil {
+                finished.committedAuth = false
+                finished.problems.append(.credentialWriteFailed)
+            }
+            deleteSecret(id: trialPassphraseID(for: result.server.id))
         }
         if let password = result.sudoOverwrite {
             if (try? saveSudoPassword(password, serverID: result.server.id)) != nil {
@@ -871,9 +873,15 @@ struct ServerSetupCoordinator {
         case .commit(.keyFilePassphrase(let path, let passphrase)):
             // One item, which the saved row reads: replaced or deleted only after the row is saved.
             guard allStatusesKnown([keyFilePassphraseID]) else { return kept }
+            guard let passphrase else {
+                return AuthOutcome(method: .keyFile(path), committed: true, retiredItemIDs: [keyFilePassphraseID])
+            }
+            // Written to an unused item first. A Keychain that refuses it is known before the row is saved, so a new
+            // address does not connect by itself with the old passphrase (D147).
+            let trialID = trialPassphraseID(for: server.id)
+            guard (try? credentials.saveString(passphrase, id: trialID)) != nil else { return kept }
             return AuthOutcome(
-                method: .keyFile(path), committed: true, retiredItemIDs: passphrase == nil ? [keyFilePassphraseID] : [],
-                keyFilePassphrase: passphrase)
+                method: .keyFile(path), committed: true, newItemIDs: [trialID], keyFilePassphrase: passphrase)
         case .commit(.none):
             return AuthOutcome(method: .none, committed: true, retiredItemIDs: authItemIDs(of: server) + [keyFilePassphraseID])
         }
@@ -916,6 +924,11 @@ struct ServerSetupCoordinator {
     /// row on either slot where it is (ServerPersistenceStore.normalizeKeychainIDsIfNeeded).
     static func alternateAuthID(for serverID: UUID) -> String {
         CredentialIdentifiers.alternateAuth(for: serverID)
+    }
+
+    /// The passphrase of the slot that a server with a key file never uses.
+    private func trialPassphraseID(for serverID: UUID) -> String {
+        KeychainID.passphraseCompanion(for: Self.alternateAuthID(for: serverID))
     }
 
     /// The Keychain items the server's current auth credential reads.

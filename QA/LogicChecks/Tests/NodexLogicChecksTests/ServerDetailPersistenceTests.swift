@@ -818,6 +818,27 @@ struct ServerDetailPersistenceTests {
                 print("r4f3legacy:loaded=\\(slot(locked, id)),stableCopy=\\(env.vault.hasSecret(id: KeychainID.auth(for: id))),next=\\(describe(relaunch(container, env), env, id))")
             }
 
+            // The same load when the row cannot be saved: the row on disk still names the older items, so they stay,
+            // nothing new is left behind, and the next launch moves them.
+            do {
+                let writable = try open("legacyRefused")
+                let readOnly = try open("legacyRefused", allowsSave: false)
+                let env = Env(context: writable.mainContext)
+                let id = try legacyKeyServer(env)
+                try env.vault.saveString("old-sudo", id: "legacy-sudo")
+                var server = env.store.server(for: id)!
+                server.sudoKeychainID = "legacy-sudo"
+                env.commit(server)
+                let vault = env.secrets.items
+                let refused = ServerPersistenceStore(credentialVault: env.vault, secretLookup: { env.secrets.status(id: $0) })
+                refused.setModelContext(readOnly.mainContext)
+                refused.load()
+                print("legacyRefused:sameVault=\\(env.secrets.items == vault),loaded=\\(describe(refused, env, id)),sudo=\\(refused.server(for: id)?.sudoKeychainID ?? "nil")")
+                let next = relaunch(writable, env)
+                let moved = [KeychainID.auth(for: id), KeychainID.authPassphrase(for: id), KeychainID.sudo(for: id)]
+                print("legacyRefused:next=\\(describe(next, env, id)),moved=\\(Set(env.secrets.items.keys) == Set(moved)),sudo=\\(env.vault.readString(id: KeychainID.sudo(for: id)) ?? "nil")")
+            }
+
             // Medium 4: re-entering the same password only moves its slot, which is not a connection
             // change; a real auth-kind change still is.
             do {
@@ -865,6 +886,8 @@ struct ServerDetailPersistenceTests {
         "r4f2distro:slot=alternate,auth=password,usable=true,password=new-password,fedora=true",
         "r4f3alternate:loaded=alternate,next=slot=alternate,auth=key,usable=true",
         "r4f3legacy:loaded=legacy-key,stableCopy=false,next=slot=stable,auth=key,usable=true",
+        "legacyRefused:sameVault=true,loaded=slot=legacy-key,auth=key,usable=true,sudo=legacy-sudo",
+        "legacyRefused:next=slot=stable,auth=key,usable=true,moved=true,sudo=old-sudo",
         "r4m4reconnect:slotMoved=true,samePassword=false,passwordToKey=true",
         "r4m5delete:rowGone=true,leftovers=0",
         "r4m5copyFailure:loaded=slot=legacy-key,auth=key,usable=true,stableCopy=false",
@@ -921,8 +944,26 @@ struct ServerDetailPersistenceTests {
                 print("refused:\\(name):again=\\(env.secrets.saves - before)")
             }
 
-            // The row is saved, but the Keychain refuses the new passphrase: the old one and the draft stay, and
-            // the failure is named.
+            // The Keychain refuses the new passphrase: that is known before the row is saved, so the edit counts as
+            // incomplete and a new address does not connect by itself.
+            do {
+                let env = Env(context: try open("passphraseRefused").mainContext)
+                let id = UUID()
+                try env.vault.saveString("old-pass", id: KeychainID.authPassphrase(for: id))
+                env.store.add(makeServer(id, auth: .keyFile(keyPath)))
+                try keyFile("ENC:new-pass")
+                let screen = env.open(id)
+                screen.setHost("changed.example", user: "root")
+                screen.typePassphrase("new-pass")
+                env.secrets.saveBudget = 0
+                let edit = ServerDetailLeavePolicy.settingsEdit(
+                    for: screen.form, savedServers: env.store.servers, isDemoMode: false, demoServerID: demoID,
+                    keyOpens: keyOpens, readKeyFile: { try? Data(contentsOf: URL(fileURLWithPath: $0)) })!
+                let attempt = env.coordinator.saveSettingsEdit(edit)!
+                print("passphraseRefused:incomplete=\\(attempt.problems.contains(where: \\.keepsEarlierSignIn)),changed=\\(attempt.secretChanged),\\(reads(env.store.server(for: id), env))")
+            }
+
+            // Only the last write fails: the old passphrase and the draft stay, and the failure is named.
             do {
                 let env = Env(context: try open("passphraseFails").mainContext)
                 let id = UUID()
@@ -942,7 +983,7 @@ struct ServerDetailPersistenceTests {
 
     static let refusedEditExpected = ["replace", "clear", "migrate"].flatMap { name -> [String] in
         let old = "box.example,keyFile=true,passphrase=old-pass,sudo=old-sudo,items=2"
-        let (writes, passphrase, items) = ["replace": (2, "new-pass", 2), "clear": (1, "nil", 1)][name] ?? (1, "old-pass", 2)
+        let (writes, passphrase, items) = ["replace": (3, "new-pass", 2), "clear": (1, "nil", 1)][name] ?? (1, "old-pass", 2)
         return [
             "refused:\(name):saved=false,sameVault=true,\(old)",
             "refused:\(name):next:\(old)",
@@ -951,6 +992,7 @@ struct ServerDetailPersistenceTests {
             "refused:\(name):again=\(writes)",
         ]
     } + [
+        "passphraseRefused:incomplete=true,changed=false,box.example,keyFile=true,passphrase=old-pass,sudo=nil,items=1",
         "passphraseFails:[NodexCore.ServerCredentialProblem.credentialWriteFailed],committed=false,unsaved=true,"
             + "box.example,keyFile=true,passphrase=old-pass,sudo=nil,items=1",
         "passphraseRetry:unsaved=false,box.example,keyFile=true,passphrase=new-pass,sudo=nil,items=1",
