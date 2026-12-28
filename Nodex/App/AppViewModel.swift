@@ -210,6 +210,8 @@ final class AppViewModel {
     var tmuxInsertedServerIDs: Set<UUID> = []
     var servicesSeedTask: Task<Void, Never>?
     var servicesSeedTaskToken = UUID()
+    /// The start-up listing and every refresh of the services take their turn here.
+    @ObservationIgnored var servicesListingOrder = ListingOrder()
     var publicIPTask: Task<Void, Never>?
     var publicIPTaskToken = UUID()
     var networkStreamTask: Task<Void, Never>?

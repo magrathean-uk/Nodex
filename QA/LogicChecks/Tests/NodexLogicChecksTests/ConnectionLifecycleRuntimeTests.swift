@@ -80,6 +80,7 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Services.swift", "func startAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func stopAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServices()"),
+        ("Nodex/App/AppViewModel+Services.swift", "private var newerServicesAnswer:"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServicesForPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func forgetSudoPassword("),
         ("Nodex/App/AppViewModel+Docker.swift", "func startDockerPolling()"),
@@ -1001,6 +1002,7 @@ struct ConnectionLifecycleRuntimeTests {
         var connectAttemptInFlight: (token: UUID, serverID: UUID)?
         var servicesSeedTask: Task<Void, Never>?
         var servicesSeedTaskToken = UUID()
+        var servicesListingOrder = ListingOrder()
         var publicIPTask: Task<Void, Never>?
         var publicIPTaskToken = UUID()
         struct AlertsRead { let task: Task<Void, Never> }

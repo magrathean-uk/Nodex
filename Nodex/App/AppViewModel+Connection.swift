@@ -298,6 +298,7 @@ extension AppViewModel {
         guard services.isEmpty, servicesSeedTask == nil else { return }
         let token = UUID()
         servicesSeedTaskToken = token
+        let request = servicesListingOrder.begin()
         servicesSeedTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -308,7 +309,9 @@ extension AppViewModel {
             do {
                 let result = try await self.monitoringService.fetchServicesDirect(host: config)
                 await MainActor.run {
-                    guard self.mayApplyResult(for: config.id) else { return }
+                    guard self.mayApplyResult(for: config.id),
+                        self.servicesListingOrder.accepts(request, isListing: true)
+                    else { return }
                     self.services = result
                     self.hasServiceListing = true
                     self.servicesError = nil
@@ -317,7 +320,9 @@ extension AppViewModel {
                 }
             } catch {
                 await MainActor.run {
-                    guard self.mayApplyResult(for: config.id) else { return }
+                    guard self.mayApplyResult(for: config.id),
+                        self.servicesListingOrder.accepts(request, isListing: false)
+                    else { return }
                     self.servicesError = error.localizedDescription
                     self.hasServiceListing = false
                     self.lastServicesUpdated = Date()
