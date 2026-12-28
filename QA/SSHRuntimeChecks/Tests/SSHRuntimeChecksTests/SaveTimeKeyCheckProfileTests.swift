@@ -3,8 +3,10 @@ import Testing
 @testable import SSHRuntimeChecks
 
 /// #298: how long Save in the server settings holds the main actor when it has to open the key itself. That happens
-/// when Save comes before the check that follows typing has an answer, and always for a key file from an old version,
-/// which that check does not cover. The times belong to the machine, so it only runs when asked, and in release:
+/// when Save comes before the check that follows typing has an answer. It also happens however late Save comes for a
+/// library key whose passphrase is the text already in the field, because only a change of that text starts the check,
+/// and for a key file from an old version, which the check does not cover. A library key costs the same as an immediate
+/// Save. The times belong to the machine, so it only runs when asked, and in release:
 ///
 ///     NODEX_KEY_CHECK_PROFILE=1 swift test -c release -Xswiftc -enable-testing \
 ///         --package-path QA/SSHRuntimeChecks --filter SaveTimeKeyCheckProfileTests
