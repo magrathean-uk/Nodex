@@ -92,7 +92,7 @@ struct AlertCoverageRuntimeTests {
             return AsyncThrowingStream { continuation in
                 Task {
                     for (index, count) in [Int64.min, 0, Int64.max].enumerated() {
-                        continuation.yield("\(100 + Double(index) / 2) 0.00\neth0: \(count) 0 0 0 0 0 0 0 \(count) 0\n\n__NDX_END__\n")
+                        continuation.yield("\(100 + Double(index) / 2) 0.00\neth0: \(count) 0 0 0 0 0 0 0 \(count) 0 0 0 0 0 0 0\n\n__NDX_END__\n")
                         try? await Task.sleep(nanoseconds: 100_000_000)
                     }
                     continuation.finish()
