@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import NodexCore
 import SwiftUI
@@ -7,7 +8,22 @@ struct BackgroundChecksView: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
-    @State private var reports: [BackgroundCheckReport] = []
+    @State private var shown = Shown()
+    /// Raised when something other than time changes what the list has to say.
+    @State private var revision = 0
+
+    private struct Shown {
+        var reports: [BackgroundCheckReport] = []
+        /// The ages in the list are told from this moment.
+        var date = Date()
+    }
+
+    /// The list is evaluated again as soon as one of these changes.
+    private struct RefreshKey: Equatable {
+        let servers: [UUID: String]
+        let isInFront: Bool
+        let revision: Int
+    }
 
     var body: some View {
         ScreenScaffold(
@@ -21,14 +37,20 @@ struct BackgroundChecksView: View {
                     subtitle: "Add a server first. Background alerts aren't available for the demo server."
                 )
             }
-            ForEach(reports) { report in
+            ForEach(shown.reports) { report in
                 serverCard(report)
             }
         }
-        .task(id: watchedServers.map(\.id)) { reload() }
-        // Checks run while the app is closed, so the stored results can be newer on return.
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { reload() }
+        // Checks run while the app is closed, so the stored results can be newer on return. Reads only what is
+        // stored on this device, and stops while the app or the list is hidden.
+        .task(id: refreshKey) {
+            guard refreshKey.isInFront else { return }
+            await BackgroundCheckRefresh.run { reload(now: $0) }
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: .NSSystemClockDidChange).receive(on: DispatchQueue.main)
+        ) { _ in
+            revision += 1
         }
     }
 
@@ -36,17 +58,31 @@ struct BackgroundChecksView: View {
         viewModel.servers.filter { $0.id != AppViewModel.demoServerConfig.id }
     }
 
-    private func reload() {
+    private var refreshKey: RefreshKey {
+        RefreshKey(
+            servers: Dictionary(watchedServers.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first }),
+            isInFront: scenePhase == .active, revision: revision)
+    }
+
+    /// Returns when time alone next changes one of the reports.
+    private func reload(now: Date) -> Date? {
         let state = BackgroundAlertStore.loadState()
         let rows = HealthWidgetCache().load()?.rows ?? []
-        let now = Date()
-        reports = BackgroundCheckReport.ordered(
-            watchedServers.map { server in
-                BackgroundCheckReport.make(
-                    serverID: server.id, serverName: server.displayName,
-                    isEnabled: BackgroundAlertStore.isEnabled(serverID: server.id), state: state,
-                    row: rows.first { $0.serverID == server.id }, now: now)
-            })
+        let enabled = Set(BackgroundAlertStore.loadConfig().serverIDs)
+        let servers = watchedServers
+        shown = Shown(
+            reports: BackgroundCheckReport.ordered(
+                servers.map { server in
+                    BackgroundCheckReport.make(
+                        serverID: server.id, serverName: server.displayName,
+                        isEnabled: enabled.contains(server.id), state: state,
+                        row: rows.first { $0.serverID == server.id }, now: now)
+                }),
+            date: now)
+        return servers.compactMap {
+            BackgroundCheckReport.nextChange(
+                serverID: $0.id, isEnabled: enabled.contains($0.id), state: state, now: now)
+        }.min()
     }
 
     private func serverCard(_ report: BackgroundCheckReport) -> some View {
@@ -72,67 +108,37 @@ struct BackgroundChecksView: View {
                     }
                 )
             }
-            BackgroundAlertsToggle(serverID: report.id, onChange: { _ in reload() })
+            BackgroundAlertsToggle(serverID: report.id, onChange: { _ in revision += 1 })
         }
     }
 
     private func statusRow(_ report: BackgroundCheckReport) -> some View {
         let look = appearance(of: report)
         return CardRow(
-            title: look.title,
-            subtitle: [look.detail, checkedText(report)].compactMap { $0 }.joined(separator: " "),
+            title: report.title,
+            subtitle: [report.detail, checkedText(report)].compactMap { $0 }.joined(separator: " "),
             leadingIcon: look.icon,
             leadingIconColor: look.color
         )
     }
 
     private func checkedText(_ report: BackgroundCheckReport) -> String? {
-        report.lastChecked.map { "Last checked \($0.formatted(.relative(presentation: .named)))." }
+        report.lastChecked.map {
+            let age = shown.date.formatted(Date.AnchoredRelativeFormatStyle(anchor: $0, presentation: .named))
+            return "Last checked \(age)."
+        }
     }
 
-    private struct Appearance {
-        let title: String
-        var detail: String?
-        let icon: String
-        let color: Color
-    }
-
-    private func appearance(of report: BackgroundCheckReport) -> Appearance {
+    private func appearance(of report: BackgroundCheckReport) -> (icon: String, color: Color) {
         switch report.status {
-        case .off:
-            return Appearance(title: "Alerts are off", icon: "bell.slash", color: DS.textSecondary)
-        case .waiting:
-            return Appearance(
-                title: "Not checked yet", detail: "iOS decides when checks run.", icon: "hourglass",
-                color: DS.textSecondary)
-        case .findings(let severity):
-            let count = report.findings.count
-            return Appearance(
-                title: count == 1 ? "1 active finding" : "\(count) active findings", icon: "bell.badge.fill",
-                color: color(for: severity))
-        case .outOfDate:
-            return Appearance(
-                title: "Out of date",
-                detail: report.lastChecked == nil
-                    ? "No finding is stored, but the clock of this device was wrong during the last check."
-                    : "No finding is stored, but the last check is over an hour old.",
-                icon: "clock.badge.exclamationmark", color: DS.warning)
-        case .snoozed:
-            return Appearance(
-                title: "Snoozed", detail: "Findings of a snoozed rule are not listed.", icon: "zzz",
-                color: DS.textSecondary)
-        case .changedSince:
-            return Appearance(
-                title: "Changed since the last check",
-                detail: "That check found a problem. It recovered since, or its rule was changed.",
-                icon: "arrow.triangle.2.circlepath", color: DS.textSecondary)
-        case .incomplete:
-            return Appearance(
-                title: "No findings among the checks that ran",
-                detail: "Some rules are not checked yet, for example because they are new or the device was locked.",
-                icon: "circle.dashed", color: DS.textSecondary)
-        case .clear:
-            return Appearance(title: "All clear", icon: "checkmark.circle.fill", color: DS.success)
+        case .off: return ("bell.slash", DS.textSecondary)
+        case .waiting: return ("hourglass", DS.textSecondary)
+        case .findings(let severity): return ("bell.badge.fill", color(for: severity))
+        case .outOfDate: return ("clock.badge.exclamationmark", DS.warning)
+        case .snoozed: return ("zzz", DS.textSecondary)
+        case .changedSince: return ("arrow.triangle.2.circlepath", DS.textSecondary)
+        case .incomplete: return ("circle.dashed", DS.textSecondary)
+        case .clear: return ("checkmark.circle.fill", DS.success)
         }
     }
 

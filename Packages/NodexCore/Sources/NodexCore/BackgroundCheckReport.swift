@@ -73,6 +73,21 @@ public struct BackgroundCheckReport: Equatable, Identifiable, Sendable {
         return !allRulesChecked || row.partial || row.notRechecked != nil ? .incomplete : .clear
     }
 
+    /// When the report of this server next changes by time alone: its check becomes too old, a snooze ends, or a
+    /// check dated ahead of the clock is no longer ahead. Nil when no such moment is left.
+    public static func nextChange(
+        serverID: UUID, isEnabled: Bool, state: BackgroundAlertState, now: Date,
+        staleAfter: TimeInterval = HealthWidgetSummary.defaultStaleAfter
+    ) -> Date? {
+        guard isEnabled else { return nil }
+        var moments = (state.overrides[serverID] ?? [:]).values.compactMap(\.snoozedUntil)
+        if let lastChecked = state.lastCheckedAt[serverID] {
+            moments.append(lastChecked.addingTimeInterval(staleAfter))
+            moments.append(lastChecked.addingTimeInterval(-ClockPolicy.tolerance))
+        }
+        return moments.filter { $0 > now }.min()
+    }
+
     /// Servers with findings first, the worst on top; then the other checked ones; servers without alerts last.
     public static func ordered(_ reports: [BackgroundCheckReport]) -> [BackgroundCheckReport] {
         func rank(_ report: BackgroundCheckReport) -> Int {
@@ -87,6 +102,59 @@ public struct BackgroundCheckReport: Equatable, Identifiable, Sendable {
             rank($0) != rank($1)
                 ? rank($0) < rank($1)
                 : $0.serverName.localizedStandardCompare($1.serverName) == .orderedAscending
+        }
+    }
+}
+
+extension BackgroundCheckReport {
+    /// The status in words, for the row of the server.
+    public var title: String {
+        switch status {
+        case .off: return "Alerts are off"
+        case .waiting: return "Not checked yet"
+        case .findings: return findings.count == 1 ? "1 active finding" : "\(findings.count) active findings"
+        case .outOfDate: return "Out of date"
+        case .snoozed: return "Snoozed"
+        case .changedSince: return "Changed since the last check"
+        case .incomplete: return "No findings among the checks that ran"
+        case .clear: return "All clear"
+        }
+    }
+
+    public var detail: String? {
+        switch status {
+        case .off, .findings, .clear: return nil
+        case .waiting: return "iOS decides when checks run."
+        case .outOfDate:
+            return lastChecked == nil
+                ? "No finding is stored, but the clock of this device was wrong during the last check."
+                : "No finding is stored, but the last check is over an hour old."
+        case .snoozed: return "Findings of a snoozed rule are not listed."
+        case .changedSince: return "That check found a problem. It recovered since, or its rule was changed."
+        case .incomplete:
+            return "Some rules are not checked yet, for example because they are new or the device was locked."
+        }
+    }
+}
+
+/// Keeps an open list of reports true while time passes.
+public enum BackgroundCheckRefresh {
+    /// The list also shows how long ago each check was, in minutes.
+    public static let longestWait: TimeInterval = 60
+
+    /// Calls `evaluate` now, at the next change it returns, and at least every `longestWait`, until the task is
+    /// cancelled. The caller cancels it when the list is hidden and starts it again when the clock is changed.
+    @MainActor
+    public static func run(
+        now: @MainActor () -> Date = { Date() },
+        sleep: @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        evaluate: @MainActor (Date) -> Date?
+    ) async {
+        while !Task.isCancelled {
+            let date = now()
+            let wait = evaluate(date)?.timeIntervalSince(date) ?? longestWait
+            // Never shorter than a second: a sleep that ends a moment early must not turn into a busy loop.
+            do { try await sleep(min(max(wait, 1), longestWait)) } catch { return }
         }
     }
 }

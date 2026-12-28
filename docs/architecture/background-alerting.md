@@ -59,7 +59,7 @@ Each completed check also writes one row for its server to the health file that 
 
 `HealthWidgetCacheWriter` in the app is the only writer. The file is in the App Group `group.com.magrathean.nodexApp.health`, which both the app and the widget extension need in their entitlements; without it the widget has no data. `BackgroundAlertStore` does not use the App Group: it keeps its state in the app's standard defaults.
 
-A tap on the widget opens Settings > Monitoring > Background Checks through the intent route store, so it waits for the App Lock. That list names each server with its last findings and check time; the widget file still holds no names. It says "All clear" only after a check in the last hour that read every present rule. A check dated ahead of the clock is out of date.
+A tap on the widget opens Settings > Monitoring > Background Checks through the intent route store, so it waits for the App Lock. That list names each server with its last findings and check time; the widget file still holds no names. It says "All clear" only after a check in the last hour that read every present rule. A check dated ahead of the clock is out of date. While the list is open it is evaluated again when a check becomes too old or a snooze ends, at least once a minute, and at once when the clock is changed. That reads only what the device has stored, and it stops while the list is hidden.
 
 ## Notifications
 
