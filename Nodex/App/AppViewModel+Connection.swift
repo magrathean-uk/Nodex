@@ -164,7 +164,13 @@ extension AppViewModel {
 
     /// The selected server has an open session, or one is being opened, also again after a failure.
     var hasSessionWork: Bool {
-        connectionState == .connected || hasCurrentConnectAttempt || reconnectTask != nil
+        connectionState == .connected || hasCurrentConnectAttempt || reconnectTask != nil || pollTask != nil
+    }
+
+    /// The last reading failed and the poll loop goes on with the same session. The state then shows the error, or
+    /// "connecting" before the first reading, although nothing is connecting.
+    var isPollingAfterAFailure: Bool {
+        pollTask != nil && connectionState != .connected && !hasCurrentConnectAttempt && reconnectTask == nil
     }
 
     private var hasCurrentConnectAttempt: Bool {

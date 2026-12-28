@@ -29,9 +29,14 @@ extension AppViewModel {
         screensAreInFront()
         reconcileBackgroundAlertsWhenConnected()
 
+        let resumesPolling = resumesPollingOnReturn
+        resumesPollingOnReturn = false
         guard !isManuallyDisconnected, !servers.isEmpty else { return }
 
-        if connectionState == .connected {
+        // Back before the session ended: polling that went on after a failed reading goes on, also without
+        // Auto-connect. Anything that connected, ended or held the server meanwhile decides instead.
+        if connectionState == .connected
+            || (resumesPolling && !hasSessionWork && connectionState != .disconnected && !sshClient.isHeld(hostConfig.id)) {
             if pollTask == nil {
                 startPolling()
             } else {
@@ -67,7 +72,9 @@ extension AppViewModel {
 
         // An attempt goes on for the time an open session gets, because the user may be approving the sign-in in
         // another app. What it opens ends with the grace time like any other session.
-        if connectionState == .connected { cancelAllTasks() }
+        let wasPollingAfterAFailure = isPollingAfterAFailure
+        if connectionState == .connected || wasPollingAfterAFailure { cancelAllTasks() }
+        resumesPollingOnReturn = wasPollingAfterAFailure
 
         backgroundDisconnectTask?.cancel()
         BackgroundSessionKeeper.shared.begin { [weak self] in

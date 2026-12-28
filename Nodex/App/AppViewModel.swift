@@ -218,8 +218,12 @@ final class AppViewModel {
     var pendingDisconnectTeardownToken = UUID()
     var backgroundDisconnectTask: Task<Void, Never>?
     var isSceneActive = true
+    /// Going to the background ended a poll loop that went on after a failed reading.
+    @ObservationIgnored var resumesPollingOnReturn = false
 
     var consecutiveFailures = 0
+    /// The failed poll that `consecutiveFailures` counted last (`inFlightPollOnceToken`).
+    @ObservationIgnored var countedFailedPoll: UUID?
     let maxConsecutiveFailures = 5
     let maxActionTranscriptEntries = 100
     let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
