@@ -22,12 +22,14 @@ extension AppViewModel {
             return .failure("Connect to the server before enabling tmux.")
         }
         if enabled {
-            let attempt = connectionAttemptToken
+            // Renewed by every disconnect(), so by a switch and an edit of the sign-in too. The token of the connect
+            // attempt also changes when the app goes to the background with its session kept open.
+            let session = pendingDisconnectTeardownToken
             do {
                 let caps = try await monitoringService.fetchCapabilities(host: server)
-                // The shared facts describe the connection on screen, so an answer of an earlier one stays out of
-                // them. The save below goes to the row of the server that was asked, whichever is selected.
-                let isCurrent = connectionAttemptToken == attempt && mayApplyResult(for: server.id)
+                // The shared facts describe the session on screen, so an answer of an earlier one stays out of them.
+                // The save below goes to the row of the server that was asked, whichever is selected.
+                let isCurrent = pendingDisconnectTeardownToken == session && mayApplyResult(for: server.id)
                 if isCurrent { capabilities = caps }
                 guard caps.tmuxWorks else {
                     updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(false)])

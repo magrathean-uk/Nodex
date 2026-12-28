@@ -4,8 +4,8 @@ import Testing
 /// Issue #214: enabling the tmux workspace reads the capabilities of one server, and the user may leave that server
 /// before the answer. Compiles the app's real setTmuxWorkspaceEnabled, capability check, guidance and field saves
 /// (cut by name) with the real server models, against a capability reader that holds each answer, a client that
-/// records each command and a store in memory. `disconnect` and `connect` are stand-ins for what they do to the
-/// state read here; `leavingAConnectionRenewsItsToken` checks that the app's own do the same.
+/// records each command and a store in memory. `disconnect`, `connect` and `goToBackground` are stand-ins for what they
+/// do to the state read here; `onlyADisconnectRenewsTheTeardownToken` checks that the app's own do the same.
 struct TmuxCapabilityOwnerRuntimeTests {
     static let helpers = "Nodex/App/AppViewModel+Helpers.swift"
     static let connection = "Nodex/App/AppViewModel+Connection.swift"
@@ -67,6 +67,7 @@ struct TmuxCapabilityOwnerRuntimeTests {
             var selectedServerID: UUID?
             var connectionState: ConnectionState = .disconnected
             var connectionAttemptToken = UUID()
+            var pendingDisconnectTeardownToken = UUID()
             var capabilities: ServerCapabilities?
             var capabilitiesReady = false
             var capabilityDetectionError: String?
@@ -78,10 +79,14 @@ struct TmuxCapabilityOwnerRuntimeTests {
             func updateSystemSurfaceCatalog() {}
             func triggerHaptic(_ event: HapticEvent) {}
 
-            func disconnect() {
+            func cancelAllTasks() {
                 connectionAttemptToken = UUID()
                 capabilitiesCheck?.task.cancel()
                 capabilitiesCheck = nil
+            }
+            func disconnect() {
+                cancelAllTasks()
+                pendingDisconnectTeardownToken = UUID()
                 capabilities = nil
                 capabilitiesReady = false
                 capabilityDetectionError = nil
@@ -91,6 +96,8 @@ struct TmuxCapabilityOwnerRuntimeTests {
                 connectionAttemptToken = UUID()
                 connectionState = .connected
             }
+            /// The session stays open for the grace time.
+            func goToBackground() { cancelAllTasks() }
         }
 
         """#
@@ -211,6 +218,7 @@ struct TmuxCapabilityOwnerRuntimeTests {
         await scene("held") { $0.model.sshClient.held = [$0.a.id]; await $0.answer(tmux: true) }
         await scene("disconnected") { $0.model.disconnect(); await $0.answer(tmux: true) }
         await scene("reconnected") { $0.model.disconnect(); $0.model.connect(); await $0.answer(tmux: true) }
+        await scene("background") { $0.model.goToBackground(); await $0.answer(tmux: true) }
         await scene("lost") { $0.model.connectionState = .error(message: "lost"); await $0.answer(tmux: true) }
         await scene("renamed") { scene in
             scene.edit { $0.displayName = "renamed"; $0.pollIntervalSeconds = 30 }
@@ -269,6 +277,11 @@ struct TmuxCapabilityOwnerRuntimeTests {
         try Self.expectLines("stay-unavailable", [
             Self.unavailable, "shared=a.example ready=false pending missing=[] containers=true",
             "a.example/a.example:caps=a.example,tmux=false,poll=2 \(Self.untouchedB)", "sent=[] stored=true",
+        ])
+        // A short trip to the home screen keeps the session, so the answer still belongs to it.
+        try Self.expectLines("background", [
+            "ok", "shared=a.example ready=false pending missing=[] containers=true",
+            "a.example/a.example:caps=a.example,tmux=true,poll=2 \(Self.untouchedB)", #"sent=["a.example"] stored=true"#,
         ])
         // The rename and the interval saved during the check stay.
         try Self.expectLines("renamed", [
@@ -333,15 +346,20 @@ struct TmuxCapabilityOwnerRuntimeTests {
         ])
     }
 
-    /// What the stand-in for `disconnect` assumes of the app's own.
+    /// What the stand-ins assume of the app's own.
     @Test
-    func leavingAConnectionRenewsItsToken() throws {
-        func body(_ start: String) throws -> String {
-            try ConnectionLifecycleRuntimeTests.declaration(start, in: Self.connection)
+    func onlyADisconnectRenewsTheTeardownToken() throws {
+        func body(_ start: String, in path: String = Self.connection) throws -> String {
+            try ConnectionLifecycleRuntimeTests.declaration(start, in: path)
         }
         #expect(try body("func disconnect(").contains("cancelAllTasks()"))
         #expect(try body("func disconnect(").contains("resetConnectionState("))
-        #expect(try body("func cancelAllTasks()").contains("connectionAttemptToken = UUID()"))
-        #expect(try body("func beginConnectionAttempt()").contains("connectionAttemptToken = token"))
+        #expect(try body("func disconnect(").contains("scheduleDisconnectTeardown(for: target)"))
+        #expect(try body("func scheduleDisconnectTeardown(").contains("pendingDisconnectTeardownToken = token"))
+        #expect(try body("func sceneDidEnterBackground()", in: Self.helpers).contains("{ cancelAllTasks() }"))
+        // Nothing else schedules a teardown or renews its token.
+        let source = try SourceHarness.text(Self.connection)
+        #expect(source.components(separatedBy: "scheduleDisconnectTeardown(").count == 3)
+        #expect(source.components(separatedBy: "pendingDisconnectTeardownToken = ").count == 2)
     }
 }
