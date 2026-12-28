@@ -3,7 +3,6 @@ import SwiftUI
 // MARK: - Connection Details Step
 
 struct ConnectionDetailsStep: View {
-    let animationTrigger: Int
     @Binding var draft: ServerDraft
     @Binding var portText: String
     /// An edit of host or port: the last test says nothing about the new address.

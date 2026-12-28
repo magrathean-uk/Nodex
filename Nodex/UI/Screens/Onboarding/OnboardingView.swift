@@ -37,7 +37,7 @@ struct OnboardingFlow: View {
     @State private var testedCapabilities: ServerCapabilities?
     @State private var testedIdentity: ServerSetupTestIdentity?
 
-    private enum Step: Int, CaseIterable {
+    private enum Step: Int {
         case welcome
         case connectionDetails
         case connectionAuth
@@ -141,7 +141,6 @@ struct OnboardingFlow: View {
             )
         case .connectionDetails:
             ConnectionDetailsStep(
-                animationTrigger: step.rawValue,
                 draft: $draft,
                 portText: $portText,
                 onEdit: clearTest,
@@ -151,7 +150,6 @@ struct OnboardingFlow: View {
             )
         case .connectionAuth:
             ConnectionAuthStep(
-                animationTrigger: step.rawValue,
                 draft: $draft,
                 test: $test,
                 keyImportError: $keyImportError,
