@@ -1006,10 +1006,7 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
     var txBytes: Int64 { txTotalBytes }
 
     var displaySpeed: String {
-        guard let speed = speed, let val = Int(speed), val > 0 else { return "Unknown" }
-        if val >= 10000 { return "\(val / 1000) Gbps" }
-        if val >= 1000 { return "\(val / 1000) Gbps" }
-        return "\(val) Mbps"
+        MetricFormatPolicy.linkSpeed(megabits: speed) ?? "Unknown"
     }
 }
 
