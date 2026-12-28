@@ -102,9 +102,10 @@ struct SourceHarness {
 
     /// NodexCore built once per test process as a static library, so app sources
     /// that import NodexCore can be compiled by `run(sourceFiles:program:linkNodexCore:)`.
-    private static let nodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore() }
+    private static let nodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore(optimized: false) }
+    private static let optimizedNodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore(optimized: true) }
 
-    private static func buildNodexCore() throws -> URL {
+    private static func buildNodexCore(optimized: Bool) throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-core-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -115,7 +116,8 @@ struct SourceHarness {
             .map(\.path)
             .sorted()
         let (status, output) = try runCompiler(
-            ["-parse-as-library", "-emit-library", "-static", "-emit-module", "-module-name", "NodexCore"]
+            (optimized ? ["-O", "-whole-module-optimization"] : [])
+                + ["-parse-as-library", "-emit-library", "-static", "-emit-module", "-module-name", "NodexCore"]
                 + sources
                 + [
                     "-o", directory.appendingPathComponent("libNodexCore.a").path,
@@ -181,9 +183,10 @@ struct SourceHarness {
 
     /// Compiles `program` with the app's own `sourceFiles`, runs it and returns its output. A program that waits for
     /// something that never happens is killed after `limit` seconds, and the failure shows what it printed until then.
+    /// `optimized` compiles like a release build, for a program that measures.
     static func run(
         sourceFiles: [String], program: String, linkNodexCore: Bool = false, bridgingHeader: String? = nil,
-        limit: TimeInterval = 120
+        optimized: Bool = false, limit: TimeInterval = 120
     ) throws -> String {
         let tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-\(UUID().uuidString)", isDirectory: true)
@@ -206,14 +209,15 @@ struct SourceHarness {
         let binaryURL = tempDirectory.appendingPathComponent("program")
         var linkArguments: [String] = []
         if linkNodexCore {
-            let coreDirectory = try nodexCoreBuild.get()
+            let coreDirectory = try (optimized ? optimizedNodexCoreBuild : nodexCoreBuild).get()
             linkArguments = ["-I", coreDirectory.path, "-L", coreDirectory.path, "-lNodexCore"]
         }
         if let bridgingHeader {
             linkArguments += ["-import-objc-header", repoFile(bridgingHeader).path]
         }
         let (compileStatus, compileOutput) = try runCompiler(
-            linkArguments
+            (optimized ? ["-O", "-whole-module-optimization"] : [])
+                + linkArguments
                 + sourceFiles.map { $0.hasPrefix("/") ? $0 : repoFile($0).path }
                 + extraSources
                 + [mainURL.path, "-o", binaryURL.path]
