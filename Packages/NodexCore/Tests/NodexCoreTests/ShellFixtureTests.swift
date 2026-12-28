@@ -4,14 +4,11 @@ import Testing
 /// The fixture that the shell tests stand on.
 @Suite(.shellRunDiagnostics)
 struct ShellFixtureTests {
-    /// Many shells start while stand-ins are written. Their size keeps the files open for long enough that a
-    /// stand-in written by this process is found busy in nearly every run on Linux.
     @Test func eachFixtureRunsItsOwnStandInsUnderLoad() async throws {
-        let padding = String(repeating: "# padding padding padding padding\n", count: 30_000)
         let folders = try await withThrowingTaskGroup(of: String.self) { group in
             for number in 0..<48 {
                 group.addTask {
-                    let fixture = try ShellFixture("load", standIns: ["tool": "echo \(number)\nexit 0\n\(padding)"])
+                    let fixture = try ShellFixture("load", standIns: ["tool": "echo \(number)"])
                     defer { fixture.remove() }
                     let run = try fixture.run("tool; tool")
                     #expect(run.output == "\(number)\n\(number)\n" && run.status == 0, "\(run)")
@@ -34,10 +31,24 @@ struct ShellFixtureTests {
         let error = try #require(throws: ShellFixture.NotReady.self) {
             try fixture.run("docker 2>/dev/null || echo refused")
         }
-        #expect(error.description.contains("stand-in for docker did not start. The shell exited with status 12"))
+        #expect(error.description.contains("stand-in for docker did not start or was not found. The shell exited with status 126"))
     }
 
     #if os(Linux)
+    /// The race itself is too rare to wait for. This looks for its cause: a stand-in that this process has open,
+    /// which a process started at that moment would inherit. The size keeps a file open long enough to be seen.
+    @Test func thisProcessNeverHasAStandInOpen() throws {
+        var fixture = try ShellFixture("open")
+        defer { fixture.remove() }
+        let folder = fixture.programs.path
+        let watch = OpenFileWatch(folder: folder)
+        watch.start()
+        defer { _ = watch.stop() }
+        try fixture.add("tool", "exit 0\n" + String(repeating: "# padding padding padding padding\n", count: 500_000))
+        #expect(watch.stop() == [])
+        #expect(try fixture.run("tool").status == 0)
+    }
+
     @Test func aStandInThatIsStillOpenForWritingIsNamedAsBusy() throws {
         let fixture = try ShellFixture("busy", standIns: ["docker": "exit 0"])
         defer { fixture.remove() }
@@ -68,3 +79,40 @@ struct ShellFixtureTests {
         #expect(ShellRunLog.current?.lines.count == 3)
     }
 }
+
+#if os(Linux)
+/// Collects the files below a folder that this process has open.
+private final class OpenFileWatch: @unchecked Sendable {
+    private let folder: String
+    private let lock = NSLock()
+    private let ended = DispatchSemaphore(value: 0)
+    private var seen: Set<String> = []
+    private var stopped = false
+
+    init(folder: String) { self.folder = folder }
+
+    func start() {
+        let began = DispatchSemaphore(value: 0)
+        Thread.detachNewThread { [self] in
+            began.signal()
+            while !lock.withLock({ stopped }) { look() }
+            ended.signal()
+        }
+        began.wait()
+    }
+
+    func stop() -> Set<String> {
+        if !lock.withLock({ let was = stopped; stopped = true; return was }) { ended.wait() }
+        return lock.withLock { seen }
+    }
+
+    private func look() {
+        let files = FileManager.default
+        for descriptor in (try? files.contentsOfDirectory(atPath: "/proc/self/fd")) ?? [] {
+            guard let path = try? files.destinationOfSymbolicLink(atPath: "/proc/self/fd/\(descriptor)"),
+                path.hasPrefix(folder + "/") else { continue }
+            _ = lock.withLock { seen.insert(path) }
+        }
+    }
+}
+#endif

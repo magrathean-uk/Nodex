@@ -5,7 +5,8 @@ import Testing
 ///
 /// A child shell writes the stand-ins. The suites start processes in parallel, and a process that starts while this
 /// one has a stand-in open for writing holds a copy of that descriptor for a moment. Linux then refuses to run the
-/// stand-in ("Text file busy", status 126), and the policy under test gets the blame.
+/// stand-in ("Text file busy", status 126), the shell may go on to the real program of that name, and the policy
+/// under test gets the blame.
 struct ShellFixture {
     /// The fixture is at fault, not the policy under test.
     struct NotReady: Error, CustomStringConvertible {
@@ -78,14 +79,16 @@ struct ShellFixture {
         return run
     }
 
-    /// Each stand-in must start, and be the program that the shell finds under its name.
+    /// Each stand-in must start, and be the program that the shell finds under its name. It is started by its path,
+    /// because by its name the shell could run the real program instead.
     private func checkStandIns(_ environment: [String: String]) throws {
         let environment = environment.merging([Self.checkVariable: "1"]) { $1 }
         for name in standIns {
-            let answer = try start(["-c", "\"$1\"", "sh", name], environment: environment)
-            guard answer.reason == .exit, answer.status == 0,
-                answer.output == programs.appendingPathComponent(name).path + "\n"
-            else { throw NotReady(description: "The stand-in for \(name) did not start. \(answer)") }
+            let path = programs.appendingPathComponent(name).path
+            let answer = try start(["-c", "\"$1\" && command -v \"$2\"", "sh", path, name], environment: environment)
+            guard answer.reason == .exit, answer.status == 0, answer.output == "\(path)\n\(path)\n" else {
+                throw NotReady(description: "The stand-in for \(name) did not start or was not found. \(answer)")
+            }
         }
     }
 
