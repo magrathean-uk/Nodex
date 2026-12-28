@@ -132,13 +132,6 @@ enum BackgroundAlertStore {
         return (latest ?? 0) > stamp
     }
 
-    /// Whether the server got another address or account after the evaluation `stamp` began.
-    private static func isOfEarlierEndpoint(_ stamp: UInt64, serverID: UUID) -> Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return (endpointStamps[serverID] ?? 0) > stamp
-    }
-
     /// Starts an evaluation: its stamp and the state it decides from, atomically.
     static func beginEvaluation() -> (stamp: UInt64, state: BackgroundAlertState) {
         stateLock.lock()
@@ -253,6 +246,14 @@ enum BackgroundAlertStore {
             endpointStamps[serverID] = bumpStamp()
         }
         return cleared
+    }
+
+    /// Whether the server got another address or account after the evaluation `stamp` began. `deliver` then
+    /// posts nothing more, and clears an alert that was on its way.
+    private static func isOfEarlierEndpoint(_ stamp: UInt64, serverID: UUID) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (endpointStamps[serverID] ?? 0) > stamp
     }
 
     /// The user's own connection signed in: ends the pause and drops the alerts about it, silently, because
@@ -378,8 +379,7 @@ enum BackgroundAlertStore {
     /// every unsubmitted finding unannounced and the next cycle submits it. The same
     /// goes for a post that iOS refused (`post` returns false). The
     /// current state is re-read before each post, so a Snooze, an Acknowledge, a rule
-    /// change or switching alerts off while an earlier post was suspended is honoured. Once the server has another
-    /// address or account nothing more is posted, and an alert that was on its way then is cleared.
+    /// change or switching alerts off while an earlier post was suspended is honoured.
     @MainActor
     static func deliver(
         serverID: UUID, decision: BackgroundAlertDecision,
@@ -402,15 +402,15 @@ enum BackgroundAlertStore {
             }
             if isCancelled() { return }
         }
+        if isOfEarlierEndpoint(stamp, serverID: serverID) { return }
         for (findingID, alert) in decision.recovered {
-            guard !isOfEarlierEndpoint(stamp, serverID: serverID) else { return }
             clearDelivered([findingID])
             if notifyRecoveries, alert.severity != .info, !decision.silentRecoveryIDs.contains(findingID),
                 isEnabled(serverID: serverID) {
                 await postRecovery(alert)
             }
             markRecovered(serverID: serverID, findingID: findingID, stamp: stamp)
-            if isCancelled() { return }
+            if isCancelled() || isOfEarlierEndpoint(stamp, serverID: serverID) { return }
         }
     }
 
