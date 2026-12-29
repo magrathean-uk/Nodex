@@ -51,6 +51,26 @@ struct ContainerGroupHealthTests {
         #expect(try text(2) == "2 need attention")
     }
 
+    @Test
+    func everyGroupKeepsRunningMembersFirstAndPreservesTies() {
+        let rows = ["compose", "pod", "other"].flatMap { kind in
+            ["web", "Web", "api", "worker"].enumerated().map { index, name in
+                ContainerGroupMember(
+                    id: "\(kind)-\(index)", name: name, image: "image",
+                    composeProject: kind == "compose" ? "project" : nil,
+                    podName: kind == "pod" ? "pod" : nil, isRunning: index != 2)
+            }
+        }
+        let visible = Set(rows.filter { $0.name != "web" }.map(\.id))
+        let groups = ContainerGroupingPolicy.summarize(rows, visibleIDs: visible)
+        #expect(groups.map(\.kind) == [.compose, .pod, .standalone])
+        for (group, kind) in zip(groups, ["compose", "pod", "other"]) {
+            #expect(group.memberIDs == [0, 1, 3, 2].map { "\(kind)-\($0)" })
+            #expect(group.visibleMemberIDs == [1, 3, 2].map { "\(kind)-\($0)" })
+            #expect(group.health == .partial)
+        }
+    }
+
     private func state(
         connected: Bool = true, known: Bool = true, checking: Bool = false, checkError: String? = nil,
         hasRuntime: Bool = true, loaded: Bool = true, total: Int = 2, visible: Int = 2, error: String? = nil

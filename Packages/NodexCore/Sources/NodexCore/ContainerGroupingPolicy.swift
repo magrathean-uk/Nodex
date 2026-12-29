@@ -181,20 +181,20 @@ public enum ContainerGroupingPolicy {
         subtitle: String,
         members: [ContainerGroupMember]
     ) -> ContainerGroupSummary {
-        let sortedMembers = members.sorted(by: memberSort)
-        let images = Set(sortedMembers.map(\.image).filter { !$0.isEmpty })
-        let runningCount = sortedMembers.filter(\.isRunning).count
-        let attentionCount = sortedMembers.filter { $0.isFailing || ($0.isRunning && $0.health == .unhealthy) }.count
+        // Each bucket is a subsequence of the single sorted list built by summarize(_:).
+        let images = Set(members.map(\.image).filter { !$0.isEmpty })
+        let runningCount = members.filter(\.isRunning).count
+        let attentionCount = members.filter { $0.isFailing || ($0.isRunning && $0.health == .unhealthy) }.count
         return ContainerGroupSummary(
             id: id,
             kind: kind,
-            health: health(of: sortedMembers),
+            health: health(of: members),
             title: title,
             subtitle: subtitle,
-            memberIDs: sortedMembers.map(\.id),
+            memberIDs: members.map(\.id),
             runningCount: runningCount,
             attentionCount: attentionCount,
-            totalCount: sortedMembers.count,
+            totalCount: members.count,
             distinctImages: images.count
         )
     }
