@@ -54,7 +54,7 @@ struct ContainerDetailRuntimeTests {
                     id: id, name: id, cpuPercent: cpu, memPercent: nil, netRxBytes: nil, netTxBytes: nil, pids: nil)
             }
             let stats = ["id-0": reading("id-0", cpu: 1), "s-99": reading("s-99", cpu: 2)]
-            func show(_ label: String, _ number: Int, selected: UUID = here, rows: [DockerContainer]? = nil) {
+            func show(_ label: String, _ number: Int, selected: UUID = here, rows: [DockerContainer]? = nil, stats: [String: DockerContainerStats] = stats) {
                 let count = Count()
                 let shown = ContainerDetailPresentation(
                     initial: container(number, state: .exited), boundServerID: here, selectedServerID: selected,
@@ -66,12 +66,18 @@ struct ContainerDetailRuntimeTests {
             show("last", 99)
             show("absent", 100)
             show("switched", 0, selected: other, rows: [container(7)])
+            // Created again under its old name: another container, with statistics of its own.
+            let again = DockerContainer(
+                id: "id-new", shortID: "s-new", name: "c5", image: "", imageID: "", status: .running, statusString: "",
+                ports: [], composeProject: nil, composeService: nil, podName: nil, createdAt: "", command: "")
+            show("recreated", 5, rows: [again], stats: ["id-new": reading("id-new", cpu: 9), "s-new": reading("s-new", cpu: 9)])
             show("again", 0, rows: [container(1), container(0, state: .restarting)])
             """#)
         #expect(lines.contains("first 1 1 c0 true live 1.0"), "\(lines)")
         #expect(lines.contains("last 1 100 c99 true live 2.0"), "the statistics may use the short ID: \(lines)")
         #expect(lines.contains("absent 1 100 c100 false gone none"), "the container as it was opened: \(lines)")
         #expect(lines.contains("switched 1 1 c0 false serverChanged 1.0"), "\(lines)")
+        #expect(lines.contains("recreated 1 1 c5 false gone none"), "it is not the one that was opened: \(lines)")
         #expect(lines.contains("again 1 2 c0 false live 1.0"), "the state of the new list: \(lines)")
     }
 
