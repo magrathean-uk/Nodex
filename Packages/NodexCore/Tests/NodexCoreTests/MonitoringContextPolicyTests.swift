@@ -79,9 +79,9 @@ final class MonitoringContextPolicyTests: XCTestCase {
     }
 
     func testStallOffersEscapeWithoutASample() {
-        XCTAssertTrue(InitialSyncPolicy.offersEscape(elapsed: 11, hasFailed: false))
-        XCTAssertTrue(InitialSyncPolicy.offersEscape(elapsed: 1, hasFailed: true))
-        XCTAssertFalse(InitialSyncPolicy.offersEscape(elapsed: 3, hasFailed: false))
+        XCTAssertTrue(InitialSyncPolicy.offersEscape(hasStalled: true, hasFailed: false))
+        XCTAssertTrue(InitialSyncPolicy.offersEscape(hasStalled: false, hasFailed: true))
+        XCTAssertFalse(InitialSyncPolicy.offersEscape(hasStalled: false, hasFailed: false))
     }
 
     func testOptionalStepsAreTickedOnlyBySuccess() {

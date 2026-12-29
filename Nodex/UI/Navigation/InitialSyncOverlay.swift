@@ -12,7 +12,8 @@ struct InitialSyncOverlay: View {
     /// Called at most once for this attempt; the owner ignores it if a newer attempt has begun.
     let onComplete: () -> Void
 
-    @State private var elapsedSeconds: TimeInterval = 0
+    /// The attempt took as long as `InitialSyncPolicy.stallAfter` without a first reading.
+    @State private var hasStalled = false
     @State private var didComplete = false
 
     var body: some View {
@@ -59,10 +60,8 @@ struct InitialSyncOverlay: View {
         .onAppear { revealIfReady() }
         .onChange(of: viewModel.lastUpdated) { _, _ in revealIfReady() }
         .task(id: startDate) {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
-                elapsedSeconds = Date().timeIntervalSince(startDate)
-            }
+            hasStalled = false
+            if await InitialSyncPolicy.waitForStall(attemptStart: startDate) { hasStalled = true }
         }
     }
 
@@ -97,14 +96,14 @@ struct InitialSyncOverlay: View {
     private var hasFailed: Bool { viewModel.offersConnectionRetry }
 
     private var offersEscape: Bool {
-        InitialSyncPolicy.offersEscape(elapsed: elapsedSeconds, hasFailed: hasFailed)
+        InitialSyncPolicy.offersEscape(hasStalled: hasStalled, hasFailed: hasFailed)
     }
 
     private var displayedStatus: String {
         if hasFailed { return "Connection failed" }
         switch viewModel.connectionState {
-        case .connected: return elapsedSeconds >= InitialSyncPolicy.stallAfter ? "Still syncing" : "Fetching metrics"
-        default: return elapsedSeconds >= InitialSyncPolicy.stallAfter ? "Still connecting" : "Connecting to server"
+        case .connected: return hasStalled ? "Still syncing" : "Fetching metrics"
+        default: return hasStalled ? "Still connecting" : "Connecting to server"
         }
     }
 
@@ -112,7 +111,7 @@ struct InitialSyncOverlay: View {
         if hasFailed, case .error(let message) = viewModel.connectionState {
             return message
         }
-        if elapsedSeconds >= InitialSyncPolicy.stallAfter {
+        if hasStalled {
             return "This is taking longer than usual. You can retry, choose another server or open Settings."
         }
         return "Your first readings appear as soon as they arrive."
