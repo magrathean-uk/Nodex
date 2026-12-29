@@ -224,10 +224,6 @@ internal enum Parsers {
             }
         }
 
-        if map.isEmpty, let fallback = parseServicesJSON(allRaw) {
-            return fallback
-        }
-
         return map.values.sorted { $0.name < $1.name }
     }
 
