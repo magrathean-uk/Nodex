@@ -157,6 +157,7 @@ struct CommandFallbackRuntimeTests {
             host: host, request: LogExplorerRequest(minutesBack: 30, lines: 100), useRoot: true, sudoPassword: "hunter2")
         let primed = await client.primed
         print("primed=\(primed.joined(separator: " "))")
+        print("read=\(await client.shellChannels.joined(separator: " "))")
         let sent = await client.shellSends
         let wrapped = sent.filter { $0.hasPrefix("sudo -n sh -c ") }.count
         let leaked = sent.contains { $0.contains("hunter2") }
@@ -168,6 +169,7 @@ struct CommandFallbackRuntimeTests {
     func rootJournalReadsUnlockSudoOnTheirOwnShell() throws {
         Self.expect(try Self.run(Self.journalPasswordScenarios, withCallers: true), [
             "primed=ops:hunter2 ops:hunter2 logs:hunter2",
+            "read=ops ops logs",
             "sent=3 wrapped=3 leaked=false",
         ])
     }
@@ -203,8 +205,9 @@ struct CommandFallbackRuntimeTests {
         /// The shell runner SSHClient keeps per channel: it hands each command to the client's fake shell.
         struct FakeRunner {
             let client: SSHClient
+            let channel: SSHClient.CommandChannel
             func run(command: String, timeout: TimeInterval) async throws -> String {
-                try await client.shellRun(command)
+                try await client.shellRun(command, on: channel)
             }
         }
 
@@ -213,6 +216,8 @@ struct CommandFallbackRuntimeTests {
         actor SSHClient {
             enum CommandChannel { case fast, ops, logs }
             private(set) var shellSends: [String] = []
+            /// The channel of each entry in `shellSends`.
+            private(set) var shellChannels: [String] = []
             private(set) var directSends: [String] = []
             let sudoSessions = SudoSessionCache()
             /// While set, sudo has no ticket and takes any password; each one taken is recorded with its channel.
@@ -223,15 +228,17 @@ struct CommandFallbackRuntimeTests {
             func script(_ failure: Error?) {
                 shellFailure = failure
                 shellSends = []
+                shellChannels = []
                 directSends = []
             }
-            func shellRun(_ command: String) throws -> String {
+            func shellRun(_ command: String, on channel: CommandChannel) throws -> String {
                 shellSends.append(command)
+                shellChannels.append("\(channel)")
                 if let shellFailure { throw shellFailure }
                 return "shell-ok"
             }
             func runner(for server: HostConfig, channel: CommandChannel) async throws -> FakeRunner {
-                FakeRunner(client: self)
+                FakeRunner(client: self, channel: channel)
             }
             func authFailureError(for server: HostConfig) -> SSHError? { nil }
             func resetRunner(_ failed: FakeRunner, for server: HostConfig, channel: CommandChannel) async {}

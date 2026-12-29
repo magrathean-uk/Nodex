@@ -46,7 +46,8 @@ struct ActionOutcomeRuntimeTests {
         /// command with the runner's own begin and end markers.
         actor FakeShell {
             private(set) var received: [String] = []
-            private var session: PTYShellSession?
+            /// Weak, because the session holds the shell. The runner owns the session while it is open.
+            private weak var session: PTYShellSession?
             private var lostWrite: String?
             let script: @Sendable (String) -> Reply
             init(script: @escaping @Sendable (String) -> Reply) { self.script = script }
@@ -260,6 +261,42 @@ struct ActionOutcomeRuntimeTests {
             """#
         let output = try Self.run(scenarios: scenarios)
         #expect(output == ["fixture=true", "fixture=true"])
+    }
+
+    static let sessionReleaseScenarios = #"""
+        let shell = FakeShell { _ in .exit(0, "alpha") }
+        nonisolated(unsafe) weak var opened: PTYShellSession?
+        let runner = PTYCommandRunner {
+            let session = PTYShellSession(shell: shell)
+            opened = session
+            return session
+        }
+        /// The runner's output task lets go of a closed session a moment later.
+        func isReleased() async -> Bool {
+            var tries = 0
+            while opened != nil, tries < 200 {
+                tries += 1
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return opened == nil
+        }
+        _ = try await runner.run(command: "hostname", timeout: 5)
+        print("open=\(opened != nil)")
+        await runner.close()
+        print("closed released=\(await isReleased())")
+        _ = try await runner.run(command: "hostname", timeout: 5)
+        print("reopened=\(opened != nil)")
+        await shell.dropConnection()
+        print("dropped released=\(await isReleased())")
+        """#
+
+    /// The fake shell does not keep a session alive, or each one would stay until the test program ends. While the
+    /// session is open the shell still reaches it, so a dropped connection ends it.
+    @Test(.timeLimit(.minutes(5)))
+    func theFakeShellReleasesAClosedSession() throws {
+        Self.expect(try Self.run(scenarios: Self.sessionReleaseScenarios), [
+            "open=true", "closed released=true", "reopened=true", "dropped released=true",
+        ])
     }
 
     /// One command is in flight on the shell (written, no answer yet) and a second waits in the runner's queue
@@ -596,15 +633,12 @@ struct ActionOutcomeRuntimeTests {
         ) async -> String {
             let monitoring = DockerMonitoring(outcome: outcome)
             let vm = await AppViewModel(monitoring: monitoring)
+            let before = await vm.hostConfig.id
+            let reboot = RunningAction(serverID: before, action: "reboot", target: "", title: "Reboot")
             await MainActor.run {
                 vm.switchesServerDuringLookup = switchesDuringLookup
-                let id = vm.hostConfig.id
-                if busy {
-                    _ = vm.runningActions.begin(
-                        RunningAction(serverID: id, action: "reboot", target: "", title: "Reboot"))
-                }
+                if busy { _ = vm.runningActions.begin(reboot) }
             }
-            let before = await vm.hostConfig.id
             let expected = otherServer ? UUID() : await vm.hostConfig.id
             let result = await vm.performDockerAction(.remove, containerID: "web1", expectedServerID: expected)
             let shown: String
@@ -617,10 +651,10 @@ struct ActionOutcomeRuntimeTests {
             let sent = await monitoring.sent.count
             let transcript = await vm.transcript.last.map { "\($0.outcome)" } ?? "none"
             let haptic = await vm.haptics.last.map { "\($0)" } ?? "none"
-            let isNoted = await vm.runningActions.action(on: before) != nil
-            print("\(label) noted=\(isNoted) during-refresh=\(await vm.notedDuringRefresh)")
+            let owner = await vm.runningActions.action(on: before).map { $0.id == reboot.id ? "reboot" : "other" } ?? "none"
             // After a failure the list is read in a task of its own.
             try? await Task.sleep(nanoseconds: 200_000_000)
+            print("\(label) owner=\(owner) during-refresh=\(await vm.notedDuringRefresh)")
             let refreshes = await vm.refreshes
             return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript) haptic=\(haptic) refreshes=\(refreshes)"
         }
@@ -655,10 +689,15 @@ struct ActionOutcomeRuntimeTests {
             "docker-switched-during-lookup sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning refreshes=0",
             "docker-lost sent=1 shown=unknown transcript=unknown haptic=warning refreshes=1",
             "docker-sudo-refused sent=1 shown=sudo:wrongPassword transcript=failure haptic=error refreshes=0",
-            // The action is over once its outcome is known, not after the list was read again.
-            "docker-ok noted=false during-refresh=false",
-            "docker-failed noted=false during-refresh=false",
-            "docker-switched-during-lookup noted=false during-refresh=false",
+            // The action is over once its outcome is known, not after the list was read again. A refused one leaves
+            // the server to the action that runs there.
+            "docker-ok owner=none during-refresh=false",
+            "docker-failed owner=none during-refresh=false",
+            "docker-other-server owner=none during-refresh=false",
+            "docker-switched-during-lookup owner=none during-refresh=false",
+            "docker-lost owner=none during-refresh=false",
+            "docker-sudo-refused owner=none during-refresh=false",
+            "docker-busy owner=reboot during-refresh=false",
             "docker-busy sent=0 shown=failure:Nothing was sent: Reboot is still running on this server. Try again when it has ended. transcript=none haptic=warning refreshes=0",
         ])
     }
