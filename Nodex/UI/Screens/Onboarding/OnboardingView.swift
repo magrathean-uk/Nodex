@@ -27,7 +27,8 @@ struct OnboardingFlow: View {
     @State private var authTestConfig: HostConfig?
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
-    @State private var isCheckingKey = false
+    /// The key file that is being read or checked. Once it is another one or nil, that file changes nothing.
+    @State private var keyImportID: UUID?
     /// The imported key is encrypted, so its passphrase is still to be entered.
     @State private var keyNeedsPassphrase = false
     @State private var didCompleteOnboarding = false
@@ -79,6 +80,7 @@ struct OnboardingFlow: View {
             }
             .hostKeyPromptPresentation()
             .onDisappear {
+                keyImportID = nil
                 // The sheet can also be swiped away. A finished setup keeps its readings for the first screen.
                 if !didCompleteOnboarding { clearTest() }
             }
@@ -89,6 +91,7 @@ struct OnboardingFlow: View {
         if let onCancel {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Cancel") {
+                    keyImportID = nil
                     clearTest()
                     onCancel()
                 }
@@ -154,9 +157,10 @@ struct OnboardingFlow: View {
                 draft: $draft,
                 test: $test,
                 keyImportError: $keyImportError,
-                isCheckingKey: isCheckingKey,
+                isCheckingKey: keyImportID != nil,
                 keyNeedsPassphrase: $keyNeedsPassphrase,
                 onEdit: clearTest,
+                onKeyChoice: { keyImportID = nil },
                 cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dump(for: $0) } ?? "" },
                 onTest: startTest,
                 onImportKey: {
@@ -434,40 +438,40 @@ struct OnboardingFlow: View {
 
     private func beginKeyImport() {
         if let fixture = UITestBootstrap.keyFixture {
-            Task { await importKeyData(Data(fixture.text.utf8), sourceName: fixture.name) }
+            startKeyImport(named: fixture.name) { Data(fixture.text.utf8) }
             return
         }
         isDocumentPickerPresented = true
     }
 
     private func importKey(from url: URL) {
+        startKeyImport(named: url.lastPathComponent) { try await SSHKeyFile.read(url) }
+    }
+
+    /// Owns the import from the start of the read, which can take long for a file in the cloud.
+    private func startKeyImport(named sourceName: String, read: @escaping @Sendable () async throws -> Data) {
+        let importID = UUID()
+        keyImportID = importID
         Task {
+            defer { if keyImportID == importID { keyImportID = nil } }
             do {
-                let data = try await Task.detached {
-                    let accessGranted = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if accessGranted { url.stopAccessingSecurityScopedResource() }
-                    }
-                    return try PrivateKeyFileReader.read(from: url)
-                }.value
-                await importKeyData(data, sourceName: url.lastPathComponent)
+                let data = try await read()
+                guard keyImportID == importID else { return }
+                await importKeyData(data, sourceName: sourceName, importID: importID)
             } catch {
-                await MainActor.run {
-                    keyImportError = "Invalid private key: \(error.localizedDescription)"
-                }
+                guard keyImportID == importID else { return }
+                keyImportError = "Invalid private key: \(error.localizedDescription)"
             }
         }
     }
 
     /// Keeps the file as the key when it opens, or when only its passphrase is missing.
-    private func importKeyData(_ data: Data, sourceName: String?) async {
+    private func importKeyData(_ data: Data, sourceName: String, importID: UUID) async {
         let passphrase = normalizedSSHKeyPassphrase()
-        isCheckingKey = true
-        defer { isCheckingKey = false }
         let problem = await SSHKeyCheck.run(data, passphrase: passphrase).problem
+        guard keyImportID == importID else { return }
         if let problem, problem != .encryptedKeyUnsupported {
-            let prefix = sourceName.map { "\($0): " } ?? ""
-            keyImportError = "Invalid private key: \(prefix)\(problem.localizedDescription)"
+            keyImportError = "Invalid private key: \(sourceName): \(problem.localizedDescription)"
             return
         }
         draft.keyData = data

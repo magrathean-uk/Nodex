@@ -36,6 +36,8 @@ struct ConnectionAuthStep: View {
     @Binding var keyNeedsPassphrase: Bool
     /// Stops the running test and clears the last result.
     let onEdit: () -> Void
+    /// The key was removed or chosen elsewhere, or another method was: a file that is still being read is not wanted.
+    let onKeyChoice: () -> Void
     /// The diagnostic log of the server the running test captured, not the edited draft's (D75).
     let cancelledTestLog: () -> String
 
@@ -88,6 +90,7 @@ struct ConnectionAuthStep: View {
                         }
                     }
                     .onChange(of: draft.authChoice) {
+                        onKeyChoice()
                         onEdit()
                     }
 
@@ -262,6 +265,7 @@ struct ConnectionAuthStep: View {
             if let data = draft.keyData {
                 LabeledContent {
                     Button("Remove", role: .destructive) {
+                        onKeyChoice()
                         draft.keyData = nil
                         draft.sshKeyPassphrase = ""
                         keyImportError = nil
@@ -309,6 +313,7 @@ struct ConnectionAuthStep: View {
             .accessibilityIdentifier("onboarding.chooseKeyLibrary")
             .sheet(isPresented: $showKeyLibraryPicker) {
                 KeyLibraryPickerSheet { data, passphrase in
+                    onKeyChoice()
                     draft.keyData = data
                     draft.sshKeyPassphrase = passphrase
                     keyImportError = nil

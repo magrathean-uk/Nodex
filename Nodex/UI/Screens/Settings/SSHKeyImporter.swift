@@ -21,6 +21,9 @@ final class SSHKeyImporter {
     private(set) var needsPassphrase = false
     /// The key file that waits for its name.
     private var pendingData: Data?
+    /// The work whose result may still show or be handed over. A newer source, a chosen key and a closed picker
+    /// each replace it, so a slow file or check never answers for a later choice.
+    private var request = UUID()
 
     private static let serverStep = "Add it as one line to ~/.ssh/authorized_keys on your server."
 
@@ -40,12 +43,12 @@ final class SSHKeyImporter {
     // MARK: - Sources
 
     func pickFile() {
-        clearStatus()
+        begin()
         isPickingFile = true
     }
 
     func importFile(_ result: Result<[URL], any Error>) {
-        clearStatus()
+        let current = begin()
         switch result {
         case .failure(let error):
             report(error)
@@ -54,25 +57,25 @@ final class SSHKeyImporter {
             Task {
                 do {
                     let data = try await SSHKeyFile.read(url)
-                    await offer(data, name: url.deletingPathExtension().lastPathComponent)
+                    await offer(data, name: url.deletingPathExtension().lastPathComponent, for: current)
                 } catch {
-                    report(error)
+                    if current == request { report(error) }
                 }
             }
         }
     }
 
     func paste() {
-        clearStatus()
+        let current = begin()
         guard let text = UIPasteboard.general.string, !text.isEmpty else {
             failure = "There is no text to paste."
             return
         }
-        Task { await offer(Data(text.utf8), name: "") }
+        Task { await offer(Data(text.utf8), name: "", for: current) }
     }
 
     func create() {
-        clearStatus()
+        begin()
         discardPrompt()
         isCreating = true
         needsPassphrase = false
@@ -81,8 +84,10 @@ final class SSHKeyImporter {
 
     /// Asks for the name, and for the passphrase only if the key needs one. A file that is no usable key is
     /// refused here, before any question; without a passphrase nothing is derived, so this is quick.
-    private func offer(_ data: Data, name suggestedName: String) async {
+    private func offer(_ data: Data, name suggestedName: String, for current: UUID) async {
+        guard current == request else { return }
         let problem = await SSHKeyCheck.run(data, passphrase: nil).problem
+        guard current == request else { return }
         if let problem, problem != .encryptedKeyUnsupported {
             report(problem)
             return
@@ -98,9 +103,11 @@ final class SSHKeyImporter {
     // MARK: - Saving
 
     /// Returns an imported key. Returns nil after a failure, and for a new key: its public half has to reach
-    /// the server before the key is of any use.
+    /// the server before the key is of any use. A picker that has moved on or closed meanwhile gets nothing either;
+    /// the named key is in the library all the same.
     func save() async -> SSHKeyRecord? {
         let isNew = isCreating
+        let current = request
         guard let data = isNew ? SSHKeyMaterialParser.makeEd25519KeyFile() : pendingData else { return nil }
         let chosenName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let chosenPassphrase = passphrase.isEmpty ? nil : passphrase
@@ -114,12 +121,26 @@ final class SSHKeyImporter {
                 name: chosenName.isEmpty ? (isNew ? "Nodex Key" : "Imported Key") : chosenName,
                 check: check
             )
+            guard current == request else { return nil }
             guard isNew else { return record }
             notice = "Key created. Copy its public key next. \(Self.serverStep)"
         } catch {
-            report(error, doing: "Failed to save key")
+            if current == request { report(error, doing: "Failed to save key") }
         }
         return nil
+    }
+
+    /// Call when a key was chosen or the picker closes: nothing that still runs may answer after that.
+    func retire() {
+        request = UUID()
+        discardPrompt()
+    }
+
+    @discardableResult
+    private func begin() -> UUID {
+        clearStatus()
+        request = UUID()
+        return request
     }
 
     /// Forgets the key and the passphrase that were waiting.
