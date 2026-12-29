@@ -9,11 +9,6 @@ import NIOPosix
 import NodexCore
 @preconcurrency import NIOSSH
 
-/// The server's RSA host key is shorter or longer than the app can check.
-struct UnsupportedHostKeySize: Error {
-    let bytes: Int
-}
-
 // MARK: - SSHDiagnostic
 
 struct SSHDiagnostic: Sendable {
