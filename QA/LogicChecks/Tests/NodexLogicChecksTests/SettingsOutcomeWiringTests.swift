@@ -35,6 +35,20 @@ struct SettingsOutcomeWiringTests {
         #expect(ui.contains("HistoryView()"))
     }
 
+    /// Issue #219: the uptime form starts anew for each server, and an edit is saved only for the server of its list.
+    @Test
+    func theUptimeFormAndItsEditsBelongToTheServerOfTheList() throws {
+        let tool = try Self.read("Nodex/UI/Screens/Settings/Tools/MonitorToolView.swift")
+        let form = tool.components(separatedBy: "UptimeCheckEditor(list: uptimeList").dropFirst()
+        #expect(form.count == 1)
+        #expect(form.allSatisfy { $0.prefix(120).contains(".id(uptimeList.serverID)") })
+        #expect(tool.contains("guard UptimeCheckStore.save(list, selectedServerID: settings.selectedServerID) else { return }"))
+        #expect(tool.components(separatedBy: "UptimeCheckStore.save(").count - 1 == 1)
+        let editor = try Self.read("Nodex/UI/Screens/Settings/Tools/UptimeCheckEditor.swift")
+        #expect(editor.contains("save(list.adding(check))"))
+        #expect(editor.contains("save(list.removing(check))"))
+    }
+
     @Test
     func onlyTheRunningSnippetShowsProgressAndLongOutputUsesOneFullScreen() throws {
         let ui = try Self.read(Self.tools)
