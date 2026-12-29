@@ -64,6 +64,13 @@ public enum UptimeCheck: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    /// The type of the check in a list, with the status that an HTTP check expects: two checks of one address can
+    /// differ in nothing else.
+    public var typeSummary: String {
+        guard case .http(_, _, _, let expectedStatus, _) = self else { return kind.title }
+        return "\(kind.title), expects \(expectedStatus)"
+    }
+
     /// The name in a result: it always holds the target.
     var label: String {
         name == target ? name : "\(name) (\(target))"

@@ -114,6 +114,41 @@ struct LogAndUptimeToolTests {
         #expect(report == "TCP SSH (127.0.0.1:22): not checked (the server gave no result)")
     }
 
+    /// A list row holds the name, the target and this summary. Only the summary tells two checks of one address
+    /// apart, and the row that is deleted must be the one the user meant.
+    @Test func checksOfOneAddressDifferByTheirExpectedStatus() throws {
+        let checks = try ["", "204"].map {
+            try UptimeCheckPolicy.makeCheck(kind: .http, target: "example.com/health", number: $0)
+        }
+        #expect(Set(checks.map(\.name)).count == 1)
+        #expect(Set(checks.map(\.target)).count == 1)
+        #expect(checks.map(\.typeSummary) == ["HTTP, expects 200", "HTTP, expects 204"])
+        // Beside the title, like the type alone, and not on a line of its own.
+        #expect(checks.allSatisfy { ValueRowPolicy.classify($0.typeSummary) == .text })
+
+        let suite = "nodex-uptime-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = UUID()
+        for order in [checks, checks.reversed()] {
+            for deleted in order {
+                UptimeCheckStore.save(order.filter { $0.id != deleted.id }, for: server, defaults: defaults)
+                let kept = UptimeCheckStore.load(for: server, sshPort: 22, defaults: defaults)
+                #expect(kept == order.filter { $0 != deleted })
+                #expect(kept.count == 1)
+            }
+        }
+    }
+
+    @Test func onlyHTTPChecksNameAnExpectedStatus() throws {
+        let checks = try [
+            UptimeCheckPolicy.makeCheck(kind: .tcp, target: "example.com", number: "443"),
+            UptimeCheckPolicy.makeCheck(kind: .dns, target: "example.com", number: ""),
+            UptimeCheckPolicy.makeCheck(kind: .ping, target: "example.com", number: ""),
+        ]
+        #expect(checks.map(\.typeSummary) == ["TCP", "DNS", "Ping"])
+    }
+
     @Test func uptimeInputIsValidated() throws {
         func input(_ kind: UptimeCheckKind, _ target: String, _ number: String = "") throws -> String {
             try UptimeCheckPolicy.makeCheck(kind: kind, target: target, number: number).target
