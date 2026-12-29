@@ -82,6 +82,8 @@ struct DiagnosticIsolationTests {
         SSHDiagnosticLog.$current.withValue(test) { log.log("test-2") }
         let both = "Connection attempt 1 of 2:\npooled-1\npooled-2\n\nConnection attempt 2 of 2:\ntest-1\ntest-2"
         #expect(log.dump(for: server) == both)
+        // Onboarding shows the test it has just run, not a cancelled one that is still ending.
+        #expect(log.dumpNewest(for: server) == "test-1\ntest-2")
 
         // The next connect clears a finished attempt, never one that still runs, and a late line brings nothing back.
         test.finish()

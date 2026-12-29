@@ -100,6 +100,20 @@ public enum SSHRuntimePolicyLogic {
         }
     }
 
+    /// Whether a command got no answer in time. Its text decides only for a lost connection: a command that failed
+    /// carries its own output, which can say "timed out" about anything.
+    public static func isTimeout(_ error: SSHRuntimeErrorLogic) -> Bool {
+        switch error {
+        case .timeout: return true
+        case .connectionFailed(let reason): return saysTimedOut(reason)
+        case .commandFailed, .authenticationFailed, .parseError: return false
+        }
+    }
+
+    public static func saysTimedOut(_ text: String) -> Bool {
+        text.localizedCaseInsensitiveContains("timed out")
+    }
+
     /// The command runs sudo (a sudo plan's wrapper, an inline `sudo -n sh -c`, the ticket probe `sudo -n true`):
     /// the word sudo appears in its text. Matching the word anywhere errs towards never sending it twice (D48).
     public static func runsSudo(_ command: String) -> Bool {

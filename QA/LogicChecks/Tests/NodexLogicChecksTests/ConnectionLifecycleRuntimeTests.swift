@@ -506,7 +506,7 @@ struct ConnectionLifecycleRuntimeTests {
         #expect(action.contains("let log = cancelledTestLog()"))
         #expect(!action.contains("draft"))
         let view = try code("Nodex/UI/Screens/Onboarding/OnboardingView.swift")
-        #expect(view.contains("cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dump(for: $0) } ?? \"\" }"))
+        #expect(view.contains("cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dumpNewest(for: $0) } ?? \"\" }"))
         #expect(view.range(of: #"let config = testMaterial\.config\s+authTestConfig = config"#, options: .regularExpression) != nil)
     }
 

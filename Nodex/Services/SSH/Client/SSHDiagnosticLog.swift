@@ -91,6 +91,13 @@ final class SSHDiagnosticLog: @unchecked Sendable {
         change(&attempts[server, default: []][index])
     }
 
+    /// The lines of the newest connect to `server` alone, for a screen that has just started one.
+    func dumpNewest(for server: HostConfig) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return attempts[Self.key(for: server)]?.last?.lines.joined(separator: "\n") ?? ""
+    }
+
     /// The lines of the last connect to `server`. Of connects that overlapped, each keeps a part of its own.
     func dump(for server: HostConfig) -> String {
         lock.lock()

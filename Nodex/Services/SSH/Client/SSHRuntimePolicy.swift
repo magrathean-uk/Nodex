@@ -28,19 +28,12 @@ enum SSHRuntimePolicy {
         )
     }
 
-    /// Whether the command got no answer in time. The text decides only for a lost connection and for an error from
-    /// outside the app: a command that failed carries its own output, which can say "timed out" about anything.
+    /// Whether the command got no answer in time. An error from outside the app, of the network for example, has only
+    /// its text; a refusal by sudo carries what sudo printed, so it is none.
     static func isTimeout(_ error: Error) -> Bool {
-        switch error {
-        case SSHError.timeout: return true
-        case SSHError.connectionFailed(let reason): return saysTimedOut(reason)
-        case is SSHError, is SudoRefusal: return false
-        default: return saysTimedOut(error.localizedDescription)
-        }
-    }
-
-    private static func saysTimedOut(_ text: String) -> Bool {
-        text.localizedCaseInsensitiveContains("timed out")
+        if let logicError = SSHRuntimeErrorLogic(error) { return SSHRuntimePolicyLogic.isTimeout(logicError) }
+        guard !(error is SSHError), !(error is SudoRefusal) else { return false }
+        return SSHRuntimePolicyLogic.saysTimedOut(error.localizedDescription)
     }
 
     static func shouldResetRunner(for error: Error) -> Bool {
