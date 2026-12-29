@@ -839,6 +839,7 @@ struct ServerSetupCoordinator {
         if let passphrase = result.keyFilePassphraseOverwrite {
             if (try? credentials.saveString(passphrase, id: KeychainID.authPassphrase(for: result.server.id))) == nil {
                 finished.committedAuth = false
+                finished.secretChanged = false
                 finished.problems.append(.credentialWriteFailed)
             }
             deleteSecret(id: trialPassphraseID(for: result.server.id))

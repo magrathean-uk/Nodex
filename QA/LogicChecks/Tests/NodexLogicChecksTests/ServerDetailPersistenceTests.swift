@@ -968,10 +968,11 @@ struct ServerDetailPersistenceTests {
                 env.store.add(makeServer(id, auth: .keyFile(keyPath)))
                 try keyFile("ENC:new-pass")
                 let screen = env.open(id)
+                screen.setHost("changed.example", user: "root")
                 screen.typePassphrase("new-pass")
                 env.secrets.failSaves = [KeychainID.authPassphrase(for: id)]
                 env.leave(screen)
-                print("passphraseFails:\\(env.last?.problems ?? []),committed=\\(env.last?.committedAuth == true),unsaved=\\(env.hasUnsavedChanges(screen)),\\(reads(env.store.server(for: id), env))")
+                print("passphraseFails:\\(env.last?.problems ?? []),committed=\\(env.last?.committedAuth == true),changed=\\(env.last?.secretChanged == true),unsaved=\\(env.hasUnsavedChanges(screen)),\\(reads(env.store.server(for: id), env))")
                 env.secrets.failSaves = []
                 env.leave(screen)
                 print("passphraseRetry:unsaved=\\(env.hasUnsavedChanges(screen)),\\(reads(env.store.server(for: id), env))")
@@ -990,9 +991,9 @@ struct ServerDetailPersistenceTests {
         ]
     } + [
         "passphraseRefused:incomplete=true,changed=false,box.example,keyFile=true,passphrase=old-pass,sudo=nil,items=1",
-        "passphraseFails:[NodexCore.ServerCredentialProblem.credentialWriteFailed],committed=false,unsaved=true,"
-            + "box.example,keyFile=true,passphrase=old-pass,sudo=nil,items=1",
-        "passphraseRetry:unsaved=false,box.example,keyFile=true,passphrase=new-pass,sudo=nil,items=1",
+        "passphraseFails:[NodexCore.ServerCredentialProblem.credentialWriteFailed],committed=false,changed=false,unsaved=true,"
+            + "changed.example,keyFile=true,passphrase=old-pass,sudo=nil,items=1",
+        "passphraseRetry:unsaved=false,changed.example,keyFile=true,passphrase=new-pass,sudo=nil,items=1",
     ]
 
     /// Round-5 review (D30): a row's credential references change only through the detail screen's
@@ -1526,8 +1527,8 @@ struct ServerDetailPersistenceTests {
         "AppViewModel+ServerList.swift: func commitServerCredentials(",
         "AppViewModel+ServerList.swift: let saved = serverStore.commitCredentials(server)",
         "SettingsState.swift: func commitServerCredentials(",
-        "SettingsState.swift: viewModel.commitServerCredentials(",
-        "ServerDetailView.swift: let rowSaved = settings.commitServerCredentials(",
+        "SettingsState.swift: let rowSaved = viewModel.commitServerCredentials(attempt.server) {",
+        "ServerDetailView.swift: guard let result = settings.commitServerCredentials(attempt, finish: { rowSaved in",
     ]
 
     /// Round 4: the app code the Env actions mirror (distro detection, the reconnect check, persist()).
@@ -1545,11 +1546,12 @@ struct ServerDetailPersistenceTests {
         let services = try SourceHarness.text("Nodex/App/AppViewModel+Services.swift")
         #expect(Self.section(services, from: "func persistJournalUseRoot(", to: "\n    }\n").contains("updateServerFields(id, [.journalUseRoot(value)])"))
         let persistBody = Self.section(try Self.viewSource(), from: "private func persist()", to: "private func handlePowerActionTap")
-        #expect(persistBody.contains("attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged,"))
-        #expect(persistBody.contains("signInIncomplete: attempt.problems.contains(where: \\.keepsEarlierSignIn))"))
-        let settings = try SourceHarness.text("Nodex/Models/Stores/SettingsState.swift")
-        #expect(settings.contains("server, secretChanged: secretChanged, sudoChanged: sudoChanged, signInIncomplete: signInIncomplete)"))
+        #expect(persistBody.contains("settings.commitServerCredentials(attempt, finish: { rowSaved in"))
         #expect(persistBody.contains("setup.finishSettingsSave(attempt, rowSaved: rowSaved)"))
+        let settings = try SourceHarness.text("Nodex/Models/Stores/SettingsState.swift")
+        #expect(settings.contains("viewModel.commitServerCredentials(attempt.server) {"))
+        #expect(settings.contains("let finished = finish(true)"))
+        #expect(settings.contains("signInIncomplete: finished?.problems.contains(where: \\.keepsEarlierSignIn) ?? true"))
     }
 
     /// The text between two markers, or "" when either is missing (so every check still runs).

@@ -252,12 +252,14 @@ struct KeyChoiceRuntimeTests {
         let path = "Nodex/UI/Screens/Settings/ServerDetailView.swift"
         let members = try ["private func save()", "private func persist() -> Bool {", "private func importKey(_ data: Data)"]
             .map { try ConnectionLifecycleRuntimeTests.declaration($0, in: path) }
+        let commit = try ConnectionLifecycleRuntimeTests.declaration(
+            "func commitServerCredentials(", in: "Nodex/Models/Stores/SettingsState.swift")
         let screen = """
             struct Server { var id = 1; var groupName: String?; var tags: [String] = [] }
 
             struct ServerDetailStoredAuth { init(server: Server, saved: Int) {}; init() {} }
             struct Attempt {
-                var server = Server(); var secretChanged = false, sudoChanged = false, committedAuth = true
+                var server = Server(); var secretChanged = true, sudoChanged = false, committedAuth = true
                 var problems: [ServerCredentialProblem] = []
                 var portText = "", hasSavedPassword = false, hasSavedSudoPassword = false, shouldClearSavedSudoPassword = false
             }
@@ -268,18 +270,38 @@ struct KeyChoiceRuntimeTests {
                 ) -> Data? { draft }
             }
             func validatePrivateKeyData(_ data: Data, passphrase: String?) throws {}
-            @MainActor final class Settings {
-                var servers: [Server] = [], isDemoMode = false, demoServerID = 0
+            typealias ServerSettingsSaveResult = Attempt
+            @MainActor final class Model {
                 var refuses = true
                 var commits = 0
+                var outcome: (secretChanged: Bool, sudoChanged: Bool, signInIncomplete: Bool)?
                 func commitServerCredentials(
-                    _ server: Server, secretChanged: Bool, sudoChanged: Bool, signInIncomplete: Bool
-                ) -> Bool { commits += 1; return !refuses }
+                    _ server: Server, afterSaving: () -> (secretChanged: Bool, sudoChanged: Bool, signInIncomplete: Bool)
+                ) -> Bool {
+                    commits += 1
+                    guard !refuses else { return false }
+                    outcome = afterSaving()
+                    return true
+                }
+            }
+            @MainActor final class Settings {
+                var servers: [Server] = [], isDemoMode = false, demoServerID = 0
+                let viewModel = Model()
+                \(commit)
             }
             @MainActor final class Setup {
                 var saved: [String] = []
+                var refusesFinalWrite = false
                 func saveSettingsEdit(_ edit: Data) -> Attempt? { saved.append(text(edit)); return Attempt() }
-                func finishSettingsSave(_ attempt: Attempt, rowSaved: Bool) -> Attempt? { rowSaved ? attempt : nil }
+                func finishSettingsSave(_ attempt: Attempt, rowSaved: Bool) -> Attempt? {
+                    guard rowSaved else { return nil }
+                    guard refusesFinalWrite else { return attempt }
+                    var rejected = attempt
+                    rejected.secretChanged = false
+                    rejected.committedAuth = false
+                    rejected.problems.append(.credentialWriteFailed)
+                    return rejected
+                }
                 func savedCredentialState(for server: Server) -> Int { 0 }
             }
             @MainActor final class Screen {
@@ -302,7 +324,7 @@ struct KeyChoiceRuntimeTests {
                     isCheckingKey = true
                     Task { defer { isCheckingKey = false }; await importKey(Data(key.utf8)) }
                 }
-                func show(_ label: String) { print("\\(label): commits=\\(settings.commits) saved=\\(setup.saved) retry=\\(saveStatus.showsRetry)") }
+                func show(_ label: String) { print("\\(label): commits=\\(settings.viewModel.commits) saved=\\(setup.saved) retry=\\(saveStatus.showsRetry)") }
             \(members.joined(separator: "\n\n"))
             }
 
@@ -311,7 +333,7 @@ struct KeyChoiceRuntimeTests {
             let screen = Screen()
             screen.tapSave()
             screen.show("refused")
-            screen.settings.refuses = false
+            screen.settings.viewModel.refuses = false
             screen.pick("replacement")
             await waitUntil("the check starts") { Gate.waiting["check replacement"] != nil }
             screen.tapSave()
@@ -321,11 +343,16 @@ struct KeyChoiceRuntimeTests {
             screen.show("checked")
             screen.tapSave()
             screen.show("saved")
+            screen.setup.refusesFinalWrite = true
+            screen.tapSave()
+            let final = screen.settings.viewModel.outcome!
+            print("final-write: changed=\(final.secretChanged) incomplete=\(final.signInIncomplete) problem=\(screen.saveStatus.isProblem)")
             """#), [
                 "refused: commits=1 saved=[\"old\"] retry=true",
                 "checking: commits=1 saved=[\"old\"] retry=true",
                 "checked: commits=1 saved=[\"old\"] retry=true",
                 "saved: commits=2 saved=[\"old\", \"replacement\"] retry=false",
+                "final-write: changed=false incomplete=true problem=true",
             ])
         let retry = try ConnectionLifecycleRuntimeTests.declaration("private var saveStatusCard: some View {", in: path)
         #expect(retry.contains(".disabled(isCheckingKey)"))

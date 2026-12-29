@@ -79,13 +79,13 @@ extension AppViewModel {
     }
 
     /// The server detail screen's save: the one caller that may change the row's connection
-    /// settings and credential references (ServerPersistenceStore.commitCredentials). `secretChanged`: the
-    /// credential is another one than before, not the same one in its other slot. `sudoChanged`: the sudo password
-    /// was cleared or replaced. `signInIncomplete`: the new password or key could not be saved, so the row still names
-    /// the earlier one. False as for updateServerFields.
+    /// settings and credential references (ServerPersistenceStore.commitCredentials). `afterSaving` finishes
+    /// the Keychain writes after the row is saved. Its final outcome decides which holds can be released and
+    /// whether the new address may be contacted. False when the row could not be saved.
     @discardableResult
     func commitServerCredentials(
-        _ server: HostConfig, secretChanged: Bool = false, sudoChanged: Bool = false, signInIncomplete: Bool = false
+        _ server: HostConfig,
+        afterSaving: () -> (secretChanged: Bool, sudoChanged: Bool, signInIncomplete: Bool)
     ) -> Bool {
         guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return false }
         let previous = servers[idx]
@@ -96,6 +96,7 @@ extension AppViewModel {
             servers = serverStore.servers
             guard saved else { return false }
         }
+        let (secretChanged, sudoChanged, signInIncomplete) = afterSaving()
         var forgetsSudoPassword = sudoChanged
         if let saved = servers.first(where: { $0.id == server.id }) {
             resetCapabilitiesIfTargetChanged(from: previous, to: saved)

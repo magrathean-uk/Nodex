@@ -113,13 +113,21 @@ final class SettingsState {
     }
 
     /// The server detail screen's save, the one settings path that may change the server's
-    /// credential references. False when the server could not be saved.
-    @discardableResult
+    /// credential references. `finish` finalizes the staged credentials on success or discards them on failure.
     func commitServerCredentials(
-        _ server: HostConfig, secretChanged: Bool, sudoChanged: Bool, signInIncomplete: Bool
-    ) -> Bool {
-        viewModel.commitServerCredentials(
-            server, secretChanged: secretChanged, sudoChanged: sudoChanged, signInIncomplete: signInIncomplete)
+        _ attempt: ServerSettingsSaveResult, finish: (Bool) -> ServerSettingsSaveResult?
+    ) -> ServerSettingsSaveResult? {
+        var result: ServerSettingsSaveResult?
+        let rowSaved = viewModel.commitServerCredentials(attempt.server) {
+            let finished = finish(true)
+            result = finished
+            return (
+                secretChanged: finished?.secretChanged == true,
+                sudoChanged: finished?.sudoChanged == true,
+                signInIncomplete: finished?.problems.contains(where: \.keepsEarlierSignIn) ?? true
+            )
+        }
+        return rowSaved ? result : finish(false)
     }
 
     /// False when the server was not deleted; nothing else changed then.

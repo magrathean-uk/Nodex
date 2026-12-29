@@ -681,7 +681,7 @@ struct ConnectionLifecycleRuntimeTests {
     @Test(.timeLimit(.minutes(5)))
     func anIncompleteSaveDoesNotConnect() throws {
         try Self.expectLines([
-            "incomplete-state=disconnected closed=a.example new-contacts=0",
+            "incomplete-state=disconnected closed=a.example new-contacts=0 finished-after-row=true",
             "incomplete-after-return=disconnected new-contacts=0",
             "incomplete-completed=connected",
         ])
@@ -1318,7 +1318,7 @@ struct ConnectionLifecycleRuntimeTests {
         var moved = model.hostConfig
         moved.authMethod = .password(keychainID: "auth-alt-slot")
         AppCredentialStore.live.insert("auth-alt-slot")
-        _ = model.commitServerCredentials(moved)
+        saveWithoutCredentialChanges(model, moved)
         AppCredentialStore.live.remove("auth-slot")
         await waitFor(4) { model.connectionState == .connected }
         await pause()
@@ -1431,7 +1431,7 @@ struct ConnectionLifecycleRuntimeTests {
         let probes = model.monitoringService.capabilityProbes.count
         var edited = model.hostConfig
         edited.hostname = "b.example"
-        _ = model.commitServerCredentials(edited)  // the detail screen's leave
+        saveWithoutCredentialChanges(model, edited)  // the detail screen's leave
         print("d32-ready-after-commit=\(model.capabilitiesReady)")
         print("d32-after-commit=\(runtimes(model))")
         await waitFor(2) { model.monitoringService.capabilityProbes.count > probes }
@@ -1726,7 +1726,7 @@ struct ConnectionLifecycleRuntimeTests {
         print("queued-state=\(state(model))")
         var edited = model.hostConfig
         edited.username = "admin"
-        _ = model.commitServerCredentials(edited)  // the detail screen's leave reconnects after an edit
+        saveWithoutCredentialChanges(model, edited)  // the detail screen's leave reconnects after an edit
         await pause()
         print("queued-edit-attempts=\(await attempts(model) - before) held=\(model.sshClient.isHeld(model.hostConfig.id))")
         await model.retryConnection(serverID: model.hostConfig.id)
@@ -1736,7 +1736,7 @@ struct ConnectionLifecycleRuntimeTests {
         model.stopForHostKeyFailure(changedKey, serverID: model.hostConfig.id)
         let held = model.sshClient.isHeld(model.hostConfig.id)
         edited.port = 2222
-        _ = model.commitServerCredentials(edited)
+        saveWithoutCredentialChanges(model, edited)
         let after = model.sshClient.isHeld(model.hostConfig.id)
         await waitFor(2) { model.connectionState == .connected }
         print("queued-address-edit held=\(held) then=\(after) state=\(state(model))")
@@ -1747,7 +1747,7 @@ struct ConnectionLifecycleRuntimeTests {
         model.sshClient.hold(other.id, after: .authenticationFailed("Wrong username or password."))
         var moved = other
         moved.hostname = "c.example"
-        _ = model.commitServerCredentials(moved)
+        saveWithoutCredentialChanges(model, moved)
         print("queued-forgotten=\(model.refusalsForgotten.last ?? "none")")
         print("queued-credential-address-edit then=\(model.sshClient.isHeld(other.id))")
     }
@@ -1910,7 +1910,7 @@ struct ConnectionLifecycleRuntimeTests {
         model.addServer(fresh)
         fresh.authMethod = .password(keychainID: "auth-deleted2")
         AppCredentialStore.live.insert("auth-deleted2")
-        _ = model.commitServerCredentials(fresh)
+        saveWithoutCredentialChanges(model, fresh)
         await waitFor(2) { center.activePrompt != nil }
         print("deleted-readded-prompt=\(center.activePrompt?.host ?? "none")")
         if let prompt = center.activePrompt { center.respondToPrompt(id: prompt.id, trust: false) }
@@ -2124,7 +2124,7 @@ struct ConnectionLifecycleRuntimeTests {
         var changed = model.hostConfig
         changed.authMethod = .password(keychainID: "auth-credhold-new")
         AppCredentialStore.live.insert("auth-credhold-new")
-        _ = model.commitServerCredentials(changed)  // Settings: the password re-entered
+        saveWithoutCredentialChanges(model, changed)  // Settings: the password re-entered
         print("credhold-after-credential-change=held=\(model.sshClient.isHeld(model.hostConfig.id))")
         model.monitoringService.servicesOutcomes = []
         await model.retryConnection(serverID: model.hostConfig.id)
@@ -2142,16 +2142,16 @@ struct ConnectionLifecycleRuntimeTests {
         var changed = model.hostConfig
         changed.authMethod = .password(keychainID: "auth-newsecret-2")
         AppCredentialStore.live.insert("auth-newsecret-2")
-        _ = model.commitServerCredentials(changed, secretChanged: true, sudoChanged: true)
+        _ = model.commitServerCredentials(changed) { (secretChanged: true, sudoChanged: true, signInIncomplete: false) }
         await waitFor(4) { state(model) == "connected" }
         await pause()
         let cleared = await model.sshClient.base.clearedSudoHosts.joined(separator: ",")
         print("newsecret-held=\(held) state=\(state(model)) sudo-cleared=\(cleared)")
         // The same slot again, as after a second save: nothing but the flag tells that the password is another one.
-        _ = model.commitServerCredentials(model.hostConfig, secretChanged: true)
+        _ = model.commitServerCredentials(model.hostConfig) { (secretChanged: true, sudoChanged: false, signInIncomplete: false) }
         var renamed = model.hostConfig
         renamed.displayName = "renamed"
-        _ = model.commitServerCredentials(renamed)
+        saveWithoutCredentialChanges(model, renamed)
         print("newsecret-forgotten=\(model.refusalsForgotten.joined(separator: ","))")
         model.disconnect()
     }
@@ -2377,6 +2377,10 @@ struct ConnectionLifecycleRuntimeTests {
         print("route-demo=\(state(demo)) selected=\(demo.hostConfig.hostname)")
     }
 
+    @MainActor func saveWithoutCredentialChanges(_ model: AppViewModel, _ edited: HostConfig) {
+        model.commitServerCredentials(edited) { (secretChanged: false, sudoChanged: false, signInIncomplete: false) }
+    }
+
     @MainActor func editClosesTheOldConnection() async {
         let model = makeModel("edit")
         await model.connect()
@@ -2386,7 +2390,7 @@ struct ConnectionLifecycleRuntimeTests {
         edited.hostname = "b.example"
         _ = model.runningActions.begin(
             RunningAction(serverID: edited.id, action: "stop", target: "web", title: "Stop web"))
-        _ = model.commitServerCredentials(edited)
+        saveWithoutCredentialChanges(model, edited)
         let noted = model.runningActions.action(on: edited.id) != nil
         await waitFor(2) { model.connectionState == .connected }
         let closed = await model.sshClient.base.closed.dropFirst(before)
@@ -2403,20 +2407,25 @@ struct ConnectionLifecycleRuntimeTests {
         let before = await model.sshClient.base.closed.count
         var edited = model.hostConfig
         edited.hostname = "b.example"
-        _ = model.commitServerCredentials(edited, signInIncomplete: true)
+        var finishedAfterRow = false
+        _ = model.commitServerCredentials(edited) {
+            finishedAfterRow = model.serverStore.servers.first { $0.id == edited.id }?.hostname == edited.hostname
+            // The new passphrase was staged successfully, but the Keychain refused its final write.
+            return (secretChanged: false, sudoChanged: false, signInIncomplete: true)
+        }
         await pause(500)
         func newContacts() async -> Int {
             await model.sshClient.base.contacts.filter { $0.hasPrefix("b.example") }.count
         }
         let closed = await model.sshClient.base.closed.dropFirst(before).joined(separator: ",")
-        print("incomplete-state=\(state(model)) closed=\(closed) new-contacts=\(await newContacts())")
+        print("incomplete-state=\(state(model)) closed=\(closed) new-contacts=\(await newContacts()) finished-after-row=\(finishedAfterRow)")
         model.sceneDidEnterBackground()
         model.sceneDidBecomeActive()
         await pause(500)
         print("incomplete-after-return=\(state(model)) new-contacts=\(await newContacts())")
         edited.authMethod = .password(keychainID: "auth-incomplete-2")
         AppCredentialStore.live.insert("auth-incomplete-2")
-        _ = model.commitServerCredentials(edited, secretChanged: true)
+        _ = model.commitServerCredentials(edited) { (secretChanged: true, sudoChanged: false, signInIncomplete: false) }
         await waitFor(2) { model.connectionState == .connected }
         print("incomplete-completed=\(state(model))")
         model.disconnect()
