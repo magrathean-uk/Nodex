@@ -367,7 +367,7 @@ struct ServiceDetailView: View {
                     CardRow(
                         title: entry.title,
                         subtitle: entry.detail,
-                        leadingIcon: timelineIcon(entry.kind),
+                        leadingIcon: entry.kind.icon,
                         leadingIconColor: timelineColor(entry.kind)
                     )
                 }
@@ -758,17 +758,6 @@ struct ServiceDetailView: View {
         guard let window else { return "the selected period" }
         let format = Date.FormatStyle(date: .abbreviated, time: .shortened)
         return "\(window.start.formatted(format)) to \(window.end.formatted(format))"
-    }
-
-    private func timelineIcon(_ kind: ContainerActivityTimelineKind) -> String {
-        switch kind {
-        case .action:
-            return "bolt.fill"
-        case .log:
-            return "doc.text"
-        case .event:
-            return "clock.arrow.circlepath"
-        }
     }
 
     private func timelineColor(_ kind: ContainerActivityTimelineKind) -> Color {
