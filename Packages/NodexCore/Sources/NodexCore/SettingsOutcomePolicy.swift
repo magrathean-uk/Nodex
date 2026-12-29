@@ -306,7 +306,37 @@ public enum ToolStatusMessage: Equatable, Sendable {
     }
 }
 
-/// Which snippet row shows progress: only the one that is running.
-public enum SnippetProgressPolicy {
-    public static func isBusy(rowID: UUID, runningID: UUID?) -> Bool { rowID == runningID }
+/// The snippet sends that have not returned yet. A row can be tapped again while an earlier send waits, so each send
+/// has its own identity: one that returns ends only its own progress, also when both came from the same row.
+public struct SnippetRuns: Equatable, Sendable {
+    public struct Run: Equatable, Sendable {
+        let id = UUID()
+        let rowID: UUID
+        let label: String
+    }
+
+    private var active: [Run] = []
+    private var failures: [String] = []
+
+    public init() {}
+
+    public func isBusy(rowID: UUID) -> Bool { active.contains { $0.rowID == rowID } }
+
+    /// Call when the send starts, with the server it is meant for: the active one can change before it returns.
+    public mutating func begin(_ snippet: QuickCommandSnippet, serverName: String) -> Run {
+        if active.isEmpty { failures = [] }
+        let run = Run(rowID: snippet.id, label: "\(snippet.title) on \(ActionConfirmationPolicy.serverName(serverName))")
+        active.append(run)
+        return run
+    }
+
+    /// Ends this send only and returns the status to show. It names the snippet and its server, and keeps the failures
+    /// of the sends that overlapped with this one, because a later success would hide them.
+    public mutating func end(_ run: Run, with result: ToolStatusMessage) -> ToolStatusMessage {
+        active.removeAll { $0.id == run.id }
+        let line = "\(run.label): \(result.text)"
+        if result.isFailure { failures.append(line) }
+        guard !failures.isEmpty else { return .success(line) }
+        return .failure((result.isFailure ? failures : failures + [line]).joined(separator: "\n"))
+    }
 }

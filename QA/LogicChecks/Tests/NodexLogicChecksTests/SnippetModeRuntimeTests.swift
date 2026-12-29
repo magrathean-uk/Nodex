@@ -22,6 +22,8 @@ struct SnippetModeRuntimeTests {
         enum QuickActionResult: Sendable {
             case success(String)
             case failure(String)
+            case unknown(String)
+            case sudoRefused(Bool, String)
         }
 
         /// Records what reaches the tmux send seam: the literal text typed, and an ENTER when Enter was pressed.

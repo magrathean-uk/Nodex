@@ -102,11 +102,54 @@ struct SettingsOutcomePolicyTests {
         #expect(ToolStatusMessage.failure("Title is required.").text == "Title is required.")
     }
 
-    @Test func onlyTheRunningSnippetIsBusy() {
-        let a = UUID(), b = UUID()
-        #expect(SnippetProgressPolicy.isBusy(rowID: a, runningID: a))
-        #expect(!SnippetProgressPolicy.isBusy(rowID: b, runningID: a))
-        #expect(!SnippetProgressPolicy.isBusy(rowID: a, runningID: nil))
+    private let disk = QuickCommandSnippet(title: "Disk", command: "df -h", mode: .insertOnly)
+    private let load = QuickCommandSnippet(title: "Load", command: "uptime", mode: .sendWithConfirmation)
+
+    @Test func onlyRowsWithAnOutstandingSendAreBusy() {
+        var runs = SnippetRuns()
+        #expect(!runs.isBusy(rowID: disk.id))
+        let first = runs.begin(disk, serverName: "web-1")
+        #expect(runs.isBusy(rowID: disk.id))
+        #expect(!runs.isBusy(rowID: load.id))
+        let second = runs.begin(load, serverName: "web-1")
+        _ = runs.end(first, with: .success("Typed."))
+        #expect(!runs.isBusy(rowID: disk.id))
+        #expect(runs.isBusy(rowID: load.id))
+        _ = runs.end(second, with: .success("Sent."))
+        #expect(!runs.isBusy(rowID: load.id))
+    }
+
+    @Test func aRowStaysBusyUntilEachOfItsSendsReturned() {
+        var runs = SnippetRuns()
+        let first = runs.begin(disk, serverName: "web-1")
+        let second = runs.begin(disk, serverName: "web-1")
+        _ = runs.end(first, with: .success("Typed."))
+        #expect(runs.isBusy(rowID: disk.id))
+        // Ending the same send again does not end the other one.
+        _ = runs.end(first, with: .success("Typed."))
+        #expect(runs.isBusy(rowID: disk.id))
+        _ = runs.end(second, with: .success("Typed."))
+        #expect(!runs.isBusy(rowID: disk.id))
+    }
+
+    @Test func aResultNamesItsSnippetAndTheServerItWasMeantFor() {
+        var runs = SnippetRuns()
+        let first = runs.begin(disk, serverName: "web-1")
+        let second = runs.begin(load, serverName: " ")
+        #expect(runs.end(first, with: .success("Typed.")) == .success("Disk on web-1: Typed."))
+        #expect(runs.end(second, with: .success("Sent.")) == .success("Load on this server: Sent."))
+    }
+
+    @Test func aFailureOutlivesTheSuccessOfAnOverlappingSendOnly() {
+        var runs = SnippetRuns()
+        let first = runs.begin(disk, serverName: "web-1")
+        let second = runs.begin(load, serverName: "web-1")
+        #expect(runs.end(first, with: .failure("Timed out.")) == .failure("Disk on web-1: Timed out."))
+        let third = runs.begin(disk, serverName: "web-1")
+        #expect(runs.end(second, with: .success("Sent.")) == .failure("Disk on web-1: Timed out.\nLoad on web-1: Sent."))
+        #expect(runs.end(third, with: .failure("Lost.")) == .failure("Disk on web-1: Timed out.\nDisk on web-1: Lost."))
+        let next = runs.begin(load, serverName: "web-1")
+        #expect(runs.end(next, with: .success("Sent.")) == .success("Load on web-1: Sent."))
     }
 
     @Test func failedEditOffersRetryAndNeverClaimsSuccess() {
