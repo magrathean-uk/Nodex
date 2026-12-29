@@ -26,9 +26,9 @@ struct SettingsOutcomeWiringTests {
     func toolsAreGroupedAndDirectRoutesStillOpenTheirDestinations() throws {
         let ui = try Self.read(Self.tools)
         #expect(ui.contains("ForEach(SettingsToolGroup.allCases"))
-        for destination in ["MonitorToolView(kind: .logs, settings: settings, initialAutoRun: route.autoRun)",
-                            "HealthRulesToolView(settings: settings, initialAutoRun: route.autoRun)",
-                            "MonitorToolView(kind: .uptime, settings: settings, initialAutoRun: route.autoRun)",
+        for destination in ["MonitorToolView(kind: .logs, settings: settings, autoRunServerID: autoRunServerID)",
+                            "HealthRulesToolView(settings: settings, autoRunServerID: autoRunServerID)",
+                            "MonitorToolView(kind: .uptime, settings: settings, autoRunServerID: autoRunServerID)",
                             "SupportBundleToolView("] {
             #expect(ui.contains(destination), "\(destination)")
         }

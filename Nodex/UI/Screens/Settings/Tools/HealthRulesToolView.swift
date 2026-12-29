@@ -4,7 +4,8 @@ import SwiftUI
 
 struct HealthRulesToolView: View {
     let settings: SettingsState
-    let initialAutoRun: Bool
+    /// The server to run on as soon as the screen opens, if it is still the selected one then.
+    let autoRunServerID: UUID?
     @State private var rules: [HealthRule] = HealthRuleStorage.defaultRules()
     @State private var outcome: ForegroundHealthOutcome?
     @State private var evaluationGeneration = 0
@@ -26,9 +27,9 @@ struct HealthRulesToolView: View {
         var id: UUID { draft.id }
     }
 
-    init(settings: SettingsState, initialAutoRun: Bool = false) {
+    init(settings: SettingsState, autoRunServerID: UUID? = nil) {
         self.settings = settings
-        self.initialAutoRun = initialAutoRun
+        self.autoRunServerID = autoRunServerID
     }
 
     var body: some View {
@@ -50,8 +51,9 @@ struct HealthRulesToolView: View {
         }
         .task {
             reloadRules()
-            guard initialAutoRun, !didAutoRun else { return }
+            guard let autoRunServerID, !didAutoRun else { return }
             didAutoRun = true
+            guard autoRunServerID == settings.selectedServerID else { return }
             await evaluate()
         }
         .onChange(of: settings.selectedServerID) { _, _ in

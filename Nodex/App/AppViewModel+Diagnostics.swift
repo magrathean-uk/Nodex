@@ -6,6 +6,9 @@ extension AppViewModel {
     func createSupportBundle(includeDocker: Bool, includeJournal: Bool) async throws -> URL {
         let host = hostConfig
         let demo = isDemoMode
+        // Numbered at the start, so a bundle that is ready late never replaces a newer one, whichever screen asked.
+        supportBundleRequests += 1
+        let request = supportBundleRequests
         guard demo || connectionState == .connected else {
             throw NSError(
                 domain: "Nodex",
@@ -59,7 +62,7 @@ extension AppViewModel {
             files["nodex-demo.txt"] = Data("Nodex demo support bundle\n".utf8)
         }
         let fileName = "nodex-support-\(safeFilenameComponent(host.displayName))-\(host.id.uuidString.prefix(8)).nodexbundle"
-        return try ExportFolder.temporary.writeFolder(files, named: fileName, serverID: host.id)
+        return try ExportFolder.temporary.writeFolder(files, named: fileName, serverID: host.id, request: request)
     }
 
     func localDiagnosticsReport() async -> String {

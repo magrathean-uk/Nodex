@@ -91,7 +91,8 @@ private enum LogSeverityFilter: String, CaseIterable, Hashable {
 struct MonitorToolView: View {
     let kind: MonitorToolKind
     let settings: SettingsState
-    let initialAutoRun: Bool
+    /// The server to run on as soon as the screen opens, if it is still the selected one then.
+    let autoRunServerID: UUID?
     @State private var output = ""
     /// Why the last run brought no output.
     @State private var failure: String?
@@ -114,12 +115,12 @@ struct MonitorToolView: View {
     @State private var didAutoRun = false
 
     init(
-        kind: MonitorToolKind, settings: SettingsState, initialAutoRun: Bool = false,
+        kind: MonitorToolKind, settings: SettingsState, autoRunServerID: UUID? = nil,
         initialProcessSort: NodexCore.ProcessSort = .cpu
     ) {
         self.kind = kind
         self.settings = settings
-        self.initialAutoRun = initialAutoRun
+        self.autoRunServerID = autoRunServerID
         _processSort = State(initialValue: initialProcessSort)
     }
 
@@ -141,8 +142,9 @@ struct MonitorToolView: View {
         }
         .task {
             loadUptimeChecks()
-            guard initialAutoRun, !didAutoRun else { return }
+            guard let autoRunServerID, !didAutoRun else { return }
             didAutoRun = true
+            guard autoRunServerID == settings.selectedServerID else { return }
             await run()
         }
         // A stepped window reads the log again once the stepping stops; the first run stays on demand.
