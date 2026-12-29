@@ -245,6 +245,9 @@ struct TmuxWorkspaceServerSwitchTests {
                 let before = Array(workspace.draft.text.utf8)
                 workspace.settings.answer?.resume(returning: outcome == "success" ? .success("Sent.") : .failure("Refused."))
                 await send.value
+                if route != "A" {
+                    await waitUntil("the selected server is captured") { workspace.outputAt != nil }
+                }
                 let after = Array(workspace.draft.text.utf8)
                 let field = after == before ? "kept" : after.isEmpty ? "cleared" : "altered"
                 let sent = workspace.settings.sent
